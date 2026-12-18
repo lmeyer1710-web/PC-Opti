@@ -72,7 +72,7 @@ export function App() {
           <Group gap="xs" px="sm" py="xs">
             <Text size="xs" c="dimmed">v{version}</Text>
             {usingMockData && (
-              <Tooltip label="Preview build: every number is sample data and no change touches your PC yet.">
+              <Tooltip label="Real: system info, health checks, 8 registry tweaks, change log, restore points. Still sample data: benchmarks, game profiles, live sensors, other tweaks.">
                 <Badge size="sm" color="yellow" variant="light">Mock data</Badge>
               </Tooltip>
             )}

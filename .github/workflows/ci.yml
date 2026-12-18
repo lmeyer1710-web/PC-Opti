@@ -23,3 +23,24 @@ jobs:
           npx vite --port 1420 &
           npx wait-on http://localhost:1420 --timeout 60000
           npm run check:style
+
+  windows-backend:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            crates/pcopti-core
+            crates/pcopti-win
+            src-tauri
+      - name: Core tests
+        run: cargo test --manifest-path crates/pcopti-core/Cargo.toml
+      - name: Windows crate tests
+        run: cargo test --manifest-path crates/pcopti-win/Cargo.toml
+      - name: Tauri app compiles
+        run: |
+          npm ci
+          npm run build
+          cargo check --manifest-path src-tauri/Cargo.toml

@@ -144,10 +144,21 @@ export interface ApplyOptions {
   onProgress?: (done: number, total: number, label: string) => void
 }
 
-/** True until the Rust commands replace the mocks: nothing touches the PC yet, even in the desktop app. */
+export const isTauri = () => typeof window !== "undefined" && "__TAURI_INTERNALS__" in window
+
+/**
+ * True when some screens still show sample data. In the desktop app the system info, health checks,
+ * eight registry tweaks, change log and restore points are real; benchmarks, game profiles and the
+ * live sensors are still samples. In the browser everything is a sample.
+ */
 export const usingMockData = true
 
-export const isTauri = () => typeof window !== "undefined" && "__TAURI_INTERNALS__" in window
+async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
+  const { invoke } = await import("@tauri-apps/api/core")
+  return invoke<T>(cmd, args)
+}
+
+interface RealTweak { id: string; status: "applied" | "not-applied"; changes: Change[] }
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v))
@@ -339,8 +350,23 @@ export function subscribeTelemetry(cb: (s: Telemetry) => void, intervalMs = sett
 // ---------------------------------------------------------------- calls
 
 export const api = {
-  async getSystemInfo(): Promise<SystemInfo> { return { ...system } },
+  async getSystemInfo(): Promise<SystemInfo> {
+    if (isTauri()) return call<SystemInfo>("get_system_info")
+    return { ...system }
+  },
   async getScore(): Promise<SystemScore> {
+    if (isTauri()) {
+      const found = await call<HealthFinding[]>("get_health")
+      const real = await api.getTweaks()
+      const rec = real.filter((t) => t.recommended && t.status !== "unavailable")
+      const penalty = (f: HealthFinding) => (f.severity === "problem" ? 1 : f.severity === "warn" ? 0.5 : 0)
+      const factors: ScoreFactor[] = found.map((f) => ({ label: f.check, points: Math.round(10 * (1 - penalty(f))), max: 10, findingId: f.id }))
+      if (rec.length) factors.push({ label: "Recommended tweaks", points: Math.round((rec.filter((t) => t.status === "applied").length / rec.length) * 20), max: 20 })
+      const max = factors.reduce((a, f) => a + f.max, 0)
+      const score = Math.round((factors.reduce((a, f) => a + f.points, 0) / max) * 100)
+      const worst = factors.filter((f) => f.points < f.max).sort((a, b) => (b.max - b.points) - (a.max - a.points))[0]
+      return { score, factors, reason: worst ? `Biggest gain: ${worst.label.toLowerCase()} (+${worst.max - worst.points}).` : "Nothing left to fix." }
+    }
     const factors: ScoreFactor[] = [
       { label: "Refresh rate", points: health.find((h) => h.id === "refresh")!.severity === "ok" ? 20 : 0, max: 20, findingId: "refresh" },
       { label: "Memory speed", points: 20, max: 20 },
@@ -354,8 +380,11 @@ export const api = {
     const worst = factors.filter((f) => f.points < f.max).sort((a, b) => (b.max - b.points) - (a.max - a.points))[0]
     return { score, factors, reason: worst ? `Biggest gain: ${worst.label.toLowerCase()} (+${worst.max - worst.points}).` : "Nothing left to fix." }
   },
-  async getHealth(): Promise<HealthFinding[]> { await wait(250); return health.map((h) => ({ ...h })) },
+  async getHealth(): Promise<HealthFinding[]> {
+    if (isTauri()) return call<HealthFinding[]>("get_health")
+    await wait(250); return health.map((h) => ({ ...h })) },
   async fixFinding(id: string, opts: ApplyOptions & { quiet?: boolean }): Promise<void> {
+    if (isTauri()) return // no real finding is auto-fixable yet
     const f = health.find((h) => h.id === id)
     if (!f || f.fixKind !== "auto") return
     const total = (f.changes?.length ?? 0) + (opts.createRestorePoint ? 1 : 0)
@@ -387,6 +416,11 @@ export const api = {
     return run
   },
   async revertTweak(id: string): Promise<void> {
+    if (isTauri()) {
+      await call("revert_registry_tweak", { id })
+      emit(`Reverted: ${id}`, "restore")
+      return
+    }
     const t = tweaks.find((x) => x.id === id)
     if (!t) return
     await wait(300)
@@ -399,11 +433,32 @@ export const api = {
       const { invoke } = await import("@tauri-apps/api/core")
       return invoke<string>("app_version")
     }
-    return "0.5.0"
+    return "0.6.0"
   },
-  async getTweaks(): Promise<Tweak[]> { return tweaks.map((t) => ({ ...t })) },
+  async getTweaks(): Promise<Tweak[]> {
+    if (!isTauri()) return tweaks.map((t) => ({ ...t }))
+    const real = await call<RealTweak[]>("get_registry_tweaks")
+    return tweaks.map((t) => {
+      const r = real.find((x) => x.id === t.id)
+      if (!r) return { ...t, status: "unavailable" as const, unavailableReason: "Coming in a later version." }
+      return { ...t, status: r.status, unavailableReason: undefined, changes: r.changes }
+    })
+  },
 
   async applyTweaks(ids: string[], opts: ApplyOptions): Promise<void> {
+    if (isTauri()) {
+      const todo = (await api.getTweaks()).filter((t) => ids.includes(t.id) && t.status === "not-applied")
+      const total = todo.length + (opts.createRestorePoint ? 1 : 0)
+      if (opts.createRestorePoint) {
+        opts.onProgress?.(0, total, "Creating restore point")
+        await call("create_restore_point", { description: `PC-Opti: before ${todo.length} changes` })
+      }
+      opts.onProgress?.(opts.createRestorePoint ? 1 : 0, total, "Applying")
+      await call("apply_registry_tweaks", { ids: todo.map((t) => t.id) })
+      opts.onProgress?.(total, total, "Done")
+      emit(`Applied ${todo.length} ${todo.length === 1 ? "optimization" : "optimizations"}${opts.createRestorePoint ? " after a restore point" : ""}`, "restore")
+      return
+    }
     const todo = tweaks.filter((t) => ids.includes(t.id) && t.status !== "unavailable")
     const total = todo.length + (opts.createRestorePoint ? 1 : 0)
     let done = 0
@@ -431,16 +486,25 @@ export const api = {
     await wait(150)
   },
 
-  async getRestorePoints(): Promise<RestorePoint[]> { return restorePoints.map((r) => ({ ...r })) },
+  async getRestorePoints(): Promise<RestorePoint[]> {
+    if (isTauri()) return call<RestorePoint[]>("get_restore_points")
+    return restorePoints.map((r) => ({ ...r })) },
   async createRestorePoint(description = "Manual restore point"): Promise<void> {
+    if (isTauri()) { await call("create_restore_point", { description }); emit("Restore point created", "restore"); return }
     await wait(600)
     restorePoints.unshift({ id: `rp${Date.now()}`, created: stamp(new Date()), description, type: "Manual", sizeMb: 380 })
     emit("Restore point created", "restore")
   },
-  async restore(_id: string): Promise<void> { await wait(400) },
+  async restore(id: string): Promise<void> {
+    if (isTauri()) { await call("restore_to_point", { id }); return }
+    await wait(400)
+  },
 
-  async getLog(): Promise<LogEntry[]> { return log.map((l) => ({ ...l })) },
+  async getLog(): Promise<LogEntry[]> {
+    if (isTauri()) return call<LogEntry[]>("get_log")
+    return log.map((l) => ({ ...l })) },
   async revert(id: string): Promise<void> {
+    if (isTauri()) { await call("revert_log_entry", { id }); emit("Change reverted", "restore"); return }
     await wait(250)
     log = log.map((l) => (l.id === id ? { ...l, reverted: true } : l))
     emit("Change reverted", "restore")

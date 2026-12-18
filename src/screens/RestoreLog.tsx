@@ -72,7 +72,7 @@ export function RestoreLog() {
                 <Table.Tr key={p.id}>
                   <Table.Td c="dimmed">{p.created.slice(0, 16)}</Table.Td>
                   <Table.Td>{p.description}</Table.Td>
-                  <Table.Td ta="right" c="dimmed">{p.sizeMb} MB</Table.Td>
+                  <Table.Td ta="right" c="dimmed">{p.sizeMb > 0 ? `${p.sizeMb} MB` : ""}</Table.Td>
                   <Table.Td ta="right"><Button size="xs" variant="subtle" color="red" onClick={() => setRestoring(p)}>Restore</Button></Table.Td>
                 </Table.Tr>
               ))}
