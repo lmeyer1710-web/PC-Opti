@@ -73,7 +73,8 @@ $script:Xaml = @'
           <Grid>
             <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="360"/></Grid.ColumnDefinitions>
             <DataGrid x:Name="ProfileGrid"/>
-            <StackPanel Grid.Column="1" Margin="12,0,0,0">
+            <ScrollViewer Grid.Column="1" VerticalScrollBarVisibility="Auto">
+            <StackPanel Margin="12,0,6,0">
               <TextBlock Text="Game name"/><TextBox x:Name="PName" Margin="0,2,0,8"/>
               <TextBlock Text="Game .exe"/>
               <DockPanel Margin="0,2,0,8"><Button x:Name="PBrowse" DockPanel.Dock="Right" Content="Browse" Margin="6,0,0,0" MinWidth="60"/><TextBox x:Name="PExe"/></DockPanel>
@@ -87,21 +88,32 @@ $script:Xaml = @'
               <TextBlock Text="Close these apps while playing (comma-separated, e.g. chrome, OneDrive)" TextWrapping="Wrap" Margin="0,6,0,0"/>
               <TextBox x:Name="PClose" Margin="0,2,0,4"/>
               <CheckBox x:Name="PRestart" Content="Reopen them afterwards" IsChecked="True" Margin="0,0,0,10"/>
-              <StackPanel Orientation="Horizontal"><Button x:Name="PSave" Content="Save profile"/><Button x:Name="PDelete" Content="Delete selected"/></StackPanel>
+              <TextBlock Text="CPU cores (Ryzen X3D with two core groups)" TextWrapping="Wrap"/>
+              <ComboBox x:Name="PAffinity" Margin="0,2,0,4" SelectedIndex="0">
+                <ComboBoxItem Content="Default"/><ComboBoxItem Content="CacheCcd"/><ComboBoxItem Content="FrequencyCcd"/>
+              </ComboBox>
+              <TextBlock x:Name="PAffinityNote" Foreground="#666" TextWrapping="Wrap" Margin="0,0,0,10" FontSize="12"/>
+              <TextBlock Text="NVIDIA driver settings for this game" FontWeight="SemiBold"/>
+              <StackPanel Orientation="Horizontal" Margin="0,4,0,4"><TextBlock Text="FPS cap (0 = off)" VerticalAlignment="Center" Margin="0,0,6,0"/><TextBox x:Name="PNvCap" Width="60" Text="0"/></StackPanel>
+              <CheckBox x:Name="PNvLatency" Content="Low Latency Mode: On" Margin="0,0,0,4"/>
+              <CheckBox x:Name="PNvPower" Content="Power: prefer maximum performance" Margin="0,0,0,10"/>
+              <StackPanel Orientation="Horizontal" Margin="0,0,0,10"><Button x:Name="PSave" Content="Save profile"/><Button x:Name="PDelete" Content="Delete selected"/></StackPanel>
             </StackPanel>
+            </ScrollViewer>
           </Grid>
         </DockPanel>
       </TabItem>
 
       <TabItem Header="  Benchmark  ">
         <DockPanel Margin="10">
-          <TextBlock DockPanel.Dock="Top" Style="{StaticResource Hint}" Text="Start the game, click Record, then play the same scene each time. Label your first run 'baseline'. A/B test applies one tweak between two recordings and shows whether it helped."/>
+          <TextBlock DockPanel.Dock="Top" Style="{StaticResource Hint}" Text="Start the game, click Record, then play the same scene each time. Label your first run 'baseline'. A/B test applies one tweak between two recordings and shows whether it helped. Turn on Record video to get a side-by-side before/after video with live FPS (select the after run, then Make before/after video)."/>
           <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,8">
             <TextBlock Text="Game" VerticalAlignment="Center" Margin="0,0,6,0"/>
             <ComboBox x:Name="BProc" Width="180" IsEditable="True" Margin="0,0,6,0"/>
             <Button x:Name="BRefresh" Content="Refresh" MinWidth="60"/>
             <TextBlock Text="Seconds" VerticalAlignment="Center" Margin="4,0,6,0"/><TextBox x:Name="BSeconds" Width="50" Text="60" Margin="0,0,10,0" VerticalContentAlignment="Center"/>
             <TextBlock Text="Label" VerticalAlignment="Center" Margin="0,0,6,0"/><TextBox x:Name="BLabel" Width="110" Text="baseline" Margin="0,0,10,0" VerticalContentAlignment="Center"/>
+            <CheckBox x:Name="BVideo" Content="Record video"/>
             <Button x:Name="BRun" Content="Record"/>
             <Button x:Name="BInstall" Content="Install PresentMon"/>
           </StackPanel>
@@ -109,6 +121,7 @@ $script:Xaml = @'
             <TextBlock Text="A/B test tweak" VerticalAlignment="Center" Margin="0,0,6,0"/>
             <ComboBox x:Name="BTweak" Width="360" Margin="0,0,8,0"/>
             <Button x:Name="BAB" Content="Run A/B test"/>
+            <Button x:Name="BCompare" Content="Make before/after video"/>
           </StackPanel>
           <DataGrid x:Name="BenchGrid"/>
         </DockPanel>
@@ -130,6 +143,20 @@ $script:Xaml = @'
         </DockPanel>
       </TabItem>
 
+      <TabItem Header="  Upscalers  ">
+        <DockPanel Margin="10">
+          <TextBlock DockPanel.Dock="Top" Style="{StaticResource Hint}" Text="Finds the DLSS, FSR and XeSS files in your games and swaps in the newest version found on your PC, or a file you downloaded. Newer versions often look sharper and ghost less. Only files signed by NVIDIA, AMD or Intel are used, originals are backed up, and games with anti-cheat are skipped."/>
+          <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,8">
+            <Button x:Name="UScan" Content="Scan games"/>
+            <Button x:Name="UUpdate" Content="Update selected"/>
+            <Button x:Name="UUpdateAll" Content="Update all"/>
+            <Button x:Name="UAdd" Content="Add a DLL file"/>
+            <Button x:Name="URestore" Content="Restore selected"/>
+          </StackPanel>
+          <DataGrid x:Name="UGrid"/>
+        </DockPanel>
+      </TabItem>
+
       <TabItem Header="  Frame gen  ">
         <DockPanel Margin="10">
           <TextBlock DockPanel.Dock="Top" Style="{StaticResource Hint}" Text="The dlssg-to-fsr3 mod swaps DLSS Frame Generation for AMD FSR 3 frame generation, so RTX 20/30 cards get frame gen in games that support DLSS 3. It can raise FPS noticeably, with a bit more input lag and occasional visual glitches. Download the mod zip from Nexus Mods (free account), then install it here. Removal restores the original files."/>
@@ -148,11 +175,11 @@ $script:Xaml = @'
 
       <TabItem Header="  Fans  ">
         <DockPanel Margin="10">
-          <TextBlock DockPanel.Dock="Top" Style="{StaticResource Hint}" Text="Learns what each fan does under load, then finds the quietest speeds that keep your CPU and GPU at your target temperatures. It takes 10-20 minutes and the fans will get loud while it tests. Temperatures are checked every 2 seconds: above the safety limit all fans go to 100% and the test stops. Fans always go back to automatic control afterwards. You then enter the curves in your BIOS or the Fan Control app."/>
+          <TextBlock DockPanel.Dock="Top" Style="{StaticResource Hint}" Text="Learns what each fan does under load, then finds the quietest speeds that keep your CPU and GPU at your target temperatures. It takes 10-20 minutes and the fans will get loud while it tests. Temperatures are checked every 2 seconds: above the safety limit all fans go to 100% and the test stops. Fans always go back to automatic control afterwards. Everything it needs installs automatically. You then enter the curves in your BIOS or the Fan Control app."/>
           <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,8">
-            <Button x:Name="FanInstall" Content="Install sensor library"/>
-            <Button x:Name="FanPawn" Content="Get PawnIO driver"/>
+            <Button x:Name="FanInstall" Content="Set up fan control"/>
             <Button x:Name="FanSensors" Content="Show sensors"/>
+            <TextBlock x:Name="FanSetup" VerticalAlignment="Center" Foreground="#666"/>
           </StackPanel>
           <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,8">
             <TextBlock Text="CPU target C" VerticalAlignment="Center" Margin="0,0,6,0"/><TextBox x:Name="FanCpuT" Width="40" Text="80" Margin="0,0,10,0" VerticalContentAlignment="Center"/>
@@ -344,7 +371,7 @@ function Show-PCOptiGui {
         $n = $_.Attributes | Where-Object { $_.LocalName -eq 'Name' } | Select-Object -First 1
         if ($n) { $ui[$n.Value] = $window.FindName($n.Value) }
     }
-    foreach ($g in 'HealthGrid', 'TweakGrid', 'ProfileGrid', 'BenchGrid', 'NetGrid', 'PingGrid', 'FixGrid', 'FgGrid', 'FanGrid') { Register-PCOptiGridWrap $ui[$g] }
+    foreach ($g in 'HealthGrid', 'TweakGrid', 'ProfileGrid', 'BenchGrid', 'NetGrid', 'PingGrid', 'FixGrid', 'FgGrid', 'FanGrid', 'UGrid') { Register-PCOptiGridWrap $ui[$g] }
     $script:LastHealth = $null; $script:LastNetwork = $null; $script:LastClaude = $null; $script:RestoreDone = $false
 
     # ---------- Health ----------
@@ -426,17 +453,24 @@ function Show-PCOptiGui {
             $script:ui.PGpu.IsChecked = [bool]$p.HighPerformanceGpu; $script:ui.PPower.IsChecked = [bool]$p.PowerPlanBoost
             $script:ui.PCalm.IsChecked = [bool]$p.CalmBackground; $script:ui.PRestart.IsChecked = [bool]$p.RestartClosedApps
             $script:ui.PClose.Text = @($p.CloseApps) -join ', '
+            $script:ui.PAffinity.SelectedIndex = [math]::Max(0, [array]::IndexOf(@('Default', 'CacheCcd', 'FrequencyCcd'), [string]$p.CpuAffinity))
+            $script:ui.PNvCap.Text = [string][int]$p.NvFpsCap
+            $script:ui.PNvLatency.IsChecked = [bool]$p.NvLowLatency; $script:ui.PNvPower.IsChecked = [bool]$p.NvMaxPower
         })
     $ui.PSave.Add_Click({
             $u = $script:ui
             if (-not $u.PName.Text -or -not $u.PExe.Text) { Set-PCOptiGuiStatus 'Enter a name and pick the game .exe.'; return }
             $exe = $u.PExe.Text.Trim('"')
             $full = if ($exe -match '[\\/]') { $exe } else { '' }
+            $cap = 0
+            if (-not [int]::TryParse($u.PNvCap.Text, [ref]$cap) -or $cap -lt 0) { $cap = 0 }
             try {
                 $null = Set-PCOptiProfile -Name $u.PName.Text -ProcessName ([IO.Path]::GetFileNameWithoutExtension($exe)) -ExePath $full `
                     -Priority $u.PPriority.Text -HighPerformanceGpu ([bool]$u.PGpu.IsChecked) -PowerPlanBoost ([bool]$u.PPower.IsChecked) `
                     -CalmBackground ([bool]$u.PCalm.IsChecked) -CloseApps @($u.PClose.Text -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ }) `
-                    -RestartClosedApps ([bool]$u.PRestart.IsChecked)
+                    -RestartClosedApps ([bool]$u.PRestart.IsChecked) -CpuAffinity $u.PAffinity.Text `
+                    -NvFpsCap $cap `
+                    -NvLowLatency ([bool]$u.PNvLatency.IsChecked) -NvMaxPower ([bool]$u.PNvPower.IsChecked)
                 Update-PCOptiProfiles
                 $w = Get-PCOptiWatcherStatus
                 Set-PCOptiGuiStatus $(if ($w.Running -or $w.Installed) { 'Profile saved.' } else { "Profile saved. Click 'Start with Windows' so it applies automatically." })
@@ -486,7 +520,7 @@ function Show-PCOptiGui {
             if (-not $name) { Set-PCOptiGuiStatus 'Pick the game process first (start the game, then Refresh).'; return }
             if (-not [int]::TryParse($u.BSeconds.Text, [ref]$secs) -or $secs -lt 10) { $secs = 60 }
             Start-PCOptiGuiJob -Button $u.BRun -Busy "Recording $name for $secs seconds. Switch to the game and play..." `
-                -Work { param($n, $s, $l) Invoke-PCOptiBenchmark -ProcessName $n -Seconds $s -Label $l } -Arguments @($name, $secs, $u.BLabel.Text) -Done {
+                -Work { param($n, $s, $l, $v) Invoke-PCOptiBenchmark -ProcessName $n -Seconds $s -Label $l -RecordVideo:$v } -Arguments @($name, $secs, $u.BLabel.Text, [bool]$u.BVideo.IsChecked) -Done {
                 param($r, $err)
                 if ($err) { Set-PCOptiGuiStatus "Benchmark failed: $err"; return }
                 $x = @($r)[0]
@@ -505,13 +539,15 @@ function Show-PCOptiGui {
             $msg = "A/B test '$id' on $name`n`n1. Records $secs s with your current settings`n2. Applies the tweak`n3. Records $secs s again`n`nPlay the same scene for both recordings. Ready?"
             if ((Show-PCOptiMessage $msg 'A/B test' 'OKCancel' 'Information') -ne 'OK') { return }
             Start-PCOptiGuiJob -Button $u.BAB -Busy "A/B test of $id - recording BEFORE ($secs s). Play the game..." -Work {
-                param($n, $s, $id)
-                $a = Invoke-PCOptiBenchmark -ProcessName $n -Seconds $s -Label "ab-before-$id"
+                param($n, $s, $id, $v)
+                $a = Invoke-PCOptiBenchmark -ProcessName $n -Seconds $s -Label "ab-before-$id" -RecordVideo:$v
                 $t = Invoke-PCOptiTweak -Id $id
                 Start-Sleep -Seconds 3
-                $b = Invoke-PCOptiBenchmark -ProcessName $n -Seconds $s -Label "ab-after-$id"
-                [pscustomobject]@{ Before = $a; After = $b; Tweak = $t }
-            } -Arguments @($name, $secs, $id) -Done {
+                $b = Invoke-PCOptiBenchmark -ProcessName $n -Seconds $s -Label "ab-after-$id" -RecordVideo:$v
+                $vid = $null
+                if ($v) { try { $vid = New-PCOptiComparisonVideo -Before $a -After $b } catch { $vid = "failed: $($_.Exception.Message)" } }
+                [pscustomobject]@{ Before = $a; After = $b; Tweak = $t; Video = $vid }
+            } -Arguments @($name, $secs, $id, [bool]$u.BVideo.IsChecked) -Done {
                 param($r, $err)
                 if ($err) { Set-PCOptiGuiStatus "A/B test failed: $err"; return }
                 $x = @($r)[0]
@@ -519,12 +555,74 @@ function Show-PCOptiGui {
                 $d = if ($x.Before.AvgFps) { 100 * ($x.After.AvgFps - $x.Before.AvgFps) / $x.Before.AvgFps } else { 0 }
                 $dl = if ($x.Before.Low1Fps) { 100 * ($x.After.Low1Fps - $x.Before.Low1Fps) / $x.Before.Low1Fps } else { 0 }
                 $verdict = if ($d -ge 2 -or $dl -ge 3) { 'It looks like it helped.' } elseif ($d -le -2 -or $dl -le -3) { 'It looks like it made things worse.' } else { 'The difference is within normal run-to-run noise.' }
+                if ($x.Video -and (Test-Path ([string]$x.Video))) { Invoke-Item $x.Video }
                 $text = "{0}`n`nBefore: {1} FPS avg, {2} FPS 1% low`nAfter:  {3} FPS avg, {4} FPS 1% low`nChange: {5:+0.0;-0.0}% avg, {6:+0.0;-0.0}% 1% low`n`n{7}`n`nKeep this tweak?" -f $x.Tweak.Desc, $x.Before.AvgFps, $x.Before.Low1Fps, $x.After.AvgFps, $x.After.Low1Fps, $d, $dl, $verdict
                 if ((Show-PCOptiMessage $text 'A/B result' 'YesNo' 'Question') -ne 'Yes') {
                     $null = Undo-PCOptiTweak -Id $x.Tweak.Id; Update-PCOptiTweakList; Set-PCOptiGuiStatus "Reverted $($x.Tweak.Id)."
                 }
                 else { Set-PCOptiGuiStatus "Kept $($x.Tweak.Id)." }
             }
+        })
+
+    $ui.BCompare.Add_Click({
+            $u = $script:ui
+            $sel = $u.BenchGrid.SelectedItem
+            if (-not $sel) { Set-PCOptiGuiStatus 'Select the AFTER run in the table first.'; return }
+            $runs = @(Get-PCOptiBenchmark -ProcessName $u.BProc.Text | Where-Object { $_.PSObject.Properties.Name -contains 'Video' -and $_.Video })
+            $after = $runs | Where-Object { $_.Run -eq $sel.Run } | Select-Object -First 1
+            if (-not $after) { Set-PCOptiGuiStatus 'That run has no video. Turn on Record video and benchmark again.'; return }
+            $before = $runs | Where-Object { $_.Label -eq 'baseline' -and $_.Run -ne $after.Run } | Select-Object -Last 1
+            if (-not $before) { $before = $runs | Where-Object { $_.Run -ne $after.Run -and $_.Timestamp -lt $after.Timestamp } | Select-Object -Last 1 }
+            if (-not $before) { Set-PCOptiGuiStatus 'Need an earlier run with video (ideally labelled baseline).'; return }
+            Start-PCOptiGuiJob -Button $u.BCompare -Busy "Building before/after video ($($before.Label) vs $($after.Label))..." -Work { param($b, $a) New-PCOptiComparisonVideo -Before $b -After $a } -Arguments @($before, $after) -Done {
+                param($r, $err)
+                if ($err -and -not $r) { Set-PCOptiGuiStatus "Video failed: $err"; return }
+                $path = @($r)[0]; Invoke-Item $path; Set-PCOptiGuiStatus "Saved $path"
+            }
+        })
+
+    # ---------- Upscalers ----------
+    $uScan = {
+        Start-PCOptiGuiJob -Button $script:ui.UScan -Busy 'Scanning your games for DLSS, FSR and XeSS files...' -Work { Get-PCOptiUpscalerUpdate } -Done {
+            param($r, $err)
+            $script:UpscalerRows = @($r)
+            Set-PCOptiGridData $script:ui.UGrid ($r | Select-Object Game, Kind, Version, Newest, UpdateAvailable, Swapped, AntiCheat, Path)
+            $n = @($r | Where-Object UpdateAvailable).Count
+            Set-PCOptiGuiStatus $(if ($err -and -not $r) { "Scan failed: $err" } else { "Found $(@($r).Count) upscaler file(s); $n can be updated." })
+        }
+    }
+    $script:UScan = $uScan
+    $ui.UScan.Add_Click($uScan)
+    $ui.UUpdate.Add_Click({
+            $sel = $script:ui.UGrid.SelectedItem
+            if (-not $sel) { return }
+            $row = $script:UpscalerRows | Where-Object { $_.Path -eq $sel.Path } | Select-Object -First 1
+            if (-not $row.UpdateAvailable) { Set-PCOptiGuiStatus 'No newer signed version for this one (or the game has anti-cheat).'; return }
+            if ((Show-PCOptiMessage "Update $($row.Kind) in $($row.Game) from $($row.Version) to $($row.Newest)?`n`nOnly for games without anti-cheat. The original is kept and Restore puts it back." 'Update upscaler' 'YesNo' 'Question') -ne 'Yes') { return }
+            try { Update-PCOptiUpscaler -Path $row.Path -SourcePath $row.NewestPath; & $script:UScan }
+            catch { Show-PCOptiMessage $_.Exception.Message 'Upscalers' 'OK' 'Warning' | Out-Null }
+        })
+    $ui.UUpdateAll.Add_Click({
+            $todo = @($script:UpscalerRows | Where-Object UpdateAvailable)
+            if (-not $todo) { Set-PCOptiGuiStatus 'Nothing to update. Scan first.'; return }
+            if ((Show-PCOptiMessage "Update $($todo.Count) upscaler file(s) to the newest signed versions on this PC? Games with anti-cheat are skipped and originals are kept." 'Update all' 'YesNo' 'Question') -ne 'Yes') { return }
+            $fail = 0
+            foreach ($row in $todo) { try { Update-PCOptiUpscaler -Path $row.Path -SourcePath $row.NewestPath } catch { $fail++ } }
+            & $script:UScan
+            Set-PCOptiGuiStatus "Updated $($todo.Count - $fail) file(s)$(if ($fail) { "; $fail failed" })."
+        })
+    $ui.UAdd.Add_Click({
+            $dlg = New-Object Microsoft.Win32.OpenFileDialog
+            $dlg.Filter = 'Upscaler DLL (nvngx_dlss*.dll;amd_fidelityfx_*.dll;libxess.dll)|nvngx_dlss*.dll;amd_fidelityfx_*.dll;libxess.dll'
+            if (-not $dlg.ShowDialog()) { return }
+            try { $r = Add-PCOptiUpscalerSource -Path $dlg.FileName; Set-PCOptiGuiStatus "Added $($r.File) $($r.Version)."; & $script:UScan }
+            catch { Show-PCOptiMessage $_.Exception.Message 'Upscalers' 'OK' 'Warning' | Out-Null }
+        })
+    $ui.URestore.Add_Click({
+            $sel = $script:ui.UGrid.SelectedItem
+            if (-not $sel) { return }
+            try { Restore-PCOptiUpscaler -Path $sel.Path; & $script:UScan }
+            catch { Show-PCOptiMessage $_.Exception.Message 'Upscalers' 'OK' 'Warning' | Out-Null }
         })
 
     # ---------- Network ----------
@@ -606,20 +704,27 @@ function Show-PCOptiGui {
     $script:ShowFanPlan = $showPlan
     $prev = Get-PCOptiFanPlanReport
     if ($prev) { & $showPlan $prev }
+    $updateFanSetup = {
+        $st = Get-PCOptiFanSetupStatus
+        $script:ui.FanSetup.Text = $(if ($st.Library -and $st.PawnIO) { 'Fan control is set up.' } else { 'First use installs the sensor library and the signed PawnIO driver automatically.' })
+    }
+    $script:UpdateFanSetup = $updateFanSetup
+    & $updateFanSetup
     $ui.FanInstall.Add_Click({
-            if (Find-PCOptiHardwareLib) { Set-PCOptiGuiStatus "Sensor library already installed: $(Find-PCOptiHardwareLib)"; return }
-            if ((Show-PCOptiMessage 'Download LibreHardwareMonitor (open-source sensor library) from its official GitHub releases?' 'Install sensor library' 'YesNo' 'Question') -ne 'Yes') { return }
-            Start-PCOptiGuiJob -Button $script:ui.FanInstall -Busy 'Downloading LibreHardwareMonitor...' -Work { Install-PCOptiHardwareLib } -Done {
-                param($r, $err) Set-PCOptiGuiStatus $(if ($err) { "Install failed: $err" } else { 'Sensor library installed. Install the PawnIO driver too if you have not, then click Show sensors.' })
+            Start-PCOptiGuiJob -Button $script:ui.FanInstall -Busy 'Installing the sensor library and PawnIO driver...' -Work { Install-PCOptiFanPrerequisite } -Done {
+                param($r, $err)
+                & $script:UpdateFanSetup
+                Set-PCOptiGuiStatus $(if ($err -and -not $r) { "Setup failed: $err" } else { "$(@($r)[0]) Click Show sensors." })
             }
         })
-    $ui.FanPawn.Add_Click({ Start-Process 'https://pawnio.eu'; Set-PCOptiGuiStatus 'Install PawnIO from its website, restart, then click Show sensors.' })
     $ui.FanSensors.Add_Click({
             try {
+                $st = Get-PCOptiFanSetupStatus
+                if (-not ($st.Library -and $st.PawnIO)) { Set-PCOptiGuiStatus 'Setting up fan control first (sensor library + PawnIO driver)...'; $null = Install-PCOptiFanPrerequisite; & $script:UpdateFanSetup }
                 $r = @(Get-PCOptiSensorReading)
                 Set-PCOptiGridData $script:ui.FanGrid ($r | Select-Object Type, Hardware, Name, Value, Unit)
                 $ctl = @($r | Where-Object Type -eq 'Control').Count
-                Set-PCOptiGuiStatus $(if ($ctl) { "$ctl controllable fan(s) found." } else { 'No controllable fans found. Install PawnIO and restart; some motherboards are not supported.' })
+                Set-PCOptiGuiStatus $(if ($ctl) { "$ctl controllable fan(s) found." } else { 'No controllable fans found. Restart the PC once so the PawnIO driver loads; some motherboards are not supported.' })
             }
             catch { Show-PCOptiMessage $_.Exception.Message 'Fans' 'OK' 'Warning' | Out-Null }
         })
@@ -732,6 +837,13 @@ function Show-PCOptiGui {
         })
 
     # ---------- start ----------
+    try {
+        $lay = Get-PCOptiCpuLayout
+        $ui.PAffinityNote.Text = $(if ($lay.HasVCache) { "$($lay.Cpu): cache CCD $($lay.CacheMB) MB L3, frequency CCD $($lay.FrequencyMB) MB. Most games run best on the cache CCD; A/B test it." } else { "$($lay.Cpu) has one core group, so leave this on Default." })
+        if (-not $lay.HasVCache) { $ui.PAffinity.IsEnabled = $false }
+    }
+    catch { $ui.PAffinityNote.Text = '' }
+    if (-not (Test-PCOptiNvidia)) { foreach ($c in 'PNvCap', 'PNvLatency', 'PNvPower') { $ui[$c].IsEnabled = $false } }
     Update-PCOptiTweakList
     Update-PCOptiProfiles
     Update-PCOptiBenchProcesses

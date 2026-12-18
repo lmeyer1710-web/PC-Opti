@@ -95,6 +95,23 @@ function Get-PCOptiTweak {
             Values = @(
                 @{ Path = 'HKLM:\SYSTEM\CurrentControlSet\Control\Power\PowerThrottling'; Name = 'PowerThrottlingOff'; Value = 1; Type = 'DWord' }) }
 
+        @{ Id = 'GlobalTimerRes'; Recommended = $false; Restart = $true; Custom = $true
+            Desc = 'Global timer resolution requests (Windows 11)'
+            Note = 'Lets a game''s high-precision timer request apply system-wide again, as before Windows 10 2004. Can improve frame pacing in some games; many PCs see no difference. Restart, then A/B test with a benchmark.'
+            Apply = {
+                param($State, $DryRun)
+                if ([int](Get-CimInstance Win32_OperatingSystem).BuildNumber -lt 22000) { throw 'Windows 11 only.' }
+                $k = 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\kernel'
+                Backup-PCOptiRegValue -State $State -Path $k -Name 'GlobalTimerResolutionRequests'
+                if ($DryRun) { return 'Would set GlobalTimerResolutionRequests=1' }
+                Set-PCOptiRegValue -Path $k -Name 'GlobalTimerResolutionRequests' -Value 1 -Type 'DWord'
+                return 'GlobalTimerResolutionRequests=1 (restart to apply)'
+            }
+            Test = {
+                $v = Get-PCOptiRegValue -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\kernel' -Name 'GlobalTimerResolutionRequests'
+                return [bool]($v -and [int]$v.Value -eq 1)
+            } }
+
         @{ Id = 'StickyKeysOff'; Recommended = $false; Restart = $false
             Desc = 'No Sticky Keys pop-up from pressing Shift 5 times'; Note = 'Stops the pop-up that minimizes your game.'
             Values = @(
@@ -317,6 +334,7 @@ function Undo-PCOptiTweak {
         $keys = @()
         if ($t.Values) { $keys = @($t.Values | ForEach-Object { "$($_.Path)|$($_.Name)" }) }
         if ($t.Id -eq 'WindowedGameOpt') { $keys = @("$script:DxPrefs|DirectXUserGlobalSettings") }
+        if ($t.Id -eq 'GlobalTimerRes') { $keys = @('HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\kernel|GlobalTimerResolutionRequests') }
         foreach ($r in @($state.Registry | Where-Object { $keys -contains $_.Key })) {
             $out = [pscustomobject]@{ Item = "$($t.Id): $($r.Name)"; Result = 'Restored' }
             try { if ($DryRun) { $out.Result = 'DryRun' } else { Restore-PCOptiRegValue -Entry $r; $state.Registry = @($state.Registry | Where-Object { $_.Key -ne $r.Key }) } }

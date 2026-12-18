@@ -61,17 +61,9 @@ function Find-PCOptiAntiCheat {
 function Get-PCOptiFrameGenGame {
     [CmdletBinding()]
     param([string[]]$ExtraFolders = @())
-    $folders = @()
-    foreach ($lib in (Get-PCOptiGameLibrary)) {
-        if ($lib.Store -eq 'Steam') {
-            $common = Join-Path $lib.Path 'steamapps\common'
-            if (Test-Path $common) { $folders += @(Get-ChildItem $common -Directory -ErrorAction SilentlyContinue | ForEach-Object FullName) }
-        }
-        else { $folders += $lib.Path }
-    }
-    $folders += $ExtraFolders
+    $folders = Get-PCOptiGameFolder -ExtraFolders $ExtraFolders
     $installs = @(Get-PCOptiFrameGenInstall)
-    foreach ($f in ($folders | Where-Object { $_ -and (Test-Path $_) } | Select-Object -Unique)) {
+    foreach ($f in $folders) {
         $dll = Get-ChildItem -Path $f -Filter 'nvngx_dlssg.dll' -Recurse -Depth 6 -ErrorAction SilentlyContinue | Select-Object -First 1
         if (-not $dll) { continue }
         $target = $dll.DirectoryName

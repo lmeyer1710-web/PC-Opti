@@ -34,24 +34,69 @@ function Install-PCOptiPresentMon {
     return $dest
 }
 
-# Reads a PresentMon CSV and returns frame times (ms) for the busiest swap chain.
-function ConvertFrom-PCOptiPresentMonCsv {
+# Rows of a PresentMon CSV for the busiest swap chain (the game's main window).
+function Import-PCOptiPresentMonRow {
     param([Parameter(Mandatory)][string]$Path)
     $rows = @(Import-Csv -Path $Path)
     if ($rows.Count -eq 0) { return @() }
-    $cols = $rows[0].PSObject.Properties.Name
-    $col = @('MsBetweenPresents', 'msBetweenPresents', 'FrameTime') | Where-Object { $cols -contains $_ } | Select-Object -First 1
-    if (-not $col) { throw "Unrecognized PresentMon CSV (no MsBetweenPresents or FrameTime column)." }
-    if ($cols -contains 'SwapChainAddress') {
-        $busiest = $rows | Group-Object SwapChainAddress | Sort-Object Count -Descending | Select-Object -First 1
-        $rows = $busiest.Group
+    if ($rows[0].PSObject.Properties.Name -contains 'SwapChainAddress') {
+        $rows = @(($rows | Group-Object SwapChainAddress | Sort-Object Count -Descending | Select-Object -First 1).Group)
     }
+    return $rows
+}
+
+function ConvertTo-PCOptiNumberList {
+    param([object[]]$Rows, [string[]]$Columns)
+    if (-not $Rows) { return [double[]]@() }
+    $names = $Rows[0].PSObject.Properties.Name
+    $col = $Columns | Where-Object { $names -contains $_ } | Select-Object -First 1
+    if (-not $col) { return $null }
     $inv = [Globalization.CultureInfo]::InvariantCulture
-    $times = foreach ($r in $rows) {
+    $vals = foreach ($r in $Rows) {
         $v = 0.0
         if ([double]::TryParse([string]$r.$col, [Globalization.NumberStyles]::Float, $inv, [ref]$v) -and $v -gt 0) { $v }
     }
-    return [double[]]@($times)
+    return [double[]]@($vals)
+}
+
+# Frame times (ms) for the busiest swap chain.
+function ConvertFrom-PCOptiPresentMonCsv {
+    param([Parameter(Mandatory)][string]$Path)
+    $rows = @(Import-PCOptiPresentMonRow -Path $Path)
+    if ($rows.Count -eq 0) { return @() }
+    $t = ConvertTo-PCOptiNumberList -Rows $rows -Columns @('MsBetweenPresents', 'msBetweenPresents', 'FrameTime')
+    if ($null -eq $t) { throw "Unrecognized PresentMon CSV (no MsBetweenPresents or FrameTime column)." }
+    return $t
+}
+
+# Median latencies (ms) when PresentMon recorded them; $null when not available.
+function ConvertFrom-PCOptiPresentMonLatency {
+    param([Parameter(Mandatory)][string]$Path)
+    $rows = @(Import-PCOptiPresentMonRow -Path $Path)
+    $med = {
+        param($cols)
+        $v = ConvertTo-PCOptiNumberList -Rows $rows -Columns $cols
+        if ($null -eq $v -or $v.Count -lt 10) { return $null }
+        return [math]::Round((Get-PCOptiPercentile -Values $v -Percentile 50), 1)
+    }
+    [pscustomobject]@{
+        DisplayMs = (& $med @('DisplayLatency', 'MsUntilDisplayed', 'msUntilDisplayed'))
+        PcMs      = (& $med @('MsPCLatency', 'PCLatency'))
+        InputMs   = (& $med @('AllInputToPhotonLatency', 'MsAllInputToPhotonLatency', 'ClickToPhotonLatency', 'MsClickToPhotonLatency'))
+    }
+}
+
+# Frames counted in each second of the capture (for graphs and video overlays).
+function Get-PCOptiFpsTimeline {
+    param([Parameter(Mandatory)][AllowEmptyCollection()][double[]]$FrameTimes)
+    $out = New-Object System.Collections.Generic.List[int]
+    $elapsed = 0.0; $count = 0; $second = 1
+    foreach ($ft in $FrameTimes) {
+        $elapsed += $ft
+        while ($elapsed -ge $second * 1000) { $out.Add($count); $count = 0; $second++ }
+        $count++
+    }
+    return [int[]]$out.ToArray()
 }
 
 # Average FPS plus 1% and 0.1% lows (FPS at the 99th / 99.9th percentile frame time).
@@ -80,7 +125,8 @@ function Invoke-PCOptiBenchmark {
     param(
         [Parameter(Mandatory)][string]$ProcessName,
         [int]$Seconds = 60,
-        [string]$Label = 'run'
+        [string]$Label = 'run',
+        [switch]$RecordVideo
     )
     $name = $ProcessName -replace '\.exe$', ''
     if (-not (Get-Process -Name $name -ErrorAction SilentlyContinue)) { throw "$name isn't running. Start the game first." }
@@ -90,11 +136,25 @@ function Invoke-PCOptiBenchmark {
     $csv = Join-Path ([IO.Path]::GetTempPath()) ("pcopti-{0}.csv" -f [guid]::NewGuid())
     $pmArgs = @('--process_name', "$name.exe", '--output_file', "`"$csv`"", '--timed', $Seconds,
         '--terminate_after_timed', '--stop_existing_session', '--no_console_stats')
+    $stamp = '{0:yyyyMMdd-HHmmss}-{1}' -f (Get-Date), ($Label -replace '[^\w\-]', '_')
+    $dir = Get-PCOptiPath "benchmarks\$name"
+    if (-not (Test-Path $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
+    $video = $null; $rec = $null
+    if ($RecordVideo) {
+        $video = Join-Path $dir "$stamp.mp4"
+        $rec = Start-PCOptiScreenRecording -Path $video -Seconds ($Seconds + 3)
+        Start-Sleep -Seconds 1    # PresentMon starts 1 s into the video (VideoOffset)
+    }
     $p = Start-Process -FilePath $pm -ArgumentList $pmArgs -PassThru -WindowStyle Hidden
     if (-not $p.WaitForExit(($Seconds + 30) * 1000)) { $p.Kill(); throw 'PresentMon did not finish in time.' }
+    if ($rec) { Wait-PCOptiScreenRecording -Recording $rec }
     if (-not (Test-Path $csv)) { throw "PresentMon didn't write any data (exit code $($p.ExitCode)). It needs admin rights." }
 
-    try { $stats = Measure-PCOptiFrameTime -FrameTimes (ConvertFrom-PCOptiPresentMonCsv -Path $csv) }
+    try {
+        $frameTimes = ConvertFrom-PCOptiPresentMonCsv -Path $csv
+        $stats = Measure-PCOptiFrameTime -FrameTimes $frameTimes
+        $lat = ConvertFrom-PCOptiPresentMonLatency -Path $csv
+    }
     finally { Remove-Item $csv -Force -ErrorAction SilentlyContinue }
 
     $plan = Get-PCOptiActiveScheme
@@ -103,10 +163,13 @@ function Invoke-PCOptiBenchmark {
         AvgFps = $stats.AvgFps; Low1Fps = $stats.Low1Fps; Low01Fps = $stats.Low01Fps
         AvgFrameMs = $stats.AvgFrameMs; P99FrameMs = $stats.P99FrameMs; Stutters = $stats.Stutters
         Frames = $stats.Frames; Seconds = $stats.Seconds
+        DisplayLatencyMs = $lat.DisplayMs; PcLatencyMs = $lat.PcMs; InputLatencyMs = $lat.InputMs
+        FpsTimeline = @(Get-PCOptiFpsTimeline -FrameTimes $frameTimes)
+        Video = $(if ($video -and (Test-Path $video)) { $video } else { $null }); VideoOffset = 1
         PowerPlan = $(if ($plan) { $plan.Name } else { '' })
         ActiveTweaks = (@(Get-PCOptiTweakStatus | Where-Object Active | ForEach-Object Id) -join ',')
     }
-    $file = Get-PCOptiPath ("benchmarks\{0}\{1:yyyyMMdd-HHmmss}-{2}.json" -f $name, (Get-Date), ($Label -replace '[^\w\-]', '_'))
+    $file = Join-Path $dir "$stamp.json"
     Write-PCOptiJson -Path $file -InputObject $run
     Write-PCOptiLog "benchmark $name '$Label': $($run.AvgFps) avg / $($run.Low1Fps) 1% low"
     return $run
@@ -118,7 +181,7 @@ function Get-PCOptiBenchmark {
     if (-not (Test-Path $root)) { return @() }
     $dirs = if ($ProcessName) { @(Join-Path $root ($ProcessName -replace '\.exe$', '')) } else { @(Get-ChildItem $root -Directory | ForEach-Object FullName) }
     $runs = foreach ($d in $dirs) {
-        if (Test-Path $d) { Get-ChildItem $d -Filter *.json | ForEach-Object { Get-Content $_.FullName -Raw | ConvertFrom-Json } }
+        if (Test-Path $d) { Get-ChildItem $d -Filter *.json | ForEach-Object { $o = Get-Content $_.FullName -Raw | ConvertFrom-Json; $o | Add-Member -Force Run $_.BaseName; $o } }
     }
     return @($runs | Sort-Object Game, Timestamp)
 }
@@ -133,10 +196,13 @@ function Compare-PCOptiBenchmark {
     $pct = { param($new, $old) if ($old -gt 0) { '{0:+0.0;-0.0;0.0}%' -f (100 * ($new - $old) / $old) } else { '' } }
     foreach ($r in $runs) {
         [pscustomobject]@{
-            When = ([datetime]$r.Timestamp).ToString('MM-dd HH:mm'); Label = $r.Label
+            Run = $r.Run; When = ([datetime]$r.Timestamp).ToString('MM-dd HH:mm'); Label = $r.Label
             AvgFps = $r.AvgFps; 'vs base' = (& $pct $r.AvgFps $base.AvgFps)
             Low1Fps = $r.Low1Fps; '1% vs base' = (& $pct $r.Low1Fps $base.Low1Fps)
-            Stutters = $r.Stutters; Tweaks = $r.ActiveTweaks
+            Stutters = $r.Stutters
+            'Latency ms' = $(if ($r.PSObject.Properties.Name -contains 'PcLatencyMs' -and $r.PcLatencyMs) { $r.PcLatencyMs } elseif ($r.PSObject.Properties.Name -contains 'DisplayLatencyMs' -and $r.DisplayLatencyMs) { $r.DisplayLatencyMs } else { '' })
+            Video = $(if ($r.PSObject.Properties.Name -contains 'Video' -and $r.Video) { 'yes' } else { '' })
+            Tweaks = $r.ActiveTweaks
         }
     }
 }

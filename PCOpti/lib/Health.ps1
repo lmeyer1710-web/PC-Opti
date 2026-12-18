@@ -179,6 +179,21 @@ function Get-PCOptiGameLibrary {
     return $libs
 }
 
+# Top-level install folders of your Steam and Epic games.
+function Get-PCOptiGameFolder {
+    param([string[]]$ExtraFolders = @())
+    $folders = @()
+    foreach ($lib in (Get-PCOptiGameLibrary)) {
+        if ($lib.Store -eq 'Steam') {
+            $common = Join-Path $lib.Path 'steamapps\common'
+            if (Test-Path $common) { $folders += @(Get-ChildItem $common -Directory -ErrorAction SilentlyContinue | ForEach-Object FullName) }
+        }
+        else { $folders += $lib.Path }
+    }
+    $folders += $ExtraFolders
+    return @($folders | Where-Object { $_ -and (Test-Path $_) } | Select-Object -Unique)
+}
+
 function Get-PCOptiDriveMedia {
     param([string]$DriveLetter)
     try {
@@ -291,7 +306,9 @@ function Get-PCOptiHealth {
         'Memory'   = { Test-PCOptiMemory }
         'GPU'      = { Test-PCOptiGpuDriver; Test-PCOptiResizableBar; Test-PCOptiFrameGen }
         'Storage'  = { Test-PCOptiStorage }
-        'Windows'  = { Test-PCOptiSettings; Test-PCOptiBackground }
+        'Windows'  = { Test-PCOptiSettings; Test-PCOptiTimer; Test-PCOptiBackground }
+        'Drivers'  = { Test-PCOptiMsiMode }
+        'Platform' = { Test-PCOptiAmdPlatform }
     }
     if ($IncludeCpuLoadTest) { $checks['CPU'] = { Test-PCOptiCpuClock } }
     $results = foreach ($area in $checks.Keys) {

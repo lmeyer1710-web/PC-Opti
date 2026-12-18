@@ -92,10 +92,18 @@ function Invoke-BenchmarkMenu {
     if (-not $name) { return }
     $secs = Read-Host 'Seconds to record [60]'; if (-not $secs) { $secs = 60 }
     $label = Read-Host "Label (use 'baseline' for your first run) [run]"; if (-not $label) { $label = 'run' }
+    $video = Read-YesNo 'Also record video (for a before/after comparison video)?'
     Write-Host "Switch to the game now. Recording $secs seconds..." -ForegroundColor Cyan
-    $r = Invoke-PCOptiBenchmark -ProcessName $name -Seconds ([int]$secs) -Label $label
+    $r = Invoke-PCOptiBenchmark -ProcessName $name -Seconds ([int]$secs) -Label $label -RecordVideo:$video
     Write-Host ("{0} FPS average, {1} FPS 1% low, {2} FPS 0.1% low, {3} stutters" -f $r.AvgFps, $r.Low1Fps, $r.Low01Fps, $r.Stutters) -ForegroundColor Green
     Show-Table (Compare-PCOptiBenchmark -ProcessName $name)
+    if ($video -and $label -ne 'baseline') {
+        $base = Get-PCOptiBenchmark -ProcessName $name | Where-Object { $_.Label -eq 'baseline' -and $_.PSObject.Properties.Name -contains 'Video' -and $_.Video } | Select-Object -Last 1
+        if ($base -and (Read-YesNo 'Make a side-by-side video against your baseline?')) {
+            $latest = Get-PCOptiBenchmark -ProcessName $name | Select-Object -Last 1
+            Write-Host "Saved $(New-PCOptiComparisonVideo -Before $base -After $latest -Open)" -ForegroundColor Green
+        }
+    }
 }
 
 function Invoke-ProfileMenu {
@@ -108,8 +116,15 @@ function Invoke-ProfileMenu {
             $name = Read-Host "Profile name [$([IO.Path]::GetFileNameWithoutExtension($exe))]"
             if (-not $name) { $name = [IO.Path]::GetFileNameWithoutExtension($exe) }
             $close = Read-Host 'Apps to close while playing, comma-separated (optional)'
+            $aff = 'Default'
+            try { if ((Get-PCOptiCpuLayout).HasVCache -and (Read-YesNo 'Pin this game to the X3D cache cores?')) { $aff = 'CacheCcd' } } catch { Write-Verbose 'no layout' }
+            $cap = 0; $ll = $false
+            if (Test-PCOptiNvidia) {
+                $c = Read-Host 'NVIDIA FPS cap for this game (0 = off) [0]'; if ($c) { $cap = [int]$c }
+                $ll = Read-YesNo 'Turn on NVIDIA Low Latency Mode for this game?'
+            }
             $p = Set-PCOptiProfile -Name $name -ProcessName ([IO.Path]::GetFileNameWithoutExtension($exe)) -ExePath $(if ($exe -match '[\\/]') { $exe } else { '' }) `
-                -CloseApps @($close -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+                -CloseApps @($close -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ }) -CpuAffinity $aff -NvFpsCap $cap -NvLowLatency $ll
             Write-Host "Saved profile $($p.Name)." -ForegroundColor Green
         }
         'D' { $n = Read-Host 'Profile name to delete'; if ($n) { Remove-PCOptiProfile -Name $n } }
@@ -195,15 +210,26 @@ function Invoke-FrameGenMenu {
     Write-Host 'Installed. Start the game and turn on DLSS Frame Generation.' -ForegroundColor Green
 }
 
+function Invoke-UpscalerMenu {
+    Write-Host 'Scanning your games for DLSS, FSR and XeSS files...'
+    $rows = @(Get-PCOptiUpscalerUpdate)
+    Show-Table ($rows | Select-Object Game, Kind, Version, Newest, UpdateAvailable, AntiCheat)
+    $todo = @($rows | Where-Object UpdateAvailable)
+    if (-not $todo) { Write-Host 'Nothing to update. (Add a newer signed DLL with Add-PCOptiUpscalerSource, then scan again.)'; return }
+    if (Read-YesNo "Update $($todo.Count) file(s) to the newest signed versions on this PC? (originals are kept)") {
+        foreach ($r in $todo) { try { Update-PCOptiUpscaler -Path $r.Path -SourcePath $r.NewestPath; Write-Host "Updated $($r.Game) $($r.Kind)" -ForegroundColor Green } catch { Write-Host "$($r.Game): $($_.Exception.Message)" -ForegroundColor Red } }
+    }
+}
+
 function Invoke-FanMenu {
-    if (-not (Find-PCOptiHardwareLib)) {
-        if (-not (Read-YesNo 'The fan optimizer needs LibreHardwareMonitor (open-source sensor library). Download it from its official GitHub releases?')) { return }
-        Write-Host "Installed: $(Install-PCOptiHardwareLib)"
-        Write-Host 'Motherboard fans also need the PawnIO driver: https://pawnio.eu (install it, restart, then come back).' -ForegroundColor Yellow
+    $st = Get-PCOptiFanSetupStatus
+    if (-not ($st.Library -and $st.PawnIO)) {
+        Write-Host 'Setting up fan control: sensor library and signed PawnIO driver...'
+        Write-Host (Install-PCOptiFanPrerequisite) -ForegroundColor Green
     }
     $r = @(Get-PCOptiSensorReading)
     Show-Table ($r | Select-Object Type, Hardware, Name, Value, Unit)
-    if (-not @($r | Where-Object Type -eq 'Control')) { Write-Host 'No controllable fans found. Install PawnIO (pawnio.eu) and restart; some boards are not supported.' -ForegroundColor Yellow; return }
+    if (-not @($r | Where-Object Type -eq 'Control')) { Write-Host 'No controllable fans found. Restart the PC once so the PawnIO driver loads; some boards are not supported.' -ForegroundColor Yellow; return }
     Write-Host 'The optimizer takes 10-20 minutes and the fans will get loud. Press Ctrl+C to stop; fans always go back to automatic control.'
     $cpuT = Read-Host 'CPU target temperature under load [80]'; if (-not $cpuT) { $cpuT = 80 }
     $gpuT = Read-Host 'GPU target temperature under load [75]'; if (-not $gpuT) { $gpuT = 75 }
@@ -234,6 +260,7 @@ while ($true) {
     Write-Host '  9. Show startup programs'
     Write-Host '  F. Frame generation mod (RTX 20/30)'
     Write-Host '  C. Cooling: fan optimizer'
+    Write-Host '  U. Upscaler updater (DLSS/FSR/XeSS)'
     Write-Host '  R. Revert everything PC-Opti changed'
     Write-Host '  G. Open the window'
     Write-Host '  Q. Quit'
@@ -250,6 +277,7 @@ while ($true) {
             '9' { Show-Table (Get-PCOptiStartupItem); Write-Host 'Turn off what you do not need in Task Manager > Startup apps.' }
             'F' { Invoke-FrameGenMenu }
             'C' { Invoke-FanMenu }
+            'U' { Invoke-UpscalerMenu }
             'R' { if (Read-YesNo 'Put back every setting PC-Opti changed?') { Show-Table (Undo-PCOptiTweak -DryRun:$DryRun); Write-Host 'Restart to finish.' } }
             'G' { Show-PCOptiGui }
             'Q' { return }

@@ -390,3 +390,136 @@ Describe 'Fan planning' {
         $t | Should -Match '80 C -> 70%'
     }
 }
+
+Describe 'Latency and FPS timeline' {
+    It 'reads median latencies when PresentMon recorded them' {
+        $csv = Join-Path $TestDrive 'lat.csv'
+        $lines = @('Application,SwapChainAddress,MsBetweenPresents,DisplayLatency,MsPCLatency')
+        1..30 | ForEach-Object { $lines += "g.exe,0xA,16.6,$(20 + ($_ % 3)),30" }
+        Set-Content -Path $csv -Value $lines
+        $l = ConvertFrom-PCOptiPresentMonLatency -Path $csv
+        $l.DisplayMs | Should -Be 21
+        $l.PcMs | Should -Be 30
+        $l.InputMs | Should -BeNullOrEmpty
+    }
+    It 'counts frames per second' {
+        $t = Get-PCOptiFpsTimeline -FrameTimes ([double[]](@(10.0) * 250))
+        $t[0] | Should -Be 100
+        $t[1] | Should -Be 100
+        $t.Count | Should -Be 2
+    }
+}
+
+Describe 'Ryzen core groups' {
+    It 'finds the cache and frequency CCDs on a dual-CCD X3D chip' {
+        $l3 = @(
+            [pscustomobject]@{ SizeBytes = 96MB; Mask = [uint64]0x0000FFFF; Group = 0 }
+            [pscustomobject]@{ SizeBytes = 32MB; Mask = [uint64]0xFFFF0000; Group = 0 }
+        )
+        $c = Get-PCOptiCcdLayout -L3 $l3
+        $c.HasVCache | Should -BeTrue
+        $c.CacheMask | Should -Be 0x0000FFFF
+        $c.FrequencyMask | Should -Be 0xFFFF0000
+    }
+    It 'reports no V-Cache split on equal or single CCDs' {
+        (Get-PCOptiCcdLayout -L3 @([pscustomobject]@{ SizeBytes = 32MB; Mask = [uint64]0xFF; Group = 0 })).DualCcd | Should -BeFalse
+        $eq = @([pscustomobject]@{ SizeBytes = 32MB; Mask = [uint64]0xFF; Group = 0 }, [pscustomobject]@{ SizeBytes = 32MB; Mask = [uint64]0xFF00; Group = 0 })
+        (Get-PCOptiCcdLayout -L3 $eq).HasVCache | Should -BeFalse
+    }
+    It 'reads the real CPU layout' -Skip:(-not $OnWindows) {
+        $l = Get-PCOptiCpuLayout
+        $l.Cpu | Should -Not -BeNullOrEmpty
+    }
+}
+
+Describe 'System checks' -Skip:(-not $OnWindows) {
+    It 'reads the timer resolution' {
+        $t = Get-PCOptiTimerResolution
+        $t.CurrentMs | Should -BeGreaterThan 0
+        $t.FinestMs | Should -BeLessOrEqual $t.CoarsestMs
+    }
+    It 'checks interrupts without errors' { { @(Test-PCOptiMsiMode) } | Should -Not -Throw }
+    It 'checks the AMD platform without errors' { { @(Test-PCOptiAmdPlatform) } | Should -Not -Throw }
+    It 'detects PawnIO without errors' { { Test-PCOptiPawnIO } | Should -Not -Throw }
+}
+
+Describe 'NVIDIA settings plan' {
+    It 'maps profile options to driver values' {
+        $w = Get-PCOptiNvidiaWanted -FpsCap 141 -LowLatency $true
+        $w['FpsCap'] | Should -Be 141
+        $w['LowLatency'] | Should -Be 1
+        $w['MaxPower'] | Should -BeNullOrEmpty
+        (Get-PCOptiNvidiaWanted -FpsCap 5000)['FpsCap'] | Should -Be 1023
+    }
+    It 'stores the new profile options' {
+        $null = Set-PCOptiProfile -Name 'NvGame' -ProcessName 'nvgame' -HighPerformanceGpu $false -CpuAffinity 'CacheCcd'
+        $p = Get-PCOptiProfile -Name 'NvGame'
+        $p.CpuAffinity | Should -Be 'CacheCcd'
+        $p.NvFpsCap | Should -Be 0
+        Remove-PCOptiProfile -Name 'NvGame'
+    }
+}
+
+Describe 'Video comparison' {
+    BeforeAll {
+        $before = [pscustomobject]@{ Label = 'baseline'; AvgFps = 100.5; Low1Fps = 70; FpsTimeline = @(98, 101, 102); VideoOffset = 1 }
+        $after = [pscustomobject]@{ Label = "it's: after, v2"; AvgFps = 110; Low1Fps = 80; FpsTimeline = @(108, 111); VideoOffset = 1 }
+    }
+    It 'builds a side-by-side filter with a counter per second' {
+        $f = New-PCOptiComparisonFilter -Before $before -After $after
+        $f | Should -Match 'hstack=inputs=2\[v\]'
+        ([regex]::Matches($f, 'between\(t')).Count | Should -Be 5
+        $f | Should -Match "text='101 FPS'"
+    }
+    It 'strips characters that break FFmpeg text' {
+        ConvertTo-PCOptiOverlayText "it's: after, v2" | Should -Be 'it s after v2'
+    }
+    It 'uses the GPU encoder when available' {
+        $a = Get-PCOptiRecordArgs -Path 'C:\x.mp4' -Seconds 10 -Encoder nvenc
+        ($a -join ' ') | Should -Match 'h264_nvenc'
+        ($a -join ' ') | Should -Match 'ddagrab'
+        (Get-PCOptiRecordArgs -Path 'C:\x.mp4' -Seconds 10 -Encoder x264) -join ' ' | Should -Match 'libx264'
+    }
+    It 'refuses runs without video' {
+        { New-PCOptiComparisonVideo -Before $before -After $after } | Should -Throw '*no video*'
+    }
+}
+
+Describe 'Upscaler updater' {
+    BeforeAll {
+        $game = Join-Path $TestDrive 'upgame'
+        New-Item -ItemType Directory -Path $game -Force | Out-Null
+        $target = Join-Path $game 'nvngx_dlss.dll'
+        Set-Content -Path $target -Value 'old'
+        $srcDir = Join-Path $TestDrive 'newdll'
+        New-Item -ItemType Directory -Path $srcDir -Force | Out-Null
+        $source = Join-Path $srcDir 'nvngx_dlss.dll'
+        Set-Content -Path $source -Value 'new'
+    }
+    It 'refuses DLLs that are not signed by the vendor' {
+        { Update-PCOptiUpscaler -Path $target -SourcePath $source } | Should -Throw '*signed*'
+        { Add-PCOptiUpscalerSource -Path $source } | Should -Throw '*signed*'
+    }
+    It 'refuses a DLL with a different name' {
+        $other = Join-Path $srcDir 'libxess.dll'; Set-Content $other 'x'
+        { Update-PCOptiUpscaler -Path $target -SourcePath $other } | Should -Throw '*same file name*'
+    }
+    It 'swaps with a backup and restores' {
+        Mock -ModuleName PCOpti Test-PCOptiDllSignature { $true }
+        Update-PCOptiUpscaler -Path $target -SourcePath $source
+        (Get-Content $target) | Should -Be 'new'
+        Test-Path "$target.pcopti-orig" | Should -BeTrue
+        Restore-PCOptiUpscaler -Path $target
+        (Get-Content $target) | Should -Be 'old'
+        Test-Path "$target.pcopti-orig" | Should -BeFalse
+    }
+}
+
+Describe 'New tweaks' {
+    It 'include the timer resolution tweak as optional' {
+        $t = Get-PCOptiTweak -Id 'GlobalTimerRes'
+        $t | Should -Not -BeNullOrEmpty
+        $t.Recommended | Should -BeFalse
+        $t.Restart | Should -BeTrue
+    }
+}

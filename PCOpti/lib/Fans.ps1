@@ -3,8 +3,8 @@
 # fan does under load, and works out the quietest fan speeds that keep your CPU
 # and GPU at your target temperatures. Claude can review the results.
 #
-# Requirements: LibreHardwareMonitorLib (PC-Opti can download it) and the PawnIO
-# driver (https://pawnio.eu) that LibreHardwareMonitor uses for motherboard fans.
+# Requirements, installed automatically on first use: LibreHardwareMonitorLib and the
+# signed PawnIO driver (https://pawnio.eu) it uses for motherboard fans.
 #
 # Safety:
 #   * Every test watches temperatures every 2 seconds. Above the safety limit all
@@ -53,11 +53,66 @@ function Install-PCOptiHardwareLib {
     return $dll
 }
 
+# PawnIO: the signed driver LibreHardwareMonitor uses for motherboard fans and sensors.
+function Test-PCOptiPawnIO {
+    if (Get-Service -Name 'PawnIO' -ErrorAction SilentlyContinue) { return $true }
+    foreach ($root in 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall') {
+        $hit = Get-ChildItem $root -ErrorAction SilentlyContinue | Get-ItemProperty -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -match 'PawnIO' }
+        if ($hit) { return $true }
+    }
+    return $false
+}
+
+# Installs PawnIO silently: through winget when available (it checks the
+# installer's hash), otherwise from the official GitHub release after checking
+# its digital signature.
+function Install-PCOptiPawnIO {
+    [CmdletBinding()]
+    param()
+    if (Test-PCOptiPawnIO) { return 'PawnIO is already installed.' }
+    if (-not (Test-PCOptiAdmin)) { throw 'Installing the PawnIO driver needs admin rights.' }
+    $winget = Get-Command winget.exe -ErrorAction SilentlyContinue
+    if ($winget) {
+        $out = & $winget.Source install --id namazso.PawnIO --exact --silent --accept-package-agreements --accept-source-agreements --disable-interactivity 2>&1 | Out-String
+        if (Test-PCOptiPawnIO) { Write-PCOptiLog 'PawnIO installed with winget'; return 'PawnIO installed (winget).' }
+        Write-PCOptiLog "winget PawnIO install did not finish: $out" -File 'errors.log'
+    }
+    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+    $rel = Invoke-RestMethod -Uri 'https://api.github.com/repos/namazso/PawnIO.Setup/releases/latest' -Headers @{ 'User-Agent' = 'PCOpti' }
+    $asset = $rel.assets | Where-Object { $_.name -match '^PawnIO_setup\.exe$' } | Select-Object -First 1
+    if (-not $asset) { throw "Couldn't find PawnIO_setup.exe in PawnIO release $($rel.tag_name)." }
+    $dest = Join-Path ([IO.Path]::GetTempPath()) 'PawnIO_setup.exe'
+    Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $dest -UseBasicParsing -Headers @{ 'User-Agent' = 'PCOpti' }
+    $sig = Get-AuthenticodeSignature -FilePath $dest
+    if ($sig.Status -ne 'Valid') { Remove-Item $dest -Force; throw "The PawnIO installer's signature isn't valid ($($sig.Status)), so it wasn't run." }
+    $p = Start-Process -FilePath $dest -ArgumentList '-install', '-silent' -Wait -PassThru
+    Remove-Item $dest -Force -ErrorAction SilentlyContinue
+    if (-not (Test-PCOptiPawnIO)) { throw "The PawnIO installer finished with code $($p.ExitCode) but the driver isn't installed." }
+    Write-PCOptiLog "PawnIO $($rel.tag_name) installed"
+    return "PawnIO $($rel.tag_name) installed."
+}
+
+function Get-PCOptiFanSetupStatus {
+    [pscustomobject]@{ Library = [bool](Find-PCOptiHardwareLib); PawnIO = (Test-PCOptiPawnIO) }
+}
+
+# One step: sensor library + PawnIO driver, each only if missing.
+function Install-PCOptiFanPrerequisite {
+    [CmdletBinding()]
+    param()
+    $msgs = @()
+    if (-not (Find-PCOptiHardwareLib)) { $null = Install-PCOptiHardwareLib; $msgs += 'Sensor library installed.' }
+    if (-not (Test-PCOptiPawnIO)) { $msgs += (Install-PCOptiPawnIO) }
+    if (-not $msgs) { $msgs += 'Fan control is already set up.' }
+    return ($msgs -join ' ')
+}
+
 function Open-PCOptiHardware {
     if ($script:Lhm) { return $script:Lhm }
     if (-not (Test-PCOptiAdmin)) { throw 'Reading fans needs admin rights.' }
+    if (-not (Find-PCOptiHardwareLib) -or -not (Test-PCOptiPawnIO)) { $null = Install-PCOptiFanPrerequisite }
     $dll = Find-PCOptiHardwareLib
-    if (-not $dll) { throw 'The sensor library is not installed. Click "Install sensor library" (or run Install-PCOptiHardwareLib).' }
+    if (-not $dll) { throw "Couldn't set up the sensor library." }
     $dir = Split-Path $dll
     foreach ($dep in (Get-ChildItem $dir -Filter *.dll | Where-Object { $_.Name -ne 'LibreHardwareMonitorLib.dll' })) {
         try { $null = [Reflection.Assembly]::LoadFrom($dep.FullName) } catch { Write-Verbose "skip $($dep.Name)" }
@@ -215,7 +270,7 @@ function Invoke-PCOptiFanOptimizer {
     $say = { param($m) Set-Content -Path $progressFile -Value $m; Write-PCOptiLog $m -File 'fans.log' }
 
     $ctx = Get-PCOptiFanContext
-    if (-not $ctx.Controls) { throw 'No controllable fans found. Install the PawnIO driver (pawnio.eu), restart, and try again. Some motherboards are not supported.' }
+    if (-not $ctx.Controls) { throw 'No controllable fans found. Restart the PC once (so the PawnIO driver loads) and try again. Some motherboards are not supported.' }
     if (-not $ctx.CpuTemp) { throw "Couldn't find a CPU temperature sensor." }
     $controls = @($ctx.Controls | Where-Object { $n = "$($_.Hardware) / $($_.Sensor.Name)"; -not ($ExcludeFans | Where-Object { $n -like "*$_*" }) })
 

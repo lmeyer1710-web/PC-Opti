@@ -68,7 +68,11 @@ function Set-PCOptiProfile {
         [bool]$PowerPlanBoost = $true,
         [bool]$CalmBackground = $true,
         [string[]]$CloseApps = @(),
-        [bool]$RestartClosedApps = $true
+        [bool]$RestartClosedApps = $true,
+        [ValidateSet('Default', 'CacheCcd', 'FrequencyCcd')][string]$CpuAffinity = 'Default',
+        [int]$NvFpsCap = 0,
+        [bool]$NvLowLatency = $false,
+        [bool]$NvMaxPower = $false
     )
     $proc = ($ProcessName -replace '\.exe$', '').Trim()
     $close = @($CloseApps | ForEach-Object { ($_ -replace '\.exe$', '').Trim() } | Where-Object { $_ })
@@ -80,10 +84,17 @@ function Set-PCOptiProfile {
         Name = $Name; ProcessName = $proc; ExePath = $ExePath; Priority = $Priority
         HighPerformanceGpu = $HighPerformanceGpu; PowerPlanBoost = $PowerPlanBoost; CalmBackground = $CalmBackground
         CloseApps = $close; RestartClosedApps = $RestartClosedApps
+        CpuAffinity = $CpuAffinity; NvFpsCap = $NvFpsCap; NvLowLatency = $NvLowLatency; NvMaxPower = $NvMaxPower
     }
     $list = @(Get-PCOptiProfile | Where-Object { $_.Name -ne $Name }) + $entry
     Write-PCOptiJson -Path (Get-PCOptiPath 'profiles.json') -InputObject @($list | Sort-Object Name)
     if ($ExePath -and (Test-PCOptiWindows)) { Set-PCOptiGpuPreference -ExePath $ExePath -HighPerformance $HighPerformanceGpu }
+    $nvWanted = ($NvFpsCap -gt 0) -or $NvLowLatency -or $NvMaxPower
+    $nvBefore = @(Read-PCOptiJson -Path (Get-PCOptiPath 'nvidia-state.json') -Default @()) | Where-Object { $_ -and $_.Exe -eq "$proc.exe" }
+    if (($nvWanted -or $nvBefore) -and (Test-PCOptiNvidia)) {
+        try { Set-PCOptiNvidiaGameSetting -ExeName $proc -FpsCap $NvFpsCap -LowLatency $NvLowLatency -MaxPower $NvMaxPower }
+        catch { Write-PCOptiLog "NVIDIA settings for $proc failed: $($_.Exception.Message)" -File 'errors.log'; throw "Profile saved, but the NVIDIA settings could not be applied: $($_.Exception.Message)" }
+    }
     Write-PCOptiLog "profile saved: $Name ($proc)"
     return $entry
 }
@@ -93,6 +104,7 @@ function Remove-PCOptiProfile {
     $p = Get-PCOptiProfile -Name $Name | Select-Object -First 1
     if (-not $p) { return }
     if ($p.ExePath -and (Test-PCOptiWindows)) { Set-PCOptiGpuPreference -ExePath $p.ExePath -HighPerformance $false }
+    if (Test-PCOptiNvidia) { try { Undo-PCOptiNvidiaGameSetting -ExeName $p.ProcessName } catch { Write-PCOptiLog "NVIDIA restore failed: $($_.Exception.Message)" -File 'errors.log' } }
     $list = @(Get-PCOptiProfile | Where-Object { $_.Name -ne $Name })
     Write-PCOptiJson -Path (Get-PCOptiPath 'profiles.json') -InputObject $list
     Write-PCOptiLog "profile removed: $Name"
@@ -129,6 +141,14 @@ function Start-PCOptiGameSession {
     if ($GameProfile.Priority -and $GameProfile.Priority -ne 'Normal') {
         try { $Process.PriorityClass = $GameProfile.Priority; & $say "priority $($GameProfile.Priority)" }
         catch { & $say "couldn't set priority (anti-cheat may block it): $($_.Exception.Message)" }
+    }
+    if ($GameProfile.PSObject.Properties.Name -contains 'CpuAffinity' -and $GameProfile.CpuAffinity -and $GameProfile.CpuAffinity -ne 'Default') {
+        try {
+            $mask = Get-PCOptiAffinityMask -Choice $GameProfile.CpuAffinity
+            if ($mask -gt 0) { $Process.ProcessorAffinity = [IntPtr][int64]$mask; & $say "pinned to $($GameProfile.CpuAffinity)" }
+            else { & $say 'CPU pinning skipped: this CPU has no separate cache/frequency core groups' }
+        }
+        catch { & $say "couldn't pin CPU cores: $($_.Exception.Message)" }
     }
     if ($GameProfile.PowerPlanBoost -and -not (Test-PCOptiPerformancePlanActive)) {
         try { $a = Get-PCOptiActiveScheme; $session.PowerScheme = $a.Guid; $null = Enable-PCOptiPerformancePlan; & $say 'performance power plan on' }
@@ -320,7 +340,8 @@ function Import-PCOptiConfig {
         if ($exe -and -not (Test-Path $exe)) { $exe = '' }   # path from another PC
         $null = Set-PCOptiProfile -Name $p.Name -ProcessName $p.ProcessName -ExePath $exe -Priority $p.Priority `
             -HighPerformanceGpu ([bool]$p.HighPerformanceGpu) -PowerPlanBoost ([bool]$p.PowerPlanBoost) -CalmBackground ([bool]$p.CalmBackground) `
-            -CloseApps @($p.CloseApps) -RestartClosedApps ([bool]$p.RestartClosedApps)
+            -CloseApps @($p.CloseApps) -RestartClosedApps ([bool]$p.RestartClosedApps) `
+            -CpuAffinity $(if ($p.CpuAffinity) { $p.CpuAffinity } else { 'Default' }) -NvFpsCap ([int]$p.NvFpsCap) -NvLowLatency ([bool]$p.NvLowLatency) -NvMaxPower ([bool]$p.NvMaxPower)
     }
     if ($cfg.Settings) {
         foreach ($prop in $cfg.Settings.PSObject.Properties) { Set-PCOptiSetting -Name $prop.Name -Value $prop.Value }
