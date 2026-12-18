@@ -1,54 +1,70 @@
 # PC-Opti
 
-**GameBoost.ps1** is a PowerShell script for Windows 10/11 that applies common gaming performance tweaks. Every change can be undone.
+A Windows 10/11 gaming optimizer that **measures first**. It finds real problems, applies reversible tweaks, and proves with frame-time benchmarks whether each change helped. Claude can diagnose your results and suggest fixes, but nothing runs until you approve it.
 
-## How to run
+## Quick start
 
-1. Download `GameBoost.ps1`.
-2. Open PowerShell in the folder where you saved it and run:
-   ```powershell
-   powershell -ExecutionPolicy Bypass -File .\GameBoost.ps1
-   ```
-3. Approve the admin prompt, pick an option from the menu, then restart.
+1. Download the repo (**Code > Download ZIP**) and unzip it.
+2. Double-click **`Start-PCOpti.bat`** and approve the admin prompt.
+3. Go to **Health > Run health check** and fix anything marked *Problem* or *Warn*.
 
-To see what it would change without changing anything, add `-DryRun`:
-```powershell
-powershell -ExecutionPolicy Bypass -File .\GameBoost.ps1 -DryRun
-```
+Prefer a text menu? Run `powershell -ExecutionPolicy Bypass -File .\PCOpti.ps1`. Add `-DryRun` to preview tweaks without changing anything.
 
-## Safety
+## Features
 
-- Makes a **System Restore point** before the first change.
-- Saves the **original value** of every setting it touches to `%ProgramData%\GameBoost\original-values.json`.
-- Menu option **5 (Revert)** puts every setting back exactly as it was.
+| Tab | What it does |
+|---|---|
+| **Health** | Read-only checks for what costs the most FPS: monitor stuck at 60 Hz, RAM below its rated speed (XMP/EXPO off), single-channel RAM, old or missing GPU driver, Resizable BAR, games on a hard drive, low disk space, CPU slowing down under load (optional 20-second test), startup clutter, heavy background apps. Saves an HTML report. |
+| **Tweaks** | Reversible one-click tweaks (table below). Makes a restore point first and saves every original value. You can revert one tweak or all of them. |
+| **Game profiles** | Per game: high-performance GPU, priority, performance power plan only while playing, apps to close and reopen, and **calming of background apps that hog the CPU**. A watcher applies the profile when the game starts and restores everything when you quit. It can start with Windows, and it runs without admin rights. |
+| **Benchmark** | Records average FPS, 1% and 0.1% lows, and stutters with Intel's [PresentMon](https://github.com/GameTechDev/PresentMon) (downloaded from its official releases, and refused unless validly signed by Intel). Compares every run with your baseline. **A/B test** records, applies one tweak, records again, and asks whether to keep it. |
+| **Network** | Wired or Wi-Fi, ping, jitter and packet loss to your router and the internet (so you can tell a home problem from your provider's), and DNS speed. One click switches DNS, and one click restores it. |
+| **Ask Claude** | Sends a summary of your hardware, findings and benchmarks to Claude. You can preview exactly what is sent. Claude returns a diagnosis and fixes you approve one at a time. You can also report a PC-Opti bug as a GitHub issue that `@claude` can fix. |
 
-## What it can do
+**Export setup / Import setup** saves your profiles, settings and active tweaks to one file, so a new PC can be set up the same way.
+
+## Tweaks
 
 | Tweak | Default | Notes |
 |---|---|---|
-| Ultimate/High Performance power plan | Recommended | Uses more power; on laptops, best when plugged in |
-| Game Mode on | Recommended | |
-| Hardware-accelerated GPU scheduling | Recommended | Needs a supported GPU and driver; restart required |
-| Xbox Game Bar background recording off | Recommended | Turns off automatic clip capture |
-| Higher scheduling priority for games (MMCSS) | Recommended | Restart required |
-| Mouse acceleration off | Optional | Raw 1:1 aim; sign out to apply |
-| Visual effects for performance, no transparency | Optional | Windows looks plainer |
-| Store apps not running in the background | Optional | Mostly affects Windows 10 |
+| Ultimate/High Performance power plan | Recommended | Or let game profiles turn it on only while you play |
+| Game Mode | Recommended | |
+| Hardware-accelerated GPU scheduling | Recommended | Supported GPU and driver; restart |
+| Optimizations for windowed games | Recommended | Windows 11; lower latency in borderless games |
+| Xbox Game Bar background recording off | Recommended | |
+| Higher scheduling priority for games (MMCSS) | Recommended | Restart |
+| Automatic daily restore point | Recommended | Turns on System Protection |
+| Power throttling off | Optional | Hybrid Intel CPUs and laptops; more power use |
+| No Sticky Keys pop-up | Optional | |
+| Mouse acceleration off | Optional | Sign out to apply |
+| Visual effects for performance | Optional | |
+| Store apps in background off | Optional | Mainly Windows 10 |
 
-It also has:
-- **Temp file cleanup**, which skips files that are in use
-- **A list of startup programs**, so you can turn off the ones you don't need in Task Manager > Startup apps
+## What it deliberately doesn't do
 
-## What it can't do
+- **No security trade-offs.** It never turns off Defender, the firewall, UAC, Windows Update or Memory Integrity (it tells you Memory Integrity's FPS cost and leaves the choice to you). Claude's suggested commands go through the same safety check.
+- **No snake oil.** No RAM "cleaners", registry cleaners, "disable Nagle" or similar tweaks that testing shows do nothing or make things worse.
+- **No BIOS, driver or overclocking changes.** The health check tells you when XMP, Resizable BAR or a driver update would help, and how to do it.
+- **No miracles.** Tweaks mostly smooth out stutter. Big FPS gains come from fixing what the health check finds and from in-game settings.
 
-- **No big FPS jumps.** These tweaks cut stutter and background interference. Expect a few percent at most. Your GPU, drivers and in-game settings matter far more.
-- **No drivers, BIOS or overclocking.** Updating GPU drivers and turning on XMP/EXPO for your RAM often help more than anything here.
-- **No risky "debloat" tweaks.** It does not turn off Defender, Windows Update, core services or security features.
-- **It doesn't turn off startup apps for you.** It only lists them.
-- **Some tweaks depend on your hardware.** When a tweak isn't supported (for example, a laptop that only allows the Balanced plan), the script skips it and moves on.
+## Ask Claude setup
+
+You have two options:
+- **API key:** create one at [console.anthropic.com](https://console.anthropic.com) and paste it in the **Ask Claude** tab. It is stored encrypted for your Windows account (DPAPI). API usage is billed by Anthropic.
+- **No key:** click **Copy for Claude app** and paste the report into a Claude chat.
+
+To have Claude fix bugs in PC-Opti itself, install the [Claude GitHub app](https://github.com/apps/claude) on this repo. **Report a PC-Opti bug** then opens a pre-filled issue that mentions `@claude`.
+
+## Where things are stored
+
+Everything goes in `%LOCALAPPDATA%\PCOpti`: original values (`original-values.json`), profiles, benchmarks, reports, and logs (`pcopti.log`, `watcher.log`, `errors.log`).
 
 ## Requirements
 
 - Windows 10 (2004 or later) or Windows 11
-- Windows PowerShell 5.1, which comes with Windows (restore points don't work in PowerShell 7)
+- Windows PowerShell 5.1 (comes with Windows)
 - An administrator account
+
+## Development
+
+`PCOpti/lib/*.ps1` holds the module code and `PCOpti.ps1` is the entry point. Tests use Pester 5 (`Invoke-Pester ./tests`), and GitHub Actions runs PSScriptAnalyzer and the tests on every push.
