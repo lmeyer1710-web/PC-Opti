@@ -73,6 +73,7 @@ function Get-PCOptiCcdLayout {
 }
 
 function Get-PCOptiCpuLayout {
+    if (-not [Environment]::Is64BitProcess) { throw 'Needs 64-bit PowerShell.' }
     Initialize-PCOptiSystemType
     $l3 = @([PCOptiSystem]::GetL3Caches() | ForEach-Object { [pscustomobject]@{ SizeBytes = $_.SizeBytes; Mask = $_.Mask; Group = $_.Group } })
     $layout = Get-PCOptiCcdLayout -L3 $l3

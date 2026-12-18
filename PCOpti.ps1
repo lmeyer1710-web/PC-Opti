@@ -32,8 +32,12 @@ if ($FanService) { Start-PCOptiFanService; return }   # started by the 'PCOpti F
 # Everything else needs admin rights (registry, power plans, restore points, PresentMon).
 if (-not (Test-PCOptiAdmin)) {
     $argList = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-STA', '-File', "`"$($MyInvocation.MyCommand.Path)`"")
-    foreach ($k in $PSBoundParameters.Keys) { $argList += "-$k" }
-    Start-Process powershell.exe -Verb RunAs -ArgumentList $argList
+    foreach ($kv in $PSBoundParameters.GetEnumerator()) {
+        if ($kv.Value -is [System.Management.Automation.SwitchParameter]) { if ($kv.Value.IsPresent) { $argList += "-$($kv.Key)" } }
+        else { $argList += "-$($kv.Key)"; $argList += '"' + ([string]$kv.Value).TrimEnd('\') + '"' }
+    }
+    try { Start-Process powershell.exe -Verb RunAs -ArgumentList $argList }
+    catch { Write-Host 'PC-Opti needs admin rights to change system settings. Run it again and click Yes.' -ForegroundColor Yellow; Read-Host 'Press Enter to close' | Out-Null }
     return
 }
 

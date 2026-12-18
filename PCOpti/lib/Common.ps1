@@ -33,7 +33,7 @@ function Read-PCOptiJson {
 }
 
 function Write-PCOptiJson {
-    param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)]$InputObject)
+    param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][AllowEmptyCollection()][AllowNull()]$InputObject)
     $dir = Split-Path -Path $Path -Parent
     if ($dir -and -not (Test-Path $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
     ConvertTo-Json -InputObject $InputObject -Depth 10 | Set-Content -Path $Path -Encoding UTF8

@@ -206,7 +206,7 @@ function Invoke-PCOptiFix {
             if ($why) { return [pscustomobject]@{ Ok = $false; Output = "Refused: $why. Do this yourself only if you're sure." } }
             $rp = New-PCOptiRestorePoint -Description "PCOpti - before: $($Fix.Title)"
             $r = Invoke-PCOptiPowerShell -Command $Fix.Command
-            $log = @(Read-PCOptiJson -Path (Get-PCOptiPath 'fixes.json') -Default @()) | Where-Object { $_ }
+            $log = @(@(Read-PCOptiJson -Path (Get-PCOptiPath 'fixes.json') -Default @()) | Where-Object { $_ })
             $log += [pscustomobject]@{ When = (Get-Date).ToString('s'); Title = $Fix.Title; Command = $Fix.Command; Undo = $Fix.Undo; ExitCode = $r.ExitCode; Undone = $false }
             Write-PCOptiJson -Path (Get-PCOptiPath 'fixes.json') -InputObject @($log)
             Write-PCOptiLog "fix '$($Fix.Title)' exit $($r.ExitCode)"
@@ -232,7 +232,7 @@ function Invoke-PCOptiAllFixes {
     if (-not $rp.Ok) { [pscustomobject]@{ Fix = 'Restore point'; Result = 'Warning'; Output = $rp.Message } }
 }
 
-function Get-PCOptiFixHistory { @(Read-PCOptiJson -Path (Get-PCOptiPath 'fixes.json') -Default @()) | Where-Object { $_ } }
+function Get-PCOptiFixHistory { , @(@(Read-PCOptiJson -Path (Get-PCOptiPath 'fixes.json') -Default @()) | Where-Object { $_ }) }
 
 # Runs the saved undo command of the Nth applied fix (1 = oldest).
 function Undo-PCOptiFix {

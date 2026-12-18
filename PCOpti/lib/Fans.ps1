@@ -166,7 +166,9 @@ function Get-PCOptiFanContext {
     $cpuT = @($sensors | Where-Object { $_.HwType -eq 'Cpu' -and [string]$_.Sensor.SensorType -eq 'Temperature' })
     $cpu = $cpuT | Where-Object { $_.Sensor.Name -match 'Package|Tctl|Tdie' } | Select-Object -First 1
     if (-not $cpu) { $cpu = $cpuT | Where-Object { $_.Sensor.Name -match 'Max|Average|Core' } | Select-Object -First 1 }
-    $gpu = $sensors | Where-Object { $_.HwType -match '^Gpu' -and [string]$_.Sensor.SensorType -eq 'Temperature' -and $_.Sensor.Name -match 'Core|GPU$|Edge' } | Select-Object -First 1
+    # Prefer the dedicated card: Ryzen CPUs also expose their small built-in GPU.
+    $gpu = $sensors | Where-Object { $_.HwType -match '^Gpu' -and [string]$_.Sensor.SensorType -eq 'Temperature' -and $_.Sensor.Name -match 'Core|GPU$|Edge' } |
+        Sort-Object { switch ($_.HwType) { 'GpuNvidia' { 0 } 'GpuAmd' { if ($_.Hardware -match 'RX|Pro') { 1 } else { 3 } } default { 2 } } } | Select-Object -First 1
     [pscustomobject]@{ Computer = $c; Controls = $controls; Fans = $fans; CpuTemp = $cpu; GpuTemp = $gpu }
 }
 
@@ -246,6 +248,7 @@ function Get-PCOptiFanPlan {
 # Fan curve points (temperature C -> duty %) from the planned load duty.
 function New-PCOptiFanCurve {
     param([double]$Floor, [double]$LoadDuty, [double]$Target, [double]$Limit)
+    $Target = [math]::Min($Target, $Limit - 6)   # keep the curve rising
     $mid = [math]::Round($Floor + ($LoadDuty - $Floor) / 2)
     @(
         [pscustomobject]@{ TempC = 40; Duty = [math]::Round($Floor) }
@@ -265,17 +268,20 @@ function Invoke-PCOptiFanOptimizer {
         [string[]]$ExcludeFans = @(),
         [switch]$NoAutoApply
     )
-    $serviceWasRunning = Stop-PCOptiFanService   # the test needs the fans to itself
+    # Ryzen 7000/9000 (non-X3D) run all-core loads at 95 C by design; a 92 C limit would always trip.
+    try {
+        $cpuName = (Get-CimInstance Win32_Processor | Select-Object -First 1).Name
+        if ($cpuName -match 'Ryzen\s+\d+\s+[79]\d{3}' -and $cpuName -notmatch 'X3D') {
+            if (-not $PSBoundParameters.ContainsKey('CpuLimit')) { $CpuLimit = 97 }
+            if (-not $PSBoundParameters.ContainsKey('CpuTarget')) { $CpuTarget = 88 }
+        }
+    }
+    catch { Write-Verbose 'cpu name unavailable' }
     $progressFile = Get-PCOptiPath 'fans-progress.txt'
     $abortFile = Get-PCOptiPath 'fans-abort'
     Remove-Item $abortFile -ErrorAction SilentlyContinue
     $say = { param($m) Set-Content -Path $progressFile -Value $m; Write-PCOptiLog $m -File 'fans.log' }
-
-    $ctx = Get-PCOptiFanContext
-    if (-not $ctx.Controls) { throw 'No controllable fans found. Restart the PC once (so the PawnIO driver loads) and try again. Some motherboards are not supported.' }
-    if (-not $ctx.CpuTemp) { throw "Couldn't find a CPU temperature sensor." }
-    $controls = @($ctx.Controls | Where-Object { $n = "$($_.Hardware) / $($_.Sensor.Name)"; -not ($ExcludeFans | Where-Object { $n -like "*$_*" }) })
-
+    $serviceWasRunning = $false; $applied = $false; $ctx = $null
     $pool = $null; $jobs = @()
     $stopLoad = {
         foreach ($j in $jobs) { try { $j.Ps.Stop(); $j.Ps.Dispose() } catch { Write-Verbose $_ } }
@@ -283,7 +289,18 @@ function Invoke-PCOptiFanOptimizer {
     }
     $setAll = { param($pct) foreach ($c in $controls) { if (-not $c.Locked) { Set-PCOptiFanDuty -Control $c -Percent $pct } } }
 
-    $wait = { param($sec) for ($w = 0; $w -lt $sec; $w++) { if (Test-Path $abortFile) { throw 'Stopped by you.' }; Start-Sleep -Seconds 1 } }
+    # Safety check used by every wait: above a limit, all fans to 100% and stop.
+    $guard = {
+        param($label)
+        if (Test-Path $abortFile) { throw 'Stopped by you.' }
+        $t = Read-PCOptiTemps -Ctx $ctx
+        if (($t.Cpu -and $t.Cpu -ge $CpuLimit) -or ($t.Gpu -and $t.Gpu -ge $GpuLimit)) {
+            foreach ($c in $ctx.Controls) { Set-PCOptiFanDuty -Control $c -Percent 100 }
+            throw "Safety stop: CPU $($t.Cpu) C / GPU $($t.Gpu) C reached the limit during '$label'. All fans were set to 100%."
+        }
+        return $t
+    }
+    $wait = { param($sec) for ($w = 0; $w -lt $sec; $w += 2) { $null = & $guard 'fan mapping'; Start-Sleep -Seconds 2 } }
 
     # Waits for temperatures to level off; aborts everything above the safety limits.
     $settle = {
@@ -292,12 +309,7 @@ function Invoke-PCOptiFanOptimizer {
         $start = Get-Date
         while ($true) {
             Start-Sleep -Seconds 2
-            if (Test-Path $abortFile) { throw 'Stopped by you.' }
-            $t = Read-PCOptiTemps -Ctx $ctx
-            if (($t.Cpu -and $t.Cpu -ge $CpuLimit) -or ($t.Gpu -and $t.Gpu -ge $GpuLimit)) {
-                foreach ($c in $ctx.Controls) { Set-PCOptiFanDuty -Control $c -Percent 100 }
-                throw "Safety stop: CPU $($t.Cpu) C / GPU $($t.Gpu) C reached the limit during '$label'. All fans were set to 100%."
-            }
+            $t = & $guard $label
             $hist.Add($(if ($t.Cpu) { $t.Cpu } else { 0 }))
             $elapsed = ((Get-Date) - $start).TotalSeconds
             & $say ("{0}: CPU {1} C, GPU {2} C ({3:N0}s)" -f $label, $t.Cpu, $t.Gpu, $elapsed)
@@ -310,12 +322,21 @@ function Invoke-PCOptiFanOptimizer {
     }
 
     try {
+        $serviceWasRunning = Stop-PCOptiFanService -Disable   # the test needs the fans to itself
+        $ctx = Get-PCOptiFanContext
+        if (-not $ctx.Controls) { throw 'No controllable fans found. Restart the PC once (so the PawnIO driver loads) and try again. Some motherboards are not supported.' }
+        if (-not $ctx.CpuTemp) { throw "Couldn't find a CPU temperature sensor." }
+        $controls = @($ctx.Controls | Where-Object { $n = "$($_.Hardware) / $($_.Sensor.Name)"; -not ($ExcludeFans | Where-Object { $n -like "*$_*" }) })
+
         # ---- 1. Map each control to its fan and find the lowest safe speed (at idle) ----
         & $say 'Learning which control drives which fan...'
-        & $setAll 60; & $wait 8
         foreach ($c in $controls) {
             $c | Add-Member -Force Label "$($c.Hardware) / $($c.Sensor.Name)"
             $c | Add-Member -Force Locked ($c.Sensor.Name -match 'Pump' -or $c.Hardware -match 'Pump')
+            if ($c.Locked) { Set-PCOptiFanDuty -Control $c -Percent 100 }   # pumps always full speed
+        }
+        & $setAll 60; & $wait 8
+        foreach ($c in $controls) {
             if ($c.Locked) { continue }
             Set-PCOptiFanDuty -Control $c -Percent 100; & $wait 7
             $hi = (Read-PCOptiTemps -Ctx $ctx).Rpm
@@ -326,8 +347,12 @@ function Invoke-PCOptiFanOptimizer {
             $c | Add-Member -Force FanIndex $bestIdx
             $c | Add-Member -Force RpmAt100 $(if ($bestIdx -ge 0) { $hi[$bestIdx] } else { 0 })
             $c | Add-Member -Force RpmAt30 $(if ($bestIdx -ge 0) { $lo[$bestIdx] } else { 0 })
-            if ($bestIdx -lt 0) { $c.Locked = $true; & $say "$($c.Label): no fan responded, leaving it alone."; Set-PCOptiFanDuty -Control $c -Percent 60; continue }
-            if ($c.RpmAt100 -gt 3200 -and $c.RpmAt30 -gt 2000) { $c.Locked = $true; & $say "$($c.Label) looks like a pump; leaving it at 100%." }
+            if ($bestIdx -lt 0) { $c.Locked = $true; & $say "$($c.Label): no fan responded, leaving it at full speed."; Set-PCOptiFanDuty -Control $c -Percent 100; continue }
+            # Pumps barely slow down when their duty drops; never take them below 100%.
+            if ($c.RpmAt100 -gt 2000 -and $c.RpmAt30 -gt (0.6 * $c.RpmAt100)) {
+                $c.Locked = $true; & $say "$($c.Label) looks like a pump; leaving it at 100%."
+                Set-PCOptiFanDuty -Control $c -Percent 100; continue
+            }
             # lowest duty that keeps the fan spinning reliably
             $floor = 30
             foreach ($try in 25, 20) {
@@ -395,7 +420,6 @@ function Invoke-PCOptiFanOptimizer {
             Fans = @($fansOut)
         }
         Write-PCOptiJson -Path (Get-PCOptiPath 'fan-plan.json') -InputObject $report
-        $applied = $false
         if (-not $NoAutoApply) {
             Reset-PCOptiFans -Ctx $ctx; Close-PCOptiHardware
             try { Install-PCOptiFanService; $applied = $true } catch { Write-PCOptiLog "auto-apply failed: $($_.Exception.Message)" -File 'errors.log' }
@@ -404,14 +428,15 @@ function Invoke-PCOptiFanOptimizer {
         & $say ("Done. Predicted under load: CPU {0} C{1}. {2}" -f $plan.PredictedCpu, $(if ($plan.PredictedGpu) { ", GPU $($plan.PredictedGpu) C" }), $(if ($applied) { 'Fan curves are now applied automatically.' } else { '' }))
         return $report
     }
-    catch {
-        if ($serviceWasRunning) { try { Start-ScheduledTask -TaskName $script:FanTaskName } catch { Write-Verbose 'restart failed' } }
-        throw
-    }
     finally {
         & $stopLoad
-        if ($script:Lhm) { Reset-PCOptiFans -Ctx $ctx }
+        if ($script:Lhm -and $ctx) { Reset-PCOptiFans -Ctx $ctx }
+        Close-PCOptiHardware
         Remove-Item $abortFile -ErrorAction SilentlyContinue
+        # If the test failed or wasn't auto-applied, put the previous automatic fan control back.
+        if ($serviceWasRunning -and -not $applied) {
+            try { Enable-ScheduledTask -TaskName $script:FanTaskName | Out-Null; Start-ScheduledTask -TaskName $script:FanTaskName } catch { Write-Verbose 'restart failed' }
+        }
         Write-PCOptiLog 'test finished; fans handed back' -File 'fans.log'
     }
 }
@@ -561,23 +586,29 @@ function Install-PCOptiFanService {
         -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -MultipleInstances IgnoreNew -StartWhenAvailable
     $principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
     Register-ScheduledTask -TaskName $script:FanTaskName -Action $action -Trigger $trigger -Settings $settings -Principal $principal -Force | Out-Null
+    Remove-Item (Get-PCOptiPath 'fan-service-stop'), (Get-PCOptiPath 'fan-auto-off') -ErrorAction SilentlyContinue
     Start-ScheduledTask -TaskName $script:FanTaskName
     Write-PCOptiLog 'automatic fan control installed' -File 'fans.log'
 }
 
-# Asks the service to hand fans back to the BIOS and exit; returns $true if it was running.
+# Asks the service to hand fans back to the BIOS and exit. -Disable also keeps the task
+# from restarting itself (used during the fan test). Returns $true if it was installed.
 function Stop-PCOptiFanService {
-    $st = Get-PCOptiFanServiceStatus
-    if (-not $st.Running) { return $false }
+    param([switch]$Disable)
+    $task = Get-ScheduledTask -TaskName $script:FanTaskName -ErrorAction SilentlyContinue
+    if (-not $task) { return $false }
+    if ($Disable) { Disable-ScheduledTask -TaskName $script:FanTaskName -ErrorAction SilentlyContinue | Out-Null }
     Set-Content -Path (Get-PCOptiPath 'fan-service-stop') -Value 'stop'
-    for ($i = 0; $i -lt 15 -and (Get-PCOptiFanServiceStatus).Running; $i++) { Start-Sleep -Seconds 1 }
-    if ((Get-PCOptiFanServiceStatus).Running) { Stop-ScheduledTask -TaskName $script:FanTaskName -ErrorAction SilentlyContinue }
+    for ($i = 0; $i -lt 15 -and (Get-ScheduledTask -TaskName $script:FanTaskName -ErrorAction SilentlyContinue).State -eq 'Running'; $i++) { Start-Sleep -Seconds 1 }
+    Stop-ScheduledTask -TaskName $script:FanTaskName -ErrorAction SilentlyContinue
+    Remove-Item (Get-PCOptiPath 'fan-service-stop') -ErrorAction SilentlyContinue
     return $true
 }
 
 function Uninstall-PCOptiFanService {
-    $null = Stop-PCOptiFanService
+    $null = Stop-PCOptiFanService -Disable
     Unregister-ScheduledTask -TaskName $script:FanTaskName -Confirm:$false -ErrorAction SilentlyContinue
+    Set-Content -Path (Get-PCOptiPath 'fan-auto-off') -Value 'turned off by user'
     try { $ctx = Get-PCOptiFanContext; Reset-PCOptiFans -Ctx $ctx } catch { Write-Verbose 'reset skipped' } finally { Close-PCOptiHardware }
     Remove-Item (Get-PCOptiPath 'fan-service-stop') -ErrorAction SilentlyContinue
     Write-PCOptiLog 'automatic fan control removed; fans on BIOS control' -File 'fans.log'

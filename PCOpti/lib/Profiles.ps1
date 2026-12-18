@@ -52,7 +52,7 @@ function Set-PCOptiSetting {
 
 function Get-PCOptiProfile {
     param([string]$Name)
-    $list = @(Read-PCOptiJson -Path (Get-PCOptiPath 'profiles.json') -Default @()) | Where-Object { $_ }
+    $list = @(@(Read-PCOptiJson -Path (Get-PCOptiPath 'profiles.json') -Default @()) | Where-Object { $_ })
     if ($Name) { return @($list | Where-Object { $_.Name -eq $Name }) }
     return @($list)
 }
@@ -90,7 +90,7 @@ function Set-PCOptiProfile {
     Write-PCOptiJson -Path (Get-PCOptiPath 'profiles.json') -InputObject @($list | Sort-Object Name)
     if ($ExePath -and (Test-PCOptiWindows)) { Set-PCOptiGpuPreference -ExePath $ExePath -HighPerformance $HighPerformanceGpu }
     $nvWanted = ($NvFpsCap -gt 0) -or $NvLowLatency -or $NvMaxPower
-    $nvBefore = @(Read-PCOptiJson -Path (Get-PCOptiPath 'nvidia-state.json') -Default @()) | Where-Object { $_ -and $_.Exe -eq "$proc.exe" }
+    $nvBefore = @(@(Read-PCOptiJson -Path (Get-PCOptiPath 'nvidia-state.json') -Default @()) | Where-Object { $_ -and $_.Exe -eq "$proc.exe" })
     if (($nvWanted -or $nvBefore) -and (Test-PCOptiNvidia)) {
         try { Set-PCOptiNvidiaGameSetting -ExeName $proc -FpsCap $NvFpsCap -LowLatency $NvLowLatency -MaxPower $NvMaxPower }
         catch { Write-PCOptiLog "NVIDIA settings for $proc failed: $($_.Exception.Message)" -File 'errors.log'; throw "Profile saved, but the NVIDIA settings could not be applied: $($_.Exception.Message)" }

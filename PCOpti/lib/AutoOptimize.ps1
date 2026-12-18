@@ -35,7 +35,8 @@ function Invoke-PCOptiAutoOptimize {
     }
 
     $fan = Get-PCOptiFanServiceStatus
-    if ((Get-PCOptiFanPlanReport) -and -not $fan.Installed) {
+    if (Test-Path (Get-PCOptiPath 'fan-auto-off')) { & $add 'Automatic fan control' 'Left off' 'You turned it off on the Fans tab; run the fan optimizer to turn it back on.' }
+    elseif ((Get-PCOptiFanPlanReport) -and -not $fan.Installed) {
         try { Install-PCOptiFanService; & $add 'Automatic fan control' 'Done' 'Your fan plan now runs automatically.' }
         catch { & $add 'Automatic fan control' 'Failed' $_.Exception.Message }
     }

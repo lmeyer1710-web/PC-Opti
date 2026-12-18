@@ -308,7 +308,7 @@ function Start-PCOptiGuiJob {
     Set-PCOptiGuiStatus $Busy
     if ($Button) { $Button.IsEnabled = $false }
     $ps = [powershell]::Create()
-    $null = $ps.AddScript("Import-Module '$script:PCOptiManifest' -Force -DisableNameChecking").AddStatement()
+    $null = $ps.AddCommand('Import-Module').AddParameter('Name', $script:PCOptiManifest).AddParameter('Force').AddParameter('DisableNameChecking').AddStatement()
     $null = $ps.AddScript($Work.ToString())
     foreach ($a in $Arguments) { $null = $ps.AddArgument($a) }
     $handle = $ps.BeginInvoke()
@@ -381,6 +381,11 @@ function Update-PCOptiTweakList {
 function Update-PCOptiProfiles {
     $ui = $script:ui
     Set-PCOptiGridData $ui.ProfileGrid (Get-PCOptiProfile | Select-Object Name, ProcessName, Priority, HighPerformanceGpu, PowerPlanBoost, CalmBackground, @{ n = 'CloseApps'; e = { @($_.CloseApps) -join ', ' } })
+    Update-PCOptiWatcherText
+}
+
+function Update-PCOptiWatcherText {
+    $ui = $script:ui
     $w = Get-PCOptiWatcherStatus
     $text = if ($w.Running) { "Watcher is running." } elseif ($w.Installed) { 'Watcher is set to start with Windows but is not running right now.' } else { 'Watcher is off. Profiles only apply while it runs.' }
     if ($w.ActiveGames) { $text += " Playing: $($w.ActiveGames)." }
@@ -832,6 +837,7 @@ function Show-PCOptiGui {
             $msg = "The fan optimizer takes 10-20 minutes. Fans will speed up and slow down, and get loud.`n`n" + $(if ($load -eq 'Game') { 'Start your game now and keep it running in the same scene until the test finishes.' } else { 'Your CPU will run at 100% during the test, so close other work.' }) + "`n`nStart?"
             if ((Show-PCOptiMessage $msg 'Fan optimizer' 'YesNo' 'Warning') -ne 'Yes') { return }
             Close-PCOptiHardware
+            Remove-Item (Get-PCOptiPath 'fans-progress.txt') -ErrorAction SilentlyContinue
             $script:FanJobRunning = $true
             Start-PCOptiGuiJob -Button $u.FanRun -Busy 'Fan optimizer starting...' -ProgressFile (Get-PCOptiPath 'fans-progress.txt') `
                 -Work { param($l, $c, $g) Invoke-PCOptiFanOptimizer -Load $l -CpuTarget $c -GpuTarget $g } -Arguments @($load, $cpuT, $gpuT) -Done {
@@ -939,7 +945,7 @@ function Show-PCOptiGui {
     $ui.CUndo.Add_Click({
             $hist = @(Get-PCOptiFixHistory)
             $last = 0
-            for ($i = $hist.Count; $i -ge 1; $i--) { if (-not $hist[$i - 1].Undone) { $last = $i; break } }
+            for ($i = $hist.Count; $i -ge 1; $i--) { if (-not $hist[$i - 1].Undone -and $hist[$i - 1].Undo) { $last = $i; break } }
             if (-not $last) { Set-PCOptiGuiStatus 'No fixes to undo.'; return }
             $f = $hist[$last - 1]
             if ((Show-PCOptiMessage "Undo '$($f.Title)'?`n`nRuns:`n$($f.Undo)" 'Undo fix' 'YesNo' 'Question') -ne 'Yes') { return }
@@ -982,7 +988,7 @@ function Show-PCOptiGui {
     Update-PCOptiBenchProcesses
     $refresh = New-Object System.Windows.Threading.DispatcherTimer
     $refresh.Interval = [TimeSpan]::FromSeconds(10)
-    $refresh.Add_Tick({ try { Update-PCOptiProfiles; & $script:UpdateFanService } catch { Write-Verbose $_ } })
+    $refresh.Add_Tick({ try { Update-PCOptiWatcherText; & $script:UpdateFanService } catch { Write-Verbose $_ } })
     $refresh.Start()
     $script:FanJobRunning = $false; $script:CloseAfterFan = $false
     # Never quit while the fan test has fans under manual control.

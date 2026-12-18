@@ -64,6 +64,7 @@ public static class PCOptiDisplay {
                 Width = cur.dmPelsWidth, Height = cur.dmPelsHeight, CurrentHz = cur.dmDisplayFrequency };
             var m = new DEVMODE(); m.dmSize = (short)Marshal.SizeOf(m);
             for (int n = 0; EnumDisplaySettings(dd.DeviceName, n, ref m); n++) {
+                if ((m.dmDisplayFlags & 2) != 0 || m.dmBitsPerPel != cur.dmBitsPerPel) continue;   // skip interlaced / other colour depths
                 if (m.dmDisplayFrequency > info.MaxHzAnyRes) info.MaxHzAnyRes = m.dmDisplayFrequency;
                 if (m.dmPelsWidth == cur.dmPelsWidth && m.dmPelsHeight == cur.dmPelsHeight && m.dmDisplayFrequency > info.MaxHzAtCurrentRes)
                     info.MaxHzAtCurrentRes = m.dmDisplayFrequency;
@@ -86,7 +87,9 @@ function Set-PCOptiBestRefreshRate {
         if ($DryRun) { $r.Result = 'DryRun' }
         else {
             $code = [PCOptiDisplay]::SetRefresh($d.Device, $d.MaxHzAtCurrentRes)
-            if ($code -ne 0) { $r.Result = "Failed (code $code)" } else { Write-PCOptiLog "refresh rate $($d.Device): $($d.CurrentHz) -> $($d.MaxHzAtCurrentRes) Hz" }
+            if ($code -eq 1) { $r.Result = 'Changed (after restart)' }
+            elseif ($code -ne 0) { $r.Result = "Failed (code $code)" }
+            else { Write-PCOptiLog "refresh rate $($d.Device): $($d.CurrentHz) -> $($d.MaxHzAtCurrentRes) Hz" }
         }
         $r
     }

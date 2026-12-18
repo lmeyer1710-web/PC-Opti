@@ -40,6 +40,8 @@ public sealed class PCOptiNvDrs : IDisposable {
     const int ProfileSize = 4116;                 // NVDRS_PROFILE_V1
     const int AppSizeV1 = 12296;                  // NVDRS_APPLICATION_V1
     const int AppSizeV2 = 16392;                  // NVDRS_APPLICATION_V2
+    const int AppSizeV3 = 16396;                  // NVDRS_APPLICATION_V3
+    const int AppSizeV4 = 20492;                  // NVDRS_APPLICATION_V4
 
     IntPtr session;
 
@@ -63,19 +65,25 @@ public sealed class PCOptiNvDrs : IDisposable {
     }
 
     // Profile that applies to exeName; creates "PC-Opti: exe" when none exists.
-    public IntPtr ProfileForExe(string exeName, out bool created) {
+    public IntPtr ProfileForExe(string exeName, out bool created) { return ProfileForExe(exeName, true, out created); }
+
+    // Profile for exeName; IntPtr.Zero when none exists and allowCreate is false.
+    public IntPtr ProfileForExe(string exeName, bool allowCreate, out bool created) {
         created = false;
         IntPtr profile;
         var find = Fn<DFindApp>(0xEEE566B2);
-        foreach (int size in new[] { AppSizeV1, AppSizeV2 }) {
-            byte[] app = new byte[size];
-            PutU32(app, 0, (uint)size | ((size == AppSizeV1 ? 1u : 2u) << 16));
+        int[] sizes = new[] { AppSizeV1, AppSizeV2, AppSizeV3, AppSizeV4 };
+        for (int v = 0; v < sizes.Length; v++) {
+            byte[] app = new byte[sizes[v]];
+            PutU32(app, 0, (uint)sizes[v] | ((uint)(v + 1) << 16));
             int st = find(session, Str(exeName), out profile, app);
             if (st == 0) return profile;
             if (st != -9) break;                  // -9 = incompatible struct version: try the next one
         }
         string name = "PC-Opti: " + exeName;
-        if (Fn<DFindProfile>(0x7E4A9A0B)(session, Str(name), out profile) != 0) {
+        if (Fn<DFindProfile>(0x7E4A9A0B)(session, Str(name), out profile) == 0) return profile;
+        if (!allowCreate) return IntPtr.Zero;
+        {
             byte[] info = new byte[ProfileSize];
             PutU32(info, 0, (uint)ProfileSize | (1u << 16));
             PutString(info, 4, name);
@@ -98,6 +106,7 @@ public sealed class PCOptiNvDrs : IDisposable {
         if (Fn<DGetSetting>(0x73BF8338)(session, profile, id, s) != 0) return -1;
         int location = BitConverter.ToInt32(s, 4108);  // 0 = this profile
         if (location != 0) return -1;
+        if (BitConverter.ToUInt32(s, 4112) == 1) return -1;   // NVIDIA's built-in value: Reset restores it
         return BitConverter.ToUInt32(s, 8220);         // u32CurrentValue
     }
 
@@ -124,6 +133,7 @@ public sealed class PCOptiNvDrs : IDisposable {
 
 function Test-PCOptiNvidia {
     if (-not (Test-PCOptiWindows)) { return $false }
+    if (-not [Environment]::Is64BitProcess) { return $false }   # nvapi64.dll needs 64-bit PowerShell
     if (-not (Test-Path (Join-Path $env:windir 'System32\nvapi64.dll'))) { return $false }
     return [bool](Get-CimInstance Win32_VideoController -ErrorAction SilentlyContinue | Where-Object { $_.Name -match 'NVIDIA|GeForce|RTX|GTX' })
 }
@@ -150,7 +160,7 @@ function Set-PCOptiNvidiaGameSetting {
     $exe = if ($ExeName -match '\.exe$') { $ExeName } else { "$ExeName.exe" }
     $wanted = Get-PCOptiNvidiaWanted -FpsCap $FpsCap -LowLatency $LowLatency -MaxPower $MaxPower
     $stateFile = Get-PCOptiPath 'nvidia-state.json'
-    $state = @(Read-PCOptiJson -Path $stateFile -Default @()) | Where-Object { $_ }
+    $state = @(@(Read-PCOptiJson -Path $stateFile -Default @()) | Where-Object { $_ })
     $nv = Open-PCOptiNvidiaSession
     try {
         $created = $false
@@ -177,13 +187,14 @@ function Undo-PCOptiNvidiaGameSetting {
     param([Parameter(Mandatory)][string]$ExeName)
     $exe = if ($ExeName -match '\.exe$') { $ExeName } else { "$ExeName.exe" }
     $stateFile = Get-PCOptiPath 'nvidia-state.json'
-    $state = @(Read-PCOptiJson -Path $stateFile -Default @()) | Where-Object { $_ }
+    $state = @(@(Read-PCOptiJson -Path $stateFile -Default @()) | Where-Object { $_ })
     $mine = @($state | Where-Object { $_.Exe -eq $exe })
     if (-not $mine) { return }
     $nv = Open-PCOptiNvidiaSession
     try {
         $created = $false
-        $nvProfile = $nv.ProfileForExe($exe, [ref]$created)
+        $nvProfile = $nv.ProfileForExe($exe, $false, [ref]$created)
+        if ($nvProfile -eq [IntPtr]::Zero) { $mine = @() }   # profile is gone: nothing left to restore
         foreach ($m in $mine) {
             $id = $script:NvSettingIds[$m.Setting]
             if ([long]$m.Original -ge 0) { $nv.Set($nvProfile, $id, [uint32]$m.Original) } else { $nv.Reset($nvProfile, $id) }

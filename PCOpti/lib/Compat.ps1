@@ -24,8 +24,8 @@ function Get-PCOptiSystemInfo {
             if ($_.Name -match 'RTX\s*(\d{2})\d{2}') { $gen = [int]$Matches[1] }
             [pscustomobject]@{ Name = $_.Name.Trim(); Vendor = $vendor; RtxGeneration = $gen; Driver = $_.DriverVersion }
         })
-    $primary = $gpus | Where-Object { $_.Vendor -in 'NVIDIA', 'AMD' } | Select-Object -First 1
-    if (-not $primary) { $primary = $gpus | Select-Object -First 1 }
+    # Dedicated card first: Ryzen CPUs also show a small built-in "AMD Radeon(TM) Graphics".
+    $primary = $gpus | Sort-Object { switch ($_.Vendor) { 'NVIDIA' { 0 } 'AMD' { if ($_.Name -match 'RX|Pro|Vega 56|Vega 64') { 1 } else { 3 } } 'Intel' { if ($_.Name -match 'Arc') { 1 } else { 4 } } default { 2 } } } | Select-Object -First 1
     $layout = $null
     try { $layout = Get-PCOptiCpuLayout } catch { Write-Verbose 'no cpu layout' }
     $ramType = switch ([int]$(if ($mem) { $mem[0].SMBIOSMemoryType } else { 0 })) { 26 { 'DDR4' } 34 { 'DDR5' } 24 { 'DDR3' } default { '' } }

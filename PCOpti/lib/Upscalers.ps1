@@ -30,7 +30,7 @@ function Get-PCOptiUpscalerSourceDir { Get-PCOptiPath 'tools\upscalers' }
 function Get-PCOptiUpscalerDll {
     [CmdletBinding()]
     param([string[]]$ExtraFolders = @())
-    $updates = @(Read-PCOptiJson -Path (Get-PCOptiPath 'upscalers.json') -Default @()) | Where-Object { $_ }
+    $updates = @(@(Read-PCOptiJson -Path (Get-PCOptiPath 'upscalers.json') -Default @()) | Where-Object { $_ })
     foreach ($game in (Get-PCOptiGameFolder -ExtraFolders $ExtraFolders)) {
         $found = @()
         foreach ($name in $script:UpscalerKinds.Keys) {
@@ -116,7 +116,7 @@ function Update-PCOptiUpscaler {
     $backup = "$Path.pcopti-orig"
     if (-not (Test-Path $backup)) { Copy-Item $Path $backup -Force }
     Copy-Item $SourcePath $Path -Force
-    $log = @(Read-PCOptiJson -Path (Get-PCOptiPath 'upscalers.json') -Default @()) | Where-Object { $_ -and $_.Path -ne $Path }
+    $log = @(@(Read-PCOptiJson -Path (Get-PCOptiPath 'upscalers.json') -Default @()) | Where-Object { $_ -and $_.Path -ne $Path })
     $log += [pscustomobject]@{ Path = $Path; Backup = $backup; NewVersion = [string](Get-PCOptiDllVersion -Path $Path); When = (Get-Date).ToString('s') }
     Write-PCOptiJson -Path (Get-PCOptiPath 'upscalers.json') -InputObject @($log)
     Write-PCOptiLog "upscaler $name updated in $(Split-Path $Path)"
@@ -128,7 +128,7 @@ function Restore-PCOptiUpscaler {
     if (-not (Test-Path $backup)) { throw 'No original saved for this DLL.' }
     Copy-Item $backup $Path -Force
     Remove-Item $backup -Force
-    $log = @(Read-PCOptiJson -Path (Get-PCOptiPath 'upscalers.json') -Default @()) | Where-Object { $_ -and $_.Path -ne $Path }
+    $log = @(@(Read-PCOptiJson -Path (Get-PCOptiPath 'upscalers.json') -Default @()) | Where-Object { $_ -and $_.Path -ne $Path })
     Write-PCOptiJson -Path (Get-PCOptiPath 'upscalers.json') -InputObject @($log)
     Write-PCOptiLog "upscaler restored in $(Split-Path $Path)"
 }
