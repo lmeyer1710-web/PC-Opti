@@ -61,11 +61,12 @@ Describe 'Frame-time metrics' {
         $m.Stutters | Should -Be 0
     }
     It 'shows stutter in the 1% low and stutter count' {
-        $ft = [double[]]((@(10.0) * 990) + (@(50.0) * 10))
+        $ft = [double[]]((@(10.0) * 980) + (@(50.0) * 20))
         $m = Measure-PCOptiFrameTime -FrameTimes $ft
         $m.Low1Fps | Should -BeLessThan $m.AvgFps
+        $m.Low1Fps | Should -Be 20
         $m.Low01Fps | Should -BeLessThan 25
-        $m.Stutters | Should -Be 10
+        $m.Stutters | Should -Be 20
     }
     It 'refuses a capture with almost no frames' {
         { Measure-PCOptiFrameTime -FrameTimes @(16.6, 16.7) } | Should -Throw
