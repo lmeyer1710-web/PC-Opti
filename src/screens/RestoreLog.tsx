@@ -1,113 +1,97 @@
 import { useEffect, useState } from "react"
-import { Button } from "@/components/ui/button"
-import { Card } from "@/components/ui/card"
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { Button, Stack, Table, Tabs, Text } from "@mantine/core"
 import { ChangeDialog } from "@/components/ChangeDialog"
-import { RuledFill } from "@/components/RuledFill"
+import { kindLabel, shortTarget } from "@/components/ChangeList"
+import { PageHeader } from "@/components/PageHeader"
 import { api, type LogEntry, type RestorePoint } from "@/lib/api"
-
-const areaLabel: Record<LogEntry["area"], string> = { registry: "Registry", service: "Service", powercfg: "Power plan", nvidia: "NVIDIA", setting: "Setting" }
 
 export function RestoreLog() {
   const [points, setPoints] = useState<RestorePoint[]>([])
   const [log, setLog] = useState<LogEntry[]>([])
-  const [tab, setTab] = useState("points")
-  const [restoring, setRestoring] = useState<RestorePoint | null>(null)
-  const [reverting, setReverting] = useState<LogEntry | null>(null)
   const [busy, setBusy] = useState(false)
+  const [restoring, setRestoring] = useState<RestorePoint | null>(null)
 
   const load = async () => { setPoints(await api.getRestorePoints()); setLog(await api.getLog()) }
   useEffect(() => { load() }, [])
 
   const create = async () => { setBusy(true); await api.createRestorePoint(); await load(); setBusy(false) }
+  const revert = async (id: string) => { await api.revert(id); await load() }
 
   return (
-    <Tabs value={tab} onValueChange={setTab} asChild>
-      <Card className="flex min-h-0 flex-col">
-      <div className="flex h-12 shrink-0 items-stretch border-b border-seam">
-        <TabsList className="h-auto border-b-0">
-          <TabsTrigger value="points">
-            Restore points <span className="text-fg-dim">{points.length}</span>
-          </TabsTrigger>
-          <TabsTrigger value="log">
-            Change log <span className="text-fg-dim">{log.length}</span>
-          </TabsTrigger>
-        </TabsList>
-        <div className="ml-auto flex items-stretch">
-          {tab === "points" && <Button variant="primary" size="band" onClick={create} disabled={busy}>{busy ? "Creating…" : "Create restore point"}</Button>}
-        </div>
-      </div>
+    <Stack gap="lg" maw={1100}>
+      <PageHeader
+        title="Restore & log"
+        context={points[0] ? `Latest restore point ${points[0].created.slice(5, 16).replace("-", "/")}` : "No restore points yet"}
+        actions={<Button onClick={create} loading={busy}>Create restore point</Button>}
+      />
+      <Tabs defaultValue="log">
+        <Tabs.List mb="md">
+          <Tabs.Tab value="log">Changes</Tabs.Tab>
+          <Tabs.Tab value="points">Restore points</Tabs.Tab>
+        </Tabs.List>
 
-      <TabsContent value="points" className="flex min-h-0 flex-col overflow-auto">
-          <Table>
-            <colgroup><col className="w-[22%]" /><col className="w-[40%]" /><col className="w-[14%]" /><col className="w-[10%]" /><col className="w-[14%]" /></colgroup>
-            <TableHeader>
-              <TableRow className="hover:bg-transparent"><TableHead>Created</TableHead><TableHead>Description</TableHead><TableHead>Type</TableHead><TableHead className="text-right">Size</TableHead><TableHead /></TableRow>
-            </TableHeader>
-            <TableBody>
-              {points.map((p) => (
-                <TableRow key={p.id}>
-                  <TableCell>{p.created}</TableCell>
-                  <TableCell className="text-fg">{p.description}</TableCell>
-                  <TableCell className="text-fg-muted">{p.type}</TableCell>
-                  <TableCell className="text-right text-fg-muted">{p.sizeMb.toLocaleString()} MB</TableCell>
-                  <TableCell className="text-right"><Button size="sm" variant="ghost" onClick={() => setRestoring(p)}>Restore</Button></TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-          <RuledFill row={45} />
-      </TabsContent>
-
-      <TabsContent value="log" className="flex min-h-0 flex-col overflow-auto">
-          <Table>
-            <colgroup><col className="w-[17%]" /><col className="w-[11%]" /><col className="w-[40%]" /><col className="w-[22%]" /><col className="w-[10%]" /></colgroup>
-            <TableHeader>
-              <TableRow className="hover:bg-transparent"><TableHead>Time</TableHead><TableHead>Area</TableHead><TableHead>Setting</TableHead><TableHead>Change</TableHead><TableHead /></TableRow>
-            </TableHeader>
-            <TableBody>
+        <Tabs.Panel value="log">
+          <Table layout="fixed">
+            <Table.Thead>
+              <Table.Tr>
+                <Table.Th w="17%">When</Table.Th>
+                <Table.Th>Setting</Table.Th>
+                <Table.Th w="26%">Change</Table.Th>
+                <Table.Th w="12%" />
+              </Table.Tr>
+            </Table.Thead>
+            <Table.Tbody>
               {log.map((l) => (
-                <TableRow key={l.id} className={l.reverted ? "text-fg-dim" : undefined}>
-                  <TableCell>{l.time}</TableCell>
-                  <TableCell className="text-fg-muted">{areaLabel[l.area]}</TableCell>
-                  <TableCell className="truncate" title={l.target}>{l.target}</TableCell>
-                  <TableCell className="text-fg-muted">{l.reverted ? "Reverted" : `${l.from} → ${l.to}`}</TableCell>
-                  <TableCell className="text-right">
-                    <Button size="sm" variant="ghost" disabled={l.reverted} onClick={() => setReverting(l)}>Revert</Button>
-                  </TableCell>
-                </TableRow>
+                <Table.Tr key={l.id} opacity={l.reverted ? 0.5 : 1}>
+                  <Table.Td c="dimmed">{l.time.slice(5, 16)}</Table.Td>
+                  <Table.Td>
+                    <Text size="sm" truncate="end" title={`${kindLabel[l.area]}: ${l.target}`}>{shortTarget(l.target)}</Text>
+                  </Table.Td>
+                  <Table.Td><Text size="sm" truncate="end"><Text span c="dimmed">{l.from}</Text> → {l.to}</Text></Table.Td>
+                  <Table.Td ta="right">
+                    {l.reverted ? <Text size="sm" c="dimmed">Reverted</Text> : <Button size="xs" variant="subtle" color="gray" onClick={() => revert(l.id)}>Revert</Button>}
+                  </Table.Td>
+                </Table.Tr>
               ))}
-            </TableBody>
+            </Table.Tbody>
           </Table>
-          <RuledFill row={45} />
-      </TabsContent>
+        </Tabs.Panel>
 
-      <Dialog open={!!restoring} onOpenChange={(o) => !o && setRestoring(null)}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Restore to {restoring?.created}?</DialogTitle>
-            <span className="caption">{restoring?.type}</span>
-          </DialogHeader>
-          <DialogDescription>Windows restarts and rolls system settings back to this point. Your files aren't touched.</DialogDescription>
-          <DialogFooter>
-            <Button variant="ghost" size="band" className="ml-auto border-0 border-l border-l-seam" onClick={() => setRestoring(null)}>Cancel</Button>
-            <Button variant="destructive" size="band" className="border-0 border-l border-l-seam" onClick={async () => { if (restoring) await api.restore(restoring.id); setRestoring(null) }}>Restore and restart</Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+        <Tabs.Panel value="points">
+          <Table layout="fixed">
+            <Table.Thead>
+              <Table.Tr>
+                <Table.Th w="20%">Created</Table.Th>
+                <Table.Th>Description</Table.Th>
+                <Table.Th w="12%" ta="right">Size</Table.Th>
+                <Table.Th w="12%" />
+              </Table.Tr>
+            </Table.Thead>
+            <Table.Tbody>
+              {points.map((p) => (
+                <Table.Tr key={p.id}>
+                  <Table.Td c="dimmed">{p.created.slice(0, 16)}</Table.Td>
+                  <Table.Td>{p.description}</Table.Td>
+                  <Table.Td ta="right" c="dimmed">{p.sizeMb} MB</Table.Td>
+                  <Table.Td ta="right"><Button size="xs" variant="subtle" color="red" onClick={() => setRestoring(p)}>Restore</Button></Table.Td>
+                </Table.Tr>
+              ))}
+            </Table.Tbody>
+          </Table>
+        </Tabs.Panel>
+      </Tabs>
 
       <ChangeDialog
-        open={!!reverting}
-        onOpenChange={(o) => !o && setReverting(null)}
-        title="Revert this change"
-        description="PC-Opti will put back the original value."
-        changes={reverting ? [{ kind: reverting.area, target: reverting.target, from: reverting.to, to: reverting.from }] : []}
-        confirmLabel="Revert"
-        onConfirm={async () => { if (reverting) await api.revert(reverting.id); await load() }}
+        opened={!!restoring}
+        onClose={() => setRestoring(null)}
+        title="Restore this PC?"
+        description={`Windows restarts and returns system settings to ${restoring?.created.slice(0, 16)} (${restoring?.description}). Your files are not touched; programs installed since then are removed.`}
+        changes={[]}
+        restorePointOption={false}
+        danger
+        confirmLabel="Restore and restart"
+        onConfirm={async () => { if (restoring) await api.restore(restoring.id) }}
       />
-      </Card>
-    </Tabs>
+    </Stack>
   )
 }

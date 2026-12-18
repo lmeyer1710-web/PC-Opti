@@ -7,7 +7,9 @@ const base = process.env.BASE_URL ?? "http://localhost:1420"
 const suffix = process.argv[2] ? `-${process.argv[2]}` : ""
 const screens = ["overview", "health", "optimizations", "benchmarks", "profiles", "restore", "settings"]
 const sizes = [[1440, 900], [1280, 720]]
-mkdirSync("screenshots", { recursive: true })
+const out = process.env.OUT_DIR ?? "screenshots"
+mkdirSync(out, { recursive: true })
+const shot = (page, name, w, h) => page.screenshot({ path: `${out}/${name}-${w}x${h}${suffix}.png` })
 
 const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH ?? "/usr/bin/google-chrome", args: ["--no-sandbox"] })
 for (const [w, h] of sizes) {
@@ -15,30 +17,34 @@ for (const [w, h] of sizes) {
   for (const s of screens) {
     await page.goto(`${base}/#/${s}`)
     await page.waitForTimeout(1200)
-    await page.screenshot({ path: `screenshots/${s}-${w}x${h}${suffix}.png` })
+    await shot(page, s, w, h)
   }
-  // The registry confirmation dialog and keyboard focus, at each size.
+  // The confirmation dialog for registry changes, and a row opened to its exact changes.
   await page.goto(`${base}/#/optimizations`)
   await page.waitForTimeout(600)
-  await page.getByRole("button", { name: "Apply selected" }).click()
-  await page.waitForTimeout(400)
-  await page.screenshot({ path: `screenshots/apply-dialog-${w}x${h}${suffix}.png` })
+  await page.getByRole("button", { name: /Select the \d+ recommended/ }).click()
+  await page.getByRole("button", { name: /Apply \d+ selected/ }).click()
+  await page.waitForTimeout(500)
+  await shot(page, "apply-dialog", w, h)
   await page.keyboard.press("Escape")
-  // Exact changes expanded inline, and a score factor opening its Health finding.
-  await page.locator("button[aria-expanded]").first().click()
   await page.waitForTimeout(300)
-  await page.screenshot({ path: `screenshots/optimizations-expanded-${w}x${h}${suffix}.png` })
+  await page.locator("button[aria-expanded]").nth(1).click()
+  await page.waitForTimeout(300)
+  await shot(page, "optimizations-expanded", w, h)
+  // Overview's main action lands on the finding it names.
   await page.goto(`${base}/#/overview`)
   await page.waitForTimeout(800)
-  await page.locator('button[title$="open in Health"]').first().click()
+  await page.getByRole("button", { name: "Where points are lost" }).click()
+  await page.waitForTimeout(400)
+  await shot(page, "overview-breakdown", w, h)
+  await page.getByRole("button", { name: "Fix in Health check" }).click()
   await page.waitForTimeout(800)
-  await page.screenshot({ path: `screenshots/health-from-score-${w}x${h}${suffix}.png` })
+  await shot(page, "health-from-score", w, h)
+  // Keyboard focus.
   await page.goto(`${base}/#/settings`)
   await page.waitForTimeout(500)
-  await page.keyboard.press("Tab")
-  await page.keyboard.press("Tab")
-  await page.keyboard.press("Tab")
-  await page.screenshot({ path: `screenshots/focus-${w}x${h}${suffix}.png` })
+  for (let i = 0; i < 9; i++) await page.keyboard.press("Tab")
+  await shot(page, "focus", w, h)
   await page.close()
 }
 await browser.close()

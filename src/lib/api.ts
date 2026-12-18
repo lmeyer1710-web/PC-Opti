@@ -252,10 +252,10 @@ const health: HealthFinding[] = [
   { id: "driver", area: "GPU", check: "GPU driver", severity: "ok", detail: "591.44, released 12 days ago.", fix: "" },
   { id: "expo", area: "Memory", check: "RAM speed", severity: "ok", detail: "DDR5-6000 with EXPO on, dual channel.", fix: "" },
   { id: "chipset", area: "CPU", check: "AMD chipset driver", severity: "ok", detail: "7.06.02.123 installed.", fix: "" },
-  { id: "pbo", area: "CPU", check: "Curve Optimizer", severity: "info", detail: "A negative all-core offset usually lowers temps 5-8 °C on the 7800X3D with no FPS loss.", fix: "BIOS > PBO > Curve Optimizer > All cores > Negative 15, then test stability.", fixKind: "bios" },
-  { id: "hdd", area: "Storage", check: "Game library drive", severity: "warn", detail: "Steam library D:\\SteamLibrary is on a hard drive (ST2000DM008). Expect long loads and stutter in open-world games.", fix: "Move your most-played games to the NVMe drive C:.", fixKind: "manual" },
+  { id: "pbo", area: "CPU", check: "Curve Optimizer", severity: "info", detail: "A small negative offset usually runs 5-8 °C cooler at the same speed.", fix: "BIOS > PBO > Curve Optimizer > All cores > Negative 15, then test stability.", fixKind: "bios" },
+  { id: "hdd", area: "Storage", check: "Game library drive", severity: "warn", detail: "Your Steam library is on a hard drive. Expect long loads and stutter.", fix: "Move your most-played games to the NVMe drive C:.", fixKind: "manual" },
   { id: "space", area: "Storage", check: "Free space C:", severity: "ok", detail: "412 GB free (41%).", fix: "" },
-  { id: "startup", area: "Windows", check: "Startup programs", severity: "warn", detail: "14 programs start with Windows, including 3 launchers and 2 RGB tools.", fix: "Disable the 6 that don't need to run at sign-in.", fixKind: "auto",
+  { id: "startup", area: "Windows", check: "Startup programs", severity: "warn", detail: "14 programs start with Windows; 6 don't need to.", fix: "Disable the 6 that don't need to run at sign-in.", fixKind: "auto",
     changes: [
       { kind: "registry", target: "HKCU\\...\\Run\\EpicGamesLauncher", from: "Enabled", to: "Disabled" },
       { kind: "registry", target: "HKCU\\...\\Run\\EADM", from: "Enabled", to: "Disabled" },
@@ -264,7 +264,7 @@ const health: HealthFinding[] = [
       { kind: "registry", target: "HKLM\\...\\Run\\SignalRgb", from: "Enabled", to: "Disabled" },
       { kind: "registry", target: "HKCU\\...\\Run\\Spotify", from: "Enabled", to: "Disabled" },
     ] },
-  { id: "hvci", area: "Windows", check: "Memory Integrity", severity: "info", detail: "On. It protects against malicious drivers and can cost 1-5% FPS in some games.", fix: "Microsoft recommends leaving it on; turning it off is your call.", fixKind: "manual" },
+  { id: "hvci", area: "Windows", check: "Memory Integrity", severity: "info", detail: "On. Protects against bad drivers; can cost 1-5% FPS.", fix: "Microsoft recommends leaving it on; turning it off is your call.", fixKind: "manual" },
   { id: "wifi", area: "Network", check: "Connection", severity: "ok", detail: "Wired, 2.5 Gbps. Router 1 ms, internet 14 ms, no loss.", fix: "" },
 ]
 
@@ -352,7 +352,7 @@ export const api = {
     return { score, factors, reason: worst ? `Biggest gain: ${worst.label.toLowerCase()} (+${worst.max - worst.points}).` : "Nothing left to fix." }
   },
   async getHealth(): Promise<HealthFinding[]> { await wait(250); return health.map((h) => ({ ...h })) },
-  async fixFinding(id: string, opts: ApplyOptions): Promise<void> {
+  async fixFinding(id: string, opts: ApplyOptions & { quiet?: boolean }): Promise<void> {
     const f = health.find((h) => h.id === id)
     if (!f || f.fixKind !== "auto") return
     const total = (f.changes?.length ?? 0) + (opts.createRestorePoint ? 1 : 0)
@@ -366,7 +366,7 @@ export const api = {
     f.severity = "ok"
     f.detail = f.id === "refresh" ? "Display 1 runs at 165 Hz, its highest refresh rate." : "6 startup programs disabled; 8 remain."
     f.fix = ""
-    emit(`Fixed: ${f.check}`, "restore")
+    if (!opts.quiet) emit(`Fixed: ${f.check}`, "restore")
   },
   async getBenchmarks(): Promise<BenchmarkRun[]> { return benchmarks.map((b) => ({ ...b })) },
   async recordBenchmark(game: string, label: string, seconds: number, onProgress?: (s: number) => void): Promise<BenchmarkRun> {
@@ -396,7 +396,7 @@ export const api = {
       const { invoke } = await import("@tauri-apps/api/core")
       return invoke<string>("app_version")
     }
-    return "0.4.0"
+    return "0.5.0"
   },
   async getTweaks(): Promise<Tweak[]> { return tweaks.map((t) => ({ ...t })) },
 
@@ -422,9 +422,9 @@ export const api = {
   },
 
   async getGames(): Promise<Game[]> { return games.map((g) => ({ ...g, profile: structuredClone(g.profile) })) },
-  async saveProfile(id: string, profile: GameProfile): Promise<void> {
+  async saveProfile(id: string, profile: GameProfile, active = true): Promise<void> {
     const g = games.find((x) => x.id === id)
-    if (g) { g.profile = structuredClone(profile); g.profileActive = true; emit(`Saved profile: ${g.name}`) }
+    if (g) { g.profile = structuredClone(profile); g.profileActive = active; emit(active ? `Saved profile: ${g.name}` : `Profile off: ${g.name}`) }
     await wait(150)
   },
 

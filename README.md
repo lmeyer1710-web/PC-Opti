@@ -1,6 +1,6 @@
 # PC-Opti
 
-A Windows gaming PC optimizer for an NVIDIA GPU + AMD CPU rig. Desktop app built with **Tauri 2 + React + TypeScript + Vite + Tailwind v4**, using shadcn/ui components restyled to [`style.md`](style.md).
+A Windows gaming PC optimizer for an NVIDIA GPU + AMD CPU rig. Desktop app built with **Tauri 2 + React + TypeScript + Vite + [Mantine](https://mantine.dev)**, themed in `src/theme.ts` and governed by [`style.md`](style.md).
 
 > Status: UI preview. Every system call goes through a typed mock API (`src/lib/api.ts`) with realistic data, so the whole app runs in a browser. Rust wiring (registry, services, power plans, NVAPI, sensors) comes next, behind the same API.
 
@@ -26,28 +26,38 @@ npm run tauri dev    # desktop window (needs Rust and the Tauri prerequisites)
 
 ## Design rules
 
-[`style.md`](style.md) is the source of truth: one typeface (IBM Plex Sans), tabular numbers everywhere, 0px radius except true circles, no shadows, 1px seams instead of cards, cyan for live data, violet for keyboard focus, one primary button per screen. The layout is specified in [`docs/layout-spec.md`](docs/layout-spec.md).
+[`style.md`](style.md) is the source of truth: stock Mantine components, one theme file, the few most important numbers per screen with details on click, no eyebrows or boxes, short copy, one primary button per screen. The layout is specified in [`docs/layout-spec.md`](docs/layout-spec.md).
 
 Checks:
 
 ```bash
 npm run screenshots     # Playwright (system Chrome): every screen at both sizes into screenshots/
-npm run check:style     # computed-style audit: typeface, radius, shadows, card grids,
-                        # primary buttons, tabular numbers, violet focus
+npm run check:style     # source + computed-style audit: library-only, CSS budget, eyebrows,
+                        # shadows, gradients, radius, primaries, tabular numbers
+npm test                # component tests (each renders its Storybook story)
+npm run storybook       # component catalogue at http://localhost:6006
 ```
 
-CI runs the type-check, build and style audit on every push.
+CI runs the type-check, build, tests and style audit on every push.
 
 ## Project layout
 
 ```
-src/components/ui/   shadcn/ui components (button, input, card, sidebar, dialog, switch,
-                     table, tabs, tooltip, progress, checkbox), restyled to style.md
-src/components/      ChangeDialog, LineGraph, Risk/Status, RuledFill
-src/screens/         the five screens
+src/theme.ts         every visual token (the only place the look changes)
+src/components/      PageHeader, Metric, TrendChart, ChangeList, ChangeDialog, SettingRow, Severity
+                     (each with a .stories.tsx and a .test.tsx)
+src/screens/         the seven screens
 src/lib/api.ts       typed mock API (swap for Tauri commands)
+.storybook/          Storybook with the app theme
 src-tauri/           Tauri 2 shell
 ```
+
+## What's new in 0.5
+
+- **Rebuilt on Mantine.** Every screen uses stock Mantine components (with `@mantine/charts` and `@mantine/notifications`). The look is set in one theme file, `src/theme.ts`. The hand-styled shadcn/Tailwind layer is gone.
+- **Less on screen.** Each screen shows its few most important numbers; details open on click. No eyebrows, no boxes, short copy.
+- **Standards.** `style.md` sets the rules. Shared components have Storybook stories (`npm run storybook`) and tests (`npm test`). `npm run check:style` checks the running app for slop tells.
+- Health check fixes several findings in one step; settings save automatically.
 
 ## What's new in 0.4
 

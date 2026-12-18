@@ -1,82 +1,60 @@
-import { useState } from "react"
-import { Button } from "@/components/ui/button"
-import { Checkbox } from "@/components/ui/checkbox"
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
-import { Progress } from "@/components/ui/progress"
-import { RegistrationMarks } from "@/components/ui/card"
+import { useEffect, useState } from "react"
+import { Box, Button, Checkbox, Group, Modal, Progress, ScrollArea, Stack, Text } from "@mantine/core"
+import { ChangeList } from "@/components/ChangeList"
 import type { Change } from "@/lib/api"
 
-interface Props {
-  open: boolean
-  onOpenChange: (open: boolean) => void
-  title: string
-  description: string
-  changes: Change[]
-  confirmLabel: string
-  /** Hide the restore-point option for actions that change nothing on disk (e.g. a restart). */
-  restorePointOption?: boolean
-  onConfirm: (opts: { createRestorePoint: boolean; onProgress: (done: number, total: number, label: string) => void }) => Promise<void>
+export interface ConfirmOptions {
+  createRestorePoint: boolean
+  onProgress: (done: number, total: number, label: string) => void
 }
 
-const kindLabel: Record<Change["kind"], string> = { registry: "Registry", service: "Service", powercfg: "Power plan", nvidia: "NVIDIA", setting: "Setting" }
+interface Props {
+  opened: boolean
+  onClose: () => void
+  title: string
+  description?: string
+  changes: Change[]
+  confirmLabel: string
+  onConfirm: (opts: ConfirmOptions) => Promise<void>
+  /** Off for actions that write nothing, like restarting into the BIOS. */
+  restorePointOption?: boolean
+  danger?: boolean
+}
 
-/** Lists the exact changes before anything touches the registry or a service. */
-export function ChangeDialog({ open, onOpenChange, title, description, changes, confirmLabel, onConfirm, restorePointOption = true }: Props) {
+/** Shown before anything touches the registry, a service or the boot: lists every change. */
+export function ChangeDialog({ opened, onClose, title, description, changes, confirmLabel, onConfirm, restorePointOption = true, danger }: Props) {
   const [restorePoint, setRestorePoint] = useState(true)
   const [progress, setProgress] = useState<{ done: number; total: number; label: string } | null>(null)
+  useEffect(() => { if (opened) { setRestorePoint(true); setProgress(null) } }, [opened])
 
   const run = async () => {
+    setProgress({ done: 0, total: 1, label: "Starting" })
     await onConfirm({ createRestorePoint: restorePointOption && restorePoint, onProgress: (done, total, label) => setProgress({ done, total, label }) })
     setProgress(null)
-    onOpenChange(false)
+    onClose()
   }
 
   return (
-    <Dialog open={open} onOpenChange={(o) => { if (!progress) onOpenChange(o) }}>
-      <DialogContent>
-        <RegistrationMarks />
-        <DialogHeader>
-          <DialogTitle>{title}</DialogTitle>
-          <span className="caption">{changes.length} {changes.length === 1 ? "setting" : "settings"}</span>
-        </DialogHeader>
-        <DialogDescription>{description}</DialogDescription>
-        <div className="max-h-72 overflow-auto">
-          <table className="w-full table-fixed border-collapse text-body">
-            <colgroup><col className="w-[92px]" /><col /><col className="w-[96px]" /><col className="w-[96px]" /></colgroup>
-            <thead className="sticky top-0 bg-panel">
-              <tr className="border-b border-seam">
-                <th className="caption h-8 pl-6 text-left">Area</th><th className="caption text-left">Setting</th><th className="caption text-left">Now</th><th className="caption pr-6 text-left">After</th>
-              </tr>
-            </thead>
-            <tbody>
-              {changes.map((c, i) => (
-                <tr key={i} className="border-b border-seam last:border-0 align-top">
-                  <td className="py-2 pl-6 text-fg-muted">{kindLabel[c.kind]}</td>
-                  <td className="break-all py-2 pr-4 text-fg">{c.target}</td>
-                  <td className="py-2 pr-2 text-fg-muted">{c.from}</td>
-                  <td className="py-2 pr-6 text-cyan">{c.to}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+    <Modal opened={opened} onClose={() => !progress && onClose()} title={<Text fw={600}>{title}</Text>} closeOnClickOutside={!progress} withCloseButton={!progress}>
+      <Stack gap="md">
+        {description && <Text size="sm" c="dimmed">{description}</Text>}
+        {changes.length > 0 && <ScrollArea.Autosize mah={300}><ChangeList changes={changes} /></ScrollArea.Autosize>}
         {progress && (
-          <div className="flex flex-col gap-2 border-t border-seam px-6 py-3">
-            <div className="flex justify-between text-fg-muted"><span>{progress.label}</span><span>{progress.done} / {progress.total}</span></div>
-            <Progress value={(progress.done / Math.max(1, progress.total)) * 100} />
-          </div>
+          <Stack gap={4}>
+            <Group justify="space-between"><Text size="sm" c="dimmed">{progress.label}</Text><Text size="sm" c="dimmed">{progress.done} / {progress.total}</Text></Group>
+            <Progress value={(progress.done / Math.max(1, progress.total)) * 100} size="sm" />
+          </Stack>
         )}
-        <DialogFooter>
+        <Group justify="space-between">
           {restorePointOption ? (
-            <label htmlFor="rp-first" className="mr-auto flex items-center gap-3 px-6">
-              <Checkbox id="rp-first" checked={restorePoint} onCheckedChange={(v) => setRestorePoint(v === true)} disabled={!!progress} />
-              Create restore point first
-            </label>
-          ) : <span className="mr-auto" />}
-          <Button variant="ghost" size="band" className="border-0 border-l border-l-seam" onClick={() => onOpenChange(false)} disabled={!!progress}>Cancel</Button>
-          <Button variant="primary" size="band" onClick={run} disabled={!!progress}>{confirmLabel}</Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+            <Checkbox label="Create restore point first" checked={restorePoint} onChange={(e) => setRestorePoint(e.currentTarget.checked)} disabled={!!progress} />
+          ) : <Box />}
+          <Group gap="sm">
+            <Button variant="default" onClick={onClose} disabled={!!progress}>Cancel</Button>
+            <Button color={danger ? "red" : undefined} onClick={run} loading={!!progress}>{confirmLabel}</Button>
+          </Group>
+        </Group>
+      </Stack>
+    </Modal>
   )
 }

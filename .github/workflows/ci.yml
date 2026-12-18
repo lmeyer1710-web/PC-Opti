@@ -16,6 +16,8 @@ jobs:
       - run: npm ci
       - name: Type-check and build
         run: npm run build
+      - name: Component tests
+        run: npm test
       - name: Style rules (computed styles in Chrome)
         run: |
           npx vite --port 1420 &
