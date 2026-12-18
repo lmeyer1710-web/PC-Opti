@@ -1,12 +1,10 @@
 name: Release
 
-# Publish a GitHub release (or push a tag like v0.5.0) to build the Windows
-# installers on a GitHub Windows machine and attach them to that release.
+# Publish a GitHub release to build the Windows installers on a GitHub Windows
+# machine and attach them to it. (A tag trigger as well would build twice.)
 on:
   release:
     types: [published]
-  push:
-    tags: ["v*"]
   workflow_dispatch:
 
 permissions:
