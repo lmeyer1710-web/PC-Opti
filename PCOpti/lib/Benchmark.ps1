@@ -93,7 +93,7 @@ function Get-PCOptiFpsTimeline {
     $elapsed = 0.0; $count = 0; $second = 1
     foreach ($ft in $FrameTimes) {
         $elapsed += $ft
-        while ($elapsed -ge $second * 1000) { $out.Add($count); $count = 0; $second++ }
+        while ($elapsed -gt $second * 1000) { $out.Add($count); $count = 0; $second++ }
         $count++
     }
     return [int[]]$out.ToArray()
