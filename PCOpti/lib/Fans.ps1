@@ -135,41 +135,57 @@ function Reset-PCOptiFans {
     foreach ($ctl in @($Ctx.Controls)) { try { $ctl.Sensor.Control.SetDefault() } catch { Write-Verbose "reset failed: $($ctl.Sensor.Name)" } }
 }
 
+# Predicted load temperatures for a set of duties, from temps measured with all fans at 50%.
+function Get-PCOptiFanPrediction {
+    param([object[]]$Fans, [hashtable]$Duty, [double]$CpuAt50, [double]$GpuAt50)
+    $cpu = $CpuAt50
+    $gpu = $GpuAt50
+    foreach ($f in $Fans) {
+        $delta = [double]$Duty[$f.Name] - 50
+        $cpu = $cpu - ([double]$f.CpuGain * $delta)
+        if (-not [double]::IsNaN($gpu)) { $gpu = $gpu - ([double]$f.GpuGain * $delta) }
+    }
+    return [pscustomobject]@{ Cpu = $cpu; Gpu = $gpu }
+}
+
 # Pure function: given per-fan floors, temperature gains (degrees C per % duty) and
 # noise weights, pick the quietest duties that bring each temperature to its target.
 function Get-PCOptiFanPlan {
     param(
         [Parameter(Mandatory)][object[]]$Fans,          # objects: Name, Floor, CpuGain, GpuGain, NoiseWeight, Locked (bool)
-        [Parameter(Mandatory)][double]$CpuAt50, [double]$GpuAt50 = [double]::NaN,
-        [Parameter(Mandatory)][double]$CpuTarget, [double]$GpuTarget = 75,
+        [Parameter(Mandatory)][double]$CpuAt50,
+        [double]$GpuAt50 = [double]::NaN,
+        [Parameter(Mandatory)][double]$CpuTarget,
+        [double]$GpuTarget = 75,
         [int]$Step = 5
     )
     $duty = @{}
-    foreach ($f in $Fans) { $duty[$f.Name] = $(if ($f.Locked) { 100 } else { [double]$f.Floor }) }
-    $predict = {
-        $c = $CpuAt50; $g = $GpuAt50
-        foreach ($f in $Fans) { $d = $duty[$f.Name] - 50; $c -= $f.CpuGain * $d; if (-not [double]::IsNaN($g)) { $g -= $f.GpuGain * $d } }
-        , @($c, $g)
+    foreach ($f in $Fans) {
+        if ($f.Locked) { $duty[$f.Name] = 100.0 } else { $duty[$f.Name] = [double]$f.Floor }
     }
     for ($guard = 0; $guard -lt 500; $guard++) {
-        $p = & $predict
-        $cpuOver = $p[0] - $CpuTarget
-        $gpuOver = if ([double]::IsNaN($p[1])) { -1 } else { $p[1] - $GpuTarget }
+        $pred = Get-PCOptiFanPrediction -Fans $Fans -Duty $duty -CpuAt50 $CpuAt50 -GpuAt50 $GpuAt50
+        $cpuOver = $pred.Cpu - $CpuTarget
+        $gpuOver = -1.0
+        if (-not [double]::IsNaN($pred.Gpu)) { $gpuOver = $pred.Gpu - $GpuTarget }
         if ($cpuOver -le 0 -and $gpuOver -le 0) { break }
-        $best = $null; $bestScore = 0
+        $best = $null
+        $bestScore = 0.0
         foreach ($f in $Fans) {
             if ($f.Locked -or $duty[$f.Name] -ge 100) { continue }
-            $benefit = 0
-            if ($cpuOver -gt 0) { $benefit += [math]::Max(0, $f.CpuGain) }
-            if ($gpuOver -gt 0) { $benefit += [math]::Max(0, $f.GpuGain) }
-            $score = $benefit / [math]::Max(0.05, $f.NoiseWeight)
+            $benefit = 0.0
+            if ($cpuOver -gt 0) { $benefit += [math]::Max(0.0, [double]$f.CpuGain) }
+            if ($gpuOver -gt 0) { $benefit += [math]::Max(0.0, [double]$f.GpuGain) }
+            $score = $benefit / [math]::Max(0.05, [double]$f.NoiseWeight)
             if ($score -gt $bestScore) { $bestScore = $score; $best = $f }
         }
-        if (-not $best) { break }   # no fan can help further
-        $duty[$best.Name] = [math]::Min(100, $duty[$best.Name] + $Step)
+        if ($null -eq $best) { break }   # no fan can help further
+        $duty[$best.Name] = [math]::Min(100.0, $duty[$best.Name] + $Step)
     }
-    $final = & $predict
-    [pscustomobject]@{ Duty = $duty; PredictedCpu = [math]::Round($final[0], 1); PredictedGpu = $(if ([double]::IsNaN($final[1])) { $null } else { [math]::Round($final[1], 1) }) }
+    $final = Get-PCOptiFanPrediction -Fans $Fans -Duty $duty -CpuAt50 $CpuAt50 -GpuAt50 $GpuAt50
+    $predGpu = $null
+    if (-not [double]::IsNaN($final.Gpu)) { $predGpu = [math]::Round($final.Gpu, 1) }
+    return [pscustomobject]@{ Duty = $duty; PredictedCpu = [math]::Round($final.Cpu, 1); PredictedGpu = $predGpu }
 }
 
 # Fan curve points (temperature C -> duty %) from the planned load duty.
