@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react"
 interface Series { values: number[]; dashed?: boolean; label: string }
 
 /** 1px line graph (style.md): cyan primary series, dashed muted secondary, seam gridlines. */
-export function LineGraph({ series, min, max, step, unit }: { series: Series[]; min: number; max: number; step: number; unit: string }) {
+export function LineGraph({ series, min, max, step, unit, title = "Temperature · last 60 s", label = "over the last minute" }: { series: Series[]; min: number; max: number; step: number; unit: string; title?: string; label?: string }) {
   const ref = useRef<HTMLDivElement>(null)
   const [size, setSize] = useState({ w: 0, h: 0 })
 
@@ -14,7 +14,7 @@ export function LineGraph({ series, min, max, step, unit }: { series: Series[]; 
     return () => ro.disconnect()
   }, [])
 
-  const left = 40, right = 12, top = 28, bottom = 12
+  const left = 48, right = 12, top = 40, bottom = 12
   const plotW = Math.max(0, size.w - left - right)
   const plotH = Math.max(0, size.h - top - bottom)
   const y = (v: number) => top + plotH - ((v - min) / (max - min)) * plotH
@@ -24,7 +24,7 @@ export function LineGraph({ series, min, max, step, unit }: { series: Series[]; 
   return (
     <div ref={ref} className="relative h-full w-full">
       <div className="absolute left-4 top-2 flex gap-6">
-        <span className="caption text-fg">Temperature · last 60 s</span>
+        <span className="caption text-fg">{title}</span>
         {series.map((s) => (
           <span key={s.label} className="caption flex items-center gap-2">
             <svg width="16" height="2" aria-hidden><line x1="0" y1="1" x2="16" y2="1" stroke={s.dashed ? "var(--color-fg-muted)" : "var(--color-cyan)"} strokeWidth="1" strokeDasharray={s.dashed ? "3 3" : undefined} /></svg>
@@ -33,7 +33,7 @@ export function LineGraph({ series, min, max, step, unit }: { series: Series[]; 
         ))}
       </div>
       {size.w > 0 && (
-        <svg width={size.w} height={size.h} className="block" role="img" aria-label={series.map((s) => s.label).join(" and ") + " over the last minute"}>
+        <svg width={size.w} height={size.h} className="block" role="img" aria-label={series.map((s) => s.label).join(" and ") + " " + label}>
           {ticks.map((v) => (
             <g key={v}>
               <line x1={left} x2={size.w - right} y1={Math.round(y(v)) + 0.5} y2={Math.round(y(v)) + 0.5} stroke="var(--color-seam)" strokeWidth="1" shapeRendering="crispEdges" />

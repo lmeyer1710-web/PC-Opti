@@ -20,6 +20,7 @@ export interface Tweak {
   category: Category
   summary: string
   risk: Risk
+  recommended?: boolean
   status: TweakStatus
   unavailableReason?: string
   changes: Change[]
@@ -48,9 +49,51 @@ export interface Telemetry {
   ramUsedGb: number
 }
 
+export interface ScoreFactor {
+  label: string
+  points: number
+  max: number
+  findingId?: string
+}
+
 export interface SystemScore {
   score: number
   reason: string
+  factors: ScoreFactor[]
+}
+
+export type Severity = "problem" | "warn" | "info" | "ok"
+export type FixKind = "auto" | "bios" | "manual"
+
+export interface HealthFinding {
+  id: string
+  area: "Display" | "Memory" | "GPU" | "CPU" | "Storage" | "Windows" | "Network"
+  check: string
+  severity: Severity
+  detail: string
+  fix: string
+  fixKind?: FixKind
+  changes?: Change[]
+}
+
+export interface BenchmarkRun {
+  id: string
+  game: string
+  label: string
+  when: string
+  avgFps: number
+  low1Fps: number
+  low01Fps: number
+  stutters: number
+  latencyMs: number
+  frameTimes: number[]
+  tweaks: string[]
+}
+
+export interface Activity {
+  time: string
+  text: string
+  link?: "restore" | "health" | "benchmarks"
 }
 
 export interface GameProfile {
@@ -125,23 +168,23 @@ const system: SystemInfo = {
 const MMCSS = "HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Multimedia\\SystemProfile"
 
 const tweaks: Tweak[] = [
-  { id: "power-plan", name: "Ultimate Performance plan", category: "Power", summary: "Switches the active power plan; CPU stays at boost clocks", risk: "low", status: "applied",
+  { id: "power-plan", recommended: true, name: "Ultimate Performance plan", category: "Power", summary: "Switches the active power plan; CPU stays at boost clocks", risk: "low", status: "applied",
     changes: [{ kind: "powercfg", target: "Active scheme", from: "Balanced (381b4222…)", to: "Ultimate Performance (e9a42b02…)" }] },
-  { id: "power-throttling", name: "Power throttling off", category: "Power", summary: "Stops Windows slowing background apps like voice chat", risk: "low", status: "not-applied",
+  { id: "power-throttling", recommended: true, name: "Power throttling off", category: "Power", summary: "Stops Windows slowing background apps like voice chat", risk: "low", status: "not-applied",
     changes: [{ kind: "registry", target: "HKLM\\SYSTEM\\CurrentControlSet\\Control\\Power\\PowerThrottling\\PowerThrottlingOff", from: "(not set)", to: "1" }] },
   { id: "usb-suspend", name: "USB selective suspend off", category: "Power", summary: "Keeps mouse and headset from dropping out", risk: "low", status: "not-applied",
     changes: [{ kind: "powercfg", target: "USB settings > selective suspend", from: "Enabled", to: "Disabled" }] },
-  { id: "hags", name: "Hardware-accelerated GPU scheduling", category: "GPU / NVIDIA", summary: "Lets the GPU manage its own memory queue", risk: "low", status: "applied",
+  { id: "hags", recommended: true, name: "Hardware-accelerated GPU scheduling", category: "GPU / NVIDIA", summary: "Lets the GPU manage its own memory queue", risk: "low", status: "applied",
     changes: [{ kind: "registry", target: "HKLM\\SYSTEM\\CurrentControlSet\\Control\\GraphicsDrivers\\HwSchMode", from: "1", to: "2" }] },
   { id: "nv-power", name: "Prefer maximum performance", category: "GPU / NVIDIA", summary: "NVIDIA power management mode for all games", risk: "low", status: "not-applied",
     changes: [{ kind: "nvidia", target: "Base profile > Power management mode", from: "Normal", to: "Prefer maximum performance" }] },
-  { id: "nv-latency", name: "Low Latency Mode: On", category: "GPU / NVIDIA", summary: "Limits queued frames to cut input lag", risk: "low", status: "not-applied",
+  { id: "nv-latency", recommended: true, name: "Low Latency Mode: On", category: "GPU / NVIDIA", summary: "Limits queued frames to cut input lag", risk: "low", status: "not-applied",
     changes: [{ kind: "nvidia", target: "Base profile > Low Latency Mode", from: "Off", to: "On" }] },
   { id: "framegen", name: "Frame generation mod (dlssg-to-fsr3)", category: "GPU / NVIDIA", summary: "Adds FSR 3 frame generation to DLSS 3 games", risk: "medium", status: "not-applied",
     changes: [{ kind: "setting", target: "Game folder > version.dll, dlssg_to_fsr3_amd_is_better.dll", from: "(absent)", to: "Installed with backup" }] },
   { id: "x3d-pin", name: "X3D cache-CCD pinning", category: "CPU / AMD", summary: "Keeps games on the V-Cache cores", risk: "low", status: "unavailable",
     unavailableReason: "The 7800X3D has a single CCD, so there is nothing to pin.", changes: [] },
-  { id: "mmcss", name: "Game scheduling priority (MMCSS)", category: "CPU / AMD", summary: "Raises CPU and GPU priority for game threads", risk: "medium", status: "not-applied",
+  { id: "mmcss", recommended: true, name: "Game scheduling priority (MMCSS)", category: "CPU / AMD", summary: "Raises CPU and GPU priority for game threads", risk: "medium", status: "not-applied",
     changes: [
       { kind: "registry", target: `${MMCSS}\\SystemResponsiveness`, from: "20", to: "10" },
       { kind: "registry", target: `${MMCSS}\\Tasks\\Games\\GPU Priority`, from: "8", to: "8" },
@@ -150,13 +193,13 @@ const tweaks: Tweak[] = [
     ] },
   { id: "timer-res", name: "Global timer resolution requests", category: "CPU / AMD", summary: "Lets a game's 0.5 ms timer apply system-wide", risk: "medium", status: "not-applied",
     changes: [{ kind: "registry", target: "HKLM\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\kernel\\GlobalTimerResolutionRequests", from: "(not set)", to: "1" }] },
-  { id: "net-throttle", name: "Network throttling off", category: "Network", summary: "Removes the multimedia packet cap", risk: "low", status: "applied",
+  { id: "net-throttle", recommended: true, name: "Network throttling off", category: "Network", summary: "Removes the multimedia packet cap", risk: "low", status: "applied",
     changes: [{ kind: "registry", target: `${MMCSS}\\NetworkThrottlingIndex`, from: "10", to: "0xFFFFFFFF" }] },
-  { id: "dns", name: "Faster DNS (1.1.1.1)", category: "Network", summary: "Measured 31 ms faster than your ISP's resolver", risk: "low", status: "not-applied",
+  { id: "dns", recommended: true, name: "Faster DNS (1.1.1.1)", category: "Network", summary: "Measured 31 ms faster than your ISP's resolver", risk: "low", status: "not-applied",
     changes: [{ kind: "setting", target: "Ethernet > IPv4 DNS servers", from: "Automatic (DHCP)", to: "1.1.1.1, 1.0.0.1" }] },
   { id: "sysmain", name: "SysMain on demand", category: "Windows services", summary: "Stops prefetching while a game is running", risk: "medium", status: "not-applied",
     changes: [{ kind: "service", target: "SysMain", from: "Automatic", to: "Manual" }] },
-  { id: "dvr", name: "Xbox Game Bar background recording off", category: "Windows services", summary: "Stops automatic clip capture", risk: "low", status: "applied",
+  { id: "dvr", recommended: true, name: "Xbox Game Bar background recording off", category: "Windows services", summary: "Stops automatic clip capture", risk: "low", status: "applied",
     changes: [{ kind: "registry", target: "HKCU\\System\\GameConfigStore\\GameDVR_Enabled", from: "1", to: "0" }] },
   { id: "diagtrack", name: "Connected User Experiences paused while gaming", category: "Windows services", summary: "Pauses telemetry uploads during sessions", risk: "high", status: "not-applied",
     changes: [{ kind: "service", target: "DiagTrack", from: "Automatic", to: "Manual (resumed after the game)" }] },
@@ -202,6 +245,61 @@ let log: LogEntry[] = [
 
 let settings: Settings = { startWithWindows: true, restorePointFirst: true, refreshMs: 1000, tempUnit: "C", gameWatcher: true, claudeKey: "" }
 
+const health: HealthFinding[] = [
+  { id: "refresh", area: "Display", check: "Refresh rate", severity: "problem", detail: "Display 1 runs at 60 Hz but supports 165 Hz at 2560x1440.", fix: "Switch the display to 165 Hz.", fixKind: "auto",
+    changes: [{ kind: "setting", target: "Display 1 > refresh rate", from: "60 Hz", to: "165 Hz" }] },
+  { id: "rebar", area: "GPU", check: "Resizable BAR", severity: "warn", detail: "Off (BAR1 is 256 MiB). Some games gain 3-10% with it on.", fix: "In the BIOS turn on Above 4G Decoding and Re-Size BAR Support.", fixKind: "bios" },
+  { id: "driver", area: "GPU", check: "GPU driver", severity: "ok", detail: "591.44, released 12 days ago.", fix: "" },
+  { id: "expo", area: "Memory", check: "RAM speed", severity: "ok", detail: "DDR5-6000 with EXPO on, dual channel.", fix: "" },
+  { id: "chipset", area: "CPU", check: "AMD chipset driver", severity: "ok", detail: "7.06.02.123 installed.", fix: "" },
+  { id: "pbo", area: "CPU", check: "Curve Optimizer", severity: "info", detail: "A negative all-core offset usually lowers temps 5-8 °C on the 7800X3D with no FPS loss.", fix: "BIOS > PBO > Curve Optimizer > All cores > Negative 15, then test stability.", fixKind: "bios" },
+  { id: "hdd", area: "Storage", check: "Game library drive", severity: "warn", detail: "Steam library D:\\SteamLibrary is on a hard drive (ST2000DM008). Expect long loads and stutter in open-world games.", fix: "Move your most-played games to the NVMe drive C:.", fixKind: "manual" },
+  { id: "space", area: "Storage", check: "Free space C:", severity: "ok", detail: "412 GB free (41%).", fix: "" },
+  { id: "startup", area: "Windows", check: "Startup programs", severity: "warn", detail: "14 programs start with Windows, including 3 launchers and 2 RGB tools.", fix: "Disable the 6 that don't need to run at sign-in.", fixKind: "auto",
+    changes: [
+      { kind: "registry", target: "HKCU\\...\\Run\\EpicGamesLauncher", from: "Enabled", to: "Disabled" },
+      { kind: "registry", target: "HKCU\\...\\Run\\EADM", from: "Enabled", to: "Disabled" },
+      { kind: "registry", target: "HKCU\\...\\Run\\Battle.net", from: "Enabled", to: "Disabled" },
+      { kind: "registry", target: "HKLM\\...\\Run\\iCUE", from: "Enabled", to: "Disabled" },
+      { kind: "registry", target: "HKLM\\...\\Run\\SignalRgb", from: "Enabled", to: "Disabled" },
+      { kind: "registry", target: "HKCU\\...\\Run\\Spotify", from: "Enabled", to: "Disabled" },
+    ] },
+  { id: "hvci", area: "Windows", check: "Memory Integrity", severity: "info", detail: "On. It protects against malicious drivers and can cost 1-5% FPS in some games.", fix: "Microsoft recommends leaving it on; turning it off is your call.", fixKind: "manual" },
+  { id: "wifi", area: "Network", check: "Connection", severity: "ok", detail: "Wired, 2.5 Gbps. Router 1 ms, internet 14 ms, no loss.", fix: "" },
+]
+
+function frameSeries(avgMs: number, spikes: number, n = 600): number[] {
+  const out: number[] = []
+  let v = avgMs
+  for (let i = 0; i < n; i++) {
+    v = v + (avgMs - v) * 0.2 + (Math.random() - 0.5) * avgMs * 0.12
+    out.push(Math.random() < spikes / n ? avgMs * (2.2 + Math.random() * 1.5) : Math.max(avgMs * 0.7, v))
+  }
+  return out
+}
+
+const benchmarks: BenchmarkRun[] = [
+  { id: "b1", game: "Cyberpunk 2077", label: "baseline", when: "2026-12-16 18:30", avgFps: 92.4, low1Fps: 61.8, low01Fps: 44.0, stutters: 23, latencyMs: 38.2, frameTimes: frameSeries(10.8, 23), tweaks: [] },
+  { id: "b2", game: "Cyberpunk 2077", label: "165 Hz + HAGS", when: "2026-12-16 18:52", avgFps: 94.1, low1Fps: 66.5, low01Fps: 50.3, stutters: 15, latencyMs: 35.9, frameTimes: frameSeries(10.6, 15), tweaks: ["hags", "power-plan"] },
+  { id: "b3", game: "Cyberpunk 2077", label: "profile on", when: "2026-12-17 22:10", avgFps: 97.8, low1Fps: 72.9, low01Fps: 58.7, stutters: 6, latencyMs: 31.4, frameTimes: frameSeries(10.2, 6), tweaks: ["hags", "power-plan", "nv-latency", "dvr"] },
+  { id: "b4", game: "Helldivers 2", label: "baseline", when: "2026-12-09 23:20", avgFps: 118.3, low1Fps: 74.0, low01Fps: 51.2, stutters: 31, latencyMs: 29.8, frameTimes: frameSeries(8.5, 31), tweaks: [] },
+  { id: "b5", game: "Helldivers 2", label: "profile on", when: "2026-12-10 00:05", avgFps: 121.0, low1Fps: 83.6, low01Fps: 63.9, stutters: 12, latencyMs: 27.2, frameTimes: frameSeries(8.3, 12), tweaks: ["hags", "power-plan", "nv-latency"] },
+]
+
+// ---------------------------------------------------------------- activity
+
+let activity: Activity | null = null
+const activityListeners = new Set<(a: Activity | null) => void>()
+function emit(text: string, link?: Activity["link"]) {
+  activity = { time: stamp(new Date()).slice(11), text, link }
+  activityListeners.forEach((l) => l(activity))
+}
+export function onActivity(cb: (a: Activity | null) => void): () => void {
+  activityListeners.add(cb)
+  cb(activity)
+  return () => { activityListeners.delete(cb) }
+}
+
 // ---------------------------------------------------------------- telemetry
 
 let last: Telemetry = { t: Date.now(), cpuTemp: 62, cpuLoad: 38, cpuClock: 4950, gpuTemp: 58, gpuLoad: 71, gpuClock: 1905, ramUsedGb: 14.2 }
@@ -240,7 +338,65 @@ export function subscribeTelemetry(cb: (s: Telemetry) => void, intervalMs = sett
 export const api = {
   async getSystemInfo(): Promise<SystemInfo> { return { ...system } },
   async getScore(): Promise<SystemScore> {
-    return { score: 86, reason: "XMP on, driver current. Resizable BAR is off." }
+    const factors: ScoreFactor[] = [
+      { label: "Refresh rate", points: health.find((h) => h.id === "refresh")!.severity === "ok" ? 20 : 0, max: 20, findingId: "refresh" },
+      { label: "Memory speed", points: 20, max: 20 },
+      { label: "Drivers", points: 15, max: 15 },
+      { label: "Resizable BAR", points: 0, max: 10, findingId: "rebar" },
+      { label: "Game storage", points: 5, max: 10, findingId: "hdd" },
+      { label: "Background load", points: health.find((h) => h.id === "startup")!.severity === "ok" ? 10 : 6, max: 10, findingId: "startup" },
+      { label: "Recommended tweaks", points: Math.round((tweaks.filter((t) => t.recommended && t.status === "applied").length / tweaks.filter((t) => t.recommended).length) * 15), max: 15 },
+    ]
+    const score = factors.reduce((a, f) => a + f.points, 0)
+    const worst = factors.filter((f) => f.points < f.max).sort((a, b) => (b.max - b.points) - (a.max - a.points))[0]
+    return { score, factors, reason: worst ? `Biggest gain: ${worst.label.toLowerCase()} (+${worst.max - worst.points}).` : "Nothing left to fix." }
+  },
+  async getHealth(): Promise<HealthFinding[]> { await wait(250); return health.map((h) => ({ ...h })) },
+  async fixFinding(id: string, opts: ApplyOptions): Promise<void> {
+    const f = health.find((h) => h.id === id)
+    if (!f || f.fixKind !== "auto") return
+    const total = (f.changes?.length ?? 0) + (opts.createRestorePoint ? 1 : 0)
+    let done = 0
+    if (opts.createRestorePoint) { opts.onProgress?.(0, total, "Creating restore point"); await wait(600); done++ }
+    for (const c of f.changes ?? []) {
+      opts.onProgress?.(done, total, c.target); await wait(200)
+      log.unshift({ id: `l${Date.now()}${Math.random()}`, time: stamp(new Date()), area: c.kind, target: c.target, from: c.from, to: c.to, reverted: false })
+      done++
+    }
+    f.severity = "ok"
+    f.detail = f.id === "refresh" ? "Display 1 runs at 165 Hz, its highest refresh rate." : "6 startup programs disabled; 8 remain."
+    f.fix = ""
+    emit(`Fixed: ${f.check}`, "restore")
+  },
+  async getBenchmarks(): Promise<BenchmarkRun[]> { return benchmarks.map((b) => ({ ...b })) },
+  async recordBenchmark(game: string, label: string, seconds: number, onProgress?: (s: number) => void): Promise<BenchmarkRun> {
+    for (let i = 1; i <= seconds; i++) { await wait(60); onProgress?.(i) }
+    const base = benchmarks.filter((b) => b.game === game).slice(-1)[0]
+    const avg = (base?.avgFps ?? 100) * (1 + (Math.random() - 0.3) * 0.04)
+    const run: BenchmarkRun = {
+      id: `b${Date.now()}`, game, label, when: stamp(new Date()).slice(0, 16),
+      avgFps: +avg.toFixed(1), low1Fps: +(avg * 0.74).toFixed(1), low01Fps: +(avg * 0.6).toFixed(1),
+      stutters: Math.round(Math.random() * 10), latencyMs: +(30 + Math.random() * 4).toFixed(1),
+      frameTimes: frameSeries(1000 / avg, 8), tweaks: tweaks.filter((t) => t.status === "applied").map((t) => t.id),
+    }
+    benchmarks.push(run)
+    emit(`Recorded ${game} · ${label}: ${run.avgFps} FPS average`, "benchmarks")
+    return run
+  },
+  async revertTweak(id: string): Promise<void> {
+    const t = tweaks.find((x) => x.id === id)
+    if (!t) return
+    await wait(300)
+    t.status = "not-applied"
+    for (const c of t.changes) log.unshift({ id: `l${Date.now()}${Math.random()}`, time: stamp(new Date()), area: c.kind, target: c.target, from: c.to, to: c.from, reverted: false })
+    emit(`Reverted: ${t.name}`, "restore")
+  },
+  async getAppVersion(): Promise<string> {
+    if (isTauri()) {
+      const { invoke } = await import("@tauri-apps/api/core")
+      return invoke<string>("app_version")
+    }
+    return "0.4.0"
   },
   async getTweaks(): Promise<Tweak[]> { return tweaks.map((t) => ({ ...t })) },
 
@@ -262,12 +418,13 @@ export const api = {
       done++
     }
     opts.onProgress?.(done, total, "Done")
+    emit(`Applied ${todo.length} ${todo.length === 1 ? "optimization" : "optimizations"}${opts.createRestorePoint ? " after a restore point" : ""}`, "restore")
   },
 
   async getGames(): Promise<Game[]> { return games.map((g) => ({ ...g, profile: structuredClone(g.profile) })) },
   async saveProfile(id: string, profile: GameProfile): Promise<void> {
     const g = games.find((x) => x.id === id)
-    if (g) { g.profile = structuredClone(profile); g.profileActive = true }
+    if (g) { g.profile = structuredClone(profile); g.profileActive = true; emit(`Saved profile: ${g.name}`) }
     await wait(150)
   },
 
@@ -275,6 +432,7 @@ export const api = {
   async createRestorePoint(description = "Manual restore point"): Promise<void> {
     await wait(600)
     restorePoints.unshift({ id: `rp${Date.now()}`, created: stamp(new Date()), description, type: "Manual", sizeMb: 380 })
+    emit("Restore point created", "restore")
   },
   async restore(_id: string): Promise<void> { await wait(400) },
 
@@ -282,10 +440,11 @@ export const api = {
   async revert(id: string): Promise<void> {
     await wait(250)
     log = log.map((l) => (l.id === id ? { ...l, reverted: true } : l))
+    emit("Change reverted", "restore")
   },
 
   async getSettings(): Promise<Settings> { return { ...settings } },
-  async saveSettings(s: Settings): Promise<void> { settings = { ...s }; await wait(150) },
+  async saveSettings(s: Settings): Promise<void> { settings = { ...s }; await wait(150); emit("Settings saved") },
 }
 
 /** True when a tweak edits the registry or a service and must be confirmed first. */

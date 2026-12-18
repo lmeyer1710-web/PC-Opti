@@ -54,3 +54,12 @@ One framed panel, max width 720px, ruled rows (52px): label + helper text on the
 | Screen title, dialog title, game name | `--text-title` 15px |
 | Telemetry values | `--text-metric` 28px |
 | System score | `--text-score` 48px |
+
+## 0.4 additions
+
+- Nav: 01 Overview, 02 Health check, 03 Optimizations, 04 Benchmarks, 05 Game profiles, 06 Restore & log, 07 Settings.
+- **Health check:** band of severity counts (dot + caption + title number), "Checked hh:mm:ss", flush primary "Run health check". Table grouped by area: Check, Result, Details, How to fix, Action (Fix = secondary; BIOS steps = ghost; "By you" = dim text).
+- **Benchmarks:** band of game tabs (seamed cells, cyan bar), run count, flush primary "Record benchmark". Five readouts with deltas vs baseline (green better, red worse; lower is better for stutters and latency). 200px frame-time graph, selected run cyan, baseline dashed. Ruled runs table; row click selects.
+- **Overview:** score breakdown band below the system band, seven seamed cells, short factors in amber and clickable.
+- **Optimizations:** band gains search input and ghost "Select recommended · n". "+"/"−" expands a row into a seam-topped four-column change list. Applied rows show ghost "Revert" (opens the change dialog with from/to swapped).
+- **Top bar:** activity cell after the title cell: time (dim), text, cyan "View log" link.

@@ -2,7 +2,7 @@
 import { chromium } from "playwright-core"
 
 const base = process.env.BASE_URL ?? "http://localhost:1420"
-const screens = ["overview", "optimizations", "profiles", "restore", "settings"]
+const screens = ["overview", "health", "optimizations", "benchmarks", "profiles", "restore", "settings"]
 const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH ?? "/usr/bin/google-chrome", args: ["--no-sandbox"] })
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
 let failures = 0

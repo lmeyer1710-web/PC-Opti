@@ -13,18 +13,20 @@ interface Props {
   description: string
   changes: Change[]
   confirmLabel: string
+  /** Hide the restore-point option for actions that change nothing on disk (e.g. a restart). */
+  restorePointOption?: boolean
   onConfirm: (opts: { createRestorePoint: boolean; onProgress: (done: number, total: number, label: string) => void }) => Promise<void>
 }
 
 const kindLabel: Record<Change["kind"], string> = { registry: "Registry", service: "Service", powercfg: "Power plan", nvidia: "NVIDIA", setting: "Setting" }
 
 /** Lists the exact changes before anything touches the registry or a service. */
-export function ChangeDialog({ open, onOpenChange, title, description, changes, confirmLabel, onConfirm }: Props) {
+export function ChangeDialog({ open, onOpenChange, title, description, changes, confirmLabel, onConfirm, restorePointOption = true }: Props) {
   const [restorePoint, setRestorePoint] = useState(true)
   const [progress, setProgress] = useState<{ done: number; total: number; label: string } | null>(null)
 
   const run = async () => {
-    await onConfirm({ createRestorePoint: restorePoint, onProgress: (done, total, label) => setProgress({ done, total, label }) })
+    await onConfirm({ createRestorePoint: restorePointOption && restorePoint, onProgress: (done, total, label) => setProgress({ done, total, label }) })
     setProgress(null)
     onOpenChange(false)
   }
@@ -65,10 +67,12 @@ export function ChangeDialog({ open, onOpenChange, title, description, changes, 
           </div>
         )}
         <DialogFooter>
-          <label htmlFor="rp-first" className="mr-auto flex items-center gap-3 px-6">
-            <Checkbox id="rp-first" checked={restorePoint} onCheckedChange={(v) => setRestorePoint(v === true)} disabled={!!progress} />
-            Create restore point first
-          </label>
+          {restorePointOption ? (
+            <label htmlFor="rp-first" className="mr-auto flex items-center gap-3 px-6">
+              <Checkbox id="rp-first" checked={restorePoint} onCheckedChange={(v) => setRestorePoint(v === true)} disabled={!!progress} />
+              Create restore point first
+            </label>
+          ) : <span className="mr-auto" />}
           <Button variant="ghost" size="band" className="border-0 border-l border-l-seam" onClick={() => onOpenChange(false)} disabled={!!progress}>Cancel</Button>
           <Button variant="primary" size="band" onClick={run} disabled={!!progress}>{confirmLabel}</Button>
         </DialogFooter>

@@ -5,6 +5,7 @@ import { LineGraph } from "@/components/LineGraph"
 import { api, type SystemInfo, type SystemScore } from "@/lib/api"
 import { useTelemetry } from "@/lib/useTelemetry"
 import { cn } from "@/lib/utils"
+import { go } from "@/lib/nav"
 
 function Readout({ label, value, unit, className }: { label: string; value: string; unit: string; className?: string }) {
   return (
@@ -52,7 +53,7 @@ export function Overview() {
         />
       </div>
 
-      <div className="grid grid-cols-4 divide-x divide-seam">
+      <div className="grid grid-cols-4 divide-x divide-seam border-b border-seam">
         <div className="flex flex-col gap-2 px-4 py-3">
           <span className="caption">Memory</span>
           <span className="flex items-baseline gap-1">
@@ -79,6 +80,31 @@ export function Overview() {
             <span className="text-fg-muted">/ 100</span>
           </span>
           <span className="text-fg-muted">{score?.reason}</span>
+        </div>
+      </div>
+
+      <div className="flex items-stretch">
+        <span className="caption flex w-40 shrink-0 items-center border-r border-seam px-4">Score breakdown</span>
+        <div className="grid flex-1 grid-cols-7 divide-x divide-seam">
+          {score?.factors.map((f) => {
+            const short = f.points < f.max
+            const body = (
+              <>
+                <span className="w-full truncate text-fg-muted">{f.label}</span>
+                <span className="flex items-baseline gap-1">
+                  <span className={cn("font-medium", short ? "text-risk-medium" : "text-fg")}>{f.points}</span>
+                  <span className="text-fg-dim">/ {f.max}</span>
+                </span>
+              </>
+            )
+            return short && f.findingId ? (
+              <button key={f.label} title={`${f.label}: open in Health`} onClick={() => go("health", f.findingId)} className="flex min-w-0 flex-col items-start gap-1 px-3 py-2 text-left transition-colors hover:bg-panel-raised">{body}</button>
+            ) : short ? (
+              <button key={f.label} title={`${f.label}: open Optimizations`} onClick={() => go("optimizations")} className="flex min-w-0 flex-col items-start gap-1 px-3 py-2 text-left transition-colors hover:bg-panel-raised">{body}</button>
+            ) : (
+              <div key={f.label} title={f.label} className="flex min-w-0 flex-col gap-1 px-3 py-2">{body}</div>
+            )
+          })}
         </div>
       </div>
     </Card>

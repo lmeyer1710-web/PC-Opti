@@ -48,3 +48,13 @@ src/screens/         the five screens
 src/lib/api.ts       typed mock API (swap for Tauri commands)
 src-tauri/           Tauri 2 shell
 ```
+
+## What's new in 0.4
+
+- **Health check:** finds what's actually holding the PC back (refresh rate, Resizable BAR, drivers, RAM speed, game drive, startup load) and fixes it, after showing the exact changes. BIOS-only fixes get the steps and a "Restart into BIOS" option.
+- **Benchmarks:** record 60 s PresentMon runs per game and compare average FPS, 1% and 0.1% lows, stutters and latency against a baseline, with a frame-time graph.
+- **Score breakdown:** the Overview score is split into factors; any factor short of full marks opens the finding behind it.
+- **Optimizations:** search (names and registry keys), "Select recommended", an inline list of exact changes per row, and Revert on applied rows.
+- **Activity line:** the top bar confirms every action, with a link to the log.
+
+See `docs/review.md` for the review that drove these changes.

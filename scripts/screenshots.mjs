@@ -5,7 +5,7 @@ import { mkdirSync } from "node:fs"
 
 const base = process.env.BASE_URL ?? "http://localhost:1420"
 const suffix = process.argv[2] ? `-${process.argv[2]}` : ""
-const screens = ["overview", "optimizations", "profiles", "restore", "settings"]
+const screens = ["overview", "health", "optimizations", "benchmarks", "profiles", "restore", "settings"]
 const sizes = [[1440, 900], [1280, 720]]
 mkdirSync("screenshots", { recursive: true })
 
@@ -24,6 +24,15 @@ for (const [w, h] of sizes) {
   await page.waitForTimeout(400)
   await page.screenshot({ path: `screenshots/apply-dialog-${w}x${h}${suffix}.png` })
   await page.keyboard.press("Escape")
+  // Exact changes expanded inline, and a score factor opening its Health finding.
+  await page.locator("button[aria-expanded]").first().click()
+  await page.waitForTimeout(300)
+  await page.screenshot({ path: `screenshots/optimizations-expanded-${w}x${h}${suffix}.png` })
+  await page.goto(`${base}/#/overview`)
+  await page.waitForTimeout(800)
+  await page.locator('button[title$="open in Health"]').first().click()
+  await page.waitForTimeout(800)
+  await page.screenshot({ path: `screenshots/health-from-score-${w}x${h}${suffix}.png` })
   await page.goto(`${base}/#/settings`)
   await page.waitForTimeout(500)
   await page.keyboard.press("Tab")
