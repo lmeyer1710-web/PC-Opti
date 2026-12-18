@@ -195,6 +195,26 @@ function Invoke-FrameGenMenu {
     Write-Host 'Installed. Start the game and turn on DLSS Frame Generation.' -ForegroundColor Green
 }
 
+function Invoke-FanMenu {
+    if (-not (Find-PCOptiHardwareLib)) {
+        if (-not (Read-YesNo 'The fan optimizer needs LibreHardwareMonitor (open-source sensor library). Download it from its official GitHub releases?')) { return }
+        Write-Host "Installed: $(Install-PCOptiHardwareLib)"
+        Write-Host 'Motherboard fans also need the PawnIO driver: https://pawnio.eu (install it, restart, then come back).' -ForegroundColor Yellow
+    }
+    $r = @(Get-PCOptiSensorReading)
+    Show-Table ($r | Select-Object Type, Hardware, Name, Value, Unit)
+    if (-not @($r | Where-Object Type -eq 'Control')) { Write-Host 'No controllable fans found. Install PawnIO (pawnio.eu) and restart; some boards are not supported.' -ForegroundColor Yellow; return }
+    Write-Host 'The optimizer takes 10-20 minutes and the fans will get loud. Press Ctrl+C to stop; fans always go back to automatic control.'
+    $cpuT = Read-Host 'CPU target temperature under load [80]'; if (-not $cpuT) { $cpuT = 80 }
+    $gpuT = Read-Host 'GPU target temperature under load [75]'; if (-not $gpuT) { $gpuT = 75 }
+    $load = if (Read-YesNo 'Use your game as the load instead of the built-in CPU stress? (start it first)') { 'Game' } else { 'Cpu' }
+    if (-not (Read-YesNo 'Start the fan optimizer now?')) { return }
+    Close-PCOptiHardware
+    $rep = Invoke-PCOptiFanOptimizer -Load $load -CpuTarget ([double]$cpuT) -GpuTarget ([double]$gpuT)
+    Write-Host (Format-PCOptiFanPlan -Report $rep) -ForegroundColor Green
+    if ((Test-PCOptiClaudeKey) -and (Read-YesNo 'Ask Claude to review these results?')) { Write-Host (Invoke-PCOptiClaudeFanReview) -ForegroundColor Cyan }
+}
+
 if ($Gui) { Show-PCOptiGui; return }
 if ($Health) { Invoke-HealthMenu; return }
 if ($Network) { Invoke-NetworkMenu; return }
@@ -213,6 +233,7 @@ while ($true) {
     Write-Host '  8. Clean temp files'
     Write-Host '  9. Show startup programs'
     Write-Host '  F. Frame generation mod (RTX 20/30)'
+    Write-Host '  C. Cooling: fan optimizer'
     Write-Host '  R. Revert everything PC-Opti changed'
     Write-Host '  G. Open the window'
     Write-Host '  Q. Quit'
@@ -228,6 +249,7 @@ while ($true) {
             '8' { if (Read-YesNo 'Delete temporary files? Files in use are skipped.') { $t = Clear-PCOptiTemp -DryRun:$DryRun; Write-Host "Freed about $($t.FreedMB) MB." } }
             '9' { Show-Table (Get-PCOptiStartupItem); Write-Host 'Turn off what you do not need in Task Manager > Startup apps.' }
             'F' { Invoke-FrameGenMenu }
+            'C' { Invoke-FanMenu }
             'R' { if (Read-YesNo 'Put back every setting PC-Opti changed?') { Show-Table (Undo-PCOptiTweak -DryRun:$DryRun); Write-Host 'Restart to finish.' } }
             'G' { Show-PCOptiGui }
             'Q' { return }

@@ -146,6 +146,33 @@ $script:Xaml = @'
         </DockPanel>
       </TabItem>
 
+      <TabItem Header="  Fans  ">
+        <DockPanel Margin="10">
+          <TextBlock DockPanel.Dock="Top" Style="{StaticResource Hint}" Text="Learns what each fan does under load, then finds the quietest speeds that keep your CPU and GPU at your target temperatures. It takes 10-20 minutes and the fans will get loud while it tests. Temperatures are checked every 2 seconds: above the safety limit all fans go to 100% and the test stops. Fans always go back to automatic control afterwards. You then enter the curves in your BIOS or the Fan Control app."/>
+          <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,8">
+            <Button x:Name="FanInstall" Content="Install sensor library"/>
+            <Button x:Name="FanPawn" Content="Get PawnIO driver"/>
+            <Button x:Name="FanSensors" Content="Show sensors"/>
+          </StackPanel>
+          <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,8">
+            <TextBlock Text="CPU target C" VerticalAlignment="Center" Margin="0,0,6,0"/><TextBox x:Name="FanCpuT" Width="40" Text="80" Margin="0,0,10,0" VerticalContentAlignment="Center"/>
+            <TextBlock Text="GPU target C" VerticalAlignment="Center" Margin="0,0,6,0"/><TextBox x:Name="FanGpuT" Width="40" Text="75" Margin="0,0,10,0" VerticalContentAlignment="Center"/>
+            <ComboBox x:Name="FanLoad" Width="210" Margin="0,0,10,0" SelectedIndex="0">
+              <ComboBoxItem Content="CPU stress (built in)"/><ComboBoxItem Content="My game (keep it running)"/>
+            </ComboBox>
+            <Button x:Name="FanRun" Content="Run optimizer"/>
+            <Button x:Name="FanStop" Content="Stop"/>
+            <Button x:Name="FanClaude" Content="Ask Claude to review"/>
+            <Button x:Name="FanSave" Content="Save plan as text"/>
+          </StackPanel>
+          <Grid>
+            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="400"/></Grid.ColumnDefinitions>
+            <DataGrid x:Name="FanGrid"/>
+            <TextBox x:Name="FanDetail" Grid.Column="1" Margin="10,0,0,0" IsReadOnly="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" FontFamily="Consolas"/>
+          </Grid>
+        </DockPanel>
+      </TabItem>
+
       <TabItem Header="  Ask Claude  ">
         <DockPanel Margin="10">
           <TextBlock DockPanel.Dock="Top" Style="{StaticResource Hint}" Text="Claude reads your latest health, network and benchmark results and suggests fixes. Nothing runs until you approve it, and a restore point is made first. Run the health check before asking."/>
@@ -203,7 +230,7 @@ function Register-PCOptiGridWrap {
     param($Grid)
     $Grid.Add_AutoGeneratingColumn({
             param($s, $e)
-            if (@('Detail', 'Fix', 'Why', 'Message', 'Note', 'Blocked', 'Item', 'Tweaks', 'CloseApps', 'Folder') -contains $e.PropertyName) {
+            if (@('Detail', 'Fix', 'Why', 'Message', 'Note', 'Blocked', 'Item', 'Tweaks', 'CloseApps', 'Folder', 'Role') -contains $e.PropertyName) {
                 $style = New-Object System.Windows.Style([System.Windows.Controls.TextBlock])
                 $style.Setters.Add((New-Object System.Windows.Setter([System.Windows.Controls.TextBlock]::TextWrappingProperty, [System.Windows.TextWrapping]::Wrap)))
                 $e.Column.ElementStyle = $style
@@ -220,7 +247,7 @@ function Register-PCOptiGridWrap {
 # Runs $Work in a background runspace with the module loaded, then calls
 # $Done($result, $errorText) on the UI thread.
 function Start-PCOptiGuiJob {
-    param([Parameter(Mandatory)][scriptblock]$Work, [object[]]$Arguments = @(), [Parameter(Mandatory)][scriptblock]$Done, [string]$Busy = 'Working...', $Button = $null)
+    param([Parameter(Mandatory)][scriptblock]$Work, [object[]]$Arguments = @(), [Parameter(Mandatory)][scriptblock]$Done, [string]$Busy = 'Working...', $Button = $null, [string]$ProgressFile = '')
     Set-PCOptiGuiStatus $Busy
     if ($Button) { $Button.IsEnabled = $false }
     $ps = [powershell]::Create()
@@ -230,11 +257,14 @@ function Start-PCOptiGuiJob {
     $handle = $ps.BeginInvoke()
     $timer = New-Object System.Windows.Threading.DispatcherTimer
     $timer.Interval = [TimeSpan]::FromMilliseconds(250)
-    $timer.Tag = @{ Ps = $ps; Handle = $handle; Done = $Done; Button = $Button }
+    $timer.Tag = @{ Ps = $ps; Handle = $handle; Done = $Done; Button = $Button; Progress = $ProgressFile }
     $timer.Add_Tick({
             param($tickTimer, $e)
             $st = $tickTimer.Tag
-            if (-not $st.Handle.IsCompleted) { return }
+            if (-not $st.Handle.IsCompleted) {
+                if ($st.Progress -and (Test-Path $st.Progress)) { try { Set-PCOptiGuiStatus ((Get-Content $st.Progress -Raw).Trim()) } catch { Write-Verbose 'progress busy' } }
+                return
+            }
             $tickTimer.Stop()
             $result = $null; $err = $null
             try {
@@ -314,7 +344,7 @@ function Show-PCOptiGui {
         $n = $_.Attributes | Where-Object { $_.LocalName -eq 'Name' } | Select-Object -First 1
         if ($n) { $ui[$n.Value] = $window.FindName($n.Value) }
     }
-    foreach ($g in 'HealthGrid', 'TweakGrid', 'ProfileGrid', 'BenchGrid', 'NetGrid', 'PingGrid', 'FixGrid', 'FgGrid') { Register-PCOptiGridWrap $ui[$g] }
+    foreach ($g in 'HealthGrid', 'TweakGrid', 'ProfileGrid', 'BenchGrid', 'NetGrid', 'PingGrid', 'FixGrid', 'FgGrid', 'FanGrid') { Register-PCOptiGridWrap $ui[$g] }
     $script:LastHealth = $null; $script:LastNetwork = $null; $script:LastClaude = $null; $script:RestoreDone = $false
 
     # ---------- Health ----------
@@ -567,6 +597,70 @@ function Show-PCOptiGui {
             catch { Show-PCOptiMessage $_.Exception.Message 'Frame gen mod' 'OK' 'Warning' | Out-Null }
         })
 
+    # ---------- Fans ----------
+    $showPlan = {
+        param($rep)
+        Set-PCOptiGridData $script:ui.FanGrid ($rep.Fans | Select-Object Fan, Role, Floor, LoadDuty, CpuEffect, GpuEffect, Follow)
+        $script:ui.FanDetail.Text = Format-PCOptiFanPlan -Report $rep
+    }
+    $script:ShowFanPlan = $showPlan
+    $prev = Get-PCOptiFanPlanReport
+    if ($prev) { & $showPlan $prev }
+    $ui.FanInstall.Add_Click({
+            if (Find-PCOptiHardwareLib) { Set-PCOptiGuiStatus "Sensor library already installed: $(Find-PCOptiHardwareLib)"; return }
+            if ((Show-PCOptiMessage 'Download LibreHardwareMonitor (open-source sensor library) from its official GitHub releases?' 'Install sensor library' 'YesNo' 'Question') -ne 'Yes') { return }
+            Start-PCOptiGuiJob -Button $script:ui.FanInstall -Busy 'Downloading LibreHardwareMonitor...' -Work { Install-PCOptiHardwareLib } -Done {
+                param($r, $err) Set-PCOptiGuiStatus $(if ($err) { "Install failed: $err" } else { 'Sensor library installed. Install the PawnIO driver too if you have not, then click Show sensors.' })
+            }
+        })
+    $ui.FanPawn.Add_Click({ Start-Process 'https://pawnio.eu'; Set-PCOptiGuiStatus 'Install PawnIO from its website, restart, then click Show sensors.' })
+    $ui.FanSensors.Add_Click({
+            try {
+                $r = @(Get-PCOptiSensorReading)
+                Set-PCOptiGridData $script:ui.FanGrid ($r | Select-Object Type, Hardware, Name, Value, Unit)
+                $ctl = @($r | Where-Object Type -eq 'Control').Count
+                Set-PCOptiGuiStatus $(if ($ctl) { "$ctl controllable fan(s) found." } else { 'No controllable fans found. Install PawnIO and restart; some motherboards are not supported.' })
+            }
+            catch { Show-PCOptiMessage $_.Exception.Message 'Fans' 'OK' 'Warning' | Out-Null }
+        })
+    $ui.FanRun.Add_Click({
+            $u = $script:ui
+            $cpuT = 80; $gpuT = 75
+            if (-not [double]::TryParse($u.FanCpuT.Text, [ref]$cpuT) -or $cpuT -lt 55 -or $cpuT -gt 88) { Show-PCOptiMessage 'Use a CPU target between 55 and 88 C.' 'Fans' | Out-Null; return }
+            if (-not [double]::TryParse($u.FanGpuT.Text, [ref]$gpuT) -or $gpuT -lt 55 -or $gpuT -gt 80) { Show-PCOptiMessage 'Use a GPU target between 55 and 80 C.' 'Fans' | Out-Null; return }
+            $load = if ($u.FanLoad.SelectedIndex -eq 1) { 'Game' } else { 'Cpu' }
+            $msg = "The fan optimizer takes 10-20 minutes. Fans will speed up and slow down, and get loud.`n`n" + $(if ($load -eq 'Game') { 'Start your game now and keep it running in the same scene until the test finishes.' } else { 'Your CPU will run at 100% during the test, so close other work.' }) + "`n`nStart?"
+            if ((Show-PCOptiMessage $msg 'Fan optimizer' 'YesNo' 'Warning') -ne 'Yes') { return }
+            Close-PCOptiHardware
+            $script:FanJobRunning = $true
+            Start-PCOptiGuiJob -Button $u.FanRun -Busy 'Fan optimizer starting...' -ProgressFile (Get-PCOptiPath 'fans-progress.txt') `
+                -Work { param($l, $c, $g) Invoke-PCOptiFanOptimizer -Load $l -CpuTarget $c -GpuTarget $g } -Arguments @($load, $cpuT, $gpuT) -Done {
+                param($r, $err)
+                $script:FanJobRunning = $false
+                if ($script:CloseAfterFan) { $script:ui.Window.Close(); return }
+                if ($err -and -not @($r | Where-Object { $_ })) { Set-PCOptiGuiStatus "Fan optimizer stopped: $err"; Show-PCOptiMessage "Fan optimizer stopped: $err`n`nFans are back on automatic control." 'Fans' 'OK' 'Warning' | Out-Null; return }
+                & $script:ShowFanPlan (@($r)[0])
+                Set-PCOptiGuiStatus 'Fan plan ready. Enter the curves in your BIOS or the Fan Control app. Fans are back on automatic control.'
+            }
+        })
+    $ui.FanStop.Add_Click({ Stop-PCOptiFanOptimizer; Set-PCOptiGuiStatus 'Stopping the fan optimizer; fans go back to automatic control...' })
+    $ui.FanClaude.Add_Click({
+            if (-not (Test-PCOptiClaudeKey)) { Show-PCOptiMessage 'Save an Anthropic API key on the Ask Claude tab first.' 'Fans' | Out-Null; return }
+            Start-PCOptiGuiJob -Button $script:ui.FanClaude -Busy 'Claude is reviewing your fan results...' -Work { Invoke-PCOptiClaudeFanReview } -Done {
+                param($r, $err)
+                if ($err -and -not $r) { Set-PCOptiGuiStatus $err; return }
+                $script:ui.FanDetail.Text = (Format-PCOptiFanPlan -Report (Get-PCOptiFanPlanReport)) + "`r`n`r`n--- Claude's review ---`r`n" + (@($r) -join "`n")
+                Set-PCOptiGuiStatus 'Claude reviewed your fan plan.'
+            }
+        })
+    $ui.FanSave.Add_Click({
+            $rep = Get-PCOptiFanPlanReport
+            if (-not $rep) { return }
+            $dlg = New-Object Microsoft.Win32.SaveFileDialog
+            $dlg.Filter = 'Text (*.txt)|*.txt'; $dlg.FileName = 'fan-plan.txt'
+            if ($dlg.ShowDialog()) { Set-Content -Path $dlg.FileName -Value $script:ui.FanDetail.Text; Set-PCOptiGuiStatus "Saved $($dlg.FileName)" }
+        })
+
     # ---------- Ask Claude ----------
     $updateKey = { $script:ui.CKeyState.Text = $(if (Test-PCOptiClaudeKey) { 'Key saved (encrypted for your Windows account).' } else { 'No key saved. Or use "Copy for Claude app" instead.' }) }
     & $updateKey
@@ -645,6 +739,17 @@ function Show-PCOptiGui {
     $refresh.Interval = [TimeSpan]::FromSeconds(10)
     $refresh.Add_Tick({ try { Update-PCOptiProfiles } catch { Write-Verbose $_ } })
     $refresh.Start()
-    $window.Add_Closed({ $refresh.Stop() })
+    $script:FanJobRunning = $false; $script:CloseAfterFan = $false
+    # Never quit while the fan test has fans under manual control.
+    $window.Add_Closing({
+            param($s, $e)
+            if ($script:FanJobRunning) {
+                $e.Cancel = $true
+                $script:CloseAfterFan = $true
+                Stop-PCOptiFanOptimizer
+                Set-PCOptiGuiStatus 'Stopping the fan test first. The window closes once fans are back on automatic control...'
+            }
+        })
+    $window.Add_Closed({ $refresh.Stop(); Close-PCOptiHardware })
     $null = $window.ShowDialog()
 }

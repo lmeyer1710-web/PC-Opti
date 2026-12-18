@@ -346,3 +346,46 @@ Describe 'Frame generation mod' {
         @(Get-PCOptiFrameGenInstall).Count | Should -Be 0
     }
 }
+
+Describe 'Fan planning' {
+    It 'speeds up only the fan that helps, until the target is met' {
+        $fans = @(
+            [pscustomobject]@{ Name = 'cpu'; Floor = 30; CpuGain = 0.2; GpuGain = 0; NoiseWeight = 1; Locked = $false }
+            [pscustomobject]@{ Name = 'case'; Floor = 30; CpuGain = 0.05; GpuGain = 0; NoiseWeight = 1; Locked = $false }
+        )
+        $p = Get-PCOptiFanPlan -Fans $fans -CpuAt50 85 -CpuTarget 80
+        $p.Duty['cpu'] | Should -Be 80
+        $p.Duty['case'] | Should -Be 30
+        $p.PredictedCpu | Should -BeLessOrEqual 80
+    }
+    It 'keeps fans that do nothing at their floor' {
+        $fans = @([pscustomobject]@{ Name = 'useless'; Floor = 25; CpuGain = 0; GpuGain = 0; NoiseWeight = 1; Locked = $false })
+        (Get-PCOptiFanPlan -Fans $fans -CpuAt50 95 -CpuTarget 80).Duty['useless'] | Should -Be 25
+    }
+    It 'prefers the quieter fan when two help equally' {
+        $fans = @(
+            [pscustomobject]@{ Name = 'loud'; Floor = 30; CpuGain = 0.1; GpuGain = 0; NoiseWeight = 3; Locked = $false }
+            [pscustomobject]@{ Name = 'quiet'; Floor = 30; CpuGain = 0.1; GpuGain = 0; NoiseWeight = 1; Locked = $false }
+        )
+        $p = Get-PCOptiFanPlan -Fans $fans -CpuAt50 80 -CpuTarget 80
+        $p.Duty['quiet'] | Should -BeGreaterThan $p.Duty['loud']
+    }
+    It 'considers the GPU target too' {
+        $fans = @([pscustomobject]@{ Name = 'gpu'; Floor = 30; CpuGain = 0; GpuGain = 0.2; NoiseWeight = 1; Locked = $false })
+        $p = Get-PCOptiFanPlan -Fans $fans -CpuAt50 60 -GpuAt50 80 -CpuTarget 80 -GpuTarget 75
+        $p.Duty['gpu'] | Should -Be 75
+    }
+    It 'builds a rising curve that ends at 100%' {
+        $c = @(New-PCOptiFanCurve -Floor 30 -LoadDuty 70 -Target 80 -Limit 92)
+        $c.Count | Should -Be 4
+        $c[-1].Duty | Should -Be 100
+        for ($i = 1; $i -lt $c.Count; $i++) { $c[$i].Duty | Should -BeGreaterOrEqual $c[$i - 1].Duty; $c[$i].TempC | Should -BeGreaterThan $c[$i - 1].TempC }
+    }
+    It 'formats a plan as readable text' {
+        $rep = [pscustomobject]@{ When = 'now'; Load = 'Cpu'; Targets = [pscustomobject]@{ Cpu = 80; Gpu = 75 }
+            Fans = @([pscustomobject]@{ Fan = 'Fan #1'; Role = 'Mostly cools the CPU'; Follow = 'CPU'; Curve = @(New-PCOptiFanCurve -Floor 30 -LoadDuty 70 -Target 80 -Limit 92) }) }
+        $t = Format-PCOptiFanPlan -Report $rep
+        $t | Should -Match 'Fan #1'
+        $t | Should -Match '80 C -> 70%'
+    }
+}

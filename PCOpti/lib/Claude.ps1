@@ -51,6 +51,7 @@ function Get-PCOptiSystemSummary {
         HealthFindings = @($health | Select-Object Status, Area, Check, Detail)
         NetworkFindings = $(if ($network) { @($network.Findings | Select-Object Status, Check, Detail) } else { @() })
         RecentBenchmarks = $bench
+        FanPlan = $(try { Get-PCOptiFanPlanReport } catch { $null })
         RecentPCOptiErrors = $errors
     }
 }
@@ -87,6 +88,30 @@ function Get-PCOptiClaudeTool {
     }
 }
 
+function Invoke-PCOptiClaudeRequest {
+    param([Parameter(Mandatory)][hashtable]$Body)
+    $json = ConvertTo-Json -InputObject $Body -Depth 20
+    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+    $headers = @{ 'x-api-key' = (Get-PCOptiClaudeKeyPlain); 'anthropic-version' = '2023-06-01' }
+    try {
+        return (Invoke-RestMethod -Uri $script:ClaudeApi -Method Post -Headers $headers -ContentType 'application/json' -Body ([Text.Encoding]::UTF8.GetBytes($json)))
+    }
+    catch {
+        $msg = $_.Exception.Message
+        if ($_.ErrorDetails -and $_.ErrorDetails.Message) { $msg = $_.ErrorDetails.Message }
+        Write-PCOptiLog "Claude request failed: $msg" -File 'errors.log'
+        throw "Claude request failed: $msg"
+    }
+}
+
+# Plain text answer from Claude.
+function Invoke-PCOptiClaudeText {
+    param([Parameter(Mandatory)][string]$System, [Parameter(Mandatory)][string]$Text, [int]$MaxTokens = 1500)
+    $body = @{ model = (Get-PCOptiSetting).ClaudeModel; max_tokens = $MaxTokens; system = $System; messages = @(@{ role = 'user'; content = $Text }) }
+    $resp = Invoke-PCOptiClaudeRequest -Body $body
+    return ((@($resp.content) | Where-Object { $_.type -eq 'text' } | ForEach-Object { $_.text }) -join "`n").Trim()
+}
+
 function Invoke-PCOptiClaudeAnalysis {
     [CmdletBinding()]
     param([string]$Question = '')
@@ -118,18 +143,7 @@ $tweakIds
         tool_choice = @{ type = 'tool'; name = 'propose_fixes' }
         messages = @(@{ role = 'user'; content = $userText })
     }
-    $json = ConvertTo-Json -InputObject $body -Depth 20
-    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
-    $headers = @{ 'x-api-key' = (Get-PCOptiClaudeKeyPlain); 'anthropic-version' = '2023-06-01' }
-    try {
-        $resp = Invoke-RestMethod -Uri $script:ClaudeApi -Method Post -Headers $headers -ContentType 'application/json' -Body ([Text.Encoding]::UTF8.GetBytes($json))
-    }
-    catch {
-        $msg = $_.Exception.Message
-        if ($_.ErrorDetails -and $_.ErrorDetails.Message) { $msg = $_.ErrorDetails.Message }
-        Write-PCOptiLog "Claude request failed: $msg" -File 'errors.log'
-        throw "Claude request failed: $msg"
-    }
+    $resp = Invoke-PCOptiClaudeRequest -Body $body
     $tool = $resp.content | Where-Object { $_.type -eq 'tool_use' } | Select-Object -First 1
     if (-not $tool) { throw 'Claude did not return any fixes.' }
     $i = 0
