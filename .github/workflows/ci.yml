@@ -5,43 +5,19 @@ on:
   pull_request:
 
 jobs:
-  test:
-    runs-on: windows-latest
+  ui:
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-
-      - name: Install Pester and PSScriptAnalyzer
-        shell: powershell
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Type-check and build
+        run: npm run build
+      - name: Style rules (computed styles in Chrome)
         run: |
-          Install-PackageProvider -Name NuGet -MinimumVersion 2.8.5.201 -Force -Scope CurrentUser | Out-Null
-          Set-PSRepository -Name PSGallery -InstallationPolicy Trusted
-          Install-Module Pester -MinimumVersion 5.5.0 -Force -SkipPublisherCheck -Scope CurrentUser
-          Install-Module PSScriptAnalyzer -Force -Scope CurrentUser
-
-      - name: Lint (PSScriptAnalyzer)
-        shell: powershell
-        run: |
-          $results = Invoke-ScriptAnalyzer -Path . -Recurse -Settings ./PSScriptAnalyzerSettings.psd1
-          $results | Format-Table Severity, RuleName, ScriptName, Line, Message -AutoSize -Wrap
-          $errors = @($results | Where-Object Severity -eq 'Error')
-          if ($errors.Count) { Write-Error "$($errors.Count) analyzer error(s)"; exit 1 }
-
-      - name: Tests on Windows PowerShell 5.1
-        shell: powershell
-        run: |
-          Import-Module Pester -MinimumVersion 5.5.0
-          $c = New-PesterConfiguration
-          $c.Run.Path = './tests'
-          $c.Run.Exit = $true
-          $c.Output.Verbosity = 'Detailed'
-          Invoke-Pester -Configuration $c
-
-      - name: Tests on PowerShell 7
-        shell: pwsh
-        run: |
-          Install-Module Pester -MinimumVersion 5.5.0 -Force -SkipPublisherCheck -Scope CurrentUser
-          Import-Module Pester -MinimumVersion 5.5.0
-          $c = New-PesterConfiguration
-          $c.Run.Path = './tests'
-          $c.Run.Exit = $true
-          Invoke-Pester -Configuration $c
+          npx vite --port 1420 &
+          npx wait-on http://localhost:1420 --timeout 60000
+          npm run check:style
