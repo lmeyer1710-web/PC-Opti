@@ -414,12 +414,12 @@ Describe 'Ryzen core groups' {
     It 'finds the cache and frequency CCDs on a dual-CCD X3D chip' {
         $l3 = @(
             [pscustomobject]@{ SizeBytes = 96MB; Mask = [uint64]0x0000FFFF; Group = 0 }
-            [pscustomobject]@{ SizeBytes = 32MB; Mask = [uint64]0xFFFF0000; Group = 0 }
+            [pscustomobject]@{ SizeBytes = 32MB; Mask = [uint64]4294901760; Group = 0 }
         )
         $c = Get-PCOptiCcdLayout -L3 $l3
         $c.HasVCache | Should -BeTrue
         $c.CacheMask | Should -Be 0x0000FFFF
-        $c.FrequencyMask | Should -Be 0xFFFF0000
+        $c.FrequencyMask | Should -Be ([uint64]4294901760)
     }
     It 'reports no V-Cache split on equal or single CCDs' {
         (Get-PCOptiCcdLayout -L3 @([pscustomobject]@{ SizeBytes = 32MB; Mask = [uint64]0xFF; Group = 0 })).DualCcd | Should -BeFalse
