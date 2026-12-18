@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react"
-import { Anchor, AppShell, Badge, Group, NavLink, Stack, Text } from "@mantine/core"
+import { Anchor, AppShell, Badge, Group, NavLink, Stack, Text, Tooltip } from "@mantine/core"
 import { notifications } from "@mantine/notifications"
-import { api, isTauri, onActivity } from "@/lib/api"
+import { api, onActivity, usingMockData } from "@/lib/api"
 import { go, type ScreenId } from "@/lib/nav"
 import { Overview } from "@/screens/Overview"
 import { Health } from "@/screens/Health"
@@ -71,7 +71,11 @@ export function App() {
         <AppShell.Section>
           <Group gap="xs" px="sm" py="xs">
             <Text size="xs" c="dimmed">v{version}</Text>
-            {!isTauri() && <Badge size="sm" color="yellow" variant="light">Mock data</Badge>}
+            {usingMockData && (
+              <Tooltip label="Preview build: every number is sample data and no change touches your PC yet.">
+                <Badge size="sm" color="yellow" variant="light">Mock data</Badge>
+              </Tooltip>
+            )}
           </Group>
         </AppShell.Section>
       </AppShell.Navbar>

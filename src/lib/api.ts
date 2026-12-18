@@ -144,6 +144,9 @@ export interface ApplyOptions {
   onProgress?: (done: number, total: number, label: string) => void
 }
 
+/** True until the Rust commands replace the mocks: nothing touches the PC yet, even in the desktop app. */
+export const usingMockData = true
+
 export const isTauri = () => typeof window !== "undefined" && "__TAURI_INTERNALS__" in window
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
