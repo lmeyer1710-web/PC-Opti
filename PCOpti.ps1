@@ -165,6 +165,36 @@ function Invoke-ClaudeMenu {
     }
 }
 
+function Invoke-FrameGenMenu {
+    $e = Get-PCOptiFrameGenEligibility
+    Write-Host "$($e.Gpu): $($e.Reason)"
+    Write-Host 'Never use the mod in online games with anti-cheat. A modified DLL can get your account banned.' -ForegroundColor Red
+    Write-Host 'Looking for games that support DLSS Frame Generation...'
+    $games = @(Get-PCOptiFrameGenGame)
+    if (-not $games) { Write-Host 'No supported games found in your Steam/Epic libraries.'; return }
+    for ($i = 0; $i -lt $games.Count; $i++) {
+        $g = $games[$i]
+        $tag = if ($g.AntiCheat) { "BLOCKED: anti-cheat ($($g.AntiCheat))" } elseif ($g.Installed) { 'installed' } else { '' }
+        Write-Host ('  {0,2}. {1}  {2}' -f ($i + 1), $g.Game, $tag)
+    }
+    $n = Read-Host 'Game number (Enter to go back)'
+    $k = 0
+    if (-not [int]::TryParse($n, [ref]$k) -or $k -lt 1 -or $k -gt $games.Count) { return }
+    $g = $games[$k - 1]
+    if ($g.Installed) {
+        if (Read-YesNo "Remove the mod from $($g.Game) and restore the original files?") { Uninstall-PCOptiFrameGenMod -GameFolder $g.Folder; Write-Host 'Removed.' -ForegroundColor Green }
+        return
+    }
+    if ($g.AntiCheat) { Write-Host "PC-Opti won't install the mod in a game with anti-cheat." -ForegroundColor Red; return }
+    Write-Host 'Download the main dlssg-to-fsr3 .zip from Nexus Mods (free account). Opening the page...'
+    Open-PCOptiFrameGenDownload
+    $zip = (Read-Host 'Full path to the downloaded .zip').Trim('"')
+    if (-not $zip) { return }
+    if (-not (Read-YesNo "Install into $($g.Game)? Only for single-player/offline play")) { return }
+    $null = Install-PCOptiFrameGenMod -GameFolder $g.Folder -ArchivePath $zip
+    Write-Host 'Installed. Start the game and turn on DLSS Frame Generation.' -ForegroundColor Green
+}
+
 if ($Gui) { Show-PCOptiGui; return }
 if ($Health) { Invoke-HealthMenu; return }
 if ($Network) { Invoke-NetworkMenu; return }
@@ -182,6 +212,7 @@ while ($true) {
     Write-Host '  7. Ask Claude'
     Write-Host '  8. Clean temp files'
     Write-Host '  9. Show startup programs'
+    Write-Host '  F. Frame generation mod (RTX 20/30)'
     Write-Host '  R. Revert everything PC-Opti changed'
     Write-Host '  G. Open the window'
     Write-Host '  Q. Quit'
@@ -196,6 +227,7 @@ while ($true) {
             '7' { Invoke-ClaudeMenu }
             '8' { if (Read-YesNo 'Delete temporary files? Files in use are skipped.') { $t = Clear-PCOptiTemp -DryRun:$DryRun; Write-Host "Freed about $($t.FreedMB) MB." } }
             '9' { Show-Table (Get-PCOptiStartupItem); Write-Host 'Turn off what you do not need in Task Manager > Startup apps.' }
+            'F' { Invoke-FrameGenMenu }
             'R' { if (Read-YesNo 'Put back every setting PC-Opti changed?') { Show-Table (Undo-PCOptiTweak -DryRun:$DryRun); Write-Host 'Restart to finish.' } }
             'G' { Show-PCOptiGui }
             'Q' { return }

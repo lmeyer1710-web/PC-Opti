@@ -130,6 +130,22 @@ $script:Xaml = @'
         </DockPanel>
       </TabItem>
 
+      <TabItem Header="  Frame gen  ">
+        <DockPanel Margin="10">
+          <TextBlock DockPanel.Dock="Top" Style="{StaticResource Hint}" Text="The dlssg-to-fsr3 mod swaps DLSS Frame Generation for AMD FSR 3 frame generation, so RTX 20/30 cards get frame gen in games that support DLSS 3. It can raise FPS noticeably, with a bit more input lag and occasional visual glitches. Download the mod zip from Nexus Mods (free account), then install it here. Removal restores the original files."/>
+          <TextBlock DockPanel.Dock="Top" Foreground="#B91C1C" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,0,0,8" Text="Never use it in online games with anti-cheat. A modified DLL can get your account banned. PC-Opti refuses games where it finds anti-cheat, but it can't detect every online game."/>
+          <TextBlock x:Name="FgElig" DockPanel.Dock="Top" TextWrapping="Wrap" Margin="0,0,0,8"/>
+          <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,8">
+            <Button x:Name="FgScan" Content="Find supported games"/>
+            <Button x:Name="FgAdd" Content="Add game folder"/>
+            <Button x:Name="FgDownload" Content="Open mod download page"/>
+            <Button x:Name="FgInstall" Content="Install into selected game"/>
+            <Button x:Name="FgRemove" Content="Remove from selected game"/>
+          </StackPanel>
+          <DataGrid x:Name="FgGrid"/>
+        </DockPanel>
+      </TabItem>
+
       <TabItem Header="  Ask Claude  ">
         <DockPanel Margin="10">
           <TextBlock DockPanel.Dock="Top" Style="{StaticResource Hint}" Text="Claude reads your latest health, network and benchmark results and suggests fixes. Nothing runs until you approve it, and a restore point is made first. Run the health check before asking."/>
@@ -187,7 +203,7 @@ function Register-PCOptiGridWrap {
     param($Grid)
     $Grid.Add_AutoGeneratingColumn({
             param($s, $e)
-            if (@('Detail', 'Fix', 'Why', 'Message', 'Note', 'Blocked', 'Item', 'Tweaks', 'CloseApps') -contains $e.PropertyName) {
+            if (@('Detail', 'Fix', 'Why', 'Message', 'Note', 'Blocked', 'Item', 'Tweaks', 'CloseApps', 'Folder') -contains $e.PropertyName) {
                 $style = New-Object System.Windows.Style([System.Windows.Controls.TextBlock])
                 $style.Setters.Add((New-Object System.Windows.Setter([System.Windows.Controls.TextBlock]::TextWrappingProperty, [System.Windows.TextWrapping]::Wrap)))
                 $e.Column.ElementStyle = $style
@@ -298,7 +314,7 @@ function Show-PCOptiGui {
         $n = $_.Attributes | Where-Object { $_.LocalName -eq 'Name' } | Select-Object -First 1
         if ($n) { $ui[$n.Value] = $window.FindName($n.Value) }
     }
-    foreach ($g in 'HealthGrid', 'TweakGrid', 'ProfileGrid', 'BenchGrid', 'NetGrid', 'PingGrid', 'FixGrid') { Register-PCOptiGridWrap $ui[$g] }
+    foreach ($g in 'HealthGrid', 'TweakGrid', 'ProfileGrid', 'BenchGrid', 'NetGrid', 'PingGrid', 'FixGrid', 'FgGrid') { Register-PCOptiGridWrap $ui[$g] }
     $script:LastHealth = $null; $script:LastNetwork = $null; $script:LastClaude = $null; $script:RestoreDone = $false
 
     # ---------- Health ----------
@@ -504,6 +520,52 @@ function Show-PCOptiGui {
             catch { Show-PCOptiMessage $_.Exception.Message 'DNS' 'OK' 'Warning' | Out-Null }
         })
     $ui.NUndo.Add_Click({ try { Set-PCOptiGuiStatus (Undo-PCOptiDns) } catch { Show-PCOptiMessage $_.Exception.Message 'DNS' 'OK' 'Warning' | Out-Null } })
+
+    # ---------- Frame gen ----------
+    $script:FgExtra = @()
+    $fgElig = Get-PCOptiFrameGenEligibility
+    $ui.FgElig.Text = "$($fgElig.Gpu): $($fgElig.Reason)"
+    $fgScan = {
+        Start-PCOptiGuiJob -Button $script:ui.FgScan -Busy 'Looking for games that support DLSS Frame Generation...' -Work { param($x) Get-PCOptiFrameGenGame -ExtraFolders $x } -Arguments @(, $script:FgExtra) -Done {
+            param($r, $err)
+            Set-PCOptiGridData $script:ui.FgGrid $r
+            Set-PCOptiGuiStatus $(if ($err) { "Scan error: $err" } else { "Found $(@($r).Count) game(s) with DLSS Frame Generation. Games with anti-cheat are blocked." })
+        }
+    }
+    $ui.FgScan.Add_Click($fgScan)
+    $ui.FgAdd.Add_Click({
+            Add-Type -AssemblyName System.Windows.Forms
+            $dlg = New-Object System.Windows.Forms.FolderBrowserDialog
+            $dlg.Description = "Pick the game's install folder"
+            if ($dlg.ShowDialog() -eq 'OK') { $script:FgExtra += $dlg.SelectedPath; $script:ui.FgScan.RaiseEvent((New-Object System.Windows.RoutedEventArgs([System.Windows.Controls.Button]::ClickEvent))) }
+        })
+    $ui.FgDownload.Add_Click({ Open-PCOptiFrameGenDownload; Set-PCOptiGuiStatus 'Download the main dlssg-to-fsr3 file (the .zip), then click Install.' })
+    $ui.FgInstall.Add_Click({
+            $sel = $script:ui.FgGrid.SelectedItem
+            if (-not $sel) { Set-PCOptiGuiStatus 'Select a game first (Find supported games).'; return }
+            if ($sel.AntiCheat) { Show-PCOptiMessage "$($sel.Game) has anti-cheat ($($sel.AntiCheat)). Installing the mod could get your account banned, so PC-Opti won't do it." 'Frame gen mod' 'OK' 'Warning' | Out-Null; return }
+            $warn = "Install the frame generation mod into $($sel.Game)?`n`n- Only for single-player or offline play. Never use it online: a modified DLL can get you banned, even if PC-Opti found no anti-cheat.`n- Expect more FPS, slightly more input lag and occasional glitches.`n- In the game, turn on DLSS Frame Generation after installing.`n`nNext, pick the dlssg-to-fsr3 .zip you downloaded."
+            if ((Show-PCOptiMessage $warn 'Frame gen mod' 'YesNo' 'Warning') -ne 'Yes') { return }
+            $dlg = New-Object Microsoft.Win32.OpenFileDialog
+            $dlg.Filter = 'dlssg-to-fsr3 zip (*.zip)|*.zip'
+            if (-not $dlg.ShowDialog()) { return }
+            try {
+                $null = Install-PCOptiFrameGenMod -GameFolder $sel.Folder -ArchivePath $dlg.FileName
+                Set-PCOptiGuiStatus "Installed in $($sel.Game). Start the game and turn on DLSS Frame Generation."
+                $script:ui.FgScan.RaiseEvent((New-Object System.Windows.RoutedEventArgs([System.Windows.Controls.Button]::ClickEvent)))
+            }
+            catch { Show-PCOptiMessage $_.Exception.Message 'Frame gen mod' 'OK' 'Warning' | Out-Null }
+        })
+    $ui.FgRemove.Add_Click({
+            $sel = $script:ui.FgGrid.SelectedItem
+            if (-not $sel) { return }
+            try {
+                Uninstall-PCOptiFrameGenMod -GameFolder $sel.Folder
+                Set-PCOptiGuiStatus "Removed from $($sel.Game); original files restored."
+                $script:ui.FgScan.RaiseEvent((New-Object System.Windows.RoutedEventArgs([System.Windows.Controls.Button]::ClickEvent)))
+            }
+            catch { Show-PCOptiMessage $_.Exception.Message 'Frame gen mod' 'OK' 'Warning' | Out-Null }
+        })
 
     # ---------- Ask Claude ----------
     $updateKey = { $script:ui.CKeyState.Text = $(if (Test-PCOptiClaudeKey) { 'Key saved (encrypted for your Windows account).' } else { 'No key saved. Or use "Copy for Claude app" instead.' }) }

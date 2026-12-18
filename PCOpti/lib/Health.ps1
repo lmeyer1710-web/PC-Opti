@@ -289,7 +289,7 @@ function Get-PCOptiHealth {
     $checks = [ordered]@{
         'Display'  = { Test-PCOptiDisplay }
         'Memory'   = { Test-PCOptiMemory }
-        'GPU'      = { Test-PCOptiGpuDriver; Test-PCOptiResizableBar }
+        'GPU'      = { Test-PCOptiGpuDriver; Test-PCOptiResizableBar; Test-PCOptiFrameGen }
         'Storage'  = { Test-PCOptiStorage }
         'Windows'  = { Test-PCOptiSettings; Test-PCOptiBackground }
     }

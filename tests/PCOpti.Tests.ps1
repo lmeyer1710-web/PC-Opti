@@ -298,3 +298,51 @@ Describe 'HTML report' {
         $html | Should -Not -Match '<script>'
     }
 }
+
+Describe 'Frame generation mod' {
+    BeforeAll {
+        $lib = Join-Path $TestDrive 'lib'
+        $common = Join-Path (Join-Path $lib 'steamapps') 'common'
+        $gameA = Join-Path (Join-Path (Join-Path $common 'GameA') 'Binaries') 'Win64'
+        $gameB = Join-Path (Join-Path $common 'GameB') 'bin'
+        New-Item -ItemType Directory -Path $gameA, $gameB -Force | Out-Null
+        New-Item -ItemType Directory -Path (Join-Path (Join-Path $common 'GameA') 'EasyAntiCheat') -Force | Out-Null
+        foreach ($g in $gameA, $gameB) { Set-Content -Path (Join-Path $g 'nvngx_dlssg.dll') -Value 'x' }
+        Set-Content -Path (Join-Path $gameB 'version.dll') -Value 'original'
+
+        $src = Join-Path $TestDrive 'modsrc'
+        New-Item -ItemType Directory -Path $src -Force | Out-Null
+        Set-Content -Path (Join-Path $src 'dlssg_to_fsr3_amd_is_better.dll') -Value 'mod'
+        Set-Content -Path (Join-Path $src 'nvngx.dll') -Value 'wrapper'
+        $zip = Join-Path $TestDrive 'dlssg-to-fsr3.zip'
+        Compress-Archive -Path (Join-Path $src '*') -DestinationPath $zip -Force
+    }
+
+    It 'finds the top folder of a Steam game' {
+        Get-PCOptiGameRoot -Folder $gameA | Should -Be (Join-Path $common 'GameA')
+    }
+    It 'detects anti-cheat beside the game' {
+        @(Find-PCOptiAntiCheat -GameFolder $gameA) | Should -Contain 'EasyAntiCheat'
+        @(Find-PCOptiAntiCheat -GameFolder $gameB).Count | Should -Be 0
+    }
+    It 'refuses games with anti-cheat' {
+        { Install-PCOptiFrameGenMod -GameFolder $gameA -ArchivePath $zip } | Should -Throw '*anti-cheat*'
+    }
+    It 'refuses folders without DLSS Frame Generation' {
+        { Install-PCOptiFrameGenMod -GameFolder $TestDrive -ArchivePath $zip } | Should -Throw '*nvngx_dlssg*'
+    }
+    It 'installs with backups and uninstalls cleanly' {
+        $r = Install-PCOptiFrameGenMod -GameFolder $gameB -ArchivePath $zip
+        @($r.Files) | Should -Contain 'version.dll'
+        (Get-Content (Join-Path $gameB 'version.dll')) | Should -Be 'wrapper'
+        (Get-Content (Join-Path $gameB 'dlssg_to_fsr3_amd_is_better.dll')) | Should -Be 'mod'
+        @(Get-PCOptiFrameGenInstall).Count | Should -Be 1
+        { Install-PCOptiFrameGenMod -GameFolder $gameB -ArchivePath $zip } | Should -Throw '*already installed*'
+
+        Uninstall-PCOptiFrameGenMod -GameFolder $gameB
+        (Get-Content (Join-Path $gameB 'version.dll')) | Should -Be 'original'
+        Test-Path (Join-Path $gameB 'dlssg_to_fsr3_amd_is_better.dll') | Should -BeFalse
+        Test-Path (Join-Path $gameB '.pcopti-backup') | Should -BeFalse
+        @(Get-PCOptiFrameGenInstall).Count | Should -Be 0
+    }
+}

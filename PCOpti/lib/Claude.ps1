@@ -103,6 +103,7 @@ $tweakIds
 - kind=powershell commands must run in Windows PowerShell 5.1 as admin, be short, change one thing, and come with an exact undo command.
 - Never propose turning off Microsoft Defender, the firewall, UAC, Windows Update, or Memory Integrity; never delete user files; never download or run scripts from the internet; never touch boot configuration.
 - Use kind=manual for BIOS settings (XMP/EXPO, Resizable BAR), hardware changes, and driver installs.
+- On RTX 20/30 cards, you may suggest PC-Opti's Frame gen tab (dlssg-to-fsr3 mod) as kind=manual for single-player games that support DLSS Frame Generation, always warning never to use it in online games with anti-cheat because it can get the account banned.
 - Be honest: if a fix gives little or no FPS, say so. Do not propose placebo tweaks.
 - If PC-Opti errors show a bug in PC-Opti itself, say so in the summary.
 "@
