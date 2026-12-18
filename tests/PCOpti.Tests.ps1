@@ -317,6 +317,7 @@ Describe 'Frame generation mod' {
         Set-Content -Path (Join-Path $src 'nvngx.dll') -Value 'wrapper'
         $zip = Join-Path $TestDrive 'dlssg-to-fsr3.zip'
         Compress-Archive -Path (Join-Path $src '*') -DestinationPath $zip -Force
+        Mock -ModuleName PCOpti Test-PCOptiFeature { $true }   # pretend this PC has an RTX 20/30
     }
 
     It 'finds the top folder of a Steam game' {
@@ -521,5 +522,75 @@ Describe 'New tweaks' {
         $t | Should -Not -BeNullOrEmpty
         $t.Recommended | Should -BeFalse
         $t.Restart | Should -BeTrue
+    }
+}
+
+Describe 'Hardware compatibility' {
+    BeforeAll {
+        function New-Info { param($Build = 22631, $Gpu = 'NVIDIA GeForce RTX 3080', $Vendor = 'NVIDIA', $Gen = 30, $Cpu = 'AMD Ryzen 9 7950X3D', $CpuVendor = 'AMD', $X3D = $true, $Laptop = $false, $GpuCount = 1, $NvApi = $true)
+            [pscustomobject]@{ Build = $Build; Windows = 'Windows 11 Pro'; PrimaryGpu = $Gpu; PrimaryGpuVendor = $Vendor; RtxGeneration = $Gen; Cpu = $Cpu; CpuVendor = $CpuVendor
+                DualCcdX3D = $X3D; IsLaptop = $Laptop; GpuCount = $GpuCount; NvApi = $NvApi; RamGB = 32; RamType = 'DDR5'; Cores = 16; Threads = 32; Gpus = @() }
+        }
+        function Get-Status($list, $id) { ($list | Where-Object Id -eq $id).Status }
+    }
+    It 'enables everything that fits an RTX 3080 + 7950X3D on Windows 11' {
+        $f = @(Get-PCOptiFeatureSupport -Info (New-Info))
+        Get-Status $f 'FrameGenMod' | Should -Be 'Supported'
+        Get-Status $f 'CcdPinning' | Should -Be 'Supported'
+        Get-Status $f 'NvidiaSettings' | Should -Be 'Supported'
+        Get-Status $f 'Windows11' | Should -Be 'Supported'
+        Get-Status $f 'Windows10Only' | Should -Be 'NotSupported'
+        Get-Status $f 'VideoCapture' | Should -Be 'Supported'
+    }
+    It 'greys out the frame gen mod on RTX 40 cards and explains why' {
+        $f = @(Get-PCOptiFeatureSupport -Info (New-Info -Gpu 'NVIDIA GeForce RTX 4090' -Gen 40))
+        Get-Status $f 'FrameGenMod' | Should -Be 'NotSupported'
+        ($f | Where-Object Id -eq 'FrameGenMod').Why | Should -Match 'built in'
+    }
+    It 'greys out NVIDIA-only and X3D-only features on an AMD GPU + Intel CPU' {
+        $f = @(Get-PCOptiFeatureSupport -Info (New-Info -Gpu 'AMD Radeon RX 7800 XT' -Vendor 'AMD' -Gen 0 -Cpu 'Intel Core i7-14700K' -CpuVendor 'Intel' -X3D $false -NvApi $false))
+        Get-Status $f 'NvidiaSettings' | Should -Be 'NotSupported'
+        Get-Status $f 'FrameGenMod' | Should -Be 'NotSupported'
+        Get-Status $f 'CcdPinning' | Should -Be 'NotSupported'
+        Get-Status $f 'AmdTuning' | Should -Be 'NotSupported'
+        Get-Status $f 'VideoCapture' | Should -Be 'Limited'
+    }
+    It 'greys out Windows 11 tweaks on Windows 10' {
+        $f = @(Get-PCOptiFeatureSupport -Info (New-Info -Build 19045))
+        Get-Status $f 'Windows11' | Should -Be 'NotSupported'
+        Get-Status $f 'Windows10Only' | Should -Be 'Supported'
+        Get-Status $f 'GpuScheduling' | Should -Be 'Supported'
+    }
+    It 'marks fan control as limited on laptops' {
+        Get-Status @(Get-PCOptiFeatureSupport -Info (New-Info -Laptop $true)) 'FanControl' | Should -Be 'Limited'
+    }
+    It 'refuses tweaks that do not apply, with the reason' {
+        Mock -ModuleName PCOpti Get-PCOptiFeature { [pscustomobject]@{ Id = 'Windows11'; Status = 'NotSupported'; Why = 'Needs Windows 11' } }
+        $r = @(Invoke-PCOptiTweak -Id 'WindowedGameOpt' -DryRun)
+        $r[0].Result | Should -Be 'NotSupported'
+        $r[0].Message | Should -Match 'Windows 11'
+    }
+    It 'detects the real hardware' -Skip:(-not $OnWindows) {
+        $i = Get-PCOptiSystemInfo -Refresh
+        $i.Build | Should -BeGreaterThan 0
+        @(Get-PCOptiFeatureSupport -Info $i).Count | Should -BeGreaterThan 5
+        Get-PCOptiHardwareSummary -Info $i | Should -Not -BeNullOrEmpty
+    }
+}
+
+Describe 'Automatic fan control' {
+    BeforeAll { $curve = @([pscustomobject]@{ TempC = 40; Duty = 30 }, [pscustomobject]@{ TempC = 65; Duty = 50 }, [pscustomobject]@{ TempC = 80; Duty = 70 }, [pscustomobject]@{ TempC = 87; Duty = 100 }) }
+    It 'interpolates between curve points' {
+        Get-PCOptiCurveDuty -Curve $curve -Temp 30 | Should -Be 30
+        Get-PCOptiCurveDuty -Curve $curve -Temp 72.5 | Should -Be 60
+        Get-PCOptiCurveDuty -Curve $curve -Temp 95 | Should -Be 100
+    }
+    It 'speeds up at once and slows down gradually' {
+        Get-PCOptiSmoothedDuty -Last 40 -Target 80 | Should -Be 80
+        Get-PCOptiSmoothedDuty -Last 80 -Target 40 | Should -Be 77
+        Get-PCOptiSmoothedDuty -Last 0 -Target 35 | Should -Be 35
+    }
+    It 'refuses to start without a fan plan' {
+        { Start-PCOptiFanService } | Should -Throw '*fan optimizer*'
     }
 }

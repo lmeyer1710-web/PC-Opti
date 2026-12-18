@@ -90,8 +90,10 @@ function Install-PCOptiFrameGenMod {
     param(
         [Parameter(Mandatory)][string]$GameFolder,
         [Parameter(Mandatory)][string]$ArchivePath,
-        [switch]$IgnoreAntiCheat   # for single-player games with dormant anti-cheat files; you accept the risk
+        [switch]$IgnoreAntiCheat,  # for single-player games with dormant anti-cheat files; you accept the risk
+        [switch]$Force             # install even if this PC's GPU isn't an RTX 20/30
     )
+    if (-not $Force -and -not (Test-PCOptiFeature -Id 'FrameGenMod')) { throw "Not available on this PC: $((Get-PCOptiFeature -Id 'FrameGenMod').Why)" }
     if (-not (Test-Path (Join-Path $GameFolder 'nvngx_dlssg.dll'))) { throw "This folder has no nvngx_dlssg.dll, so the game doesn't support DLSS Frame Generation and the mod won't work." }
     $ac = @(Find-PCOptiAntiCheat -GameFolder $GameFolder)
     if ($ac -and -not $IgnoreAntiCheat) { throw "Anti-cheat found ($($ac -join ', ')). Installing the mod could get your account banned, so PC-Opti won't do it." }

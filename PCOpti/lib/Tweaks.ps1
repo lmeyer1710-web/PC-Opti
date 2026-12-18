@@ -34,12 +34,12 @@ function Get-PCOptiTweak {
                 @{ Path = 'HKCU:\Software\Microsoft\GameBar'; Name = 'AutoGameModeEnabled'; Value = 1; Type = 'DWord' }
                 @{ Path = 'HKCU:\Software\Microsoft\GameBar'; Name = 'AllowAutoGameMode'; Value = 1; Type = 'DWord' }) }
 
-        @{ Id = 'GpuScheduling'; Recommended = $true; Restart = $true
+        @{ Id = 'GpuScheduling'; Recommended = $true; Restart = $true; Requires = 'GpuScheduling'
             Desc = 'Hardware-accelerated GPU scheduling'; Note = 'Needs a supported GPU and a current driver.'
             Values = @(
                 @{ Path = 'HKLM:\SYSTEM\CurrentControlSet\Control\GraphicsDrivers'; Name = 'HwSchMode'; Value = 2; Type = 'DWord' }) }
 
-        @{ Id = 'WindowedGameOpt'; Recommended = $true; Restart = $false; Custom = $true
+        @{ Id = 'WindowedGameOpt'; Recommended = $true; Restart = $false; Custom = $true; Requires = 'Windows11'
             Desc = 'Optimizations for windowed games (Windows 11)'
             Note = 'Lower latency in borderless/windowed DirectX 10-11 games. Ignored on Windows 10.'
             Apply = {
@@ -95,7 +95,7 @@ function Get-PCOptiTweak {
             Values = @(
                 @{ Path = 'HKLM:\SYSTEM\CurrentControlSet\Control\Power\PowerThrottling'; Name = 'PowerThrottlingOff'; Value = 1; Type = 'DWord' }) }
 
-        @{ Id = 'GlobalTimerRes'; Recommended = $false; Restart = $true; Custom = $true
+        @{ Id = 'GlobalTimerRes'; Recommended = $false; Restart = $true; Custom = $true; Requires = 'Windows11'
             Desc = 'Global timer resolution requests (Windows 11)'
             Note = 'Lets a game''s high-precision timer request apply system-wide again, as before Windows 10 2004. Can improve frame pacing in some games; many PCs see no difference. Restart, then A/B test with a benchmark.'
             Apply = {
@@ -132,7 +132,7 @@ function Get-PCOptiTweak {
                 @{ Path = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\VisualEffects'; Name = 'VisualFXSetting'; Value = 2; Type = 'DWord' }
                 @{ Path = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize'; Name = 'EnableTransparency'; Value = 0; Type = 'DWord' }) }
 
-        @{ Id = 'BackgroundAppsOff'; Recommended = $false; Restart = $false
+        @{ Id = 'BackgroundAppsOff'; Recommended = $false; Restart = $false; Requires = 'Windows10Only'
             Desc = 'Stop Store apps running in the background'; Note = 'Mainly affects Windows 10.'
             Values = @(
                 @{ Path = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\BackgroundAccessApplications'; Name = 'GlobalUserDisabled'; Value = 1; Type = 'DWord' }) }
@@ -265,11 +265,22 @@ function Test-PCOptiTweakActive {
     catch { return $false }
 }
 
+# Whether a tweak applies to this PC (see Compat.ps1).
+function Get-PCOptiTweakSupport {
+    param([Parameter(Mandatory)]$Tweak)
+    if (-not $Tweak.Requires) { return [pscustomobject]@{ Supported = $true; Why = '' } }
+    $f = Get-PCOptiFeature -Id $Tweak.Requires
+    if ($f -and $f.Status -eq 'NotSupported') { return [pscustomobject]@{ Supported = $false; Why = $f.Why } }
+    return [pscustomobject]@{ Supported = $true; Why = '' }
+}
+
 function Get-PCOptiTweakStatus {
     [CmdletBinding()]
     param()
     foreach ($t in (Get-PCOptiTweak)) {
-        [pscustomobject]@{ Id = $t.Id; Desc = $t.Desc; Recommended = $t.Recommended; Active = (Test-PCOptiTweakActive -Tweak $t); Restart = $t.Restart; Note = $t.Note }
+        $support = Get-PCOptiTweakSupport -Tweak $t
+        [pscustomobject]@{ Id = $t.Id; Desc = $t.Desc; Recommended = $t.Recommended; Active = (Test-PCOptiTweakActive -Tweak $t); Restart = $t.Restart; Note = $t.Note
+            Supported = $support.Supported; Why = $support.Why }
     }
 }
 
@@ -288,10 +299,14 @@ function New-PCOptiRestorePoint {
 
 function Invoke-PCOptiTweak {
     [CmdletBinding()]
-    param([Parameter(Mandatory)][string[]]$Id, [switch]$DryRun)
+    param([Parameter(Mandatory)][string[]]$Id, [switch]$DryRun, [switch]$Force)
     $state = Read-PCOptiState
     foreach ($t in (Get-PCOptiTweak -Id $Id)) {
         $result = [pscustomobject]@{ Id = $t.Id; Desc = $t.Desc; Result = 'Applied'; Message = ''; Restart = $t.Restart }
+        if (-not $Force) {
+            $sup = Get-PCOptiTweakSupport -Tweak $t
+            if (-not $sup.Supported) { $result.Result = 'NotSupported'; $result.Message = $sup.Why; $result.Restart = $false; $result; continue }
+        }
         try {
             if ($t.Custom) { $result.Message = [string](& $t.Apply $state ([bool]$DryRun)) }
             else {

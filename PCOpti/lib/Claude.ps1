@@ -217,6 +217,21 @@ function Invoke-PCOptiFix {
     }
 }
 
+# Runs every fix Claude proposed that PC-Opti can apply itself (skips manual and
+# blocked ones). Call only after the user has approved the whole list.
+function Invoke-PCOptiAllFixes {
+    [CmdletBinding()]
+    param([Parameter(Mandatory)]$Analysis)
+    $rp = New-PCOptiRestorePoint -Description 'PCOpti - before Claude fixes'
+    foreach ($f in @($Analysis.Fixes)) {
+        if ($f.Kind -eq 'manual') { [pscustomobject]@{ Fix = $f.Title; Result = 'Needs you'; Output = $f.Steps }; continue }
+        if ($f.Blocked) { [pscustomobject]@{ Fix = $f.Title; Result = 'Blocked'; Output = $f.Blocked }; continue }
+        $r = Invoke-PCOptiFix -Fix $f
+        [pscustomobject]@{ Fix = $f.Title; Result = $(if ($r.Ok) { 'Done' } else { 'Failed' }); Output = $r.Output }
+    }
+    if (-not $rp.Ok) { [pscustomobject]@{ Fix = 'Restore point'; Result = 'Warning'; Output = $rp.Message } }
+}
+
 function Get-PCOptiFixHistory { @(Read-PCOptiJson -Path (Get-PCOptiPath 'fixes.json') -Default @()) | Where-Object { $_ } }
 
 # Runs the saved undo command of the Nth applied fix (1 = oldest).

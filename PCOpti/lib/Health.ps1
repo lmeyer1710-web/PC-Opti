@@ -35,6 +35,18 @@ public static class PCOptiDisplay {
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     static extern bool EnumDisplaySettings(string deviceName, int modeNum, ref DEVMODE devMode);
 
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    static extern int ChangeDisplaySettingsEx(string deviceName, ref DEVMODE devMode, IntPtr hwnd, uint flags, IntPtr lParam);
+
+    // Sets the refresh rate of a display at its current resolution. 0 = success.
+    public static int SetRefresh(string device, int hz) {
+        var cur = new DEVMODE(); cur.dmSize = (short)Marshal.SizeOf(cur);
+        if (!EnumDisplaySettings(device, -1, ref cur)) return -100;
+        cur.dmDisplayFrequency = hz;
+        cur.dmFields = 0x400000;                  // DM_DISPLAYFREQUENCY
+        return ChangeDisplaySettingsEx(device, ref cur, IntPtr.Zero, 0x01, IntPtr.Zero);   // CDS_UPDATEREGISTRY
+    }
+
     public class Info {
         public string Device; public string Adapter;
         public int Width; public int Height; public int CurrentHz; public int MaxHzAtCurrentRes; public int MaxHzAnyRes;
@@ -63,6 +75,30 @@ public static class PCOptiDisplay {
 }
 '@
 
+# Switches every display that runs below its best refresh rate to that rate.
+function Set-PCOptiBestRefreshRate {
+    [CmdletBinding()]
+    param([switch]$DryRun)
+    if (-not ('PCOptiDisplay' -as [type])) { Add-Type -TypeDefinition $script:DisplayTypeSource }
+    foreach ($d in [PCOptiDisplay]::Get()) {
+        if ($d.MaxHzAtCurrentRes -le ($d.CurrentHz + 2)) { continue }
+        $r = [pscustomobject]@{ Display = $d.Device; From = $d.CurrentHz; To = $d.MaxHzAtCurrentRes; Result = 'Changed' }
+        if ($DryRun) { $r.Result = 'DryRun' }
+        else {
+            $code = [PCOptiDisplay]::SetRefresh($d.Device, $d.MaxHzAtCurrentRes)
+            if ($code -ne 0) { $r.Result = "Failed (code $code)" } else { Write-PCOptiLog "refresh rate $($d.Device): $($d.CurrentHz) -> $($d.MaxHzAtCurrentRes) Hz" }
+        }
+        $r
+    }
+}
+
+# Restarts straight into the BIOS/UEFI setup (for XMP/EXPO, Resizable BAR, PBO).
+function Restart-PCOptiToBios {
+    param([int]$DelaySeconds = 10)
+    & shutdown.exe /r /fw /t $DelaySeconds
+    if ($LASTEXITCODE -ne 0) { throw "Windows couldn't schedule a restart into the BIOS (this PC may not support it). Restart and press Del or F2 instead." }
+}
+
 function Test-PCOptiDisplay {
     if (-not ('PCOptiDisplay' -as [type])) { Add-Type -TypeDefinition $script:DisplayTypeSource }
     $displays = [PCOptiDisplay]::Get()
@@ -72,7 +108,7 @@ function Test-PCOptiDisplay {
         if ($d.MaxHzAtCurrentRes -gt ($d.CurrentHz + 2)) {
             New-PCOptiFinding 'Display' "Refresh rate ($($d.Device))" 'Problem' `
                 "Running at $($d.CurrentHz) Hz but this monitor supports $($d.MaxHzAtCurrentRes) Hz ($label)." `
-                "Settings > System > Display > Advanced display > Choose a refresh rate: pick $($d.MaxHzAtCurrentRes) Hz. Use DisplayPort or HDMI 2.0+ if it isn't listed."
+                "Optimize everything switches it automatically. If $($d.MaxHzAtCurrentRes) Hz doesn't stick, use a DisplayPort or HDMI 2.0+ cable."
         }
         else {
             New-PCOptiFinding 'Display' "Refresh rate ($($d.Device))" 'OK' "$($d.CurrentHz) Hz, the highest available at $label."

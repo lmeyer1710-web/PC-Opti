@@ -23,7 +23,33 @@ $script:Xaml = @'
   </Window.Resources>
   <DockPanel>
     <StatusBar DockPanel.Dock="Bottom" Background="#ECEEF2"><TextBlock x:Name="Status" Text="Ready"/></StatusBar>
-    <TabControl Margin="8">
+    <Border DockPanel.Dock="Top" Background="#1F2937" Padding="14,8">
+      <DockPanel>
+        <Button x:Name="HwDetails" DockPanel.Dock="Right" Content="My PC details" Margin="8,0,0,0" MinWidth="100"/>
+        <Button x:Name="AutoRun" DockPanel.Dock="Right" Content="Optimize everything" Margin="8,0,0,0" MinWidth="140" FontWeight="SemiBold" Background="#FCD34D"/>
+        <StackPanel>
+          <TextBlock x:Name="HwSummary" Foreground="White" FontWeight="SemiBold" TextWrapping="Wrap"/>
+          <TextBlock x:Name="HwCompat" Foreground="#FCD34D" TextWrapping="Wrap" Margin="0,2,0,0"/>
+        </StackPanel>
+      </DockPanel>
+    </Border>
+    <TabControl x:Name="Tabs" Margin="8">
+
+      <TabItem x:Name="MyPcTab" Header="  My PC  ">
+        <DockPanel Margin="10">
+          <TextBlock DockPanel.Dock="Top" Style="{StaticResource Hint}" Text="PC-Opti reads your hardware every time it starts. Features that don't apply to this PC are greyed out throughout the app, with the reason shown next to them. Optimize everything applies every fix PC-Opti can make by itself; what's left needs the BIOS or you."/>
+          <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,8">
+            <Button x:Name="HwRefresh" Content="Detect again"/>
+            <Button x:Name="BiosRestart" Content="Restart into BIOS"/>
+          </StackPanel>
+          <Grid>
+            <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+            <DataGrid x:Name="HwGrid" Margin="0,0,0,10" MaxHeight="180"/>
+            <DataGrid x:Name="CompatGrid" Grid.Row="1" Margin="0,0,0,10"/>
+            <DataGrid x:Name="AutoGrid" Grid.Row="2"/>
+          </Grid>
+        </DockPanel>
+      </TabItem>
 
       <TabItem Header="  Health  ">
         <DockPanel Margin="10">
@@ -83,6 +109,7 @@ $script:Xaml = @'
                 <ComboBoxItem Content="Normal"/><ComboBoxItem Content="AboveNormal"/><ComboBoxItem Content="High"/>
               </ComboBox>
               <CheckBox x:Name="PGpu" Content="Use high-performance GPU" IsChecked="True" Margin="0,0,0,4"/>
+              <TextBlock x:Name="PGpuNote" Foreground="#666" TextWrapping="Wrap" FontSize="12" Margin="20,0,0,4"/>
               <CheckBox x:Name="PPower" Content="Performance power plan while playing" IsChecked="True" Margin="0,0,0,4"/>
               <CheckBox x:Name="PCalm" Content="Calm background apps that hog the CPU" IsChecked="True" Margin="0,0,0,4"/>
               <TextBlock Text="Close these apps while playing (comma-separated, e.g. chrome, OneDrive)" TextWrapping="Wrap" Margin="0,6,0,0"/>
@@ -94,6 +121,7 @@ $script:Xaml = @'
               </ComboBox>
               <TextBlock x:Name="PAffinityNote" Foreground="#666" TextWrapping="Wrap" Margin="0,0,0,10" FontSize="12"/>
               <TextBlock Text="NVIDIA driver settings for this game" FontWeight="SemiBold"/>
+              <TextBlock x:Name="PNvNote" Foreground="#666" TextWrapping="Wrap" FontSize="12"/>
               <StackPanel Orientation="Horizontal" Margin="0,4,0,4"><TextBlock Text="FPS cap (0 = off)" VerticalAlignment="Center" Margin="0,0,6,0"/><TextBox x:Name="PNvCap" Width="60" Text="0"/></StackPanel>
               <CheckBox x:Name="PNvLatency" Content="Low Latency Mode: On" Margin="0,0,0,4"/>
               <CheckBox x:Name="PNvPower" Content="Power: prefer maximum performance" Margin="0,0,0,10"/>
@@ -157,7 +185,7 @@ $script:Xaml = @'
         </DockPanel>
       </TabItem>
 
-      <TabItem Header="  Frame gen  ">
+      <TabItem x:Name="FgTab" Header="  Frame gen  ">
         <DockPanel Margin="10">
           <TextBlock DockPanel.Dock="Top" Style="{StaticResource Hint}" Text="The dlssg-to-fsr3 mod swaps DLSS Frame Generation for AMD FSR 3 frame generation, so RTX 20/30 cards get frame gen in games that support DLSS 3. It can raise FPS noticeably, with a bit more input lag and occasional visual glitches. Download the mod zip from Nexus Mods (free account), then install it here. Removal restores the original files."/>
           <TextBlock DockPanel.Dock="Top" Foreground="#B91C1C" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,0,0,8" Text="Never use it in online games with anti-cheat. A modified DLL can get your account banned. PC-Opti refuses games where it finds anti-cheat, but it can't detect every online game."/>
@@ -175,7 +203,7 @@ $script:Xaml = @'
 
       <TabItem Header="  Fans  ">
         <DockPanel Margin="10">
-          <TextBlock DockPanel.Dock="Top" Style="{StaticResource Hint}" Text="Learns what each fan does under load, then finds the quietest speeds that keep your CPU and GPU at your target temperatures. It takes 10-20 minutes and the fans will get loud while it tests. Temperatures are checked every 2 seconds: above the safety limit all fans go to 100% and the test stops. Fans always go back to automatic control afterwards. Everything it needs installs automatically. You then enter the curves in your BIOS or the Fan Control app."/>
+          <TextBlock DockPanel.Dock="Top" Style="{StaticResource Hint}" Text="Learns what each fan does under load, then finds the quietest speeds that keep your CPU and GPU at your target temperatures. It takes 10-20 minutes and the fans will get loud while it tests. Temperatures are checked every 2 seconds: above the safety limit all fans go to 100% and the test stops. Fans always go back to automatic control afterwards. Everything it needs installs automatically. When it finishes, PC-Opti applies the new curves automatically, now and at every boot, with failsafes (100% near the temperature limit, BIOS takes over if sensors fail)."/>
           <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,8">
             <Button x:Name="FanInstall" Content="Set up fan control"/>
             <Button x:Name="FanSensors" Content="Show sensors"/>
@@ -190,8 +218,9 @@ $script:Xaml = @'
             <Button x:Name="FanRun" Content="Run optimizer"/>
             <Button x:Name="FanStop" Content="Stop"/>
             <Button x:Name="FanClaude" Content="Ask Claude to review"/>
-            <Button x:Name="FanSave" Content="Save plan as text"/>
+            <Button x:Name="FanAutoOff" Content="Turn off automatic fan control"/>
           </StackPanel>
+          <TextBlock x:Name="FanService" DockPanel.Dock="Top" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,0,0,8"/>
           <Grid>
             <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="400"/></Grid.ColumnDefinitions>
             <DataGrid x:Name="FanGrid"/>
@@ -225,6 +254,7 @@ $script:Xaml = @'
             <DataGrid x:Name="FixGrid"/>
             <DockPanel Grid.Column="1" Margin="10,0,0,0">
               <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" Margin="0,8,0,0">
+                <Button x:Name="CAll" Content="Apply all fixes" IsEnabled="False"/>
                 <Button x:Name="CRun" Content="Run selected fix" IsEnabled="False"/>
                 <Button x:Name="CUndo" Content="Undo last fix"/>
               </StackPanel>
@@ -257,7 +287,7 @@ function Register-PCOptiGridWrap {
     param($Grid)
     $Grid.Add_AutoGeneratingColumn({
             param($s, $e)
-            if (@('Detail', 'Fix', 'Why', 'Message', 'Note', 'Blocked', 'Item', 'Tweaks', 'CloseApps', 'Folder', 'Role') -contains $e.PropertyName) {
+            if (@('Detail', 'Fix', 'Why', 'Message', 'Note', 'Blocked', 'Item', 'Tweaks', 'CloseApps', 'Folder', 'Role', 'Detected', 'Output') -contains $e.PropertyName) {
                 $style = New-Object System.Windows.Style([System.Windows.Controls.TextBlock])
                 $style.Setters.Add((New-Object System.Windows.Setter([System.Windows.Controls.TextBlock]::TextWrappingProperty, [System.Windows.TextWrapping]::Wrap)))
                 $e.Column.ElementStyle = $style
@@ -318,16 +348,31 @@ function Update-PCOptiTweakList {
         $label = $t.Desc
         if ($t.Recommended) { $label += '   (recommended)' }
         if ($t.Active) { $label += '   - ON' }
-        $cb.Content = $label
         $cb.Tag = $t.Id
         $cb.Margin = '0,0,0,8'
         $cb.ToolTip = $(if ($t.Note) { $t.Note } else { $t.Desc })
         if ($t.Active) { $cb.FontWeight = 'SemiBold' }
-        $cb.IsChecked = ($checked -contains $t.Id)
+        if ($t.PSObject.Properties.Name -contains 'Supported' -and -not $t.Supported) {
+            $tb = New-Object System.Windows.Controls.TextBlock
+            $tb.TextWrapping = 'Wrap'
+            $tb.Inlines.Add((New-Object System.Windows.Documents.Run($t.Desc)))
+            $why = New-Object System.Windows.Documents.Run("`n  Not available on this PC: $($t.Why)")
+            $why.FontStyle = 'Italic'; $why.FontSize = 11
+            $tb.Inlines.Add($why)
+            $cb.Content = $tb
+            $cb.IsEnabled = $false
+            $cb.IsChecked = $false
+            [System.Windows.Controls.ToolTipService]::SetShowOnDisabled($cb, $true)
+            $cb.ToolTip = "Not available on this PC: $($t.Why)"
+        }
+        else {
+            $cb.Content = $label
+            $cb.IsChecked = ($checked -contains $t.Id)
+        }
         $null = $ui.TweakList.Children.Add($cb)
     }
     $ui.BTweak.Items.Clear()
-    foreach ($t in (Get-PCOptiTweak | Where-Object { -not $_.Restart })) {
+    foreach ($t in (Get-PCOptiTweak | Where-Object { -not $_.Restart -and (Get-PCOptiTweakSupport -Tweak $_).Supported })) {
         $null = $ui.BTweak.Items.Add("$($t.Id) - $($t.Desc)")
     }
     if ($ui.BTweak.Items.Count) { $ui.BTweak.SelectedIndex = 0 }
@@ -359,6 +404,55 @@ function Update-PCOptiBenchGrid {
     if ($name) { Set-PCOptiGridData $ui.BenchGrid (Compare-PCOptiBenchmark -ProcessName $name) }
 }
 
+function Set-PCOptiFeatureControl {
+    param([string]$FeatureId, [string[]]$Controls, [string]$NoteControl = '')
+    $ui = $script:ui
+    $f = $script:Features | Where-Object { $_.Id -eq $FeatureId } | Select-Object -First 1
+    $off = ($f -and $f.Status -eq 'NotSupported')
+    foreach ($c in $Controls) {
+        if (-not $ui[$c]) { continue }
+        $ui[$c].IsEnabled = -not $off
+        if ($off) { [System.Windows.Controls.ToolTipService]::SetShowOnDisabled($ui[$c], $true); $ui[$c].ToolTip = "Not available on this PC: $($f.Why)" }
+    }
+    if ($NoteControl -and $ui[$NoteControl] -and $f) {
+        $ui[$NoteControl].Text = switch ($f.Status) { 'NotSupported' { "Not available on this PC: $($f.Why)" } 'Limited' { "Limited on this PC: $($f.Why)" } default { $f.Why } }
+        $ui[$NoteControl].Foreground = $(if ($f.Status -eq 'NotSupported') { '#B45309' } else { '#666666' })
+    }
+    return $f
+}
+
+# Reads the hardware and greys out what doesn't apply, with the reason.
+function Update-PCOptiCompatUi {
+    param([switch]$Refresh)
+    $ui = $script:ui
+    $info = Get-PCOptiSystemInfo -Refresh:$Refresh
+    $script:Features = @(Get-PCOptiFeatureSupport -Info $info)
+    $off = @($script:Features | Where-Object { $_.Status -eq 'NotSupported' })
+    $ui.HwSummary.Text = 'Detected: ' + (Get-PCOptiHardwareSummary -Info $info)
+    $ui.HwCompat.Text = $(if ($off) { "$($off.Count) feature(s) don't apply to this PC and are greyed out: " + (($off | ForEach-Object { ($_.Feature -split ' \(')[0] }) -join ', ') } else { 'Every PC-Opti feature works on this PC.' })
+    Set-PCOptiGridData $ui.HwGrid (Get-PCOptiHardwareTable -Info $info)
+    Set-PCOptiGridData $ui.CompatGrid ($script:Features | Select-Object @{ n = 'Status'; e = { switch ($_.Status) { 'Supported' { 'Works' } 'Limited' { 'Limited' } default { 'Not available' } } } }, Feature, Why)
+
+    # Frame gen tab
+    $fg = Set-PCOptiFeatureControl -FeatureId 'FrameGenMod' -Controls @('FgScan', 'FgAdd', 'FgDownload', 'FgInstall')
+    $ui.FgTab.Header = $(if ($fg.Status -eq 'NotSupported') { '  Frame gen (n/a)  ' } else { '  Frame gen  ' })
+    $ui.FgElig.Text = $(if ($fg.Status -eq 'NotSupported') { "Not available on this PC: $($fg.Why)" } else { $fg.Why })
+    $ui.FgElig.Foreground = $(if ($fg.Status -eq 'NotSupported') { '#B45309' } else { '#1F2937' })
+    # Game profiles
+    $null = Set-PCOptiFeatureControl -FeatureId 'CcdPinning' -Controls @('PAffinity') -NoteControl 'PAffinityNote'
+    if (($script:Features | Where-Object Id -eq 'CcdPinning').Status -eq 'NotSupported') { $ui.PAffinity.SelectedIndex = 0 }
+    $null = Set-PCOptiFeatureControl -FeatureId 'NvidiaSettings' -Controls @('PNvCap', 'PNvLatency', 'PNvPower') -NoteControl 'PNvNote'
+    $null = Set-PCOptiFeatureControl -FeatureId 'GpuPreference' -Controls @() -NoteControl 'PGpuNote'
+    # Benchmark video
+    $v = $script:Features | Where-Object Id -eq 'VideoCapture'
+    $ui.BVideo.Content = $(if ($v.Status -eq 'Limited') { 'Record video (CPU encoding)' } else { 'Record video' })
+    $ui.BVideo.ToolTip = $v.Why
+    # Fans
+    $fan = $script:Features | Where-Object Id -eq 'FanControl'
+    if ($fan.Status -eq 'Limited') { $ui.FanSetup.Text = "Limited on this PC: $($fan.Why)" }
+    Update-PCOptiTweakList
+}
+
 function Show-PCOptiGui {
     [CmdletBinding()]
     param()
@@ -371,7 +465,7 @@ function Show-PCOptiGui {
         $n = $_.Attributes | Where-Object { $_.LocalName -eq 'Name' } | Select-Object -First 1
         if ($n) { $ui[$n.Value] = $window.FindName($n.Value) }
     }
-    foreach ($g in 'HealthGrid', 'TweakGrid', 'ProfileGrid', 'BenchGrid', 'NetGrid', 'PingGrid', 'FixGrid', 'FgGrid', 'FanGrid', 'UGrid') { Register-PCOptiGridWrap $ui[$g] }
+    foreach ($g in 'HealthGrid', 'TweakGrid', 'ProfileGrid', 'BenchGrid', 'NetGrid', 'PingGrid', 'FixGrid', 'FgGrid', 'FanGrid', 'UGrid', 'HwGrid', 'CompatGrid', 'AutoGrid') { Register-PCOptiGridWrap $ui[$g] }
     $script:LastHealth = $null; $script:LastNetwork = $null; $script:LastClaude = $null; $script:RestoreDone = $false
 
     # ---------- Health ----------
@@ -394,7 +488,7 @@ function Show-PCOptiGui {
     # ---------- Tweaks ----------
     $ui.TweakRecommended.Add_Click({
             $rec = @(Get-PCOptiTweak | Where-Object Recommended | ForEach-Object Id)
-            foreach ($cb in $script:ui.TweakList.Children) { $cb.IsChecked = ($rec -contains $cb.Tag) }
+            foreach ($cb in $script:ui.TweakList.Children) { if ($cb.IsEnabled) { $cb.IsChecked = ($rec -contains $cb.Tag) } }
         })
     $ui.TweakApply.Add_Click({
             $ids = @($script:ui.TweakList.Children | Where-Object { $_.IsChecked } | ForEach-Object { $_.Tag })
@@ -471,9 +565,10 @@ function Show-PCOptiGui {
                     -RestartClosedApps ([bool]$u.PRestart.IsChecked) -CpuAffinity $u.PAffinity.Text `
                     -NvFpsCap $cap `
                     -NvLowLatency ([bool]$u.PNvLatency.IsChecked) -NvMaxPower ([bool]$u.PNvPower.IsChecked)
-                Update-PCOptiProfiles
                 $w = Get-PCOptiWatcherStatus
-                Set-PCOptiGuiStatus $(if ($w.Running -or $w.Installed) { 'Profile saved.' } else { "Profile saved. Click 'Start with Windows' so it applies automatically." })
+                if (-not $w.Installed) { try { Install-PCOptiWatcher -EntryScript $script:PCOptiEntryScript } catch { Write-PCOptiLog "watcher install: $($_.Exception.Message)" -File 'errors.log' } }
+                Update-PCOptiProfiles
+                Set-PCOptiGuiStatus 'Profile saved. It applies automatically whenever the game runs.'
             }
             catch { Show-PCOptiMessage $_.Exception.Message 'Profile' 'OK' 'Warning' | Out-Null }
         })
@@ -744,8 +839,10 @@ function Show-PCOptiGui {
                 $script:FanJobRunning = $false
                 if ($script:CloseAfterFan) { $script:ui.Window.Close(); return }
                 if ($err -and -not @($r | Where-Object { $_ })) { Set-PCOptiGuiStatus "Fan optimizer stopped: $err"; Show-PCOptiMessage "Fan optimizer stopped: $err`n`nFans are back on automatic control." 'Fans' 'OK' 'Warning' | Out-Null; return }
-                & $script:ShowFanPlan (@($r)[0])
-                Set-PCOptiGuiStatus 'Fan plan ready. Enter the curves in your BIOS or the Fan Control app. Fans are back on automatic control.'
+                $rep = @($r)[0]
+                & $script:ShowFanPlan $rep
+                & $script:UpdateFanService
+                Set-PCOptiGuiStatus $(if ($rep.AutoApplied) { 'Done. Your new fan curves are applied automatically, now and at every boot.' } else { "Fan plan ready, but it couldn't be applied automatically. See errors.log." })
             }
         })
     $ui.FanStop.Add_Click({ Stop-PCOptiFanOptimizer; Set-PCOptiGuiStatus 'Stopping the fan optimizer; fans go back to automatic control...' })
@@ -758,12 +855,21 @@ function Show-PCOptiGui {
                 Set-PCOptiGuiStatus 'Claude reviewed your fan plan.'
             }
         })
-    $ui.FanSave.Add_Click({
-            $rep = Get-PCOptiFanPlanReport
-            if (-not $rep) { return }
-            $dlg = New-Object Microsoft.Win32.SaveFileDialog
-            $dlg.Filter = 'Text (*.txt)|*.txt'; $dlg.FileName = 'fan-plan.txt'
-            if ($dlg.ShowDialog()) { Set-Content -Path $dlg.FileName -Value $script:ui.FanDetail.Text; Set-PCOptiGuiStatus "Saved $($dlg.FileName)" }
+    $updateFanService = {
+        $st = Get-PCOptiFanServiceStatus
+        $script:ui.FanService.Text = $(if ($st.Running) { "Automatic fan control is ON (CPU $($st.Cpu) C, GPU $($st.Gpu) C): " + ((@($st.Fans) | ForEach-Object { "$($_.Fan -replace '^.*/ ', '') $($_.Duty)%" }) -join ', ') }
+            elseif ($st.Installed) { 'Automatic fan control is installed but not running right now (it restarts itself within a minute).' }
+            elseif (Get-PCOptiFanPlanReport) { 'Automatic fan control is off. Run the optimizer again to turn it back on.' }
+            else { 'Run the optimizer once; PC-Opti then controls your fans automatically.' })
+        $script:ui.FanAutoOff.IsEnabled = $st.Installed
+    }
+    $script:UpdateFanService = $updateFanService
+    & $updateFanService
+    $ui.FanAutoOff.Add_Click({
+            if ((Show-PCOptiMessage 'Turn off automatic fan control and hand the fans back to the BIOS?' 'Fans' 'YesNo' 'Question') -ne 'Yes') { return }
+            try { Uninstall-PCOptiFanService; Set-PCOptiGuiStatus 'Automatic fan control is off; the BIOS controls the fans again.' }
+            catch { Show-PCOptiMessage $_.Exception.Message 'Fans' 'OK' 'Warning' | Out-Null }
+            & $script:UpdateFanService
         })
 
     # ---------- Ask Claude ----------
@@ -786,7 +892,8 @@ function Show-PCOptiGui {
                 $x = @($r)[0]; $script:LastClaude = $x
                 $script:ui.CSummary.Text = $x.Summary
                 Set-PCOptiGridData $script:ui.FixGrid ($x.Fixes | Select-Object Number, Title, Kind, Risk, NeedsRestart, Why, Blocked)
-                Set-PCOptiGuiStatus "Claude suggested $(@($x.Fixes).Count) fix(es). Select one to see exactly what it does."
+                $script:ui.CAll.IsEnabled = [bool]@($x.Fixes | Where-Object { $_.Kind -ne 'manual' -and -not $_.Blocked })
+                Set-PCOptiGuiStatus "Claude suggested $(@($x.Fixes).Count) fix(es). Apply all, or select one to see exactly what it does."
             }
         })
     $ui.FixGrid.Add_SelectionChanged({
@@ -817,6 +924,18 @@ function Show-PCOptiGui {
                 Set-PCOptiGuiStatus $(if ($x -and $x.Ok) { 'Fix applied.' } else { 'The fix did not complete. See the details.' })
             }
         })
+    $ui.CAll.Add_Click({
+            $fixes = @($script:LastClaude.Fixes | Where-Object { $_.Kind -ne 'manual' -and -not $_.Blocked })
+            if (-not $fixes) { return }
+            $list = ($fixes | ForEach-Object { "- $($_.Title)" + $(if ($_.Kind -eq 'powershell') { "`n    runs: $($_.Command)" } else { "`n    PC-Opti tweak: $($_.TweakId)" }) }) -join "`n"
+            if ((Show-PCOptiMessage "Apply these $($fixes.Count) fix(es)? A restore point is made first, and each one can be undone.`n`n$list" 'Apply all fixes' 'YesNo' 'Warning') -ne 'Yes') { return }
+            Start-PCOptiGuiJob -Button $script:ui.CAll -Busy 'Applying Claude''s fixes...' -Work { param($a) Invoke-PCOptiAllFixes -Analysis $a } -Arguments @($script:LastClaude) -Done {
+                param($r, $err)
+                $script:ui.CDetail.Text = ((@($r) | ForEach-Object { "[$($_.Result)] $($_.Fix)`r`n$($_.Output)" }) -join "`r`n`r`n")
+                Update-PCOptiTweakList
+                Set-PCOptiGuiStatus "Applied $(@($r | Where-Object Result -eq 'Done').Count) fix(es). Restart if any of them asked for it."
+            }
+        })
     $ui.CUndo.Add_Click({
             $hist = @(Get-PCOptiFixHistory)
             $last = 0
@@ -837,19 +956,33 @@ function Show-PCOptiGui {
         })
 
     # ---------- start ----------
-    try {
-        $lay = Get-PCOptiCpuLayout
-        $ui.PAffinityNote.Text = $(if ($lay.HasVCache) { "$($lay.Cpu): cache CCD $($lay.CacheMB) MB L3, frequency CCD $($lay.FrequencyMB) MB. Most games run best on the cache CCD; A/B test it." } else { "$($lay.Cpu) has one core group, so leave this on Default." })
-        if (-not $lay.HasVCache) { $ui.PAffinity.IsEnabled = $false }
-    }
-    catch { $ui.PAffinityNote.Text = '' }
-    if (-not (Test-PCOptiNvidia)) { foreach ($c in 'PNvCap', 'PNvLatency', 'PNvPower') { $ui[$c].IsEnabled = $false } }
+    $ui.HwDetails.Add_Click({ $script:ui.Tabs.SelectedItem = $script:ui.MyPcTab })
+    $ui.AutoRun.Add_Click({
+            $msg = "Optimize everything will:`n`n- make a restore point`n- apply the recommended tweaks that work on this PC`n- set your monitors to their best refresh rate`n- turn on the game-profile watcher and automatic fan control (if set up)`n- switch to a faster DNS if one is clearly faster`n- update DLSS/FSR/XeSS in games without anti-cheat`n`nIt takes about a minute. Then it lists anything only the BIOS or you can fix. Go?"
+            if ((Show-PCOptiMessage $msg 'Optimize everything' 'YesNo' 'Question') -ne 'Yes') { return }
+            $script:ui.Tabs.SelectedItem = $script:ui.MyPcTab
+            Start-PCOptiGuiJob -Button $script:ui.AutoRun -Busy 'Optimizing...' -ProgressFile (Get-PCOptiPath 'auto-progress.txt') -Work { Invoke-PCOptiAutoOptimize } -Done {
+                param($r, $err)
+                Set-PCOptiGridData $script:ui.AutoGrid $r
+                Update-PCOptiTweakList; Update-PCOptiProfiles; & $script:UpdateFanService
+                $done = @($r | Where-Object Result -in 'Done', 'Applied', 'Changed').Count
+                $bios = @($r | Where-Object Result -eq 'Needs BIOS').Count
+                $restart = @($r | Where-Object { $_.Step -like 'Tweak:*' -and $_.Result -eq 'Applied' }).Count
+                Set-PCOptiGuiStatus ("Applied $done change(s)." + $(if ($bios) { " $bios item(s) need the BIOS: click Restart into BIOS." } else { '' }) + $(if ($restart) { ' Restart your PC to finish.' } else { '' }))
+            }
+        })
+    $ui.BiosRestart.Add_Click({
+            if ((Show-PCOptiMessage "Restart into the BIOS/UEFI setup in 10 seconds?`n`nSave your work first. In the BIOS, turn on XMP/EXPO and Resizable BAR (Above 4G Decoding + Re-Size BAR), then save and exit." 'Restart into BIOS' 'YesNo' 'Warning') -ne 'Yes') { return }
+            try { Restart-PCOptiToBios } catch { Show-PCOptiMessage $_.Exception.Message 'Restart into BIOS' 'OK' 'Warning' | Out-Null }
+        })
+    $ui.HwRefresh.Add_Click({ Update-PCOptiCompatUi -Refresh; Set-PCOptiGuiStatus 'Hardware detected again.' })
+    try { Update-PCOptiCompatUi -Refresh } catch { $ui.HwSummary.Text = "Couldn't read all hardware details: $($_.Exception.Message)" }
     Update-PCOptiTweakList
     Update-PCOptiProfiles
     Update-PCOptiBenchProcesses
     $refresh = New-Object System.Windows.Threading.DispatcherTimer
     $refresh.Interval = [TimeSpan]::FromSeconds(10)
-    $refresh.Add_Tick({ try { Update-PCOptiProfiles } catch { Write-Verbose $_ } })
+    $refresh.Add_Tick({ try { Update-PCOptiProfiles; & $script:UpdateFanService } catch { Write-Verbose $_ } })
     $refresh.Start()
     $script:FanJobRunning = $false; $script:CloseAfterFan = $false
     # Never quit while the fan test has fans under manual control.

@@ -17,13 +17,17 @@ param(
     [switch]$CpuLoadTest,
     [switch]$Network,
     [switch]$Watch,
+    [switch]$FanService,
+    [string]$DataDir,
     [switch]$DryRun
 )
 
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 Import-Module (Join-Path $here 'PCOpti\PCOpti.psd1') -Force -DisableNameChecking
 
+if ($DataDir) { $env:PCOPTI_DATA = $DataDir }
 if ($Watch) { Start-PCOptiWatcher; return }
+if ($FanService) { Start-PCOptiFanService; return }   # started by the 'PCOpti Fan Control' task as SYSTEM
 
 # Everything else needs admin rights (registry, power plans, restore points, PresentMon).
 if (-not (Test-PCOptiAdmin)) {
@@ -74,6 +78,7 @@ function Invoke-ChooseTweaks {
         $tags = @()
         if ($all[$i].Recommended) { $tags += 'recommended' }
         if ($all[$i].Active) { $tags += 'ON' }
+        if (-not $all[$i].Supported) { Write-Host ('  {0,2}. {1}  [not available: {2}]' -f ($i + 1), $all[$i].Desc, $all[$i].Why) -ForegroundColor DarkGray; continue }
         Write-Host ('  {0,2}. {1} {2}' -f ($i + 1), $all[$i].Desc, $(if ($tags) { "[$($tags -join ', ')]" }))
     }
     $pick = Read-Host 'Numbers separated by commas (e.g. 1,2,9)'
@@ -126,6 +131,7 @@ function Invoke-ProfileMenu {
             $p = Set-PCOptiProfile -Name $name -ProcessName ([IO.Path]::GetFileNameWithoutExtension($exe)) -ExePath $(if ($exe -match '[\\/]') { $exe } else { '' }) `
                 -CloseApps @($close -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ }) -CpuAffinity $aff -NvFpsCap $cap -NvLowLatency $ll
             Write-Host "Saved profile $($p.Name)." -ForegroundColor Green
+            if (-not (Get-PCOptiWatcherStatus).Installed) { Install-PCOptiWatcher -EntryScript $PSCommandPath; Write-Host 'Watcher turned on: the profile applies automatically whenever the game runs.' -ForegroundColor Green }
         }
         'D' { $n = Read-Host 'Profile name to delete'; if ($n) { Remove-PCOptiProfile -Name $n } }
         'W' { Install-PCOptiWatcher -EntryScript $PSCommandPath; Write-Host 'Watcher installed and started.' -ForegroundColor Green }
@@ -167,6 +173,10 @@ function Invoke-ClaudeMenu {
         if ($f.Kind -eq 'pcopti_tweak') { Write-Host "   Applies tweak: $($f.TweakId)" -ForegroundColor DarkGray }
         if ($f.Kind -eq 'manual') { Write-Host "   $($f.Steps)" -ForegroundColor DarkGray }
         if ($f.Blocked) { Write-Host "   BLOCKED by safety check: $($f.Blocked)" -ForegroundColor Red }
+    }
+    if (Read-YesNo 'Apply all of them now? (restore point first; manual and blocked ones are skipped)') {
+        Show-Table (Invoke-PCOptiAllFixes -Analysis $r | Select-Object Result, Fix, Output)
+        return
     }
     while ($true) {
         $n = Read-Host "`nNumber of a fix to run (Enter to finish)"
@@ -238,16 +248,36 @@ function Invoke-FanMenu {
     Close-PCOptiHardware
     $rep = Invoke-PCOptiFanOptimizer -Load $load -CpuTarget ([double]$cpuT) -GpuTarget ([double]$gpuT)
     Write-Host (Format-PCOptiFanPlan -Report $rep) -ForegroundColor Green
+    if ($rep.AutoApplied) { Write-Host 'Automatic fan control is ON: these curves now run in the background and at every boot.' -ForegroundColor Green }
     if ((Test-PCOptiClaudeKey) -and (Read-YesNo 'Ask Claude to review these results?')) { Write-Host (Invoke-PCOptiClaudeFanReview) -ForegroundColor Cyan }
+}
+
+function Invoke-AutoOptimizeMenu {
+    Write-Host 'Optimizing: restore point, recommended tweaks, refresh rate, watcher, fan control, DNS and upscalers...'
+    $rows = @(Invoke-PCOptiAutoOptimize)
+    Show-Table ($rows | Select-Object Result, Step, Detail)
+    if ($rows | Where-Object Result -eq 'Needs BIOS') {
+        if (Read-YesNo 'Some fixes need the BIOS. Restart into the BIOS now? (save your work first)') { Restart-PCOptiToBios }
+    }
+}
+
+function Show-HardwareBanner {
+    $info = Get-PCOptiSystemInfo -Refresh
+    Write-Host ('Detected: ' + (Get-PCOptiHardwareSummary -Info $info)) -ForegroundColor Cyan
+    $off = @(Get-PCOptiFeatureSupport -Info $info | Where-Object Status -eq 'NotSupported')
+    foreach ($f in $off) { Write-Host "  n/a  $($f.Feature): $($f.Why)" -ForegroundColor DarkGray }
 }
 
 if ($Gui) { Show-PCOptiGui; return }
 if ($Health) { Invoke-HealthMenu; return }
 if ($Network) { Invoke-NetworkMenu; return }
 
+try { Show-HardwareBanner } catch { Write-Host "Couldn't read all hardware details: $($_.Exception.Message)" }
+$fgNa = -not (Test-PCOptiFeature -Id 'FrameGenMod')
 while ($true) {
     Write-Host ''
     Write-Host '================ PC-Opti ================' -ForegroundColor Magenta
+    Write-Host '  O. OPTIMIZE EVERYTHING (applies all automatic fixes)' -ForegroundColor Yellow
     if ($DryRun) { Write-Host '      DRY RUN - tweaks are only previewed' -ForegroundColor Yellow }
     Write-Host '  1. Health check'
     Write-Host '  2. Apply recommended tweaks'
@@ -258,7 +288,7 @@ while ($true) {
     Write-Host '  7. Ask Claude'
     Write-Host '  8. Clean temp files'
     Write-Host '  9. Show startup programs'
-    Write-Host '  F. Frame generation mod (RTX 20/30)'
+    Write-Host ('  F. Frame generation mod (RTX 20/30)' + $(if ($fgNa) { '  [not available on this PC]' } else { '' })) -ForegroundColor $(if ($fgNa) { 'DarkGray' } else { 'Gray' })
     Write-Host '  C. Cooling: fan optimizer'
     Write-Host '  U. Upscaler updater (DLSS/FSR/XeSS)'
     Write-Host '  R. Revert everything PC-Opti changed'
@@ -267,7 +297,7 @@ while ($true) {
     try {
         switch ((Read-Host 'Choose').Trim().ToUpper()) {
             '1' { Invoke-HealthMenu }
-            '2' { Invoke-WithRestorePoint -Ids @(Get-PCOptiTweak | Where-Object Recommended | ForEach-Object Id) }
+            '2' { Invoke-WithRestorePoint -Ids @(Get-PCOptiTweak | Where-Object { $_.Recommended -and (Get-PCOptiTweakSupport -Tweak $_).Supported } | ForEach-Object Id) }
             '3' { Invoke-ChooseTweaks }
             '4' { Invoke-BenchmarkMenu }
             '5' { Invoke-ProfileMenu }
@@ -275,7 +305,8 @@ while ($true) {
             '7' { Invoke-ClaudeMenu }
             '8' { if (Read-YesNo 'Delete temporary files? Files in use are skipped.') { $t = Clear-PCOptiTemp -DryRun:$DryRun; Write-Host "Freed about $($t.FreedMB) MB." } }
             '9' { Show-Table (Get-PCOptiStartupItem); Write-Host 'Turn off what you do not need in Task Manager > Startup apps.' }
-            'F' { Invoke-FrameGenMenu }
+            'O' { Invoke-AutoOptimizeMenu }
+            'F' { if ($fgNa) { Write-Host "Not available on this PC: $((Get-PCOptiFeature -Id 'FrameGenMod').Why)" } else { Invoke-FrameGenMenu } }
             'C' { Invoke-FanMenu }
             'U' { Invoke-UpscalerMenu }
             'R' { if (Read-YesNo 'Put back every setting PC-Opti changed?') { Show-Table (Undo-PCOptiTweak -DryRun:$DryRun); Write-Host 'Restart to finish.' } }

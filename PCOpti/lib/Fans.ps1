@@ -12,8 +12,8 @@
 #   * Fans are always handed back to the BIOS/automatic control when a test ends,
 #     fails or is aborted.
 #   * Pump headers and fans that don't respond are never slowed down.
-#   * PC-Opti does not leave fans under its control: it gives you curves to enter in
-#     your BIOS or in the Fan Control app.
+#   * When the test finishes, the new curves are applied automatically by PC-Opti's
+#     background fan controller (see Start-PCOptiFanService below).
 
 $script:Lhm = $null
 
@@ -262,8 +262,10 @@ function Invoke-PCOptiFanOptimizer {
         [double]$CpuTarget = 80, [double]$GpuTarget = 75,
         [double]$CpuLimit = 92, [double]$GpuLimit = 85,
         [int]$MaxSecondsPerStep = 90,
-        [string[]]$ExcludeFans = @()
+        [string[]]$ExcludeFans = @(),
+        [switch]$NoAutoApply
     )
+    $serviceWasRunning = Stop-PCOptiFanService   # the test needs the fans to itself
     $progressFile = Get-PCOptiPath 'fans-progress.txt'
     $abortFile = Get-PCOptiPath 'fans-abort'
     Remove-Item $abortFile -ErrorAction SilentlyContinue
@@ -393,14 +395,24 @@ function Invoke-PCOptiFanOptimizer {
             Fans = @($fansOut)
         }
         Write-PCOptiJson -Path (Get-PCOptiPath 'fan-plan.json') -InputObject $report
-        & $say ("Done. Predicted under load: CPU {0} C{1}." -f $plan.PredictedCpu, $(if ($plan.PredictedGpu) { ", GPU $($plan.PredictedGpu) C" }))
+        $applied = $false
+        if (-not $NoAutoApply) {
+            Reset-PCOptiFans -Ctx $ctx; Close-PCOptiHardware
+            try { Install-PCOptiFanService; $applied = $true } catch { Write-PCOptiLog "auto-apply failed: $($_.Exception.Message)" -File 'errors.log' }
+        }
+        $report | Add-Member -Force AutoApplied $applied
+        & $say ("Done. Predicted under load: CPU {0} C{1}. {2}" -f $plan.PredictedCpu, $(if ($plan.PredictedGpu) { ", GPU $($plan.PredictedGpu) C" }), $(if ($applied) { 'Fan curves are now applied automatically.' } else { '' }))
         return $report
+    }
+    catch {
+        if ($serviceWasRunning) { try { Start-ScheduledTask -TaskName $script:FanTaskName } catch { Write-Verbose 'restart failed' } }
+        throw
     }
     finally {
         & $stopLoad
-        Reset-PCOptiFans -Ctx $ctx
+        if ($script:Lhm) { Reset-PCOptiFans -Ctx $ctx }
         Remove-Item $abortFile -ErrorAction SilentlyContinue
-        Write-PCOptiLog 'fans handed back to automatic control' -File 'fans.log'
+        Write-PCOptiLog 'test finished; fans handed back' -File 'fans.log'
     }
 }
 
@@ -419,7 +431,7 @@ function Format-PCOptiFanPlan {
         }
         $lines += ''
     }
-    $lines += 'Enter these points in your BIOS fan settings (Q-Fan, Smart Fan, etc.) or in the Fan Control app.'
+    $lines += 'PC-Opti applies these curves automatically in the background (and at every boot). Turn it off any time to hand the fans back to the BIOS.'
     return ($lines -join "`r`n")
 }
 
@@ -432,4 +444,141 @@ function Invoke-PCOptiClaudeFanReview {
     $system = 'You review fan-tuning results from PC-Opti, a Windows gaming optimizer. You get measured temperatures at different fan settings, each fan''s measured effect on CPU/GPU temperature, and proposed fan curves. In plain language: say which fans matter, whether the case airflow looks unbalanced (for example one fan doing all the work, or fans that barely help), whether the curves look safe and sensible, and concrete improvements (curve tweaks, fan placement, intake/exhaust direction, dust). Keep it under 250 words. Never suggest curves that let the CPU exceed 90 C or the GPU 83 C.'
     $text = "Fan optimizer results (JSON):`n" + (ConvertTo-Json -InputObject $report -Depth 8)
     return (Invoke-PCOptiClaudeText -System $system -Text $text)
+}
+
+# ---------- automatic fan control (applies the plan continuously) ----------
+#
+# Motherboards don't let Windows software write BIOS fan curves, so PC-Opti runs the
+# curves itself as a background task that starts with Windows (as SYSTEM, hidden).
+# Failsafes:
+#   * temperature at or near the safety limit -> 100%
+#   * sensors unreadable for 3 checks in a row -> fans handed back to BIOS control
+#   * stopping, crashing or uninstalling -> fans handed back to BIOS control; the task
+#     also restarts itself within a minute if it ever dies
+#   * fans speed up immediately but slow down gradually (no pulsing)
+
+$script:FanTaskName = 'PCOpti Fan Control'
+
+# Pure function: duty for a temperature from curve points (linear between points).
+function Get-PCOptiCurveDuty {
+    param([Parameter(Mandatory)][object[]]$Curve, [Parameter(Mandatory)][double]$Temp)
+    $pts = @($Curve | Sort-Object { [double]$_.TempC })
+    if ($Temp -le [double]$pts[0].TempC) { return [double]$pts[0].Duty }
+    for ($i = 1; $i -lt $pts.Count; $i++) {
+        $a = $pts[$i - 1]; $b = $pts[$i]
+        if ($Temp -le [double]$b.TempC) {
+            $span = [double]$b.TempC - [double]$a.TempC
+            if ($span -le 0) { return [double]$b.Duty }
+            return [double]$a.Duty + ([double]$b.Duty - [double]$a.Duty) * ($Temp - [double]$a.TempC) / $span
+        }
+    }
+    return [double]$pts[-1].Duty
+}
+
+# Pure function: speed up at once, slow down by at most $StepDown per check.
+function Get-PCOptiSmoothedDuty {
+    param([double]$Last, [Parameter(Mandatory)][double]$Target, [double]$StepDown = 3)
+    if ($Last -le 0 -or $Target -ge $Last) { return $Target }
+    return [math]::Max($Target, $Last - $StepDown)
+}
+
+function Start-PCOptiFanService {
+    [CmdletBinding()]
+    param([int]$IntervalSeconds = 2)
+    $plan = Get-PCOptiFanPlanReport
+    if (-not $plan) { throw 'No fan plan yet. Run the fan optimizer first.' }
+    $statusFile = Get-PCOptiPath 'fan-service.json'
+    $stopFile = Get-PCOptiPath 'fan-service-stop'
+    Remove-Item $stopFile -ErrorAction SilentlyContinue
+    $ctx = Get-PCOptiFanContext
+    $fans = @(foreach ($f in @($plan.Fans)) {
+            if (-not $f.Curve) { continue }   # pumps and unmeasured fans stay on BIOS control
+            $ctl = $ctx.Controls | Where-Object { "$($_.Hardware) / $($_.Sensor.Name)" -eq $f.Fan } | Select-Object -First 1
+            if ($ctl) { [pscustomobject]@{ Plan = $f; Control = $ctl; Last = 0.0 } }
+        })
+    if (-not $fans) { throw 'None of the planned fans were found. Run the fan optimizer again.' }
+    $limits = $plan.Targets
+    $fails = 0; $handedBack = $false
+    Write-PCOptiLog "fan service started (pid $PID, $($fans.Count) fans)" -File 'fans.log'
+    try {
+        while (-not (Test-Path $stopFile)) {
+            $t = $null
+            try { $t = Read-PCOptiTemps -Ctx $ctx } catch { $t = $null }
+            if (-not $t -or ($null -eq $t.Cpu -and $null -eq $t.Gpu)) {
+                $fails++
+                if ($fails -ge 3 -and -not $handedBack) { Reset-PCOptiFans -Ctx $ctx; $handedBack = $true; Write-PCOptiLog 'sensors unreadable: fans handed back to BIOS' -File 'fans.log' }
+            }
+            else {
+                $fails = 0; $handedBack = $false
+                foreach ($f in $fans) {
+                    $useGpu = ($f.Plan.Follow -eq 'GPU' -and $null -ne $t.Gpu) -or ($null -eq $t.Cpu)
+                    $temp = if ($useGpu) { [double]$t.Gpu } else { [double]$t.Cpu }
+                    $limit = if ($useGpu) { [double]$limits.GpuLimit } else { [double]$limits.CpuLimit }
+                    $target = Get-PCOptiCurveDuty -Curve @($f.Plan.Curve) -Temp $temp
+                    if ($temp -ge ($limit - 3)) { $target = 100 }
+                    $target = [math]::Max([double]$f.Plan.Floor, [math]::Min(100, $target))
+                    $f.Last = Get-PCOptiSmoothedDuty -Last $f.Last -Target $target
+                    Set-PCOptiFanDuty -Control $f.Control -Percent $f.Last
+                }
+                $st = [pscustomobject]@{
+                    Pid = $PID; Updated = (Get-Date).ToString('s'); Cpu = $t.Cpu; Gpu = $t.Gpu
+                    Fans = @($fans | ForEach-Object { [pscustomobject]@{ Fan = $_.Plan.Fan; Duty = [math]::Round($_.Last) } })
+                }
+                Write-PCOptiJson -Path $statusFile -InputObject $st
+            }
+            Start-Sleep -Seconds $IntervalSeconds
+        }
+    }
+    finally {
+        Reset-PCOptiFans -Ctx $ctx
+        Close-PCOptiHardware
+        Remove-Item $statusFile, $stopFile -ErrorAction SilentlyContinue
+        Write-PCOptiLog 'fan service stopped; fans handed back to BIOS control' -File 'fans.log'
+    }
+}
+
+function Get-PCOptiFanServiceStatus {
+    $task = Get-ScheduledTask -TaskName $script:FanTaskName -ErrorAction SilentlyContinue
+    $st = Read-PCOptiJson -Path (Get-PCOptiPath 'fan-service.json') -Default $null
+    $running = $false
+    if ($st -and $st.Updated) { $running = ((Get-Date) - [datetime]$st.Updated).TotalSeconds -lt 30 }
+    [pscustomobject]@{
+        Installed = [bool]$task; Running = $running
+        Cpu = $(if ($running) { $st.Cpu } else { $null }); Gpu = $(if ($running) { $st.Gpu } else { $null })
+        Fans = $(if ($running) { @($st.Fans) } else { @() })
+    }
+}
+
+# Starts automatic fan control now and at every boot.
+function Install-PCOptiFanService {
+    param([string]$EntryScript = $script:PCOptiEntryScript)
+    if (-not (Get-PCOptiFanPlanReport)) { throw 'Run the fan optimizer first.' }
+    if (-not (Test-PCOptiAdmin)) { throw 'Automatic fan control needs admin rights to set up.' }
+    $data = Get-PCOptiDataDir
+    $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$EntryScript`" -FanService -DataDir `"$data`""
+    $trigger = New-ScheduledTaskTrigger -AtStartup
+    $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) `
+        -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -MultipleInstances IgnoreNew -StartWhenAvailable
+    $principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
+    Register-ScheduledTask -TaskName $script:FanTaskName -Action $action -Trigger $trigger -Settings $settings -Principal $principal -Force | Out-Null
+    Start-ScheduledTask -TaskName $script:FanTaskName
+    Write-PCOptiLog 'automatic fan control installed' -File 'fans.log'
+}
+
+# Asks the service to hand fans back to the BIOS and exit; returns $true if it was running.
+function Stop-PCOptiFanService {
+    $st = Get-PCOptiFanServiceStatus
+    if (-not $st.Running) { return $false }
+    Set-Content -Path (Get-PCOptiPath 'fan-service-stop') -Value 'stop'
+    for ($i = 0; $i -lt 15 -and (Get-PCOptiFanServiceStatus).Running; $i++) { Start-Sleep -Seconds 1 }
+    if ((Get-PCOptiFanServiceStatus).Running) { Stop-ScheduledTask -TaskName $script:FanTaskName -ErrorAction SilentlyContinue }
+    return $true
+}
+
+function Uninstall-PCOptiFanService {
+    $null = Stop-PCOptiFanService
+    Unregister-ScheduledTask -TaskName $script:FanTaskName -Confirm:$false -ErrorAction SilentlyContinue
+    try { $ctx = Get-PCOptiFanContext; Reset-PCOptiFans -Ctx $ctx } catch { Write-Verbose 'reset skipped' } finally { Close-PCOptiHardware }
+    Remove-Item (Get-PCOptiPath 'fan-service-stop') -ErrorAction SilentlyContinue
+    Write-PCOptiLog 'automatic fan control removed; fans on BIOS control' -File 'fans.log'
 }
