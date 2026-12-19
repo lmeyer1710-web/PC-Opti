@@ -39,6 +39,12 @@ jobs:
         run: cargo test --manifest-path crates/pcopti-core/Cargo.toml
       - name: Windows crate tests
         run: cargo test --manifest-path crates/pcopti-win/Cargo.toml
+      - name: Fan script parses
+        shell: powershell
+        run: |
+          $errs = $null
+          [void][System.Management.Automation.Language.Parser]::ParseFile("$PWD\crates\pcopti-win\assets\fans.ps1", [ref]$null, [ref]$errs)
+          if ($errs) { $errs | ForEach-Object { Write-Error "$($_.Extent.StartLineNumber): $($_.Message)" }; exit 1 }
       - name: Tauri app compiles
         run: |
           npm ci

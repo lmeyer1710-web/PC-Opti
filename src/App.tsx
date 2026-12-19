@@ -7,6 +7,7 @@ import { Overview } from "@/screens/Overview"
 import { Health } from "@/screens/Health"
 import { Optimizations } from "@/screens/Optimizations"
 import { Benchmarks } from "@/screens/Benchmarks"
+import { Fans } from "@/screens/Fans"
 import { Profiles } from "@/screens/Profiles"
 import { RestoreLog } from "@/screens/RestoreLog"
 import { SettingsScreen } from "@/screens/Settings"
@@ -16,6 +17,7 @@ const screens: { id: ScreenId; label: string; el: () => React.JSX.Element | null
   { id: "health", label: "Health check", el: Health },
   { id: "optimizations", label: "Optimizations", el: Optimizations },
   { id: "benchmarks", label: "Benchmarks", el: Benchmarks },
+  { id: "fans", label: "Fans", el: Fans },
   { id: "profiles", label: "Game profiles", el: Profiles },
   { id: "restore", label: "Restore & log", el: RestoreLog },
   { id: "settings", label: "Settings", el: SettingsScreen },
@@ -26,7 +28,7 @@ const fromHash = (): ScreenId => {
   return screens.find((s) => s.id === h)?.id ?? "overview"
 }
 
-const linkText = { restore: "View log", benchmarks: "View run", health: "View" } as const
+const linkText = { restore: "View log", benchmarks: "View run", health: "View", fans: "View" } as const
 
 export function App() {
   const [screen, setScreen] = useState<ScreenId>(fromHash)
@@ -72,7 +74,7 @@ export function App() {
           <Group gap="xs" px="sm" py="xs">
             <Text size="xs" c="dimmed">v{version}</Text>
             {usingMockData && (
-              <Tooltip label="Real: system info, health checks, 8 registry tweaks, change log, restore points. Still sample data: benchmarks, game profiles, live sensors, other tweaks.">
+              <Tooltip label="Real: system info, health checks, 8 registry tweaks, change log, restore points. Fans: real test and control. Still sample data: benchmarks, game profiles, live sensors, other tweaks.">
                 <Badge size="sm" color="yellow" variant="light">Mock data</Badge>
               </Tooltip>
             )}

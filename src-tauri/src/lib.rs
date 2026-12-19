@@ -151,6 +151,36 @@ async fn restore_to_point(id: String) -> Result<(), String> {
     blocking(move || restore::restore(&id)).await
 }
 
+#[tauri::command]
+async fn fan_status() -> Result<serde_json::Value, String> {
+    blocking(pcopti_win::fans::status).await
+}
+
+#[tauri::command]
+async fn fan_setup() -> Result<String, String> {
+    blocking(pcopti_win::fans::setup).await
+}
+
+#[tauri::command]
+async fn fan_start_test(game: bool, cpu_target: u32, gpu_target: u32) -> Result<(), String> {
+    blocking(move || pcopti_win::fans::start_test(game, cpu_target, gpu_target)).await
+}
+
+#[tauri::command]
+async fn fan_stop_test() -> Result<(), String> {
+    blocking(pcopti_win::fans::stop_test).await
+}
+
+#[tauri::command]
+async fn fan_apply() -> Result<(), String> {
+    blocking(pcopti_win::fans::apply).await
+}
+
+#[tauri::command]
+async fn fan_remove() -> Result<(), String> {
+    blocking(pcopti_win::fans::remove).await
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -166,7 +196,13 @@ pub fn run() {
             revert_log_entry,
             get_restore_points,
             create_restore_point,
-            restore_to_point
+            restore_to_point,
+            fan_status,
+            fan_setup,
+            fan_start_test,
+            fan_stop_test,
+            fan_apply,
+            fan_remove
         ])
         .run(tauri::generate_context!())
         .expect("error while running PC-Opti");

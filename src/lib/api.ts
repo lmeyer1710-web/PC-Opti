@@ -93,7 +93,7 @@ export interface BenchmarkRun {
 export interface Activity {
   time: string
   text: string
-  link?: "restore" | "health" | "benchmarks"
+  link?: "restore" | "health" | "benchmarks" | "fans"
 }
 
 export interface GameProfile {
@@ -129,6 +129,39 @@ export interface LogEntry {
   to: string
   reverted: boolean
 }
+
+export interface FanCurvePoint { tempC: number; duty: number }
+export interface FanPlanFan {
+  fan: string
+  role: string
+  floor: number | null
+  loadDuty: number
+  cpuEffect: string
+  gpuEffect: string
+  follow: "CPU" | "GPU" | ""
+  curve: FanCurvePoint[]
+}
+export interface FanPlan {
+  when: string
+  load: "Cpu" | "Game"
+  targets: { cpu: number; gpu: number; cpuLimit: number; gpuLimit: number }
+  predictedCpu: number
+  predictedGpu: number | null
+  fans: FanPlanFan[]
+}
+export interface FanStatus {
+  admin: boolean
+  /** The sensor library (LibreHardwareMonitor) is downloaded. */
+  library: boolean
+  /** The signed PawnIO driver is installed. */
+  pawnIO: boolean
+  testRunning: boolean
+  progress: string
+  error: string
+  service: { installed: boolean; running: boolean; cpu: number | null; gpu: number | null; fans: { fan: string; duty: number }[] }
+  plan: FanPlan | null
+}
+export interface FanTestOptions { game: boolean; cpuTarget: number; gpuTarget: number }
 
 export interface Settings {
   startWithWindows: boolean
@@ -299,6 +332,23 @@ const benchmarks: BenchmarkRun[] = [
   { id: "b4", game: "Helldivers 2", label: "baseline", when: "2026-12-09 23:20", avgFps: 118.3, low1Fps: 74.0, low01Fps: 51.2, stutters: 31, latencyMs: 29.8, frameTimes: frameSeries(8.5, 31), tweaks: [] },
   { id: "b5", game: "Helldivers 2", label: "profile on", when: "2026-12-10 00:05", avgFps: 121.0, low1Fps: 83.6, low01Fps: 63.9, stutters: 12, latencyMs: 27.2, frameTimes: frameSeries(8.3, 12), tweaks: ["hags", "power-plan", "nv-latency"] },
 ]
+
+// ---------------------------------------------------------------- fans (sample)
+
+const mockFan: { status: FanStatus; timer?: number } = {
+  status: { admin: true, library: false, pawnIO: false, testRunning: false, progress: "", error: "", service: { installed: false, running: false, cpu: null, gpu: null, fans: [] }, plan: null },
+}
+const mockPlan = (o: FanTestOptions): FanPlan => ({
+  when: stamp(new Date()), load: o.game ? "Game" : "Cpu",
+  targets: { cpu: o.cpuTarget, gpu: o.gpuTarget, cpuLimit: 92, gpuLimit: 85 },
+  predictedCpu: o.cpuTarget - 2, predictedGpu: o.gpuTarget - 3,
+  fans: [
+    { fan: "Motherboard / Chassis Fan #1", role: "Mostly cools the CPU", floor: 30, loadDuty: 62, cpuEffect: "6.1 C", gpuEffect: "1.2 C", follow: "CPU", curve: [{ tempC: 50, duty: 30 }, { tempC: o.cpuTarget, duty: 62 }, { tempC: 89, duty: 100 }] },
+    { fan: "Motherboard / Chassis Fan #2", role: "Mostly cools the GPU", floor: 30, loadDuty: 48, cpuEffect: "1.0 C", gpuEffect: "4.4 C", follow: "GPU", curve: [{ tempC: 45, duty: 30 }, { tempC: o.gpuTarget, duty: 48 }, { tempC: 82, duty: 100 }] },
+    { fan: "Motherboard / Chassis Fan #3", role: "Barely affects temperatures: keep it quiet", floor: 25, loadDuty: 30, cpuEffect: "0.2 C", gpuEffect: "0.1 C", follow: "CPU", curve: [{ tempC: 50, duty: 25 }, { tempC: o.cpuTarget, duty: 30 }, { tempC: 89, duty: 100 }] },
+    { fan: "Motherboard / Pump", role: "Left alone (pump or not measurable)", floor: null, loadDuty: 100, cpuEffect: "", gpuEffect: "", follow: "", curve: [] },
+  ],
+})
 
 // ---------------------------------------------------------------- activity
 
@@ -508,6 +558,57 @@ export const api = {
     await wait(250)
     log = log.map((l) => (l.id === id ? { ...l, reverted: true } : l))
     emit("Change reverted", "restore")
+  },
+
+  async fanStatus(): Promise<FanStatus> {
+    if (isTauri()) {
+      const s = await call<FanStatus>("fan_status")
+      const arr = <T,>(v: T[] | T | null | undefined): T[] => (v == null ? [] : Array.isArray(v) ? v : [v])
+      return { ...s, service: { ...s.service, fans: arr(s.service.fans) }, plan: s.plan ? { ...s.plan, fans: arr(s.plan.fans).map((f) => ({ ...f, curve: arr(f.curve) })) } : null }
+    }
+    return structuredClone(mockFan.status)
+  },
+  async fanSetup(): Promise<string> {
+    if (isTauri()) return call<string>("fan_setup")
+    await wait(1200)
+    mockFan.status.library = true; mockFan.status.pawnIO = true
+    return "Sensor library and PawnIO driver installed."
+  },
+  async fanStartTest(o: FanTestOptions): Promise<void> {
+    if (isTauri()) return call("fan_start_test", { game: o.game, cpuTarget: o.cpuTarget, gpuTarget: o.gpuTarget })
+    const st = mockFan.status
+    st.testRunning = true; st.error = ""
+    const steps = ["Learning which control drives which fan...", "All fans 100%: CPU 71 C, GPU 63 C (45s)", "All fans 50%: CPU 79 C, GPU 68 C (45s)", "Motherboard / Chassis Fan #1 at 100%: CPU 74 C, GPU 67 C (40s)", "Motherboard / Chassis Fan #2 at 100%: CPU 78 C, GPU 64 C (40s)"]
+    let i = 0
+    st.progress = steps[0]
+    window.clearInterval(mockFan.timer)
+    mockFan.timer = window.setInterval(() => {
+      i++
+      if (i < steps.length) { st.progress = steps[i]; return }
+      window.clearInterval(mockFan.timer)
+      st.testRunning = false
+      st.plan = mockPlan(o)
+      st.progress = `Done. Predicted under load: CPU ${st.plan.predictedCpu} C, GPU ${st.plan.predictedGpu} C. Fan curves are now applied automatically.`
+      st.service = { installed: true, running: true, cpu: 61, gpu: 57, fans: st.plan.fans.filter((f) => f.curve.length).map((f) => ({ fan: f.fan, duty: f.floor ?? 30 })) }
+      emit("Fan test finished; curves applied", "fans")
+    }, 1500)
+  },
+  async fanStopTest(): Promise<void> {
+    if (isTauri()) return call("fan_stop_test")
+    window.clearInterval(mockFan.timer)
+    mockFan.status.testRunning = false
+    mockFan.status.error = "Stopped by you."
+  },
+  async fanApply(): Promise<void> {
+    if (isTauri()) return call("fan_apply")
+    const st = mockFan.status
+    if (st.plan) st.service = { installed: true, running: true, cpu: 61, gpu: 57, fans: st.plan.fans.filter((f) => f.curve.length).map((f) => ({ fan: f.fan, duty: f.floor ?? 30 })) }
+    emit("Automatic fan control is on", "fans")
+  },
+  async fanRemove(): Promise<void> {
+    if (isTauri()) return call("fan_remove")
+    mockFan.status.service = { installed: false, running: false, cpu: null, gpu: null, fans: [] }
+    emit("Automatic fan control is off; fans are back on BIOS control", "fans")
   },
 
   async getSettings(): Promise<Settings> { return { ...settings } },

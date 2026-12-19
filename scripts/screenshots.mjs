@@ -5,7 +5,7 @@ import { mkdirSync } from "node:fs"
 
 const base = process.env.BASE_URL ?? "http://localhost:1420"
 const suffix = process.argv[2] ? `-${process.argv[2]}` : ""
-const screens = ["overview", "health", "optimizations", "benchmarks", "profiles", "restore", "settings"]
+const screens = ["overview", "health", "optimizations", "benchmarks", "fans", "profiles", "restore", "settings"]
 const sizes = [[1440, 900], [1280, 720]]
 const out = process.env.OUT_DIR ?? "screenshots"
 mkdirSync(out, { recursive: true })
