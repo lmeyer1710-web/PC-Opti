@@ -1,0 +1,86 @@
+import { useEffect, useState } from "react"
+import { Anchor, Button, Collapse, DataList, Group, Stack, Text, Title } from "@mantine/core"
+import { useDisclosure } from "@mantine/hooks"
+import { Metric } from "@/components/Metric"
+import { PageHeader } from "@/components/PageHeader"
+import { TrendChart } from "@/components/TrendChart"
+import { api, type SystemInfo, type SystemScore } from "@/lib/api"
+import { go } from "@/lib/nav"
+import { useTelemetry } from "@/lib/useTelemetry"
+
+export function Overview() {
+  const history = useTelemetry()
+  const [sys, setSys] = useState<SystemInfo | null>(null)
+  const [score, setScore] = useState<SystemScore | null>(null)
+  const [breakdown, { toggle: toggleBreakdown }] = useDisclosure(false)
+  const [sensors, { toggle: toggleSensors }] = useDisclosure(false)
+
+  useEffect(() => { api.getSystemInfo().then(setSys); api.getScore().then(setScore) }, [])
+
+  const now = history[history.length - 1]
+  const worst = score?.factors.filter((f) => f.points < f.max).sort((a, b) => b.max - b.points - (a.max - a.points))[0]
+
+  return (
+    <Stack gap="xl" maw={1100}>
+      <PageHeader title="Overview" context={sys && `${sys.cpu} · ${sys.gpu} · ${sys.windows}`} />
+
+      <Stack gap="sm">
+        <Group gap="xl" align="flex-end">
+          <Metric value={score?.score ?? "–"} label="System score out of 100" size="xl" color="cyan" />
+          {worst && (
+            <Stack gap={6} pb={4}>
+              <Text size="sm">Biggest gain: <Text span fw={500}>{worst.label.toLowerCase()}</Text> <Text span c="dimmed">(+{worst.max - worst.points})</Text></Text>
+              <Group gap="md">
+                <Button onClick={() => (worst.findingId ? go("health", worst.findingId) : go("optimizations"))}>
+                  {worst.findingId ? "Fix in Health check" : "Open Optimizations"}
+                </Button>
+                <Anchor size="sm" component="button" onClick={toggleBreakdown}>{breakdown ? "Hide" : "Where points are lost"}</Anchor>
+              </Group>
+            </Stack>
+          )}
+        </Group>
+        <Collapse expanded={breakdown}>
+          <DataList withDivider labelWidth={220} maw={420} mt="sm">
+            {score?.factors.filter((f) => f.points < f.max).map((f) => (
+              <DataList.Item key={f.label}>
+                <DataList.ItemLabel>{f.label}</DataList.ItemLabel>
+                <DataList.ItemValue>
+                  <Text size="sm" span c="yellow">{f.points}</Text>
+                  <Text size="sm" span c="dimmed"> / {f.max}</Text>
+                </DataList.ItemValue>
+              </DataList.Item>
+            ))}
+          </DataList>
+        </Collapse>
+      </Stack>
+
+      <Stack gap="md">
+        <Title order={2}>Right now</Title>
+        <Group gap={56}>
+          <Metric value={now.cpuTemp} decimals={0} unit="°C" label="CPU temperature" />
+          <Metric value={now.gpuTemp} decimals={0} unit="°C" label="GPU temperature" />
+          <Metric value={now.cpuLoad} decimals={0} unit="%" label="CPU load" />
+          <Metric value={now.gpuLoad} decimals={0} unit="%" label="GPU load" />
+        </Group>
+        <TrendChart
+          label="CPU and GPU temperature over the last minute"
+          data={history.map((h, i) => ({ i, CPU: +h.cpuTemp.toFixed(1), GPU: +h.gpuTemp.toFixed(1) }))}
+          series={[{ name: "CPU", color: "cyan.5" }, { name: "GPU", color: "dark.2", strokeDasharray: "4 4" }]}
+          unit="°"
+          yDomain={[30, 90]}
+        />
+        <Anchor size="sm" component="button" onClick={toggleSensors} w="fit-content">{sensors ? "Hide sensors" : "All sensors and drivers"}</Anchor>
+        <Collapse expanded={sensors}>
+          <DataList withDivider labelWidth={160} maw={420}>
+            <DataList.Item><DataList.ItemLabel>CPU clock</DataList.ItemLabel><DataList.ItemValue>{(now.cpuClock / 1000).toFixed(2)} GHz</DataList.ItemValue></DataList.Item>
+            <DataList.Item><DataList.ItemLabel>GPU clock</DataList.ItemLabel><DataList.ItemValue>{now.gpuClock.toFixed(0)} MHz</DataList.ItemValue></DataList.Item>
+            <DataList.Item><DataList.ItemLabel>Memory in use</DataList.ItemLabel><DataList.ItemValue>{now.ramUsedGb.toFixed(1)} of {sys?.ramGb} GB · {sys?.ramType}-{sys?.ramSpeed}</DataList.ItemValue></DataList.Item>
+            <DataList.Item><DataList.ItemLabel>Power plan</DataList.ItemLabel><DataList.ItemValue>{sys?.powerPlan}</DataList.ItemValue></DataList.Item>
+            <DataList.Item><DataList.ItemLabel>GPU driver</DataList.ItemLabel><DataList.ItemValue>{sys?.gpuDriver}</DataList.ItemValue></DataList.Item>
+            <DataList.Item><DataList.ItemLabel>Chipset driver</DataList.ItemLabel><DataList.ItemValue>{sys?.chipsetDriver}</DataList.ItemValue></DataList.Item>
+          </DataList>
+        </Collapse>
+      </Stack>
+    </Stack>
+  )
+}

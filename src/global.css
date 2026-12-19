@@ -1,0 +1,2 @@
+/* The only global CSS: tabular figures so numbers line up as they update. */
+body { font-variant-numeric: tabular-nums; }

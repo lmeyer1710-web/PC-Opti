@@ -1,0 +1,619 @@
+// Typed API for everything that touches the system. In the browser (npm run dev) it
+// returns realistic mock data; the Tauri build will route the same calls to Rust
+// commands (registry, services, power plans, NVAPI) later.
+
+export type Risk = "low" | "medium" | "high"
+export type TweakStatus = "applied" | "not-applied" | "unavailable"
+export type Category = "Power" | "GPU / NVIDIA" | "CPU / AMD" | "Network" | "Windows services" | "Visual effects"
+export type ChangeKind = "registry" | "service" | "powercfg" | "nvidia" | "setting"
+
+export interface Change {
+  kind: ChangeKind
+  target: string
+  from: string
+  to: string
+}
+
+export interface Tweak {
+  id: string
+  name: string
+  category: Category
+  summary: string
+  risk: Risk
+  recommended?: boolean
+  status: TweakStatus
+  unavailableReason?: string
+  changes: Change[]
+}
+
+export interface SystemInfo {
+  cpu: string
+  gpu: string
+  ramGb: number
+  ramType: string
+  ramSpeed: number
+  windows: string
+  gpuDriver: string
+  chipsetDriver: string
+  powerPlan: string
+}
+
+export interface Telemetry {
+  t: number
+  cpuTemp: number
+  cpuLoad: number
+  cpuClock: number
+  gpuTemp: number
+  gpuLoad: number
+  gpuClock: number
+  ramUsedGb: number
+}
+
+export interface ScoreFactor {
+  label: string
+  points: number
+  max: number
+  findingId?: string
+}
+
+export interface SystemScore {
+  score: number
+  reason: string
+  factors: ScoreFactor[]
+}
+
+export type Severity = "problem" | "warn" | "info" | "ok"
+export type FixKind = "auto" | "bios" | "manual"
+
+export interface HealthFinding {
+  id: string
+  area: "Display" | "Memory" | "GPU" | "CPU" | "Storage" | "Windows" | "Network"
+  check: string
+  severity: Severity
+  detail: string
+  fix: string
+  fixKind?: FixKind
+  changes?: Change[]
+}
+
+export interface BenchmarkRun {
+  id: string
+  game: string
+  label: string
+  when: string
+  avgFps: number
+  low1Fps: number
+  low01Fps: number
+  stutters: number
+  latencyMs: number
+  frameTimes: number[]
+  tweaks: string[]
+}
+
+export interface Activity {
+  time: string
+  text: string
+  link?: "restore" | "health" | "benchmarks" | "fans"
+}
+
+export interface GameProfile {
+  sessionTweaks: Record<string, boolean>
+  nvidia: Record<string, boolean>
+  cpu: Record<string, boolean>
+}
+
+export interface Game {
+  id: string
+  name: string
+  store: "Steam" | "Epic" | "Battle.net" | "EA"
+  exe: string
+  lastPlayed: string
+  profileActive: boolean
+  profile: GameProfile
+}
+
+export interface RestorePoint {
+  id: string
+  created: string
+  description: string
+  type: "Manual" | "Before change" | "Daily"
+  sizeMb: number
+}
+
+export interface LogEntry {
+  id: string
+  time: string
+  area: ChangeKind
+  target: string
+  from: string
+  to: string
+  reverted: boolean
+}
+
+export interface FanCurvePoint { tempC: number; duty: number }
+export interface FanPlanFan {
+  fan: string
+  role: string
+  floor: number | null
+  loadDuty: number
+  cpuEffect: string
+  gpuEffect: string
+  follow: "CPU" | "GPU" | ""
+  curve: FanCurvePoint[]
+}
+export interface FanPlan {
+  when: string
+  load: "Cpu" | "Game"
+  targets: { cpu: number; gpu: number; cpuLimit: number; gpuLimit: number }
+  predictedCpu: number
+  predictedGpu: number | null
+  fans: FanPlanFan[]
+}
+export interface FanStatus {
+  admin: boolean
+  /** The sensor library (LibreHardwareMonitor) is downloaded. */
+  library: boolean
+  /** The signed PawnIO driver is installed. */
+  pawnIO: boolean
+  testRunning: boolean
+  progress: string
+  error: string
+  service: { installed: boolean; running: boolean; cpu: number | null; gpu: number | null; fans: { fan: string; duty: number }[] }
+  plan: FanPlan | null
+}
+export interface FanTestOptions { game: boolean; cpuTarget: number; gpuTarget: number }
+
+export interface Settings {
+  startWithWindows: boolean
+  restorePointFirst: boolean
+  refreshMs: number
+  tempUnit: "C" | "F"
+  gameWatcher: boolean
+  claudeKey: string
+}
+
+export interface ApplyOptions {
+  createRestorePoint: boolean
+  onProgress?: (done: number, total: number, label: string) => void
+}
+
+export const isTauri = () => typeof window !== "undefined" && "__TAURI_INTERNALS__" in window
+
+/**
+ * True when some screens still show sample data. In the desktop app the system info, health checks,
+ * eight registry tweaks, change log and restore points are real; benchmarks, game profiles and the
+ * live sensors are still samples. In the browser everything is a sample.
+ */
+export const usingMockData = true
+
+async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
+  const { invoke } = await import("@tauri-apps/api/core")
+  return invoke<T>(cmd, args)
+}
+
+interface RealTweak { id: string; status: "applied" | "not-applied"; changes: Change[] }
+
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
+const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v))
+const stamp = (d: Date) =>
+  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}:${String(d.getSeconds()).padStart(2, "0")}`
+
+// ---------------------------------------------------------------- mock data
+
+const system: SystemInfo = {
+  cpu: "AMD Ryzen 7 7800X3D",
+  gpu: "NVIDIA GeForce RTX 3080",
+  ramGb: 32,
+  ramType: "DDR5",
+  ramSpeed: 6000,
+  windows: "Windows 11 Pro 24H2",
+  gpuDriver: "591.44",
+  chipsetDriver: "AMD 7.06.02.123",
+  powerPlan: "Ultimate Performance",
+}
+
+const MMCSS = "HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Multimedia\\SystemProfile"
+
+const tweaks: Tweak[] = [
+  { id: "power-plan", recommended: true, name: "Ultimate Performance plan", category: "Power", summary: "Switches the active power plan; CPU stays at boost clocks", risk: "low", status: "applied",
+    changes: [{ kind: "powercfg", target: "Active scheme", from: "Balanced (381b4222…)", to: "Ultimate Performance (e9a42b02…)" }] },
+  { id: "power-throttling", recommended: true, name: "Power throttling off", category: "Power", summary: "Stops Windows slowing background apps like voice chat", risk: "low", status: "not-applied",
+    changes: [{ kind: "registry", target: "HKLM\\SYSTEM\\CurrentControlSet\\Control\\Power\\PowerThrottling\\PowerThrottlingOff", from: "(not set)", to: "1" }] },
+  { id: "usb-suspend", name: "USB selective suspend off", category: "Power", summary: "Keeps mouse and headset from dropping out", risk: "low", status: "not-applied",
+    changes: [{ kind: "powercfg", target: "USB settings > selective suspend", from: "Enabled", to: "Disabled" }] },
+  { id: "hags", recommended: true, name: "Hardware-accelerated GPU scheduling", category: "GPU / NVIDIA", summary: "Lets the GPU manage its own memory queue", risk: "low", status: "applied",
+    changes: [{ kind: "registry", target: "HKLM\\SYSTEM\\CurrentControlSet\\Control\\GraphicsDrivers\\HwSchMode", from: "1", to: "2" }] },
+  { id: "nv-power", name: "Prefer maximum performance", category: "GPU / NVIDIA", summary: "NVIDIA power management mode for all games", risk: "low", status: "not-applied",
+    changes: [{ kind: "nvidia", target: "Base profile > Power management mode", from: "Normal", to: "Prefer maximum performance" }] },
+  { id: "nv-latency", recommended: true, name: "Low Latency Mode: On", category: "GPU / NVIDIA", summary: "Limits queued frames to cut input lag", risk: "low", status: "not-applied",
+    changes: [{ kind: "nvidia", target: "Base profile > Low Latency Mode", from: "Off", to: "On" }] },
+  { id: "framegen", name: "Frame generation mod (dlssg-to-fsr3)", category: "GPU / NVIDIA", summary: "Adds FSR 3 frame generation to DLSS 3 games", risk: "medium", status: "not-applied",
+    changes: [{ kind: "setting", target: "Game folder > version.dll, dlssg_to_fsr3_amd_is_better.dll", from: "(absent)", to: "Installed with backup" }] },
+  { id: "x3d-pin", name: "X3D cache-CCD pinning", category: "CPU / AMD", summary: "Keeps games on the V-Cache cores", risk: "low", status: "unavailable",
+    unavailableReason: "The 7800X3D has a single CCD, so there is nothing to pin.", changes: [] },
+  { id: "mmcss", recommended: true, name: "Game scheduling priority (MMCSS)", category: "CPU / AMD", summary: "Raises CPU and GPU priority for game threads", risk: "medium", status: "not-applied",
+    changes: [
+      { kind: "registry", target: `${MMCSS}\\SystemResponsiveness`, from: "20", to: "10" },
+      { kind: "registry", target: `${MMCSS}\\Tasks\\Games\\GPU Priority`, from: "8", to: "8" },
+      { kind: "registry", target: `${MMCSS}\\Tasks\\Games\\Priority`, from: "2", to: "6" },
+      { kind: "registry", target: `${MMCSS}\\Tasks\\Games\\Scheduling Category`, from: "Medium", to: "High" },
+    ] },
+  { id: "timer-res", name: "Global timer resolution requests", category: "CPU / AMD", summary: "Lets a game's 0.5 ms timer apply system-wide", risk: "medium", status: "not-applied",
+    changes: [{ kind: "registry", target: "HKLM\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\kernel\\GlobalTimerResolutionRequests", from: "(not set)", to: "1" }] },
+  { id: "net-throttle", recommended: true, name: "Network throttling off", category: "Network", summary: "Removes the multimedia packet cap", risk: "low", status: "applied",
+    changes: [{ kind: "registry", target: `${MMCSS}\\NetworkThrottlingIndex`, from: "10", to: "0xFFFFFFFF" }] },
+  { id: "dns", recommended: true, name: "Faster DNS (1.1.1.1)", category: "Network", summary: "Measured 31 ms faster than your ISP's resolver", risk: "low", status: "not-applied",
+    changes: [{ kind: "setting", target: "Ethernet > IPv4 DNS servers", from: "Automatic (DHCP)", to: "1.1.1.1, 1.0.0.1" }] },
+  { id: "sysmain", name: "SysMain on demand", category: "Windows services", summary: "Stops prefetching while a game is running", risk: "medium", status: "not-applied",
+    changes: [{ kind: "service", target: "SysMain", from: "Automatic", to: "Manual" }] },
+  { id: "dvr", recommended: true, name: "Xbox Game Bar background recording off", category: "Windows services", summary: "Stops automatic clip capture", risk: "low", status: "applied",
+    changes: [{ kind: "registry", target: "HKCU\\System\\GameConfigStore\\GameDVR_Enabled", from: "1", to: "0" }] },
+  { id: "diagtrack", name: "Connected User Experiences paused while gaming", category: "Windows services", summary: "Pauses telemetry uploads during sessions", risk: "high", status: "not-applied",
+    changes: [{ kind: "service", target: "DiagTrack", from: "Automatic", to: "Manual (resumed after the game)" }] },
+  { id: "visual-perf", name: "Visual effects for performance", category: "Visual effects", summary: "Turns off window animations and shadows", risk: "low", status: "not-applied",
+    changes: [{ kind: "registry", target: "HKCU\\...\\Explorer\\VisualEffects\\VisualFXSetting", from: "0", to: "2" }] },
+  { id: "transparency", name: "Transparency off", category: "Visual effects", summary: "Disables acrylic blur in the taskbar and Start", risk: "low", status: "not-applied",
+    changes: [{ kind: "registry", target: "HKCU\\...\\Themes\\Personalize\\EnableTransparency", from: "1", to: "0" }] },
+]
+
+const defaultProfile = (): GameProfile => ({
+  sessionTweaks: { "Performance power plan while playing": true, "Close browsers and launchers": false, "Calm background apps that hog the CPU": true, "Pause Windows Update": true },
+  nvidia: { "Low Latency Mode: On": true, "Prefer maximum performance": true, "FPS cap at 141": false },
+  cpu: { "Game priority: Above normal": true, "Pin to cache CCD": false },
+})
+
+const games: Game[] = [
+  { id: "cp2077", name: "Cyberpunk 2077", store: "Steam", exe: "Cyberpunk2077.exe", lastPlayed: "2026-12-17 22:41", profileActive: true, profile: defaultProfile() },
+  { id: "bg3", name: "Baldur's Gate 3", store: "Steam", exe: "bg3_dx11.exe", lastPlayed: "2026-12-15 20:03", profileActive: true, profile: defaultProfile() },
+  { id: "fortnite", name: "Fortnite", store: "Epic", exe: "FortniteClient-Win64-Shipping.exe", lastPlayed: "2026-12-14 19:12", profileActive: false, profile: defaultProfile() },
+  { id: "ow2", name: "Overwatch 2", store: "Battle.net", exe: "Overwatch.exe", lastPlayed: "2026-12-12 21:30", profileActive: false, profile: defaultProfile() },
+  { id: "hd2", name: "Helldivers 2", store: "Steam", exe: "helldivers2.exe", lastPlayed: "2026-12-09 23:55", profileActive: true, profile: defaultProfile() },
+  { id: "fc25", name: "EA Sports FC 25", store: "EA", exe: "FC25.exe", lastPlayed: "2026-11-30 18:20", profileActive: false, profile: defaultProfile() },
+]
+
+const restorePoints: RestorePoint[] = ([
+  { id: "rp4", created: "2026-12-18 02:10:44", description: "PC-Opti: before 3 changes", type: "Before change", sizeMb: 412 },
+  { id: "rp3", created: "2026-12-17 03:17:02", description: "PC-Opti daily", type: "Daily", sizeMb: 388 },
+  { id: "rp2", created: "2026-12-17 21:58:19", description: "PC-Opti: before Optimize everything", type: "Before change", sizeMb: 1204 },
+  { id: "rp1", created: "2026-12-16 18:02:51", description: "Manual restore point", type: "Manual", sizeMb: 960 },
+] as RestorePoint[]).sort((a, b) => b.created.localeCompare(a.created))
+
+let log: LogEntry[] = [
+  { id: "l9", time: "2026-12-18 02:10:51", area: "registry", target: "HKLM\\…\\GraphicsDrivers\\HwSchMode", from: "1", to: "2", reverted: false },
+  { id: "l8", time: "2026-12-18 02:10:50", area: "registry", target: `${MMCSS}\\NetworkThrottlingIndex`, from: "10", to: "0xFFFFFFFF", reverted: false },
+  { id: "l7", time: "2026-12-18 02:10:50", area: "registry", target: "HKCU\\System\\GameConfigStore\\GameDVR_Enabled", from: "1", to: "0", reverted: false },
+  { id: "l6", time: "2026-12-17 21:58:40", area: "powercfg", target: "Active scheme", from: "Balanced", to: "Ultimate Performance", reverted: false },
+  { id: "l5", time: "2026-12-17 21:58:39", area: "nvidia", target: "Cyberpunk2077.exe > Low Latency Mode", from: "Off", to: "On", reverted: false },
+  { id: "l4", time: "2026-12-17 21:58:38", area: "service", target: "SysMain", from: "Automatic", to: "Manual", reverted: true },
+  { id: "l3", time: "2026-12-16 18:05:12", area: "setting", target: "Display 1 > refresh rate", from: "60 Hz", to: "165 Hz", reverted: false },
+  { id: "l2", time: "2026-12-16 18:04:59", area: "registry", target: "HKCU\\Control Panel\\Mouse\\MouseSpeed", from: "1", to: "0", reverted: false },
+  { id: "l1", time: "2026-12-16 18:04:59", area: "registry", target: "HKCU\\Control Panel\\Mouse\\MouseThreshold1", from: "6", to: "0", reverted: false },
+]
+
+let settings: Settings = { startWithWindows: true, restorePointFirst: true, refreshMs: 1000, tempUnit: "C", gameWatcher: true, claudeKey: "" }
+
+const health: HealthFinding[] = [
+  { id: "refresh", area: "Display", check: "Refresh rate", severity: "problem", detail: "Display 1 runs at 60 Hz but supports 165 Hz at 2560x1440.", fix: "Switch the display to 165 Hz.", fixKind: "auto",
+    changes: [{ kind: "setting", target: "Display 1 > refresh rate", from: "60 Hz", to: "165 Hz" }] },
+  { id: "rebar", area: "GPU", check: "Resizable BAR", severity: "warn", detail: "Off (BAR1 is 256 MiB). Some games gain 3-10% with it on.", fix: "In the BIOS turn on Above 4G Decoding and Re-Size BAR Support.", fixKind: "bios" },
+  { id: "driver", area: "GPU", check: "GPU driver", severity: "ok", detail: "591.44, released 12 days ago.", fix: "" },
+  { id: "expo", area: "Memory", check: "RAM speed", severity: "ok", detail: "DDR5-6000 with EXPO on, dual channel.", fix: "" },
+  { id: "chipset", area: "CPU", check: "AMD chipset driver", severity: "ok", detail: "7.06.02.123 installed.", fix: "" },
+  { id: "pbo", area: "CPU", check: "Curve Optimizer", severity: "info", detail: "A small negative offset usually runs 5-8 °C cooler at the same speed.", fix: "BIOS > PBO > Curve Optimizer > All cores > Negative 15, then test stability.", fixKind: "bios" },
+  { id: "hdd", area: "Storage", check: "Game library drive", severity: "warn", detail: "Your Steam library is on a hard drive. Expect long loads and stutter.", fix: "Move your most-played games to the NVMe drive C:.", fixKind: "manual" },
+  { id: "space", area: "Storage", check: "Free space C:", severity: "ok", detail: "412 GB free (41%).", fix: "" },
+  { id: "startup", area: "Windows", check: "Startup programs", severity: "warn", detail: "14 programs start with Windows; 6 don't need to.", fix: "Disable the 6 that don't need to run at sign-in.", fixKind: "auto",
+    changes: [
+      { kind: "registry", target: "HKCU\\...\\Run\\EpicGamesLauncher", from: "Enabled", to: "Disabled" },
+      { kind: "registry", target: "HKCU\\...\\Run\\EADM", from: "Enabled", to: "Disabled" },
+      { kind: "registry", target: "HKCU\\...\\Run\\Battle.net", from: "Enabled", to: "Disabled" },
+      { kind: "registry", target: "HKLM\\...\\Run\\iCUE", from: "Enabled", to: "Disabled" },
+      { kind: "registry", target: "HKLM\\...\\Run\\SignalRgb", from: "Enabled", to: "Disabled" },
+      { kind: "registry", target: "HKCU\\...\\Run\\Spotify", from: "Enabled", to: "Disabled" },
+    ] },
+  { id: "hvci", area: "Windows", check: "Memory Integrity", severity: "info", detail: "On. Protects against bad drivers; can cost 1-5% FPS.", fix: "Microsoft recommends leaving it on; turning it off is your call.", fixKind: "manual" },
+  { id: "wifi", area: "Network", check: "Connection", severity: "ok", detail: "Wired, 2.5 Gbps. Router 1 ms, internet 14 ms, no loss.", fix: "" },
+]
+
+function frameSeries(avgMs: number, spikes: number, n = 600): number[] {
+  const out: number[] = []
+  let v = avgMs
+  for (let i = 0; i < n; i++) {
+    v = v + (avgMs - v) * 0.2 + (Math.random() - 0.5) * avgMs * 0.12
+    out.push(Math.random() < spikes / n ? avgMs * (2.2 + Math.random() * 1.5) : Math.max(avgMs * 0.7, v))
+  }
+  return out
+}
+
+const benchmarks: BenchmarkRun[] = [
+  { id: "b1", game: "Cyberpunk 2077", label: "baseline", when: "2026-12-16 18:30", avgFps: 92.4, low1Fps: 61.8, low01Fps: 44.0, stutters: 23, latencyMs: 38.2, frameTimes: frameSeries(10.8, 23), tweaks: [] },
+  { id: "b2", game: "Cyberpunk 2077", label: "165 Hz + HAGS", when: "2026-12-16 18:52", avgFps: 94.1, low1Fps: 66.5, low01Fps: 50.3, stutters: 15, latencyMs: 35.9, frameTimes: frameSeries(10.6, 15), tweaks: ["hags", "power-plan"] },
+  { id: "b3", game: "Cyberpunk 2077", label: "profile on", when: "2026-12-17 22:10", avgFps: 97.8, low1Fps: 72.9, low01Fps: 58.7, stutters: 6, latencyMs: 31.4, frameTimes: frameSeries(10.2, 6), tweaks: ["hags", "power-plan", "nv-latency", "dvr"] },
+  { id: "b4", game: "Helldivers 2", label: "baseline", when: "2026-12-09 23:20", avgFps: 118.3, low1Fps: 74.0, low01Fps: 51.2, stutters: 31, latencyMs: 29.8, frameTimes: frameSeries(8.5, 31), tweaks: [] },
+  { id: "b5", game: "Helldivers 2", label: "profile on", when: "2026-12-10 00:05", avgFps: 121.0, low1Fps: 83.6, low01Fps: 63.9, stutters: 12, latencyMs: 27.2, frameTimes: frameSeries(8.3, 12), tweaks: ["hags", "power-plan", "nv-latency"] },
+]
+
+// ---------------------------------------------------------------- fans (sample)
+
+const mockFan: { status: FanStatus; timer?: number } = {
+  status: { admin: true, library: false, pawnIO: false, testRunning: false, progress: "", error: "", service: { installed: false, running: false, cpu: null, gpu: null, fans: [] }, plan: null },
+}
+const mockPlan = (o: FanTestOptions): FanPlan => ({
+  when: stamp(new Date()), load: o.game ? "Game" : "Cpu",
+  targets: { cpu: o.cpuTarget, gpu: o.gpuTarget, cpuLimit: 92, gpuLimit: 85 },
+  predictedCpu: o.cpuTarget - 2, predictedGpu: o.gpuTarget - 3,
+  fans: [
+    { fan: "Motherboard / Chassis Fan #1", role: "Mostly cools the CPU", floor: 30, loadDuty: 62, cpuEffect: "6.1 C", gpuEffect: "1.2 C", follow: "CPU", curve: [{ tempC: 50, duty: 30 }, { tempC: o.cpuTarget, duty: 62 }, { tempC: 89, duty: 100 }] },
+    { fan: "Motherboard / Chassis Fan #2", role: "Mostly cools the GPU", floor: 30, loadDuty: 48, cpuEffect: "1.0 C", gpuEffect: "4.4 C", follow: "GPU", curve: [{ tempC: 45, duty: 30 }, { tempC: o.gpuTarget, duty: 48 }, { tempC: 82, duty: 100 }] },
+    { fan: "Motherboard / Chassis Fan #3", role: "Barely affects temperatures: keep it quiet", floor: 25, loadDuty: 30, cpuEffect: "0.2 C", gpuEffect: "0.1 C", follow: "CPU", curve: [{ tempC: 50, duty: 25 }, { tempC: o.cpuTarget, duty: 30 }, { tempC: 89, duty: 100 }] },
+    { fan: "Motherboard / Pump", role: "Left alone (pump or not measurable)", floor: null, loadDuty: 100, cpuEffect: "", gpuEffect: "", follow: "", curve: [] },
+  ],
+})
+
+// ---------------------------------------------------------------- activity
+
+let activity: Activity | null = null
+const activityListeners = new Set<(a: Activity | null) => void>()
+function emit(text: string, link?: Activity["link"]) {
+  activity = { time: stamp(new Date()).slice(11), text, link }
+  activityListeners.forEach((l) => l(activity))
+}
+export function onActivity(cb: (a: Activity | null) => void): () => void {
+  activityListeners.add(cb)
+  cb(activity)
+  return () => { activityListeners.delete(cb) }
+}
+
+// ---------------------------------------------------------------- telemetry
+
+let last: Telemetry = { t: Date.now(), cpuTemp: 62, cpuLoad: 38, cpuClock: 4950, gpuTemp: 58, gpuLoad: 71, gpuClock: 1905, ramUsedGb: 14.2 }
+const walk = (v: number, step: number, lo: number, hi: number) => clamp(v + (Math.random() - 0.5) * step, lo, hi)
+
+function nextSample(): Telemetry {
+  const cpuLoad = walk(last.cpuLoad, 14, 8, 96)
+  const gpuLoad = walk(last.gpuLoad, 12, 20, 99)
+  last = {
+    t: Date.now(),
+    cpuLoad,
+    gpuLoad,
+    cpuTemp: clamp(last.cpuTemp + (44 + cpuLoad * 0.36 - last.cpuTemp) * 0.15 + (Math.random() - 0.5), 40, 89),
+    gpuTemp: clamp(last.gpuTemp + (38 + gpuLoad * 0.34 - last.gpuTemp) * 0.12 + (Math.random() - 0.5), 35, 83),
+    cpuClock: Math.round(clamp(4400 + cpuLoad * 6 + (Math.random() - 0.5) * 80, 3800, 5050)),
+    gpuClock: Math.round(clamp(1650 + gpuLoad * 2.8 + (Math.random() - 0.5) * 40, 1400, 1980)),
+    ramUsedGb: clamp(last.ramUsedGb + (Math.random() - 0.5) * 0.2, 11, 18),
+  }
+  return last
+}
+
+/** Seeds 60 s of history so the graph is full on first paint. */
+export function getTelemetryHistory(seconds = 60): Telemetry[] {
+  const out: Telemetry[] = []
+  for (let i = 0; i < seconds; i++) out.push({ ...nextSample(), t: Date.now() - (seconds - i) * 1000 })
+  return out
+}
+
+export function subscribeTelemetry(cb: (s: Telemetry) => void, intervalMs = settings.refreshMs): () => void {
+  const id = setInterval(() => cb(nextSample()), intervalMs)
+  return () => clearInterval(id)
+}
+
+// ---------------------------------------------------------------- calls
+
+export const api = {
+  async getSystemInfo(): Promise<SystemInfo> {
+    if (isTauri()) return call<SystemInfo>("get_system_info")
+    return { ...system }
+  },
+  async getScore(): Promise<SystemScore> {
+    if (isTauri()) {
+      const found = await call<HealthFinding[]>("get_health")
+      const real = await api.getTweaks()
+      const rec = real.filter((t) => t.recommended && t.status !== "unavailable")
+      const penalty = (f: HealthFinding) => (f.severity === "problem" ? 1 : f.severity === "warn" ? 0.5 : 0)
+      const factors: ScoreFactor[] = found.map((f) => ({ label: f.check, points: Math.round(10 * (1 - penalty(f))), max: 10, findingId: f.id }))
+      if (rec.length) factors.push({ label: "Recommended tweaks", points: Math.round((rec.filter((t) => t.status === "applied").length / rec.length) * 20), max: 20 })
+      const max = factors.reduce((a, f) => a + f.max, 0)
+      const score = Math.round((factors.reduce((a, f) => a + f.points, 0) / max) * 100)
+      const worst = factors.filter((f) => f.points < f.max).sort((a, b) => (b.max - b.points) - (a.max - a.points))[0]
+      return { score, factors, reason: worst ? `Biggest gain: ${worst.label.toLowerCase()} (+${worst.max - worst.points}).` : "Nothing left to fix." }
+    }
+    const factors: ScoreFactor[] = [
+      { label: "Refresh rate", points: health.find((h) => h.id === "refresh")!.severity === "ok" ? 20 : 0, max: 20, findingId: "refresh" },
+      { label: "Memory speed", points: 20, max: 20 },
+      { label: "Drivers", points: 15, max: 15 },
+      { label: "Resizable BAR", points: 0, max: 10, findingId: "rebar" },
+      { label: "Game storage", points: 5, max: 10, findingId: "hdd" },
+      { label: "Background load", points: health.find((h) => h.id === "startup")!.severity === "ok" ? 10 : 6, max: 10, findingId: "startup" },
+      { label: "Recommended tweaks", points: Math.round((tweaks.filter((t) => t.recommended && t.status === "applied").length / tweaks.filter((t) => t.recommended).length) * 15), max: 15 },
+    ]
+    const score = factors.reduce((a, f) => a + f.points, 0)
+    const worst = factors.filter((f) => f.points < f.max).sort((a, b) => (b.max - b.points) - (a.max - a.points))[0]
+    return { score, factors, reason: worst ? `Biggest gain: ${worst.label.toLowerCase()} (+${worst.max - worst.points}).` : "Nothing left to fix." }
+  },
+  async getHealth(): Promise<HealthFinding[]> {
+    if (isTauri()) return call<HealthFinding[]>("get_health")
+    await wait(250); return health.map((h) => ({ ...h })) },
+  async fixFinding(id: string, opts: ApplyOptions & { quiet?: boolean }): Promise<void> {
+    if (isTauri()) return // no real finding is auto-fixable yet
+    const f = health.find((h) => h.id === id)
+    if (!f || f.fixKind !== "auto") return
+    const total = (f.changes?.length ?? 0) + (opts.createRestorePoint ? 1 : 0)
+    let done = 0
+    if (opts.createRestorePoint) { opts.onProgress?.(0, total, "Creating restore point"); await wait(600); done++ }
+    for (const c of f.changes ?? []) {
+      opts.onProgress?.(done, total, c.target); await wait(200)
+      log.unshift({ id: `l${Date.now()}${Math.random()}`, time: stamp(new Date()), area: c.kind, target: c.target, from: c.from, to: c.to, reverted: false })
+      done++
+    }
+    f.severity = "ok"
+    f.detail = f.id === "refresh" ? "Display 1 runs at 165 Hz, its highest refresh rate." : "6 startup programs disabled; 8 remain."
+    f.fix = ""
+    if (!opts.quiet) emit(`Fixed: ${f.check}`, "restore")
+  },
+  async getBenchmarks(): Promise<BenchmarkRun[]> { return benchmarks.map((b) => ({ ...b })) },
+  async recordBenchmark(game: string, label: string, seconds: number, onProgress?: (s: number) => void): Promise<BenchmarkRun> {
+    for (let i = 1; i <= seconds; i++) { await wait(60); onProgress?.(i) }
+    const base = benchmarks.filter((b) => b.game === game).slice(-1)[0]
+    const avg = (base?.avgFps ?? 100) * (1 + (Math.random() - 0.3) * 0.04)
+    const run: BenchmarkRun = {
+      id: `b${Date.now()}`, game, label, when: stamp(new Date()).slice(0, 16),
+      avgFps: +avg.toFixed(1), low1Fps: +(avg * 0.74).toFixed(1), low01Fps: +(avg * 0.6).toFixed(1),
+      stutters: Math.round(Math.random() * 10), latencyMs: +(30 + Math.random() * 4).toFixed(1),
+      frameTimes: frameSeries(1000 / avg, 8), tweaks: tweaks.filter((t) => t.status === "applied").map((t) => t.id),
+    }
+    benchmarks.push(run)
+    emit(`Recorded ${game} · ${label}: ${run.avgFps} FPS average`, "benchmarks")
+    return run
+  },
+  async revertTweak(id: string): Promise<void> {
+    if (isTauri()) {
+      await call("revert_registry_tweak", { id })
+      emit(`Reverted: ${id}`, "restore")
+      return
+    }
+    const t = tweaks.find((x) => x.id === id)
+    if (!t) return
+    await wait(300)
+    t.status = "not-applied"
+    for (const c of t.changes) log.unshift({ id: `l${Date.now()}${Math.random()}`, time: stamp(new Date()), area: c.kind, target: c.target, from: c.to, to: c.from, reverted: false })
+    emit(`Reverted: ${t.name}`, "restore")
+  },
+  async getAppVersion(): Promise<string> {
+    if (isTauri()) {
+      const { invoke } = await import("@tauri-apps/api/core")
+      return invoke<string>("app_version")
+    }
+    return "0.6.0"
+  },
+  async getTweaks(): Promise<Tweak[]> {
+    if (!isTauri()) return tweaks.map((t) => ({ ...t }))
+    const real = await call<RealTweak[]>("get_registry_tweaks")
+    return tweaks.map((t) => {
+      const r = real.find((x) => x.id === t.id)
+      if (!r) return { ...t, status: "unavailable" as const, unavailableReason: "Coming in a later version." }
+      return { ...t, status: r.status, unavailableReason: undefined, changes: r.changes }
+    })
+  },
+
+  async applyTweaks(ids: string[], opts: ApplyOptions): Promise<void> {
+    if (isTauri()) {
+      const todo = (await api.getTweaks()).filter((t) => ids.includes(t.id) && t.status === "not-applied")
+      const total = todo.length + (opts.createRestorePoint ? 1 : 0)
+      if (opts.createRestorePoint) {
+        opts.onProgress?.(0, total, "Creating restore point")
+        await call("create_restore_point", { description: `PC-Opti: before ${todo.length} changes` })
+      }
+      opts.onProgress?.(opts.createRestorePoint ? 1 : 0, total, "Applying")
+      await call("apply_registry_tweaks", { ids: todo.map((t) => t.id) })
+      opts.onProgress?.(total, total, "Done")
+      emit(`Applied ${todo.length} ${todo.length === 1 ? "optimization" : "optimizations"}${opts.createRestorePoint ? " after a restore point" : ""}`, "restore")
+      return
+    }
+    const todo = tweaks.filter((t) => ids.includes(t.id) && t.status !== "unavailable")
+    const total = todo.length + (opts.createRestorePoint ? 1 : 0)
+    let done = 0
+    if (opts.createRestorePoint) {
+      opts.onProgress?.(done, total, "Creating restore point")
+      await wait(700)
+      restorePoints.unshift({ id: `rp${Date.now()}`, created: stamp(new Date()), description: `PC-Opti: before ${todo.length} changes`, type: "Before change", sizeMb: 400 })
+      done++
+    }
+    for (const t of todo) {
+      opts.onProgress?.(done, total, t.name)
+      await wait(350)
+      t.status = "applied"
+      for (const c of t.changes) log.unshift({ id: `l${Date.now()}${Math.random()}`, time: stamp(new Date()), area: c.kind, target: c.target, from: c.from, to: c.to, reverted: false })
+      done++
+    }
+    opts.onProgress?.(done, total, "Done")
+    emit(`Applied ${todo.length} ${todo.length === 1 ? "optimization" : "optimizations"}${opts.createRestorePoint ? " after a restore point" : ""}`, "restore")
+  },
+
+  async getGames(): Promise<Game[]> { return games.map((g) => ({ ...g, profile: structuredClone(g.profile) })) },
+  async saveProfile(id: string, profile: GameProfile, active = true): Promise<void> {
+    const g = games.find((x) => x.id === id)
+    if (g) { g.profile = structuredClone(profile); g.profileActive = active; emit(active ? `Saved profile: ${g.name}` : `Profile off: ${g.name}`) }
+    await wait(150)
+  },
+
+  async getRestorePoints(): Promise<RestorePoint[]> {
+    if (isTauri()) return call<RestorePoint[]>("get_restore_points")
+    return restorePoints.map((r) => ({ ...r })) },
+  async createRestorePoint(description = "Manual restore point"): Promise<void> {
+    if (isTauri()) { await call("create_restore_point", { description }); emit("Restore point created", "restore"); return }
+    await wait(600)
+    restorePoints.unshift({ id: `rp${Date.now()}`, created: stamp(new Date()), description, type: "Manual", sizeMb: 380 })
+    emit("Restore point created", "restore")
+  },
+  async restore(id: string): Promise<void> {
+    if (isTauri()) { await call("restore_to_point", { id }); return }
+    await wait(400)
+  },
+
+  async getLog(): Promise<LogEntry[]> {
+    if (isTauri()) return call<LogEntry[]>("get_log")
+    return log.map((l) => ({ ...l })) },
+  async revert(id: string): Promise<void> {
+    if (isTauri()) { await call("revert_log_entry", { id }); emit("Change reverted", "restore"); return }
+    await wait(250)
+    log = log.map((l) => (l.id === id ? { ...l, reverted: true } : l))
+    emit("Change reverted", "restore")
+  },
+
+  async fanStatus(): Promise<FanStatus> {
+    if (isTauri()) {
+      const s = await call<FanStatus>("fan_status")
+      const arr = <T,>(v: T[] | T | null | undefined): T[] => (v == null ? [] : Array.isArray(v) ? v : [v])
+      return { ...s, service: { ...s.service, fans: arr(s.service.fans) }, plan: s.plan ? { ...s.plan, fans: arr(s.plan.fans).map((f) => ({ ...f, curve: arr(f.curve) })) } : null }
+    }
+    return structuredClone(mockFan.status)
+  },
+  async fanSetup(): Promise<string> {
+    if (isTauri()) return call<string>("fan_setup")
+    await wait(1200)
+    mockFan.status.library = true; mockFan.status.pawnIO = true
+    return "Sensor library and PawnIO driver installed."
+  },
+  async fanStartTest(o: FanTestOptions): Promise<void> {
+    if (isTauri()) return call("fan_start_test", { game: o.game, cpuTarget: o.cpuTarget, gpuTarget: o.gpuTarget })
+    const st = mockFan.status
+    st.testRunning = true; st.error = ""
+    const steps = ["Learning which control drives which fan...", "All fans 100%: CPU 71 C, GPU 63 C (45s)", "All fans 50%: CPU 79 C, GPU 68 C (45s)", "Motherboard / Chassis Fan #1 at 100%: CPU 74 C, GPU 67 C (40s)", "Motherboard / Chassis Fan #2 at 100%: CPU 78 C, GPU 64 C (40s)"]
+    let i = 0
+    st.progress = steps[0]
+    window.clearInterval(mockFan.timer)
+    mockFan.timer = window.setInterval(() => {
+      i++
+      if (i < steps.length) { st.progress = steps[i]; return }
+      window.clearInterval(mockFan.timer)
+      st.testRunning = false
+      st.plan = mockPlan(o)
+      st.progress = `Done. Predicted under load: CPU ${st.plan.predictedCpu} C, GPU ${st.plan.predictedGpu} C. Fan curves are now applied automatically.`
+      st.service = { installed: true, running: true, cpu: 61, gpu: 57, fans: st.plan.fans.filter((f) => f.curve.length).map((f) => ({ fan: f.fan, duty: f.floor ?? 30 })) }
+      emit("Fan test finished; curves applied", "fans")
+    }, 1500)
+  },
+  async fanStopTest(): Promise<void> {
+    if (isTauri()) return call("fan_stop_test")
+    window.clearInterval(mockFan.timer)
+    mockFan.status.testRunning = false
+    mockFan.status.error = "Stopped by you."
+  },
+  async fanApply(): Promise<void> {
+    if (isTauri()) return call("fan_apply")
+    const st = mockFan.status
+    if (st.plan) st.service = { installed: true, running: true, cpu: 61, gpu: 57, fans: st.plan.fans.filter((f) => f.curve.length).map((f) => ({ fan: f.fan, duty: f.floor ?? 30 })) }
+    emit("Automatic fan control is on", "fans")
+  },
+  async fanRemove(): Promise<void> {
+    if (isTauri()) return call("fan_remove")
+    mockFan.status.service = { installed: false, running: false, cpu: null, gpu: null, fans: [] }
+    emit("Automatic fan control is off; fans are back on BIOS control", "fans")
+  },
+
+  async getSettings(): Promise<Settings> { return { ...settings } },
+  async saveSettings(s: Settings): Promise<void> { settings = { ...s }; await wait(150); emit("Settings saved") },
+}
+
+/** True when a tweak edits the registry or a service and must be confirmed first. */
+export const needsConfirmation = (t: Tweak) => t.changes.some((c) => c.kind === "registry" || c.kind === "service")

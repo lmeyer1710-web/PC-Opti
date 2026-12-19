@@ -1,0 +1,52 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  ui:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Type-check and build
+        run: npm run build
+      - name: Component tests
+        run: npm test
+      - name: Style rules (computed styles in Chrome)
+        run: |
+          npx vite --port 1420 &
+          npx wait-on http://localhost:1420 --timeout 60000
+          npm run check:style
+
+  windows-backend:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            crates/pcopti-core
+            crates/pcopti-win
+            src-tauri
+      - name: Core tests
+        run: cargo test --manifest-path crates/pcopti-core/Cargo.toml
+      - name: Windows crate tests
+        run: cargo test --manifest-path crates/pcopti-win/Cargo.toml
+      - name: Fan script parses
+        shell: powershell
+        run: |
+          $errs = $null
+          [void][System.Management.Automation.Language.Parser]::ParseFile("$PWD\crates\pcopti-win\assets\fans.ps1", [ref]$null, [ref]$errs)
+          if ($errs) { $errs | ForEach-Object { Write-Error "$($_.Extent.StartLineNumber): $($_.Message)" }; exit 1 }
+      - name: Tauri app compiles
+        run: |
+          npm ci
+          npm run build
+          cargo check --manifest-path src-tauri/Cargo.toml

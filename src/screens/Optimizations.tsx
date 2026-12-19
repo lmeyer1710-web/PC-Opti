@@ -1,0 +1,151 @@
+import { Fragment, useEffect, useMemo, useState } from "react"
+import { Anchor, Button, Checkbox, Collapse, Group, SegmentedControl, Stack, Table, Text, TextInput, UnstyledButton } from "@mantine/core"
+import { ChangeDialog, type ConfirmOptions } from "@/components/ChangeDialog"
+import { ChangeList } from "@/components/ChangeList"
+import { PageHeader } from "@/components/PageHeader"
+import { RiskBadge } from "@/components/Severity"
+import { api, needsConfirmation, type Category, type Tweak } from "@/lib/api"
+
+const order: Category[] = ["Power", "GPU / NVIDIA", "CPU / AMD", "Network", "Windows services", "Visual effects"]
+type Filter = "all" | "recommended" | "applied"
+
+export function Optimizations() {
+  const [tweaks, setTweaks] = useState<Tweak[]>([])
+  const [selected, setSelected] = useState<Set<string>>(new Set())
+  const [filter, setFilter] = useState<Filter>("all")
+  const [query, setQuery] = useState("")
+  const [open, setOpen] = useState<string | null>(null)
+  const [confirming, setConfirming] = useState(false)
+  const [reverting, setReverting] = useState<Tweak | null>(null)
+
+  const load = () => api.getTweaks().then(setTweaks)
+  useEffect(() => { load() }, [])
+
+  const available = tweaks.filter((t) => t.status !== "unavailable")
+  const unavailable = tweaks.filter((t) => t.status === "unavailable")
+  const q = query.trim().toLowerCase()
+  const visible = available.filter((t) =>
+    (filter === "all" || (filter === "recommended" ? t.recommended : t.status === "applied")) &&
+    (!q || `${t.name} ${t.summary} ${t.changes.map((c) => c.target).join(" ")}`.toLowerCase().includes(q)))
+  const chosen = useMemo(() => available.filter((t) => selected.has(t.id)), [available, selected])
+  const recOpen = available.filter((t) => t.recommended && t.status === "not-applied")
+  const applied = available.filter((t) => t.status === "applied").length
+
+  const toggle = (id: string) => setSelected((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n })
+
+  const apply = async (opts: ConfirmOptions) => {
+    await api.applyTweaks(chosen.map((t) => t.id), opts)
+    setSelected(new Set())
+    await load()
+  }
+  const onApply = () => (chosen.some(needsConfirmation) ? setConfirming(true) : apply({ createRestorePoint: false, onProgress: () => {} }))
+
+  return (
+    <Stack gap="lg" maw={1100}>
+      <PageHeader
+        title="Optimizations"
+        context={`${applied} of ${available.length} applied`}
+        actions={<Button onClick={onApply} disabled={chosen.length === 0}>{chosen.length ? `Apply ${chosen.length} selected` : "Apply selected"}</Button>}
+      />
+
+      <Group justify="space-between">
+        <Group gap="md">
+          <SegmentedControl
+            size="xs"
+            value={filter}
+            onChange={(v) => setFilter(v as Filter)}
+            data={[{ value: "all", label: "All" }, { value: "recommended", label: "Recommended" }, { value: "applied", label: "Applied" }]}
+          />
+          {recOpen.length > 0 && <Anchor size="sm" component="button" onClick={() => setSelected(new Set(recOpen.map((t) => t.id)))}>Select the {recOpen.length} recommended</Anchor>}
+        </Group>
+        <TextInput size="xs" w={260} placeholder="Search names and registry keys" aria-label="Search optimizations" value={query} onChange={(e) => setQuery(e.currentTarget.value)} />
+      </Group>
+
+      <Table layout="fixed">
+        <colgroup><col style={{ width: 44 }} /><col /><col style={{ width: 140 }} /><col style={{ width: 160 }} /></colgroup>
+        <Table.Tbody>
+          {visible.length === 0 && <Table.Tr><Table.Td><Text size="sm" c="dimmed">Nothing matches.</Text></Table.Td></Table.Tr>}
+          {order.map((cat) => {
+            const rows = visible.filter((t) => t.category === cat)
+            if (!rows.length) return null
+            return (
+              <Fragment key={cat}>
+                <Table.Tr>
+                  <Table.Td colSpan={4} pt="lg" pb="xs"><Text size="sm" fw={600}>{cat}</Text></Table.Td>
+                </Table.Tr>
+                {rows.map((t) => {
+                  const isOpen = open === t.id
+                  const done = t.status === "applied"
+                  return (
+                    <Fragment key={t.id}>
+                      <Table.Tr>
+                        <Table.Td>
+                          {!done && <Checkbox aria-label={`Select ${t.name}`} checked={selected.has(t.id)} onChange={() => toggle(t.id)} />}
+                        </Table.Td>
+                        <Table.Td>
+                          <UnstyledButton onClick={() => setOpen(isOpen ? null : t.id)} aria-expanded={isOpen}>
+                            <Text size="sm">{t.name}</Text>
+                          </UnstyledButton>
+                        </Table.Td>
+                        <Table.Td><RiskBadge risk={t.risk} /></Table.Td>
+                        <Table.Td ta="right">
+                          {done ? (
+                            <Group gap="xs" justify="flex-end" wrap="nowrap">
+                              <Text size="sm" c="dimmed">Applied</Text>
+                              <Button size="xs" variant="subtle" color="gray" onClick={() => setReverting(t)}>Revert</Button>
+                            </Group>
+                          ) : null}
+                        </Table.Td>
+                      </Table.Tr>
+                      {isOpen && (
+                        <Table.Tr>
+                          <Table.Td />
+                          <Table.Td colSpan={3} pb="md">
+                            <Collapse expanded>
+                              <Text size="sm" c="dimmed" mb="xs">{t.summary}</Text>
+                              <ChangeList changes={t.changes} />
+                            </Collapse>
+                          </Table.Td>
+                        </Table.Tr>
+                      )}
+                    </Fragment>
+                  )
+                })}
+              </Fragment>
+            )
+          })}
+        </Table.Tbody>
+      </Table>
+
+      {unavailable.length > 0 && (
+        <Text size="sm" c="dimmed">
+          Not available on this PC: {unavailable.map((t) => `${t.name} (${t.unavailableReason?.replace(/\.$/, "").toLowerCase()})`).join("; ")}.
+        </Text>
+      )}
+
+      <ChangeDialog
+        opened={confirming}
+        onClose={() => setConfirming(false)}
+        title={`Apply ${chosen.length} optimizations`}
+        description="Each change is logged and can be reverted from Restore & log."
+        changes={chosen.flatMap((t) => t.changes)}
+        confirmLabel={`Apply ${chosen.length}`}
+        onConfirm={apply}
+      />
+      <ChangeDialog
+        opened={!!reverting}
+        onClose={() => setReverting(null)}
+        title={`Revert ${reverting?.name ?? ""}`}
+        changes={(reverting?.changes ?? []).map((c) => ({ ...c, from: c.to, to: c.from }))}
+        confirmLabel="Revert"
+        onConfirm={async (opts) => {
+          if (!reverting) return
+          if (opts.createRestorePoint) { opts.onProgress(0, 2, "Creating restore point"); await api.createRestorePoint(`Before reverting ${reverting.name}`) }
+          opts.onProgress(1, 2, "Reverting")
+          await api.revertTweak(reverting.id)
+          await load()
+        }}
+      />
+    </Stack>
+  )
+}

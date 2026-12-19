@@ -1,0 +1,40 @@
+name: Release
+
+# Publish a GitHub release to build the Windows installers on a GitHub Windows
+# machine and attach them to it. (A tag trigger as well would build twice.)
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+      - run: npm ci
+      - uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tagName: ${{ github.ref_type == 'tag' && github.ref_name || 'v__VERSION__' }}
+          releaseName: PC-Opti v__VERSION__ (preview)
+          releaseBody: |
+            First preview build of PC-Opti for Windows 10/11 (64-bit).
+
+            **This is a UI preview running on sample data.** Every number is mock data and no button changes anything on your PC yet. The real Windows back end (registry, services, NVIDIA driver settings, PresentMon, sensors) comes next.
+
+            **Install:** download the file ending in `x64-setup.exe` (or the `.msi`) below and run it. The installer isn't code-signed yet, so Windows SmartScreen will say "Windows protected your PC": click **More info → Run anyway**. If WebView2 is missing, the installer downloads it.
+          releaseDraft: false
+          prerelease: true
