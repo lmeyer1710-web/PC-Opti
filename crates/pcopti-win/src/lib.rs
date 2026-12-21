@@ -6,6 +6,7 @@ pub mod health;
 pub mod powershell;
 pub mod restore;
 pub mod system;
+pub mod telemetry;
 pub mod winreg_impl;
 
 pub use pcopti_core::Registry;

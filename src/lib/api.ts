@@ -38,15 +38,16 @@ export interface SystemInfo {
   powerPlan: string
 }
 
+/** A live sample. A null field means the PC doesn't report it (shown as a dash, never guessed). */
 export interface Telemetry {
   t: number
-  cpuTemp: number
-  cpuLoad: number
-  cpuClock: number
-  gpuTemp: number
-  gpuLoad: number
-  gpuClock: number
-  ramUsedGb: number
+  cpuTemp: number | null
+  cpuLoad: number | null
+  cpuClock: number | null
+  gpuTemp: number | null
+  gpuLoad: number | null
+  gpuClock: number | null
+  ramUsedGb: number | null
 }
 
 export interface ScoreFactor {
@@ -373,10 +374,10 @@ export function onActivity(cb: (a: Activity | null) => void): () => void {
 
 // ---------------------------------------------------------------- telemetry
 
-let last: Telemetry = { t: Date.now(), cpuTemp: 62, cpuLoad: 38, cpuClock: 4950, gpuTemp: 58, gpuLoad: 71, gpuClock: 1905, ramUsedGb: 14.2 }
+let last = { t: Date.now(), cpuTemp: 62, cpuLoad: 38, cpuClock: 4950, gpuTemp: 58, gpuLoad: 71, gpuClock: 1905, ramUsedGb: 14.2 }
 const walk = (v: number, step: number, lo: number, hi: number) => clamp(v + (Math.random() - 0.5) * step, lo, hi)
 
-function nextSample(): Telemetry {
+function nextSample(): Telemetry & { [K in keyof Telemetry]: number } {
   const cpuLoad = walk(last.cpuLoad, 14, 8, 96)
   const gpuLoad = walk(last.gpuLoad, 12, 20, 99)
   last = {
@@ -394,12 +395,22 @@ function nextSample(): Telemetry {
 
 /** Seeds 60 s of history so the graph is full on first paint. */
 export function getTelemetryHistory(seconds = 60): Telemetry[] {
+  if (isTauri()) return [] // real samples only, no made-up history
   const out: Telemetry[] = []
   for (let i = 0; i < seconds; i++) out.push({ ...nextSample(), t: Date.now() - (seconds - i) * 1000 })
   return out
 }
 
 export function subscribeTelemetry(cb: (s: Telemetry) => void, intervalMs = settings.refreshMs): () => void {
+  if (isTauri()) {
+    const id = setInterval(async () => {
+      try {
+        const s = await call<Omit<Telemetry, "t"> | null>("get_telemetry")
+        if (s) cb({ ...s, t: Date.now() })
+      } catch { /* sensor reader unavailable; keep the last value */ }
+    }, intervalMs)
+    return () => clearInterval(id)
+  }
   const id = setInterval(() => cb(nextSample()), intervalMs)
   return () => clearInterval(id)
 }

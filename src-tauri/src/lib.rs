@@ -181,6 +181,12 @@ async fn fan_remove() -> Result<(), String> {
     blocking(pcopti_win::fans::remove).await
 }
 
+/// Newest live sensor sample (null until the first one arrives).
+#[tauri::command]
+async fn get_telemetry() -> Result<Option<serde_json::Value>, String> {
+    blocking(pcopti_win::telemetry::latest).await
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -202,7 +208,8 @@ pub fn run() {
             fan_start_test,
             fan_stop_test,
             fan_apply,
-            fan_remove
+            fan_remove,
+            get_telemetry
         ])
         .run(tauri::generate_context!())
         .expect("error while running PC-Opti");
