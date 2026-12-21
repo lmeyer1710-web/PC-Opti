@@ -181,7 +181,7 @@ export const isTauri = () => typeof window !== "undefined" && "__TAURI_INTERNALS
 
 /**
  * True when some screens still show sample data. In the desktop app the system info, health checks,
- * eight registry tweaks, change log and restore points are real; benchmarks, game profiles and the
+ * eleven registry tweaks, change log and restore points are real; benchmarks, game profiles and the
  * live sensors are still samples. In the browser everything is a sample.
  */
 export const usingMockData = true
@@ -248,6 +248,12 @@ const tweaks: Tweak[] = [
     changes: [{ kind: "service", target: "SysMain", from: "Automatic", to: "Manual" }] },
   { id: "dvr", recommended: true, name: "Xbox Game Bar background recording off", category: "Windows services", summary: "Stops automatic clip capture", risk: "low", status: "applied",
     changes: [{ kind: "registry", target: "HKCU\\System\\GameConfigStore\\GameDVR_Enabled", from: "1", to: "0" }] },
+  { id: "game-mode", recommended: true, name: "Game Mode on", category: "Windows services", summary: "Windows favours the game and holds back update installs; X3D chips need it to pick the cache die", risk: "low", status: "not-applied",
+    changes: [{ kind: "registry", target: "HKCU\\Software\\Microsoft\\GameBar\\AutoGameModeEnabled", from: "0", to: "1" }, { kind: "registry", target: "HKCU\\Software\\Microsoft\\GameBar\\AllowAutoGameMode", from: "(not set)", to: "1" }] },
+  { id: "windowed-opt", recommended: true, name: "Optimizations for windowed games", category: "GPU / NVIDIA", summary: "Lower latency for DX10/11 games in borderless windows; needed for Auto HDR", risk: "low", status: "not-applied",
+    changes: [{ kind: "registry", target: "HKCU\\Software\\Microsoft\\DirectX\\UserGpuPreferences\\DirectXUserGlobalSettings", from: "(not set)", to: "SwapEffectUpgradeEnable=1;" }] },
+  { id: "mpo-off", name: "Multiplane overlay off", category: "GPU / NVIDIA", summary: "Fixes flicker or stutter on some driver and monitor combinations. Only use it if you see those; needs a restart", risk: "medium", status: "not-applied",
+    changes: [{ kind: "registry", target: "HKLM\\SOFTWARE\\Microsoft\\Windows\\Dwm\\OverlayTestMode", from: "(not set)", to: "5" }] },
   { id: "diagtrack", name: "Connected User Experiences paused while gaming", category: "Windows services", summary: "Pauses telemetry uploads during sessions", risk: "high", status: "not-applied",
     changes: [{ kind: "service", target: "DiagTrack", from: "Automatic", to: "Manual (resumed after the game)" }] },
   { id: "visual-perf", name: "Visual effects for performance", category: "Visual effects", summary: "Turns off window animations and shadows", risk: "low", status: "not-applied",
@@ -301,6 +307,7 @@ const health: HealthFinding[] = [
   { id: "chipset", area: "CPU", check: "AMD chipset driver", severity: "ok", detail: "7.06.02.123 installed.", fix: "" },
   { id: "pbo", area: "CPU", check: "Curve Optimizer", severity: "info", detail: "A small negative offset usually runs 5-8 °C cooler at the same speed.", fix: "BIOS > PBO > Curve Optimizer > All cores > Negative 15, then test stability.", fixKind: "bios" },
   { id: "hdd", area: "Storage", check: "Game library drive", severity: "warn", detail: "Your Steam library is on a hard drive. Expect long loads and stutter.", fix: "Move your most-played games to the NVMe drive C:.", fixKind: "manual" },
+  { id: "vbs", area: "Windows", check: "Memory Integrity", severity: "info", detail: "Memory Integrity (core isolation) is on. It blocks malicious drivers; in tests it cost games about 5% FPS on average, more in some titles.", fix: "Your call: Windows Security > Device security > Core isolation details > Memory integrity off, then restart. Benchmark before and after.", fixKind: "manual" },
   { id: "space", area: "Storage", check: "Free space C:", severity: "ok", detail: "412 GB free (41%).", fix: "" },
   { id: "startup", area: "Windows", check: "Startup programs", severity: "warn", detail: "14 programs start with Windows; 6 don't need to.", fix: "Disable the 6 that don't need to run at sign-in.", fixKind: "auto",
     changes: [

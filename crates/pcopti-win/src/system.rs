@@ -52,6 +52,12 @@ pub struct Raw {
     pub plan: String,
     pub free_bytes: u64,
     pub used_bytes: u64,
+    /// Memory Integrity (HVCI) is running right now.
+    pub hvci: Option<bool>,
+    /// State of AMD's 3D V-Cache Performance Optimizer service, "" when it isn't installed.
+    pub vcache_svc: String,
+    /// The dedicated GPU's MSISupported override: Some(1) on, Some(0) forced off, None = driver default.
+    pub gpu_msi: Option<u32>,
 }
 
 const SCRIPT: &str = r#"
@@ -68,6 +74,12 @@ $c = Get-PSDrive C
   display_version = [string]$cv.DisplayVersion
   plan = (powercfg /getactivescheme | Out-String)
   free_bytes = [uint64]$c.Free; used_bytes = [uint64]$c.Used
+  hvci = $(try { [bool](@((Get-CimInstance -Namespace root\Microsoft\Windows\DeviceGuard -ClassName Win32_DeviceGuard -ErrorAction Stop).SecurityServicesRunning) -contains 2) } catch { $null })
+  vcache_svc = [string](Get-Service -Name amd3dvcacheSvc -ErrorAction SilentlyContinue).Status
+  gpu_msi = $(try {
+    $dev = Get-PnpDevice -Class Display -PresentOnly -ErrorAction Stop | Where-Object { $_.FriendlyName -match 'NVIDIA|Radeon|Arc' } | Select-Object -First 1
+    if ($dev) { $v = (Get-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Enum\$($dev.InstanceId)\Device Parameters\Interrupt Management\MessageSignaledInterruptProperties" -ErrorAction SilentlyContinue).MSISupported; if ($null -ne $v) { [uint32]$v } else { $null } } else { $null }
+  } catch { $null })
 } | ConvertTo-Json -Depth 4 -Compress
 "#;
 

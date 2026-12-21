@@ -56,7 +56,8 @@ pub fn apply(reg: &mut dyn Registry, journal: &mut Journal, ids: &[String], now:
         let def = find(tweak_id).ok_or_else(|| format!("{tweak_id} is not a registry tweak"))?;
         for op in def.ops {
             let before = reg.get(op.hive, op.path, op.name)?;
-            if before.as_ref() == Some(&op.value) {
+            let after = op.desired(before.as_ref());
+            if before.as_ref() == Some(&after) {
                 continue;
             }
             journal.entries.insert(
@@ -69,11 +70,11 @@ pub fn apply(reg: &mut dyn Registry, journal: &mut Journal, ids: &[String], now:
                     path: op.path.to_string(),
                     name: op.name.to_string(),
                     before,
-                    after: op.value.clone(),
+                    after: after.clone(),
                     reverted: false,
                 },
             );
-            reg.set(op.hive, op.path, op.name, &op.value)?;
+            reg.set(op.hive, op.path, op.name, &after)?;
             written += 1;
         }
     }
