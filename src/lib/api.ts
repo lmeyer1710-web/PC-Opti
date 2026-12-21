@@ -144,7 +144,7 @@ export interface FanPlanFan {
 }
 export interface FanPlan {
   when: string
-  load: "Cpu" | "Game"
+  load: "Cpu" | "Gpu" | "Game"
   targets: { cpu: number; gpu: number; cpuLimit: number; gpuLimit: number }
   predictedCpu: number
   predictedGpu: number | null
@@ -162,7 +162,8 @@ export interface FanStatus {
   service: { installed: boolean; running: boolean; cpu: number | null; gpu: number | null; fans: { fan: string; duty: number }[] }
   plan: FanPlan | null
 }
-export interface FanTestOptions { game: boolean; cpuTarget: number; gpuTarget: number }
+export type TestLoad = "cpu" | "gpu" | "game"
+export interface FanTestOptions { load: TestLoad; cpuTarget: number; gpuTarget: number }
 
 export interface Settings {
   startWithWindows: boolean
@@ -347,7 +348,7 @@ const mockFan: { status: FanStatus; timer?: number } = {
   status: { admin: true, library: false, pawnIO: false, testRunning: false, progress: "", error: "", service: { installed: false, running: false, cpu: null, gpu: null, fans: [] }, plan: null },
 }
 const mockPlan = (o: FanTestOptions): FanPlan => ({
-  when: stamp(new Date()), load: o.game ? "Game" : "Cpu",
+  when: stamp(new Date()), load: o.load === "game" ? "Game" : o.load === "gpu" ? "Gpu" : "Cpu",
   targets: { cpu: o.cpuTarget, gpu: o.gpuTarget, cpuLimit: 92, gpuLimit: 85 },
   predictedCpu: o.cpuTarget - 2, predictedGpu: o.gpuTarget - 3,
   fans: [
@@ -593,7 +594,11 @@ export const api = {
     return "Sensor library and PawnIO driver installed."
   },
   async fanStartTest(o: FanTestOptions): Promise<void> {
-    if (isTauri()) return call("fan_start_test", { game: o.game, cpuTarget: o.cpuTarget, gpuTarget: o.gpuTarget })
+    if (isTauri()) {
+      if (o.load === "gpu") await call("open_stress_window")
+      try { return await call("fan_start_test", { load: o.load, cpuTarget: o.cpuTarget, gpuTarget: o.gpuTarget }) }
+      catch (e) { if (o.load === "gpu") await call("close_stress_window").catch(() => undefined); throw e }
+    }
     const st = mockFan.status
     st.testRunning = true; st.error = ""
     const steps = ["Learning which control drives which fan...", "All fans 100%: CPU 71 C, GPU 63 C (45s)", "All fans 50%: CPU 79 C, GPU 68 C (45s)", "Motherboard / Chassis Fan #1 at 100%: CPU 74 C, GPU 67 C (40s)", "Motherboard / Chassis Fan #2 at 100%: CPU 78 C, GPU 64 C (40s)"]
@@ -610,6 +615,9 @@ export const api = {
       st.service = { installed: true, running: true, cpu: 61, gpu: 57, fans: st.plan.fans.filter((f) => f.curve.length).map((f) => ({ fan: f.fan, duty: f.floor ?? 30 })) }
       emit("Fan test finished; curves applied", "fans")
     }, 1500)
+  },
+  async closeStressWindow(): Promise<void> {
+    if (isTauri()) await call("close_stress_window").catch(() => undefined)
   },
   async fanStopTest(): Promise<void> {
     if (isTauri()) return call("fan_stop_test")

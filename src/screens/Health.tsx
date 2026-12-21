@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react"
-import { Anchor, Button, Collapse, Popover, Stack, Table, Text } from "@mantine/core"
+import { Alert, Anchor, Button, Collapse, Popover, Stack, Table, Text } from "@mantine/core"
 import { useDisclosure } from "@mantine/hooks"
 import { notifications } from "@mantine/notifications"
 import { ChangeDialog } from "@/components/ChangeDialog"
@@ -18,7 +18,11 @@ export function Health() {
   const [passedOpen, { toggle: togglePassed }] = useDisclosure(false)
   const focus = focusParam()
 
-  const run = async () => { setChecking(true); setItems(await api.getHealth()); setChecking(false) }
+  const [failed, setFailed] = useState<string | null>(null)
+  const run = async () => {
+    setChecking(true); setFailed(null)
+    try { setItems(await api.getHealth()) } catch (e) { setFailed(String(e)) } finally { setChecking(false) }
+  }
   useEffect(() => { run() }, [])
 
   const open = items.filter((i) => i.severity !== "ok").sort((a, b) => order.indexOf(a.severity) - order.indexOf(b.severity))
@@ -26,7 +30,7 @@ export function Health() {
   const auto = open.filter((i) => i.fixKind === "auto")
   const count = (s: Severity) => items.filter((i) => i.severity === s).length
 
-  const context = checking ? "Checking…" : open.length === 0 ? "Nothing to fix." :
+  const context = checking ? "Checking…" : failed ? "The check didn't finish." : open.length === 0 ? "Nothing to fix." :
     [count("problem") && `${count("problem")} problem`, count("warn") && `${count("warn")} worth fixing`, count("info") && `${count("info")} optional`].filter(Boolean).join(" · ")
 
   return (
@@ -39,6 +43,8 @@ export function Health() {
           {auto.length > 0 && <Button onClick={() => setFixing(auto)}>Fix {auto.length} automatically</Button>}
         </>}
       />
+
+      {failed && <Alert color="red" title="Windows didn't answer">{failed}</Alert>}
 
       {open.length > 0 && (
         <Table layout="fixed">

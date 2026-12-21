@@ -1,3 +1,4 @@
+import { notifications } from "@mantine/notifications"
 import { useEffect, useState } from "react"
 import { Anchor, Button, Collapse, DataList, Group, Stack, Text, Title } from "@mantine/core"
 import { useDisclosure } from "@mantine/hooks"
@@ -15,7 +16,11 @@ export function Overview() {
   const [breakdown, { toggle: toggleBreakdown }] = useDisclosure(false)
   const [sensors, { toggle: toggleSensors }] = useDisclosure(false)
 
-  useEffect(() => { api.getSystemInfo().then(setSys); api.getScore().then(setScore) }, [])
+  useEffect(() => {
+    const fail = (e: unknown) => notifications.show({ color: "red", title: "Couldn't read your system", message: String(e) })
+    api.getSystemInfo().then(setSys).catch(fail)
+    api.getScore().then(setScore).catch(() => undefined)
+  }, [])
 
   const blank = { t: 0, cpuTemp: null, cpuLoad: null, cpuClock: null, gpuTemp: null, gpuLoad: null, gpuClock: null, ramUsedGb: null }
   const now = history[history.length - 1] ?? blank

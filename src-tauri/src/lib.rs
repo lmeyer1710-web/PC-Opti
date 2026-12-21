@@ -162,8 +162,32 @@ async fn fan_setup() -> Result<String, String> {
 }
 
 #[tauri::command]
-async fn fan_start_test(game: bool, cpu_target: u32, gpu_target: u32) -> Result<(), String> {
-    blocking(move || pcopti_win::fans::start_test(game, cpu_target, gpu_target)).await
+async fn fan_start_test(load: String, cpu_target: u32, gpu_target: u32) -> Result<(), String> {
+    blocking(move || pcopti_win::fans::start_test(&load, cpu_target, gpu_target)).await
+}
+
+/// Opens the 3D stress window (public/stress.html). Done here so the UI needs no extra window permission.
+#[tauri::command]
+async fn open_stress_window(app: tauri::AppHandle) -> Result<(), String> {
+    use tauri::Manager;
+    if let Some(w) = app.get_webview_window("stress") {
+        return w.show().map_err(|e| e.to_string());
+    }
+    tauri::WebviewWindowBuilder::new(&app, "stress", tauri::WebviewUrl::App("stress.html".into()))
+        .title("PC-Opti 3D stress test")
+        .inner_size(1280.0, 720.0)
+        .build()
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn close_stress_window(app: tauri::AppHandle) -> Result<(), String> {
+    use tauri::Manager;
+    match app.get_webview_window("stress") {
+        Some(w) => w.close().map_err(|e| e.to_string()),
+        None => Ok(()),
+    }
 }
 
 #[tauri::command]
@@ -206,6 +230,8 @@ pub fn run() {
             fan_status,
             fan_setup,
             fan_start_test,
+            open_stress_window,
+            close_stress_window,
             fan_stop_test,
             fan_apply,
             fan_remove,
