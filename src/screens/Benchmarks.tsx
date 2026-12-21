@@ -1,0 +1,112 @@
+import { useEffect, useMemo, useState } from "react"
+import { Button, Group, Modal, Progress, Select, Stack, Table, Text, TextInput, Tooltip } from "@mantine/core"
+import { Metric } from "@/components/Metric"
+import { PageHeader } from "@/components/PageHeader"
+import { TrendChart } from "@/components/TrendChart"
+import { api, type BenchmarkRun } from "@/lib/api"
+
+const SECONDS = 60
+const pct = (now: number, base?: number) => (base ? ((now - base) / base) * 100 : undefined)
+
+export function Benchmarks() {
+  const [runs, setRuns] = useState<BenchmarkRun[]>([])
+  const [names, setNames] = useState<Record<string, string>>({})
+  const [game, setGame] = useState("Cyberpunk 2077")
+  const [sel, setSel] = useState<string | null>(null)
+  const [recording, setRecording] = useState(false)
+  const [label, setLabel] = useState("After tweaks")
+  const [elapsed, setElapsed] = useState<number | null>(null)
+
+  const load = async () => setRuns(await api.getBenchmarks())
+  useEffect(() => {
+    load()
+    api.getTweaks().then((ts) => setNames(Object.fromEntries(ts.map((t) => [t.id, t.name]))))
+  }, [])
+
+  const games = useMemo(() => [...new Set(runs.map((r) => r.game))], [runs])
+  const list = runs.filter((r) => r.game === game)
+  const baseline = list.find((r) => r.label === "baseline") ?? list[0]
+  const current = list.find((r) => r.id === sel) ?? list[list.length - 1]
+  const vsBase = current && baseline && current.id !== baseline.id
+
+  const record = async () => {
+    setElapsed(0)
+    const run = await api.recordBenchmark(game, label.trim() || "Run", SECONDS, setElapsed)
+    await load()
+    setSel(run.id)
+    setElapsed(null)
+    setRecording(false)
+  }
+
+  return (
+    <Stack gap="xl" maw={1100}>
+      <PageHeader
+        title="Benchmarks"
+        context={baseline && `${list.length} runs · compared with the baseline from ${baseline.when.slice(5, 10).replace("-", "/")}`}
+        actions={<>
+          <Select aria-label="Game" w={200} data={games} value={game} onChange={(g) => { if (g) { setGame(g); setSel(null) } }} allowDeselect={false} />
+          <Button onClick={() => setRecording(true)}>Record a run</Button>
+        </>}
+      />
+
+      {current && (
+        <Stack gap="md">
+          <Group gap={56}>
+            <Metric value={current.avgFps} decimals={1} label="Average FPS" diff={vsBase ? pct(current.avgFps, baseline.avgFps) : undefined} />
+            <Metric value={current.low1Fps} decimals={1} label="1% low FPS" diff={vsBase ? pct(current.low1Fps, baseline.low1Fps) : undefined} />
+            <Metric value={current.stutters} label="Stutters" diff={vsBase ? pct(current.stutters, baseline.stutters) : undefined} lowerIsBetter />
+          </Group>
+          <TrendChart
+            label={`Frame times for ${current.label}${vsBase ? " and the baseline" : ""}`}
+            height={200}
+            unit=" ms"
+            data={current.frameTimes.filter((_, i) => i % 2 === 0).map((v, i) => ({ i, [current.label]: +v.toFixed(1), ...(vsBase ? { Baseline: +baseline.frameTimes[i * 2].toFixed(1) } : {}) }))}
+            series={[{ name: current.label, color: "cyan.5" }, ...(vsBase ? [{ name: "Baseline", color: "dark.2", strokeDasharray: "4 4" }] : [])]}
+          />
+        </Stack>
+      )}
+
+      <Table layout="fixed">
+        <Table.Thead>
+          <Table.Tr>
+            <Table.Th w="22%">When</Table.Th>
+            <Table.Th>Run</Table.Th>
+            <Table.Th w="14%" ta="right">Average</Table.Th>
+            <Table.Th w="14%" ta="right">1% low</Table.Th>
+            <Table.Th w="16%" ta="right">1% low vs baseline</Table.Th>
+          </Table.Tr>
+        </Table.Thead>
+        <Table.Tbody>
+          {[...list].reverse().map((r) => {
+            const d = r.id === baseline?.id ? undefined : pct(r.low1Fps, baseline?.low1Fps)
+            return (
+              <Table.Tr key={r.id} onClick={() => setSel(r.id)} bg={r.id === current?.id ? "var(--mantine-color-dark-6)" : undefined} style={{ cursor: "pointer" }} aria-selected={r.id === current?.id}>
+                <Table.Td c="dimmed">{r.when.slice(5).replace("-", "/")}</Table.Td>
+                <Table.Td>
+                  <Tooltip label={r.tweaks.length ? r.tweaks.map((id) => names[id] ?? id).join(", ") : "No tweaks applied"}>
+                    <Text size="sm" span>{r.label === "baseline" ? "Baseline" : r.label}</Text>
+                  </Tooltip>
+                </Table.Td>
+                <Table.Td ta="right">{r.avgFps.toFixed(1)}</Table.Td>
+                <Table.Td ta="right">{r.low1Fps.toFixed(1)}</Table.Td>
+                <Table.Td ta="right" c={d === undefined ? "dimmed" : d >= 0 ? "green" : "red"}>{d === undefined ? "–" : `${d >= 0 ? "+" : "−"}${Math.abs(d).toFixed(1)}%`}</Table.Td>
+              </Table.Tr>
+            )
+          })}
+        </Table.Tbody>
+      </Table>
+
+      <Modal opened={recording} onClose={() => elapsed === null && setRecording(false)} title={<Text fw={600}>Record a run in {game}</Text>} withCloseButton={elapsed === null}>
+        <Stack gap="md">
+          <Text size="sm" c="dimmed">Start the game and stand at a spot you can return to. PresentMon records {SECONDS} seconds of frames.</Text>
+          <TextInput label="Name" value={label} onChange={(e) => setLabel(e.currentTarget.value)} disabled={elapsed !== null} />
+          {elapsed !== null && <Progress value={(elapsed / SECONDS) * 100} size="sm" aria-label="Capture progress" />}
+          <Group justify="flex-end" gap="sm">
+            <Button variant="default" onClick={() => setRecording(false)} disabled={elapsed !== null}>Cancel</Button>
+            <Button onClick={record} loading={elapsed !== null}>Start recording</Button>
+          </Group>
+        </Stack>
+      </Modal>
+    </Stack>
+  )
+}

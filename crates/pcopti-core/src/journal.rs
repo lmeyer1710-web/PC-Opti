@@ -1,0 +1,104 @@
+use crate::registry::{show, Hive, RegValue, Registry};
+use crate::tweaks::find;
+use serde::{Deserialize, Serialize};
+
+/// One registry write, with the value that was there before it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct JournalEntry {
+    pub id: String,
+    pub time: String,
+    pub tweak_id: String,
+    pub hive: Hive,
+    pub path: String,
+    pub name: String,
+    pub before: Option<RegValue>,
+    pub after: RegValue,
+    pub reverted: bool,
+}
+
+impl JournalEntry {
+    pub fn target(&self) -> String {
+        format!("{}\\{}\\{}", self.hive, self.path, self.name)
+    }
+    pub fn before_text(&self) -> String {
+        show(&self.before)
+    }
+}
+
+#[derive(Default, Debug, Serialize, Deserialize)]
+pub struct Journal {
+    /// Newest first.
+    pub entries: Vec<JournalEntry>,
+}
+
+impl Journal {
+    pub fn load(path: &std::path::Path) -> Journal {
+        std::fs::read_to_string(path).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+    }
+    /// Written to a temp file first so a crash cannot leave a half-written journal.
+    pub fn save(&self, path: &std::path::Path) -> Result<(), String> {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+        }
+        let tmp = path.with_extension("json.tmp");
+        std::fs::write(&tmp, serde_json::to_string_pretty(self).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+        std::fs::rename(&tmp, path).map_err(|e| e.to_string())
+    }
+}
+
+/// Applies the named tweaks. Each value is recorded in the journal *before* it is
+/// written; values that already hold their target are skipped and not journaled.
+/// Stops at the first failure and leaves earlier writes journaled, so they can be reverted.
+pub fn apply(reg: &mut dyn Registry, journal: &mut Journal, ids: &[String], now: &str) -> Result<usize, String> {
+    let mut written = 0;
+    for tweak_id in ids {
+        let def = find(tweak_id).ok_or_else(|| format!("{tweak_id} is not a registry tweak"))?;
+        for op in def.ops {
+            let before = reg.get(op.hive, op.path, op.name)?;
+            if before.as_ref() == Some(&op.value) {
+                continue;
+            }
+            journal.entries.insert(
+                0,
+                JournalEntry {
+                    id: format!("j{}-{}", now.replace([' ', ':', '-'], ""), journal.entries.len()),
+                    time: now.to_string(),
+                    tweak_id: tweak_id.clone(),
+                    hive: op.hive,
+                    path: op.path.to_string(),
+                    name: op.name.to_string(),
+                    before,
+                    after: op.value.clone(),
+                    reverted: false,
+                },
+            );
+            reg.set(op.hive, op.path, op.name, &op.value)?;
+            written += 1;
+        }
+    }
+    Ok(written)
+}
+
+/// Puts one journal entry's value back: the old value, or deletes it if there was none.
+pub fn revert(reg: &mut dyn Registry, journal: &mut Journal, entry_id: &str) -> Result<(), String> {
+    let e = journal.entries.iter_mut().find(|e| e.id == entry_id).ok_or("No such change in the log")?;
+    if e.reverted {
+        return Ok(());
+    }
+    match &e.before {
+        Some(v) => reg.set(e.hive, &e.path, &e.name, v)?,
+        None => reg.delete(e.hive, &e.path, &e.name)?,
+    }
+    e.reverted = true;
+    Ok(())
+}
+
+/// Reverts every un-reverted entry of one tweak, newest first.
+pub fn revert_tweak(reg: &mut dyn Registry, journal: &mut Journal, tweak_id: &str) -> Result<usize, String> {
+    let ids: Vec<String> = journal.entries.iter().filter(|e| e.tweak_id == tweak_id && !e.reverted).map(|e| e.id.clone()).collect();
+    for id in &ids {
+        revert(reg, journal, id)?;
+    }
+    Ok(ids.len())
+}

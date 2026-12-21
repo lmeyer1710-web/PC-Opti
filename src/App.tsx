@@ -1,0 +1,89 @@
+import { useEffect, useState } from "react"
+import { Anchor, AppShell, Badge, Group, NavLink, Stack, Text, Tooltip } from "@mantine/core"
+import { notifications } from "@mantine/notifications"
+import { api, onActivity, usingMockData } from "@/lib/api"
+import { go, type ScreenId } from "@/lib/nav"
+import { Overview } from "@/screens/Overview"
+import { Health } from "@/screens/Health"
+import { Optimizations } from "@/screens/Optimizations"
+import { Benchmarks } from "@/screens/Benchmarks"
+import { Fans } from "@/screens/Fans"
+import { Profiles } from "@/screens/Profiles"
+import { RestoreLog } from "@/screens/RestoreLog"
+import { SettingsScreen } from "@/screens/Settings"
+
+const screens: { id: ScreenId; label: string; el: () => React.JSX.Element | null }[] = [
+  { id: "overview", label: "Overview", el: Overview },
+  { id: "health", label: "Health check", el: Health },
+  { id: "optimizations", label: "Optimizations", el: Optimizations },
+  { id: "benchmarks", label: "Benchmarks", el: Benchmarks },
+  { id: "fans", label: "Fans", el: Fans },
+  { id: "profiles", label: "Game profiles", el: Profiles },
+  { id: "restore", label: "Restore & log", el: RestoreLog },
+  { id: "settings", label: "Settings", el: SettingsScreen },
+]
+
+const fromHash = (): ScreenId => {
+  const h = window.location.hash.replace("#/", "").split("?")[0]
+  return screens.find((s) => s.id === h)?.id ?? "overview"
+}
+
+const linkText = { restore: "View log", benchmarks: "View run", health: "View", fans: "View" } as const
+
+export function App() {
+  const [screen, setScreen] = useState<ScreenId>(fromHash)
+  const [version, setVersion] = useState("")
+
+  useEffect(() => {
+    const onHash = () => setScreen(fromHash())
+    window.addEventListener("hashchange", onHash)
+    api.getAppVersion().then(setVersion)
+    // Every action confirms itself in a short notification, with a link to the record.
+    let first = true
+    const off = onActivity((a) => {
+      if (first || !a) { first = false; return }
+      notifications.show({
+        message: (
+          <Group gap="sm" wrap="nowrap" justify="space-between">
+            <Text size="sm">{a.text}</Text>
+            {a.link && <Anchor size="sm" onClick={() => go(a.link!)}>{linkText[a.link]}</Anchor>}
+          </Group>
+        ),
+        autoClose: 5000,
+      })
+    })
+    return () => { window.removeEventListener("hashchange", onHash); off() }
+  }, [])
+
+  const Screen = screens.find((s) => s.id === screen)!.el
+
+  return (
+    <AppShell navbar={{ width: 216, breakpoint: 0 }} padding="xl">
+      <AppShell.Navbar p="sm">
+        <AppShell.Section>
+          <Text fw={600} px="sm" py="xs" mb="sm">PC-Opti</Text>
+        </AppShell.Section>
+        <AppShell.Section grow>
+          <Stack gap={2}>
+            {screens.map((s) => (
+              <NavLink key={s.id} label={s.label} active={s.id === screen} onClick={() => go(s.id)} variant="light" />
+            ))}
+          </Stack>
+        </AppShell.Section>
+        <AppShell.Section>
+          <Group gap="xs" px="sm" py="xs">
+            <Text size="xs" c="dimmed">v{version}</Text>
+            {usingMockData && (
+              <Tooltip label="Real: system info, health checks, 8 registry tweaks, change log, restore points. Fans: real test and control. Still sample data: benchmarks, game profiles, live sensors, other tweaks.">
+                <Badge size="sm" color="yellow" variant="light">Mock data</Badge>
+              </Tooltip>
+            )}
+          </Group>
+        </AppShell.Section>
+      </AppShell.Navbar>
+      <AppShell.Main>
+        <Screen key={screen} />
+      </AppShell.Main>
+    </AppShell>
+  )
+}

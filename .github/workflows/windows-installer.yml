@@ -1,0 +1,48 @@
+name: Windows installer
+
+# Builds the real Windows installers on every push, installs the .exe silently on the
+# Windows machine and checks the installed app starts and stays running. The installers
+# are kept as workflow artifacts, so a build can be checked before a release is published.
+on:
+  push:
+  pull_request:
+
+jobs:
+  build-and-smoke-test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+      - run: npm ci
+      - name: Build installers
+        run: npx tauri build
+      - name: Install the .exe silently and check the app runs
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem src-tauri/target/release/bundle/nsis/*-setup.exe | Select-Object -First 1
+          if (-not $setup) { throw "No setup .exe was built" }
+          Write-Host "Installer: $($setup.Name) ($([math]::Round($setup.Length / 1MB, 1)) MB)"
+          Start-Process $setup.FullName -ArgumentList "/S" -Wait
+          $app = Get-ChildItem "$env:LOCALAPPDATA\PC-Opti", "$env:ProgramFiles\PC-Opti" -Filter *.exe -ErrorAction SilentlyContinue |
+            Where-Object { $_.Name -notmatch 'uninstall' } | Select-Object -First 1
+          if (-not $app) { throw "Installed app .exe not found" }
+          Write-Host "Installed: $($app.FullName)"
+          $p = Start-Process $app.FullName -PassThru
+          Start-Sleep -Seconds 20
+          if ($p.HasExited) { throw "App exited early with code $($p.ExitCode)" }
+          Write-Host "App still running after 20 seconds (pid $($p.Id))"
+          Stop-Process -Id $p.Id -Force
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PC-Opti-installers
+          path: |
+            src-tauri/target/release/bundle/nsis/*-setup.exe
+            src-tauri/target/release/bundle/msi/*.msi
+          if-no-files-found: error

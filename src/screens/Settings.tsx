@@ -1,0 +1,52 @@
+import { useEffect, useRef, useState } from "react"
+import { Divider, NumberInput, PasswordInput, SegmentedControl, Stack, Switch } from "@mantine/core"
+import { PageHeader } from "@/components/PageHeader"
+import { SettingRow } from "@/components/SettingRow"
+import { api, type Settings } from "@/lib/api"
+
+/** Settings save themselves; a notification confirms each save. */
+export function SettingsScreen() {
+  const [s, setS] = useState<Settings | null>(null)
+  const timer = useRef<number | undefined>(undefined)
+  useEffect(() => { api.getSettings().then(setS) }, [])
+
+  const up = (patch: Partial<Settings>) => setS((cur) => {
+    if (!cur) return cur
+    const next = { ...cur, ...patch }
+    window.clearTimeout(timer.current)
+    timer.current = window.setTimeout(() => api.saveSettings(next), 600)
+    return next
+  })
+
+  if (!s) return null
+  return (
+    <Stack gap="lg" maw={720}>
+      <PageHeader title="Settings" context="Changes save automatically." />
+      <Stack gap={0}>
+        <SettingRow label="Start with Windows" labelFor="startup">
+          <Switch id="startup" checked={s.startWithWindows} onChange={(e) => up({ startWithWindows: e.currentTarget.checked })} />
+        </SettingRow>
+        <Divider />
+        <SettingRow label="Game watcher" hint="Applies a game's profile when it starts" labelFor="watcher">
+          <Switch id="watcher" checked={s.gameWatcher} onChange={(e) => up({ gameWatcher: e.currentTarget.checked })} />
+        </SettingRow>
+        <Divider />
+        <SettingRow label="Restore point before changes" labelFor="rp">
+          <Switch id="rp" checked={s.restorePointFirst} onChange={(e) => up({ restorePointFirst: e.currentTarget.checked })} />
+        </SettingRow>
+        <Divider />
+        <SettingRow label="Temperature unit">
+          <SegmentedControl size="xs" aria-label="Temperature unit" value={s.tempUnit} onChange={(v) => up({ tempUnit: v as Settings["tempUnit"] })} data={[{ value: "C", label: "°C" }, { value: "F", label: "°F" }]} />
+        </SettingRow>
+        <Divider />
+        <SettingRow label="Sensor refresh" labelFor="refresh">
+          <NumberInput id="refresh" w={120} suffix=" ms" min={250} max={5000} step={250} value={s.refreshMs} onChange={(v) => up({ refreshMs: Number(v) || 1000 })} />
+        </SettingRow>
+        <Divider />
+        <SettingRow label="Claude API key" hint="Stored encrypted for your Windows account" labelFor="key">
+          <PasswordInput id="key" w={280} placeholder="sk-ant-…" value={s.claudeKey} onChange={(e) => up({ claudeKey: e.currentTarget.value })} />
+        </SettingRow>
+      </Stack>
+    </Stack>
+  )
+}
