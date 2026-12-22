@@ -44,7 +44,7 @@ jobs:
             if ($null -eq $windowMs -and $p.MainWindowHandle -ne 0) { $windowMs = [int]$clock.ElapsedMilliseconds }
             if ($null -eq $viewMs -and (Get-CimInstance Win32_Process -Filter "ParentProcessId=$($p.Id)" | Where-Object { $_.Name -eq 'msedgewebview2.exe' })) { $viewMs = [int]$clock.ElapsedMilliseconds }
             if ($null -ne $windowMs -and $null -ne $viewMs) { break }
-            Start-Sleep -Milliseconds 100
+            Start-Sleep -Milliseconds 250
           }
           $startup = "Startup: window after $(if ($null -ne $windowMs) { "$windowMs ms" } else { 'not seen in 20 s' }), web view process after $(if ($null -ne $viewMs) { "$viewMs ms" } else { 'not seen in 20 s' })"
           Write-Host $startup
