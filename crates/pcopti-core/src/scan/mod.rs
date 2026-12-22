@@ -7,6 +7,7 @@
 //! Two rules are never broken here: a fact that could not be read is "not checked", never "fine", and a
 //! missing fact is treated the same way.
 
+pub mod apply;
 mod ai_input;
 mod diagnosis;
 mod fact;

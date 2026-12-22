@@ -1,0 +1,279 @@
+//! Applying the scan's automatic fixes, safely. NOT used by the app yet: the screen only reports until this has
+//! been tried on a real PC.
+//!
+//! The rules (`rules.rs`) say which fixes qualify: found by a rule, facts read in this scan, not under policy,
+//! not while the drive reports errors. This module adds the live conditions of plan section 9 and then makes the
+//! change through the same journal as every other change, so each one is logged and can be undone. Anything the
+//! PC could not answer counts as "no": a probe that failed blocks the fix.
+
+use crate::journal::{apply_saving, Journal};
+use crate::registry::{Hive, RegValue, Registry};
+use crate::tweaks;
+
+/// What the PC is doing right now. `None` means it could not be found out, and that blocks like a "yes".
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Environment {
+    pub game_running: Option<bool>,
+    pub restart_pending: Option<bool>,
+    pub updates_installing: Option<bool>,
+    pub safe_mode: Option<bool>,
+    /// System Protection is on, so a restore point can be made.
+    pub restore_point_ready: Option<bool>,
+}
+
+const SESSION: &str = r"SYSTEM\CurrentControlSet\Control\Session Manager";
+const WU: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update";
+const CBS: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing";
+const SR: &str = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\SystemRestore";
+
+impl Environment {
+    /// The parts that are plain registry reads. The caller adds the process-based ones (`game_running`,
+    /// `updates_installing`).
+    pub fn from_registry(reg: &dyn Registry) -> Environment {
+        let has = |hive, path: &str, name: &str| reg.get(hive, path, name).map(|v| v.is_some());
+        let restart_pending = (|| -> Result<bool, String> {
+            Ok(has(Hive::Hklm, SESSION, "PendingFileRenameOperations")?
+                || has(Hive::Hklm, &format!(r"{WU}\RebootRequired"), "")?
+                || has(Hive::Hklm, &format!(r"{CBS}\RebootPending"), "")?)
+        })();
+        // The SafeBoot option key exists only while Windows is running in safe mode.
+        let safe_mode = has(Hive::Hklm, r"SYSTEM\CurrentControlSet\Control\SafeBoot\Option", "OptionValue");
+        let restore_point_ready = reg.get(Hive::Hklm, SR, "RPSessionInterval").map(|v| v == Some(RegValue::Dword(1)));
+        Environment { game_running: None, restart_pending: restart_pending.ok(), updates_installing: None, safe_mode: safe_mode.ok(), restore_point_ready: restore_point_ready.ok() }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Decision {
+    Apply,
+    /// Apply later, when the condition is gone.
+    Wait(&'static str),
+    /// Do not apply by itself; show it as a question.
+    Ask(&'static str),
+    /// Leave it alone, and say why.
+    Skip(&'static str),
+}
+
+/// The registry repair behind a rule's automatic-fix id, or `None` for an id this does not know.
+pub fn tweak_for(fix_id: &str) -> Option<&'static str> {
+    Some(match fix_id {
+        "crash.dump_type" => "fix.crash-dump",
+        "svc.start#Dhcp" => "fix.svc-dhcp",
+        "svc.start#Dnscache" => "fix.svc-dnscache",
+        "svc.start#EventLog" => "fix.svc-eventlog",
+        _ => return None,
+    })
+}
+
+pub fn decide(fix_id: &str, env: &Environment, journal: &Journal) -> Decision {
+    let Some(tweak) = tweak_for(fix_id) else { return Decision::Skip("PC-Opti has no automatic fix for this.") };
+    // Condition 5 and 7: what the person undid is left alone; what came back after a fix is a question.
+    let past: Vec<_> = journal.entries.iter().filter(|e| e.tweak_id == tweak && !e.pending).collect();
+    if past.iter().any(|e| e.reverted) {
+        return Decision::Skip("You undid this earlier, so PC-Opti leaves it alone.");
+    }
+    if !past.is_empty() {
+        return Decision::Ask("PC-Opti fixed this before and it came back. Something else may keep changing it.");
+    }
+    // Condition 6 and 8: the PC must be calm and known to be.
+    match env.restore_point_ready {
+        Some(true) => {}
+        _ => return Decision::Skip("System Protection is off or unknown, so no restore point can be made."),
+    }
+    for (value, why) in [
+        (env.game_running, "A game is running."),
+        (env.restart_pending, "Windows is waiting for a restart."),
+        (env.updates_installing, "Windows is installing updates."),
+        (env.safe_mode, "Windows is in safe mode."),
+    ] {
+        if value != Some(false) {
+            return Decision::Wait(if value.is_none() { "PC-Opti could not tell whether it is a good moment." } else { why });
+        }
+    }
+    Decision::Apply
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    /// Changed, logged and read back. `restart` says a restart may be needed for it to take effect.
+    Applied { restart: bool },
+    Waiting(&'static str),
+    Asked(&'static str),
+    Skipped(&'static str),
+    Failed(String),
+}
+
+/// Decides each fix, makes one restore point if any will apply, then applies and reads each back. `save` is
+/// called before every write, as in `apply_saving`. If the restore point cannot be made, nothing changes.
+pub fn run(
+    fixes: &[String],
+    env: &Environment,
+    reg: &mut dyn Registry,
+    journal: &mut Journal,
+    now: &str,
+    save: &mut dyn FnMut(&Journal) -> Result<(), String>,
+    restore_point: &mut dyn FnMut() -> Result<(), String>,
+) -> Vec<(String, Outcome)> {
+    let decisions: Vec<(String, Decision)> = fixes.iter().map(|f| (f.clone(), decide(f, env, journal))).collect();
+    let mut out: Vec<(String, Outcome)> = Vec::new();
+    let to_apply = decisions.iter().any(|(_, d)| *d == Decision::Apply);
+    let rp_failed = to_apply && restore_point().is_err();
+    for (id, d) in decisions {
+        out.push((id.clone(), match d {
+            Decision::Wait(w) => Outcome::Waiting(w),
+            Decision::Ask(a) => Outcome::Asked(a),
+            Decision::Skip(s) => Outcome::Skipped(s),
+            Decision::Apply if rp_failed => Outcome::Asked("A restore point could not be made, so nothing was changed."),
+            Decision::Apply => apply_one(&id, reg, journal, now, save),
+        }));
+    }
+    out
+}
+
+fn apply_one(fix_id: &str, reg: &mut dyn Registry, journal: &mut Journal, now: &str, save: &mut dyn FnMut(&Journal) -> Result<(), String>) -> Outcome {
+    let tweak = tweak_for(fix_id).expect("decide only says Apply for known fixes");
+    if let Err(e) = apply_saving(reg, journal, &[tweak.to_string()], now, save) {
+        return Outcome::Failed(e);
+    }
+    // Read it back: a write that was accepted but did not stick is a failure, not a success.
+    let def = tweaks::find(tweak).expect("repair tweaks exist");
+    for op in def.ops {
+        match reg.get(op.hive, op.path, op.name) {
+            Ok(v) if v.as_ref() == Some(&op.desired(v.as_ref())) => {}
+            Ok(_) => return Outcome::Failed(format!("{} did not change.", op.target())),
+            Err(e) => return Outcome::Failed(e),
+        }
+    }
+    Outcome::Applied { restart: true }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::journal::revert_tweak;
+    use crate::registry::MemoryRegistry;
+
+    fn calm() -> Environment {
+        Environment { game_running: Some(false), restart_pending: Some(false), updates_installing: Some(false), safe_mode: Some(false), restore_point_ready: Some(true) }
+    }
+    fn svc(r: &mut MemoryRegistry, name: &str, start: u32) {
+        r.set(Hive::Hklm, &format!(r"SYSTEM\CurrentControlSet\Services\{name}"), "Start", &RegValue::Dword(start)).unwrap();
+    }
+    fn start(r: &MemoryRegistry, name: &str) -> Option<RegValue> {
+        r.get(Hive::Hklm, &format!(r"SYSTEM\CurrentControlSet\Services\{name}"), "Start").unwrap()
+    }
+    fn go(fixes: &[&str], env: &Environment, r: &mut MemoryRegistry, j: &mut Journal, rp: &mut dyn FnMut() -> Result<(), String>) -> Vec<(String, Outcome)> {
+        let ids: Vec<String> = fixes.iter().map(|s| s.to_string()).collect();
+        run(&ids, env, r, j, "now", &mut |_| Ok(()), rp)
+    }
+
+    #[test]
+    fn a_calm_pc_gets_the_fix_logged_after_one_restore_point() {
+        let (mut r, mut j, mut points) = (MemoryRegistry::default(), Journal::default(), 0);
+        svc(&mut r, "Dhcp", 4);
+        r.set(Hive::Hklm, r"SYSTEM\CurrentControlSet\Control\CrashControl", "CrashDumpEnabled", &RegValue::Dword(0)).unwrap();
+        let out = go(&["svc.start#Dhcp", "crash.dump_type"], &calm(), &mut r, &mut j, &mut || { points += 1; Ok(()) });
+        assert!(out.iter().all(|(_, o)| *o == Outcome::Applied { restart: true }), "{out:?}");
+        assert_eq!(points, 1, "one restore point for the whole run");
+        assert_eq!(start(&r, "Dhcp"), Some(RegValue::Dword(2)));
+        assert_eq!(j.entries.len(), 2);
+    }
+
+    #[test]
+    fn every_fix_can_be_undone_through_the_journal() {
+        let (mut r, mut j) = (MemoryRegistry::default(), Journal::default());
+        svc(&mut r, "Dnscache", 4);
+        go(&["svc.start#Dnscache"], &calm(), &mut r, &mut j, &mut || Ok(()));
+        revert_tweak(&mut r, &mut j, "fix.svc-dnscache").unwrap();
+        assert_eq!(start(&r, "Dnscache"), Some(RegValue::Dword(4)));
+    }
+
+    #[test]
+    fn anything_unknown_or_busy_blocks_and_nothing_changes() {
+        let cases: [fn(&mut Environment); 6] = [
+            |e| e.game_running = Some(true),
+            |e| e.restart_pending = Some(true),
+            |e| e.updates_installing = Some(true),
+            |e| e.safe_mode = Some(true),
+            |e| e.game_running = None,
+            |e| e.safe_mode = None,
+        ];
+        for tweak in cases {
+            let (mut r, mut j, mut points) = (MemoryRegistry::default(), Journal::default(), 0);
+            svc(&mut r, "Dhcp", 4);
+            let mut env = calm();
+            tweak(&mut env);
+            let out = go(&["svc.start#Dhcp"], &env, &mut r, &mut j, &mut || { points += 1; Ok(()) });
+            assert!(matches!(out[0].1, Outcome::Waiting(_)), "{out:?}");
+            assert_eq!((points, start(&r, "Dhcp")), (0, Some(RegValue::Dword(4))));
+            assert!(j.entries.is_empty());
+        }
+    }
+
+    #[test]
+    fn no_system_protection_means_no_automatic_fix() {
+        for rp in [Some(false), None] {
+            let (mut r, mut j) = (MemoryRegistry::default(), Journal::default());
+            svc(&mut r, "Dhcp", 4);
+            let env = Environment { restore_point_ready: rp, ..calm() };
+            let out = go(&["svc.start#Dhcp"], &env, &mut r, &mut j, &mut || Ok(()));
+            assert!(matches!(out[0].1, Outcome::Skipped(_)));
+            assert_eq!(start(&r, "Dhcp"), Some(RegValue::Dword(4)));
+        }
+    }
+
+    #[test]
+    fn a_failed_restore_point_changes_nothing() {
+        let (mut r, mut j) = (MemoryRegistry::default(), Journal::default());
+        svc(&mut r, "Dhcp", 4);
+        let out = go(&["svc.start#Dhcp"], &calm(), &mut r, &mut j, &mut || Err("no".into()));
+        assert!(matches!(out[0].1, Outcome::Asked(_)));
+        assert_eq!(start(&r, "Dhcp"), Some(RegValue::Dword(4)));
+        assert!(j.entries.is_empty());
+    }
+
+    #[test]
+    fn what_the_person_undid_is_left_alone_and_what_came_back_is_a_question() {
+        let (mut r, mut j) = (MemoryRegistry::default(), Journal::default());
+        svc(&mut r, "Dhcp", 4);
+        go(&["svc.start#Dhcp"], &calm(), &mut r, &mut j, &mut || Ok(()));
+        // Something sets it back to Disabled: PC-Opti stops and asks.
+        svc(&mut r, "Dhcp", 4);
+        let out = go(&["svc.start#Dhcp"], &calm(), &mut r, &mut j, &mut || Ok(()));
+        assert!(matches!(out[0].1, Outcome::Asked(_)), "{out:?}");
+        // The person undoes the fix: from then on it is left alone.
+        svc(&mut r, "Dhcp", 2);
+        revert_tweak(&mut r, &mut j, "fix.svc-dhcp").unwrap();
+        svc(&mut r, "Dhcp", 4);
+        let out = go(&["svc.start#Dhcp"], &calm(), &mut r, &mut j, &mut || Ok(()));
+        assert!(matches!(out[0].1, Outcome::Skipped(_)), "{out:?}");
+    }
+
+    #[test]
+    fn unknown_fix_ids_are_skipped() {
+        let (mut r, mut j) = (MemoryRegistry::default(), Journal::default());
+        let out = go(&["svc.start#WlanSvc", "gpu.tdr-override"], &calm(), &mut r, &mut j, &mut || Ok(()));
+        assert!(out.iter().all(|(_, o)| matches!(o, Outcome::Skipped(_))));
+    }
+
+    #[test]
+    fn a_failed_save_stops_the_write() {
+        let (mut r, mut j) = (MemoryRegistry::default(), Journal::default());
+        svc(&mut r, "Dhcp", 4);
+        let ids = vec!["svc.start#Dhcp".to_string()];
+        let out = run(&ids, &calm(), &mut r, &mut j, "now", &mut |_| Err("disk full".into()), &mut || Ok(()));
+        assert!(matches!(out[0].1, Outcome::Failed(_)));
+        assert_eq!(start(&r, "Dhcp"), Some(RegValue::Dword(4)));
+    }
+
+    #[test]
+    fn environment_reads_the_registry_and_treats_errors_as_unknown() {
+        let mut r = MemoryRegistry::default();
+        r.set(Hive::Hklm, SR, "RPSessionInterval", &RegValue::Dword(1)).unwrap();
+        let e = Environment::from_registry(&r);
+        assert_eq!((e.restore_point_ready, e.restart_pending, e.safe_mode), (Some(true), Some(false), Some(false)));
+        assert_eq!((e.game_running, e.updates_installing), (None, None), "the caller adds the process-based ones");
+        r.set(Hive::Hklm, r"SYSTEM\CurrentControlSet\Control\SafeBoot\Option", "OptionValue", &RegValue::Dword(1)).unwrap();
+        assert_eq!(Environment::from_registry(&r).safe_mode, Some(true));
+    }
+}
