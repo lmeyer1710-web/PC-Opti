@@ -59,12 +59,19 @@ pub trait Registry {
     fn set(&mut self, hive: Hive, path: &str, name: &str, value: &RegValue) -> Result<()>;
     /// Deleting a value that is already absent is not an error.
     fn delete(&mut self, hive: Hive, path: &str, name: &str) -> Result<()>;
+    /// Whether the key exists, even with no values in it (several Windows "pending" markers are empty keys).
+    /// An implementation that cannot tell must say so with an error, never guess `false`.
+    fn key_exists(&self, _hive: Hive, _path: &str) -> Result<bool> {
+        Err("this registry cannot tell whether a key exists".into())
+    }
 }
 
 /// In-memory registry for tests.
 #[derive(Default)]
 pub struct MemoryRegistry {
     pub values: HashMap<(Hive, String, String), RegValue>,
+    /// Keys that exist with no values in them.
+    pub empty_keys: Vec<(Hive, String)>,
 }
 
 impl Registry for MemoryRegistry {
@@ -78,5 +85,10 @@ impl Registry for MemoryRegistry {
     fn delete(&mut self, hive: Hive, path: &str, name: &str) -> Result<()> {
         self.values.remove(&(hive, path.to_string(), name.to_string()));
         Ok(())
+    }
+    fn key_exists(&self, hive: Hive, path: &str) -> Result<bool> {
+        let sub = format!("{path}\\");
+        Ok(self.empty_keys.iter().any(|(h, p)| *h == hive && (p == path || p.starts_with(&sub)))
+            || self.values.keys().any(|(h, p, _)| *h == hive && (p == path || p.starts_with(&sub))))
     }
 }

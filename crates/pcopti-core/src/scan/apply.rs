@@ -31,10 +31,11 @@ impl Environment {
     /// `updates_installing`).
     pub fn from_registry(reg: &dyn Registry) -> Environment {
         let has = |hive, path: &str, name: &str| reg.get(hive, path, name).map(|v| v.is_some());
+        // RebootRequired and RebootPending are empty keys: their existence is the signal, not a value.
         let restart_pending = (|| -> Result<bool, String> {
             Ok(has(Hive::Hklm, SESSION, "PendingFileRenameOperations")?
-                || has(Hive::Hklm, &format!(r"{WU}\RebootRequired"), "")?
-                || has(Hive::Hklm, &format!(r"{CBS}\RebootPending"), "")?)
+                || reg.key_exists(Hive::Hklm, &format!(r"{WU}\RebootRequired"))?
+                || reg.key_exists(Hive::Hklm, &format!(r"{CBS}\RebootPending"))?)
         })();
         // The SafeBoot option key exists only while Windows is running in safe mode.
         let safe_mode = has(Hive::Hklm, r"SYSTEM\CurrentControlSet\Control\SafeBoot\Option", "OptionValue");
@@ -65,8 +66,25 @@ pub fn tweak_for(fix_id: &str) -> Option<&'static str> {
     })
 }
 
-pub fn decide(fix_id: &str, env: &Environment, journal: &Journal) -> Decision {
+/// The value the rule saw and the fix replaces: Disabled (4) for a service, dumps off (0) for crash dumps.
+fn bad_value(fix_id: &str) -> RegValue {
+    RegValue::Dword(if fix_id == "crash.dump_type" { 0 } else { 4 })
+}
+
+/// `fix_id` must be one the rules gate (`rules::evaluate`, `automatic_fixes`) let through; this adds only the
+/// live conditions and does not repeat the gate.
+pub fn decide(fix_id: &str, env: &Environment, journal: &Journal, reg: &dyn Registry) -> Decision {
     let Some(tweak) = tweak_for(fix_id) else { return Decision::Skip("PC-Opti has no automatic fix for this.") };
+    // The setting may have changed since the scan: only the exact bad value the rule saw is replaced.
+    let def = tweaks::find(tweak).expect("repair tweaks exist");
+    for op in &def.ops {
+        match reg.get(op.hive, op.path, op.name) {
+            Ok(Some(v)) if v == bad_value(fix_id) => {}
+            Ok(Some(v)) if Some(&v) == Some(&op.desired(Some(&v))) => return Decision::Skip("Already fixed."),
+            Ok(_) => return Decision::Skip("This setting changed since the scan, so PC-Opti leaves it alone."),
+            Err(_) => return Decision::Skip("PC-Opti could not read this setting."),
+        }
+    }
     // Condition 5 and 7: what the person undid is left alone; what came back after a fix is a question.
     let past: Vec<_> = journal.entries.iter().filter(|e| e.tweak_id == tweak && !e.pending).collect();
     if past.iter().any(|e| e.reverted) {
@@ -105,6 +123,8 @@ pub enum Outcome {
 
 /// Decides each fix, makes one restore point if any will apply, then applies and reads each back. `save` is
 /// called before every write, as in `apply_saving`. If the restore point cannot be made, nothing changes.
+/// `fixes` must only hold ids that passed the rules gate (`scan::rules` `automatic_fixes`); duplicates are
+/// applied once.
 pub fn run(
     fixes: &[String],
     env: &Environment,
@@ -114,7 +134,13 @@ pub fn run(
     save: &mut dyn FnMut(&Journal) -> Result<(), String>,
     restore_point: &mut dyn FnMut() -> Result<(), String>,
 ) -> Vec<(String, Outcome)> {
-    let decisions: Vec<(String, Decision)> = fixes.iter().map(|f| (f.clone(), decide(f, env, journal))).collect();
+    let mut unique: Vec<&String> = Vec::new();
+    for f in fixes {
+        if !unique.contains(&f) {
+            unique.push(f);
+        }
+    }
+    let decisions: Vec<(String, Decision)> = unique.into_iter().map(|f| (f.clone(), decide(f, env, journal, reg))).collect();
     let mut out: Vec<(String, Outcome)> = Vec::new();
     let to_apply = decisions.iter().any(|(_, d)| *d == Decision::Apply);
     let rp_failed = to_apply && restore_point().is_err();
@@ -275,5 +301,60 @@ mod tests {
         assert_eq!((e.game_running, e.updates_installing), (None, None), "the caller adds the process-based ones");
         r.set(Hive::Hklm, r"SYSTEM\CurrentControlSet\Control\SafeBoot\Option", "OptionValue", &RegValue::Dword(1)).unwrap();
         assert_eq!(Environment::from_registry(&r).safe_mode, Some(true));
+    }
+
+    #[test]
+    fn a_value_that_is_no_longer_the_bad_one_is_not_overwritten() {
+        let (mut r, mut j) = (MemoryRegistry::default(), Journal::default());
+        svc(&mut r, "Dhcp", 3);
+        let out = go(&["svc.start#Dhcp"], &calm(), &mut r, &mut j, &mut || Ok(()));
+        assert!(matches!(out[0].1, Outcome::Skipped(_)), "{out:?}");
+        assert_eq!(start(&r, "Dhcp"), Some(RegValue::Dword(3)));
+        // Dumps: only "off" (0) is replaced, not a setting the person chose.
+        r.set(Hive::Hklm, r"SYSTEM\CurrentControlSet\Control\CrashControl", "CrashDumpEnabled", &RegValue::Dword(3)).unwrap();
+        let out = go(&["crash.dump_type"], &calm(), &mut r, &mut j, &mut || Ok(()));
+        assert!(matches!(out[0].1, Outcome::Skipped(_)), "{out:?}");
+        assert!(j.entries.is_empty());
+    }
+
+    #[test]
+    fn a_fix_already_in_place_or_a_missing_value_is_skipped_with_no_journal_entry() {
+        let (mut r, mut j) = (MemoryRegistry::default(), Journal::default());
+        svc(&mut r, "Dhcp", 2);
+        let out = go(&["svc.start#Dhcp", "svc.start#Dnscache"], &calm(), &mut r, &mut j, &mut || Ok(()));
+        assert!(out.iter().all(|(_, o)| matches!(o, Outcome::Skipped(_))), "{out:?}");
+        assert!(j.entries.is_empty());
+    }
+
+    #[test]
+    fn the_same_fix_twice_in_one_run_is_applied_once() {
+        let (mut r, mut j) = (MemoryRegistry::default(), Journal::default());
+        svc(&mut r, "Dhcp", 4);
+        let out = go(&["svc.start#Dhcp", "svc.start#Dhcp"], &calm(), &mut r, &mut j, &mut || Ok(()));
+        assert_eq!((out.len(), j.entries.len()), (1, 1));
+    }
+
+    #[test]
+    fn an_empty_key_counts_as_restart_pending() {
+        // On Windows RebootRequired and RebootPending are keys with no values.
+        for key in [format!(r"{WU}\RebootRequired"), format!(r"{CBS}\RebootPending")] {
+            let mut r = MemoryRegistry::default();
+            r.empty_keys.push((Hive::Hklm, key));
+            assert_eq!(Environment::from_registry(&r).restart_pending, Some(true));
+        }
+        let mut r = MemoryRegistry::default();
+        r.set(Hive::Hklm, SESSION, "PendingFileRenameOperations", &RegValue::Str("x".into())).unwrap();
+        assert_eq!(Environment::from_registry(&r).restart_pending, Some(true));
+    }
+
+    #[test]
+    fn a_registry_that_cannot_tell_makes_restart_pending_unknown() {
+        struct Blind;
+        impl Registry for Blind {
+            fn get(&self, _: Hive, _: &str, _: &str) -> Result<Option<RegValue>, String> { Ok(None) }
+            fn set(&mut self, _: Hive, _: &str, _: &str, _: &RegValue) -> Result<(), String> { Ok(()) }
+            fn delete(&mut self, _: Hive, _: &str, _: &str) -> Result<(), String> { Ok(()) }
+        }
+        assert_eq!(Environment::from_registry(&Blind).restart_pending, None);
     }
 }
