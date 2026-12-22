@@ -55,6 +55,19 @@ export interface Telemetry {
   ramUsedGb: number | null
 }
 
+/** What Lathe itself uses: its own process plus the web view processes it started. */
+export interface SelfCost {
+  processes: number
+  memoryMb: number
+  /** Percent of one core since the last look; null on the first look. */
+  cpuPercent: number | null
+  memoryBudgetMb: number
+  cpuBudgetPercent: number
+  overBudget: boolean
+  /** Only the browser sample sets this; the desktop app measures. */
+  sample?: boolean
+}
+
 export interface ScoreFactor {
   label: string
   points: number
@@ -1013,6 +1026,10 @@ export const api = {
     emit("Claude API key removed")
   },
 
+  async getSelfCost(): Promise<SelfCost> {
+    if (isTauri()) return call<SelfCost>("get_self_cost")
+    return { processes: 4, memoryMb: 212, cpuPercent: 0.4, memoryBudgetMb: 600, cpuBudgetPercent: 2, overBudget: false, sample: true }
+  },
   async getSettings(): Promise<Settings> {
     // The game watcher switch lives in the backend, which is what actually obeys it.
     if (isTauri()) {
