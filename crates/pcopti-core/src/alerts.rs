@@ -23,6 +23,8 @@ pub struct Candidate {
     pub severity: String,
     /// How many pieces of evidence the finding has. An alert needs at least one.
     pub evidence: usize,
+    /// Ids of the facts behind the finding. A scan that could not read them cannot say the problem is gone.
+    pub facts: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -34,6 +36,9 @@ pub struct Alert {
     pub text: String,
     pub severity: String,
     pub first_seen: Time,
+    /// The facts the finding rested on, so a later scan that could not read them does not clear it.
+    #[serde(default)]
+    pub facts: Vec<String>,
     /// Hidden until this time, when snoozed.
     #[serde(default)]
     pub snoozed_until: Option<Time>,
@@ -92,20 +97,31 @@ impl AlertStore {
     /// snooze and first-seen time; ones that are gone move to the history as "cleared"; new ones are added.
     /// A finding the person dismissed stays out while it keeps being found; once a scan no longer
     /// finds it, it may alert again if it comes back.
-    pub fn sync(&mut self, found: &[Candidate], now: Time) {
+    ///
+    /// `was_read` says whether a fact was actually read in this scan. An alert that is absent is
+    /// cleared only if every fact it rested on was read and still did not fire it; if any was not
+    /// read (a denied or skipped section), the alert stays, because the scan cannot say it is gone.
+    pub fn sync(&mut self, found: &[Candidate], was_read: &dyn Fn(&str) -> bool, now: Time) {
         let found: Vec<&Candidate> = found.iter().filter(|c| alert_worthy(c)).collect();
-        let gone: Vec<Alert> = self.active.iter().filter(|a| !found.iter().any(|c| c.key == a.key)).cloned().collect();
-        self.active.retain(|a| found.iter().any(|c| c.key == a.key));
+        let absent = |a: &Alert| !found.iter().any(|c| c.key == a.key);
+        let gone: Vec<Alert> = self.active.iter().filter(|a| absent(a) && a.facts.iter().all(|f| was_read(f))).cloned().collect();
+        self.active.retain(|a| !(absent(a) && a.facts.iter().all(|f| was_read(f))));
         for a in gone {
             self.remember(a, "cleared", now);
         }
-        self.suppressed.retain(|k| found.iter().any(|c| &c.key == k));
+        // A dismissed finding that was not looked at this time stays dismissed.
+        let keep: Vec<String> = self.suppressed.iter().filter(|k| found.iter().any(|c| &c.key == *k) || self.dismissed_facts_unread(k, was_read)).cloned().collect();
+        self.suppressed = keep;
         for c in found {
             if self.active.iter().any(|a| a.key == c.key) || self.suppressed.contains(&c.key) {
                 continue;
             }
-            self.active.push(Alert { key: c.key.clone(), source: c.source.clone(), title: c.title.clone(), text: c.text.clone(), severity: c.severity.clone(), first_seen: now, snoozed_until: None });
+            self.active.push(Alert { key: c.key.clone(), source: c.source.clone(), title: c.title.clone(), text: c.text.clone(), severity: c.severity.clone(), facts: c.facts.clone(), first_seen: now, snoozed_until: None });
         }
+    }
+
+    fn dismissed_facts_unread(&self, key: &str, was_read: &dyn Fn(&str) -> bool) -> bool {
+        self.history.iter().find(|p| p.how == "dismissed" && p.alert.key == key).is_some_and(|p| !p.alert.facts.iter().all(|f| was_read(f)))
     }
 
     /// The person closes an alert. It goes to the history and stays out while the finding persists.
@@ -151,14 +167,18 @@ pub fn may_notify(game_running: bool) -> bool {
 mod tests {
     use super::*;
 
+    fn all_read(_: &str) -> bool {
+        true
+    }
+
     fn c(key: &str, sev: &str, evidence: usize) -> Candidate {
-        Candidate { key: key.into(), source: "scan".into(), title: format!("t-{key}"), text: "x".into(), severity: sev.into(), evidence }
+        Candidate { key: key.into(), source: "scan".into(), title: format!("t-{key}"), text: "x".into(), severity: sev.into(), evidence, facts: vec![format!("fact.{key}")] }
     }
 
     #[test]
     fn only_findings_with_evidence_and_a_real_severity_become_alerts() {
         let mut s = AlertStore::default();
-        s.sync(&[c("a", "warn", 1), c("b", "notice", 2), c("c", "warn", 0), c("d", "info", 3), c("", "warn", 1)], 100);
+        s.sync(&[c("a", "warn", 1), c("b", "notice", 2), c("c", "warn", 0), c("d", "info", 3), c("", "warn", 1)], &all_read, 100);
         let keys: Vec<_> = s.active.iter().map(|a| a.key.as_str()).collect();
         assert_eq!(keys, ["a", "b"]);
         assert_eq!(s.count(100), 2);
@@ -167,8 +187,8 @@ mod tests {
     #[test]
     fn a_finding_that_goes_away_is_cleared_into_the_history_and_one_that_stays_keeps_its_time() {
         let mut s = AlertStore::default();
-        s.sync(&[c("a", "warn", 1), c("b", "warn", 1)], 100);
-        s.sync(&[c("a", "warn", 1)], 200);
+        s.sync(&[c("a", "warn", 1), c("b", "warn", 1)], &all_read, 100);
+        s.sync(&[c("a", "warn", 1)], &all_read, 200);
         assert_eq!(s.active.len(), 1);
         assert_eq!(s.active[0].first_seen, 100);
         assert_eq!((s.history[0].alert.key.as_str(), s.history[0].how.as_str(), s.history[0].at), ("b", "cleared", 200));
@@ -177,37 +197,52 @@ mod tests {
     #[test]
     fn a_dismissed_alert_stays_out_while_found_and_may_return_after_it_went_away() {
         let mut s = AlertStore::default();
-        s.sync(&[c("a", "warn", 1)], 100);
+        s.sync(&[c("a", "warn", 1)], &all_read, 100);
         assert!(s.dismiss("a", 150));
         assert!(!s.dismiss("a", 151), "already gone");
-        s.sync(&[c("a", "warn", 1)], 200);
+        s.sync(&[c("a", "warn", 1)], &all_read, 200);
         assert_eq!(s.count(200), 0, "still found, still dismissed");
-        s.sync(&[], 300);
-        s.sync(&[c("a", "warn", 1)], 400);
+        s.sync(&[], &all_read, 300);
+        s.sync(&[c("a", "warn", 1)], &all_read, 400);
         assert_eq!(s.count(400), 1, "it went away and came back, so it alerts again");
         assert_eq!(s.history[0].how, "dismissed");
     }
 
     #[test]
+    fn a_scan_that_could_not_read_the_facts_does_not_clear_the_alert() {
+        let mut s = AlertStore::default();
+        s.sync(&[c("a", "warn", 1), c("b", "warn", 1)], &all_read, 100);
+        // Next scan: nothing found, but a's fact was not read (denied); b's was read and no longer fires.
+        s.sync(&[], &|f| f != "fact.a", 200);
+        let keys: Vec<_> = s.active.iter().map(|a| a.key.as_str()).collect();
+        assert_eq!(keys, ["a"], "a stays; the scan could not say it is gone");
+        assert_eq!(s.history.len(), 1);
+        assert_eq!(s.history[0].alert.key, "b");
+        // Once a's fact is read again and does not fire, it clears.
+        s.sync(&[], &all_read, 300);
+        assert!(s.active.is_empty());
+    }
+
+    #[test]
     fn snooze_hides_until_its_time_and_only_known_lengths_are_accepted() {
         let mut s = AlertStore::default();
-        s.sync(&[c("a", "warn", 1)], 0);
+        s.sync(&[c("a", "warn", 1)], &all_read, 0);
         s.snooze("a", 1, 0).unwrap();
         assert_eq!(s.count(3599), 0);
         assert_eq!(s.count(3600), 1);
         assert!(s.snooze("a", 5, 0).is_err() && s.snooze("a", 0, 0).is_err() && s.snooze("a", -24, 0).is_err());
         assert!(s.snooze("nope", 24, 0).is_err());
-        s.sync(&[c("a", "warn", 1)], 10);
+        s.sync(&[c("a", "warn", 1)], &all_read, 10);
         assert_eq!(s.active[0].snoozed_until, Some(3600), "a rescan keeps the snooze");
     }
 
     #[test]
     fn serious_alerts_come_first_and_the_history_is_capped() {
         let mut s = AlertStore::default();
-        s.sync(&[c("n", "notice", 1), c("w", "warn", 1)], 5);
+        s.sync(&[c("n", "notice", 1), c("w", "warn", 1)], &all_read, 5);
         assert_eq!(s.visible(5)[0].key, "w");
         for i in 0..150 {
-            s.sync(&[c(&format!("k{i}"), "warn", 1)], i as i64);
+            s.sync(&[c(&format!("k{i}"), "warn", 1)], &all_read, i as i64);
         }
         assert_eq!(s.history.len(), HISTORY_KEEP);
     }
@@ -220,7 +255,7 @@ mod tests {
         let p = dir.join("alerts.json");
         assert_eq!(AlertStore::load(&p).unwrap(), AlertStore::default());
         let mut s = AlertStore::default();
-        s.sync(&[c("a", "warn", 1)], 1);
+        s.sync(&[c("a", "warn", 1)], &all_read, 1);
         s.dismiss("a", 2);
         s.save(&p).unwrap();
         assert_eq!(AlertStore::load(&p).unwrap(), s);
