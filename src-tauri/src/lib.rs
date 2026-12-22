@@ -391,6 +391,8 @@ async fn dns_measure() -> Result<serde_json::Value, String> {
             "timings": tried,
             "hasBackup": pcopti_win::dns::saved_backup().is_some(),
         }))
+    })
+    .await
 }
 
 /// How much room each installed game takes, biggest first. Read-only; there is no delete command.
