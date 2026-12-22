@@ -4,6 +4,7 @@
 //! Nothing here touches Windows. The registry is reached through the [`Registry`]
 //! trait; the app implements it with the real registry and the tests with memory.
 
+pub mod disk_report;
 pub mod games;
 pub mod history;
 pub mod journal;

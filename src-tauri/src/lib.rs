@@ -305,6 +305,29 @@ async fn launch_game(id: String) -> Result<(), String> {
     blocking(move || pcopti_win::launch::launch(&scanned_game(&id)?)).await
 }
 
+/// How much room each installed game takes, biggest first. Read-only; there is no delete command.
+#[tauri::command]
+async fn get_disk_report() -> Result<pcopti_core::disk_report::DiskReport, String> {
+    blocking(|| {
+        if scanned().lock().unwrap_or_else(|e| e.into_inner()).is_none() {
+            let found = pcopti_win::games::scan()?;
+            let mut slot = scanned().lock().unwrap_or_else(|e| e.into_inner());
+            if slot.is_none() {
+                *slot = Some(found);
+            }
+        }
+        let games = scanned().lock().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or_default();
+        Ok(pcopti_win::disk_report::report(&games))
+    })
+    .await
+}
+
+/// Opens a scanned game's folder in File Explorer. It only opens: nothing is moved or deleted.
+#[tauri::command]
+async fn open_game_folder(id: String) -> Result<(), String> {
+    blocking(move || pcopti_win::launch::open_folder(&scanned_game(&id)?)).await
+}
+
 fn icon_cache_file(g: &FoundGame) -> PathBuf {
     // The exe's size and time are part of the key, so a game update with a new icon is re-read.
     let stamp = std::fs::metadata(std::path::Path::new(&g.install_dir).join(&g.exe))
@@ -486,6 +509,8 @@ pub fn run() {
             get_game_upgrades,
             get_upgrade_backups,
             launch_game,
+            get_disk_report,
+            open_game_folder,
             game_icon,
             watcher_status,
             watcher_set_profiles,

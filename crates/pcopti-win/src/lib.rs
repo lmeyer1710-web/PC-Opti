@@ -3,6 +3,7 @@
 
 pub mod apply_probe;
 pub mod collector;
+pub mod disk_report;
 pub mod fans;
 pub mod games;
 pub mod health;
