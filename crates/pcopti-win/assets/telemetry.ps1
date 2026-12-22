@@ -5,7 +5,10 @@ $totalMb = [math]::Round((Get-CimInstance Win32_ComputerSystem).TotalPhysicalMem
 $smi = Join-Path $env:SystemRoot 'System32\nvidia-smi.exe'
 $hasSmi = Test-Path $smi
 $counters = '\GPU Engine(*)\Utilization Percentage', '\Processor Information(_Total)\% Processor Utility', '\Processor Information(_Total)\% Processor Performance', '\Memory\Available MBytes'
+$pause = Join-Path $PSScriptRoot 'telemetry.pause'
 while (Get-Process -Id $Parent) {
+  # The app creates this file while nobody is looking at the numbers (window hidden): read nothing until it is gone.
+  if (Test-Path -LiteralPath $pause) { Start-Sleep -Milliseconds 500; continue }
   $samples = (Get-Counter -Counter $counters).CounterSamples
   $engines = @{}
   foreach ($x in $samples) {
