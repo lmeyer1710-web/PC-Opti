@@ -9,5 +9,6 @@ export default defineConfig({
   clearScreen: false,
   server: { port: 1420, strictPort: true },
   envPrefix: ["VITE_", "TAURI_ENV_*"],
-  build: { target: "es2021", outDir: "dist" },
+  // Two pages: the app, and the stress test window that Lathe opens for fan and GPU tests.
+  build: { target: "es2021", outDir: "dist", rollupOptions: { input: { main: path.resolve(__dirname, "index.html"), stress: path.resolve(__dirname, "stress.html") } } },
 })
