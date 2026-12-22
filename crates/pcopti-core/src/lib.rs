@@ -8,6 +8,7 @@ pub mod games;
 pub mod journal;
 pub mod parse;
 pub mod registry;
+pub mod restore_frequency;
 pub mod scan;
 pub mod tweaks;
 pub mod updates;
