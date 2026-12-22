@@ -52,7 +52,17 @@ The UI is built from **stock Mantine components**. This file sets the rules for 
 - Rows of identical stat cards.
 - Large rounded corners on everything.
 - Gradient text.
-- Decorative animation.
+- Animation that delays a result, blocks a click, or runs when Windows asks for reduced motion.
+
+## 5b. Motion
+
+Lathe is meant to feel polished and quick. Motion is built from Mantine's `Transition` (through `Reveal`) and small hooks, never from custom keyframes.
+
+- Only opacity, position and scale change, so nothing reflows and the GPU does the work. No blurs over the whole window.
+- Motion never delays a result or blocks a click. A list's stagger is at most a quarter of a second in all.
+- Everything stops when Windows asks for reduced motion, or when Settings > Animations is off (`useMotion`). With motion off the content simply appears.
+- The sticky Apply bar never animates, so its button is where the person expects it.
+- Tests run with animations off and never wait on timing.
 
 ## 6. Safety rule (unchanged)
 
@@ -74,6 +84,7 @@ Each automatic fix then appears on Health check under "Fixed automatically" with
 | `PageHeader` | Title, context line, actions |
 | `Metric` | A number, then its label, with an optional diff against a baseline (built on `Stat`) |
 | `TrendChart` | A quiet line chart: thin lines, horizontal grid, no dots, no animation |
+| `Reveal` | Fades its content in (opacity and position only). Renders at once when animations are off |
 | `ChangeList` | The exact settings an action touches; long registry paths shorten, and the full path shows on hover |
 | `ChangeDialog` | Confirmation for anything that writes |
 | `RowAction` | The one look for an action at the end of a table row: a small bordered button, red-tinted only for restoring the whole system |

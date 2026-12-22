@@ -3,6 +3,7 @@ import { Button, Divider, Group, List, Modal, NativeSelect, NumberInput, Passwor
 import { PageHeader } from "@/components/PageHeader"
 import { SettingRow } from "@/components/SettingRow"
 import { api, isTauri, type Settings, type UpdateStatus } from "@/lib/api"
+import { getMotionSetting, setMotionSetting } from "@/lib/motion"
 import { getAutoFixLevel, LEVEL_HINT, setAutoFixLevel, type AutoFixLevel } from "@/lib/scan"
 
 /** Settings save themselves; a notification confirms each save. */
@@ -11,6 +12,7 @@ export function SettingsScreen() {
   const timer = useRef<number | undefined>(undefined)
   const [u, setU] = useState<UpdateStatus | null>(null)
   const [checking, setChecking] = useState(false)
+  const [motionOn, setMotionOn] = useState(getMotionSetting)
   const [level, setLevel] = useState<AutoFixLevel>(getAutoFixLevel)
   const [left, setLeft] = useState<{ id: string; title: string }[] | null>(null)
   const [keySaved, setKeySaved] = useState<boolean | null>(null)
@@ -105,6 +107,10 @@ export function SettingsScreen() {
         <Divider />
         <SettingRow label="Game watcher" hint="Applies a game's profile when it starts" labelFor="watcher">
           <Switch id="watcher" checked={s.gameWatcher} onChange={(e) => up({ gameWatcher: e.currentTarget.checked })} />
+        </SettingRow>
+        <Divider />
+        <SettingRow label="Animations" hint="Page transitions and counting numbers. Always off when Windows asks for reduced motion." labelFor="motion">
+          <Switch id="motion" checked={motionOn} onChange={(e) => { setMotionOn(e.currentTarget.checked); setMotionSetting(e.currentTarget.checked) }} />
         </SettingRow>
         <Divider />
         <SettingRow label="Temperature unit">

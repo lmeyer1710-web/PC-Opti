@@ -3,6 +3,7 @@ import { Anchor, AppShell, Badge, Divider, Group, NavLink, Stack, Text, Tooltip 
 import { notifications } from "@mantine/notifications"
 import { Fragment } from "react"
 import { api, onActivity, startUpdateEvents, startWatcherEvents, usingMockData } from "@/lib/api"
+import { Reveal } from "@/components/Reveal"
 import { ChangelogModal } from "@/components/ChangelogModal"
 import { go, type ScreenId } from "@/lib/nav"
 import { Overview } from "@/screens/Overview"
@@ -97,7 +98,7 @@ export function App() {
         </AppShell.Section>
       </AppShell.Navbar>
       <AppShell.Main>
-        <Screen key={screen} />
+        <Reveal key={screen}><Screen /></Reveal>
       </AppShell.Main>
     </AppShell>
     </>

@@ -15,6 +15,7 @@ export const theme = createTheme({
   primaryColor: "lathe",
   primaryShade: { light: 6, dark: 5 },
   autoContrast: true,
+  respectReducedMotion: true,
   colors: { dark, lathe },
 
   fontFamily: "'IBM Plex Sans', system-ui, sans-serif",
