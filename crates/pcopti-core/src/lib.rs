@@ -5,26 +5,35 @@
 //! trait; the app implements it with the real registry and the tests with memory.
 
 pub mod dns;
+pub mod availability;
+pub mod conflicts;
 pub mod driver_view;
 pub mod disk_report;
+pub mod failure_log;
 pub mod games;
+pub mod gpu_pref;
 pub mod history;
 pub mod journal;
+pub mod netlog;
 pub mod power_plan;
 pub mod radar;
 pub mod radar_view;
 pub mod parse;
 pub mod registry;
 pub mod restore_frequency;
+pub mod saves_manifest;
+pub mod retention;
 pub mod scan;
 pub mod selfcost;
 pub mod shader_cache;
 pub mod tray;
 pub mod tweaks;
 pub mod updates;
+pub mod vram;
 pub mod upscaler_view;
 pub mod upscalers;
 pub mod watcher;
+pub mod whats_new;
 
 pub use journal::{apply, revert, Journal, JournalEntry};
 pub use registry::{Hive, MemoryRegistry, RegValue, Registry};
@@ -38,3 +47,6 @@ mod repair_tests;
 mod repair_tests_extra;
 #[cfg(test)]
 mod repair_tests_crash;
+
+#[cfg(test)]
+mod undo_complete;

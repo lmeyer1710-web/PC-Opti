@@ -1,0 +1,68 @@
+[
+  {
+    "file": "nvngx_dlss.dll",
+    "version": "310.9.16.0",
+    "sha256": "d00b5b0ab29c3ca101b70c3a5ecb3a01b7ef33766a3383a28a18623083e6123e",
+    "signer": "NVIDIA Corporation",
+    "thumbprint": "7B7B0B6697AFB438CF6F65A155F00E86676FB186",
+    "repository": "https://github.com/NVIDIA/DLSS",
+    "tag": "v310.9.16",
+    "commit": "9981c6350dc58c0ce21f024fd65e31e851c31689",
+    "path": "lib/Windows_x86_64/rel/nvngx_dlss.dll"
+  },
+  {
+    "file": "nvngx_dlssg.dll",
+    "version": "310.9.16.0",
+    "sha256": "8d59d49b36410dd6b62fef2503a5871d347415bd85d943fa0848563a95dd50c7",
+    "signer": "NVIDIA Corporation",
+    "thumbprint": "7B7B0B6697AFB438CF6F65A155F00E86676FB186",
+    "repository": "https://github.com/NVIDIA/DLSS",
+    "tag": "v310.9.16",
+    "commit": "9981c6350dc58c0ce21f024fd65e31e851c31689",
+    "path": "lib/Windows_x86_64/rel/nvngx_dlssg.dll"
+  },
+  {
+    "file": "nvngx_dlssd.dll",
+    "version": "310.9.16.0",
+    "sha256": "b49435ae346f227feafe7bbe937d88277ea0ee7323975ec06488f377fdb46cee",
+    "signer": "NVIDIA Corporation",
+    "thumbprint": "7B7B0B6697AFB438CF6F65A155F00E86676FB186",
+    "repository": "https://github.com/NVIDIA/DLSS",
+    "tag": "v310.9.16",
+    "commit": "9981c6350dc58c0ce21f024fd65e31e851c31689",
+    "path": "lib/Windows_x86_64/rel/nvngx_dlssd.dll"
+  },
+  {
+    "file": "amd_fidelityfx_dx12.dll",
+    "version": "1.0.1.41314",
+    "sha256": "12a5081257ec95b0b53ad51b4a87fb3c03f97fe0bbb59f9496968f8d50ef93a6",
+    "signer": "Advanced Micro Devices",
+    "thumbprint": "33D35682079E201671B738B7209B4586103BC271",
+    "repository": "https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK",
+    "tag": "v1.1.4",
+    "commit": "c6efa6bf7f2027b3ec94f28578bb5965eabb9e55",
+    "path": "PrebuiltSignedDLL/amd_fidelityfx_dx12.dll"
+  },
+  {
+    "file": "amd_fidelityfx_vk.dll",
+    "version": "1.0.1.41314",
+    "sha256": "a1624cc4238fef046f30c4d80ce3f47be63fc5f5373f49e3ee9edb9960f54c78",
+    "signer": "Advanced Micro Devices",
+    "thumbprint": "33D35682079E201671B738B7209B4586103BC271",
+    "repository": "https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK",
+    "tag": "v1.1.4",
+    "commit": "c6efa6bf7f2027b3ec94f28578bb5965eabb9e55",
+    "path": "PrebuiltSignedDLL/amd_fidelityfx_vk.dll"
+  },
+  {
+    "file": "libxess.dll",
+    "version": "2.0.2.68",
+    "sha256": "251659dd84a3e84de67c886a4186e01f3eca49b00641906fe38bb6b807e5d5b7",
+    "signer": "Intel Corporation",
+    "thumbprint": "2B81BFC21940CD420FC263C975FB41A79B643DF4",
+    "repository": "https://github.com/intel/xess",
+    "tag": "v3.0.2",
+    "commit": "8fe81bdbbaf00b3c1b733fd0d830c333dc84e6f0",
+    "path": "bin/libxess.dll"
+  }
+]
