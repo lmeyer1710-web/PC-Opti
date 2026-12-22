@@ -46,7 +46,21 @@ jobs:
           if (-not $app) { throw "Installed app .exe not found" }
           Write-Host "Installed: $($app.FullName)"
           $p = Start-Process $app.FullName -PassThru
-          Start-Sleep -Seconds 20
+          # Startup: how long until the window exists and until the web view has started. Reported, not enforced:
+          # the first runs set the baseline.
+          $clock = [Diagnostics.Stopwatch]::StartNew()
+          $windowMs = $null; $viewMs = $null
+          while ($clock.Elapsed.TotalSeconds -lt 20) {
+            $p.Refresh()
+            if ($null -eq $windowMs -and $p.MainWindowHandle -ne 0) { $windowMs = [int]$clock.ElapsedMilliseconds }
+            if ($null -eq $viewMs -and (Get-CimInstance Win32_Process -Filter "ParentProcessId=$($p.Id)" | Where-Object { $_.Name -eq 'msedgewebview2.exe' })) { $viewMs = [int]$clock.ElapsedMilliseconds }
+            if ($null -ne $windowMs -and $null -ne $viewMs) { break }
+            Start-Sleep -Milliseconds 250
+          }
+          $startup = "Startup: window after $(if ($null -ne $windowMs) { "$windowMs ms" } else { 'not seen in 20 s' }), web view process after $(if ($null -ne $viewMs) { "$viewMs ms" } else { 'not seen in 20 s' })"
+          Write-Host $startup
+          Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value "### Lathe startup`n$startup"
+          if ($clock.Elapsed.TotalSeconds -lt 20) { Start-Sleep -Seconds (20 - [int]$clock.Elapsed.TotalSeconds) }
           if ($p.HasExited) { throw "App exited early with code $($p.ExitCode)" }
           Write-Host "App still running after 20 seconds (pid $($p.Id))"
           # Idle cost: the app and its web view, measured while it sits on the Overview screen.
