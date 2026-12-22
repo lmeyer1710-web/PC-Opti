@@ -1,5 +1,5 @@
 import { useState } from "react"
-import { Alert, Anchor, Button, Collapse, Group, Progress, Slider, Stack, Table, Text, Tooltip } from "@mantine/core"
+import { Alert, Anchor, Badge, Button, Collapse, Group, Progress, Slider, Stack, Table, Text, Tooltip } from "@mantine/core"
 import { useDisclosure } from "@mantine/hooks"
 import { Metric } from "@/components/Metric"
 import { PageHeader } from "@/components/PageHeader"
@@ -43,20 +43,20 @@ export function Radar() {
         actions={<Button variant="default" onClick={calibrate} disabled={snap.status !== "ok"}>Recalibrate</Button>}
       />
 
-      {!isTauri() && <Alert color="orange" variant="light" title="Sample room, not your Wi-Fi">This is a made-up room, shown because the app is running in a browser. The desktop app reads your PC's Wi-Fi.</Alert>}
+      {!isTauri() && <Group gap="sm"><Badge color="orange" variant="light">Sample room, not your Wi-Fi</Badge><Text size="sm" c="dimmed">This is a made-up room, shown because the app is running in a browser. The desktop app reads your PC's Wi-Fi.</Text></Group>}
       {snap.status !== "ok" && <Alert color="orange" title="Wi-Fi can't be read">{snap.statusNote}</Alert>}
 
       <Group align="flex-start" gap="xl" wrap="nowrap">
         <Stack gap="xs" flex="0 0 460px" maw="100%">
           <RadarDisplay connected={snap.connected} nearby={snap.nearby} movement={snap.movement} scanning={snap.status === "ok"} />
-          <Text size="sm" c="dimmed" ta="center">Yellow is your network, grey are the others. The closer to the centre, the stronger the signal.</Text>
+          <Text size="sm" c="dimmed" ta="center">{snap.status === "ok" ? "Yellow is your network, grey are the others. The closer to the centre, the stronger the signal." : "Nothing to show until Wi-Fi can be read."}</Text>
         </Stack>
 
         <Stack gap="lg" flex={1} miw={0}>
           <Group gap="xl" wrap="nowrap" align="flex-start">
             <Metric value={word[snap.movement]} label="Movement" size="lg" color={snap.movement === "moving" ? "orange" : undefined} />
             <Metric value={snap.connected ? snap.connected.dbm : null} unit=" dBm" label={snap.connected ? `Signal to your router, ${snap.connected.signal}%` : "Signal to your router"} />
-            <Metric value={snap.nearby.length} label="Other networks" />
+            <Metric value={snap.status === "ok" ? snap.nearby.length : null} label="Other networks" />
           </Group>
 
           {learning && (
@@ -82,7 +82,7 @@ export function Radar() {
             <Slider
               min={1} max={5} step={1} value={sens} onChange={setSens} onChangeEnd={(v) => { void radarApi.setSensitivity(v) }}
               marks={[{ value: 1, label: "Low" }, { value: 3, label: "Medium" }, { value: 5, label: "High" }]}
-              label={null} aria-label="Sensitivity" mb="md"
+              label={null} aria-label="Sensitivity" mb="md" disabled={snap.status !== "ok"}
             />
           </Stack>
         </Stack>
