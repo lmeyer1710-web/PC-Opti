@@ -320,9 +320,8 @@ pub async fn scan_left_alone() -> Result<Vec<LeftAlone>, String> {
 
 // ---------------------------------------------------------------- support report and crash groups
 
-/// The redacted support report for the last scan, as text for a preview. Nothing is sent anywhere.
-#[tauri::command]
-pub fn scan_support_report() -> Result<String, String> {
+/// Builds the redacted report from the last scan. Used for the preview and again, from scratch, when it is saved.
+fn build_support_report() -> Result<String, String> {
     let s = SESSION.lock().unwrap();
     let s = s.as_ref().ok_or("There is no scan to report on. Run a scan first.")?;
     let view = scan::view(&s.file, &s.report, s.input.as_ref(), s.now, String::new());
@@ -331,16 +330,37 @@ pub fn scan_support_report() -> Result<String, String> {
     Ok(scan::support_report(&view, env!("CARGO_PKG_VERSION"), &private))
 }
 
-/// Saves the report text into the person's Downloads folder and returns where. Only text the screen already showed.
+/// The redacted support report for the last scan, as text for a preview. Nothing is sent anywhere.
 #[tauri::command]
-pub fn save_support_report(text: String) -> Result<String, String> {
+pub fn scan_support_report() -> Result<String, String> {
+    build_support_report()
+}
+
+/// Saves the report into the person's Downloads folder and returns where. The report is built again here from the
+/// last scan and redacted, so what is written never depends on text the web view sends: `_text` is accepted only
+/// so an older screen that still sends it keeps working, and is ignored. The file is created new, never over an
+/// existing one.
+#[tauri::command]
+pub fn save_support_report(_text: Option<String>) -> Result<String, String> {
+    use std::io::Write;
+    let text = build_support_report()?;
     let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).ok_or("Could not find your user folder.")?;
     let dir = std::path::PathBuf::from(home).join("Downloads");
     std::fs::create_dir_all(&dir).map_err(|e| format!("Could not open Downloads: {e}"))?;
-    let name = format!("Lathe-support-report-{}.txt", pcopti_win::now_local().replace([' ', ':'], "-"));
-    let path = dir.join(name);
-    std::fs::write(&path, text).map_err(|e| format!("Could not save the report: {e}"))?;
-    Ok(path.display().to_string())
+    let stamp = pcopti_win::now_local().replace([' ', ':'], "-");
+    for n in 0..100 {
+        let name = if n == 0 { format!("Lathe-support-report-{stamp}.txt") } else { format!("Lathe-support-report-{stamp}-{n}.txt") };
+        let path = dir.join(name);
+        match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
+            Ok(mut f) => {
+                f.write_all(text.as_bytes()).map_err(|e| format!("Could not save the report: {e}"))?;
+                return Ok(path.display().to_string());
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(format!("Could not save the report: {e}")),
+        }
+    }
+    Err("Could not find a free file name in Downloads.".into())
 }
 
 #[derive(serde::Serialize)]
