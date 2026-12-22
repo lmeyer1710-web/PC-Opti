@@ -133,7 +133,10 @@ pub struct ScanReportView {
     pub claude: &'static str,
     pub unchecked: Vec<NoteView>,
     pub changes: Vec<ChangeView>,
+    /// Facts a rule looked at, that were read, and that no finding cites.
     pub passed: usize,
+    /// Facts that were read but no rule looked at. Collected, not judged: never counted as passed.
+    pub not_evaluated: usize,
     pub wifi_drops: Option<usize>,
     pub blue_screens: Option<usize>,
     pub outcomes: Vec<()>,
@@ -266,7 +269,9 @@ pub fn view(file: &FactFile, report: &Report, input: Option<&AiInput>, now: Time
         })
         .collect();
     let cited: std::collections::HashSet<&str> = report.findings.iter().flat_map(|x| x.evidence.iter().map(|e| e.split('@').next().unwrap_or(e))).collect();
-    let passed = file.facts.iter().filter(|x| x.state.is_read() && !cited.contains(x.id.as_str())).count();
+    let evaluated: std::collections::HashSet<&str> = report.evaluated.iter().map(|s| s.as_str()).collect();
+    let passed = file.facts.iter().filter(|x| x.state.is_read() && evaluated.contains(x.id.as_str()) && !cited.contains(x.id.as_str())).count();
+    let not_evaluated = file.facts.iter().filter(|x| x.state.is_read() && !evaluated.contains(x.id.as_str()) && !cited.contains(x.id.as_str())).count();
     let unchecked = report
         .not_checked
         .iter()
@@ -291,6 +296,7 @@ pub fn view(file: &FactFile, report: &Report, input: Option<&AiInput>, now: Time
         unchecked,
         changes,
         passed,
+        not_evaluated,
         wifi_drops: count_in(&f, "wifi.disconnected", 7),
         blue_screens: blue,
         outcomes: vec![],
