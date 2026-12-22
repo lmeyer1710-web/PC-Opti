@@ -194,13 +194,13 @@ fn turn_off_with_no_log_changes_nothing_and_offers_a_reset_only_where_the_defaul
     let u = unlogged(&reg, &fresh, "windowed-opt").unwrap();
     assert_eq!(u.len(), 1);
     assert!(u[0].current.contains("SwapEffectUpgradeEnable=1") && u[0].default.is_none());
-    assert_eq!(reset_to_default(&mut reg, &mut fresh, "windowed-opt", "2026-12-22 12:00:00").unwrap(), 0);
+    assert_eq!(reset_to_default(&mut reg, &mut fresh, "windowed-opt", "2026-12-22 12:00:00", &mut |_| Ok(())).unwrap(), 0);
     assert_eq!(snapshot(&reg), before);
     // Game DVR has a known default: it is listed with that default, and the reset is journaled and undoable.
     let u = unlogged(&reg, &fresh, "dvr").unwrap();
     assert_eq!(u.len(), 2);
     assert!(u.iter().all(|i| i.default.as_deref() == Some("1") && i.current == "0"));
-    assert_eq!(reset_to_default(&mut reg, &mut fresh, "dvr", "2026-12-22 12:00:00").unwrap(), 2);
+    assert_eq!(reset_to_default(&mut reg, &mut fresh, "dvr", "2026-12-22 12:00:00", &mut |_| Ok(())).unwrap(), 2);
     assert_eq!(reg.get(Hive::Hkcu, r"System\GameConfigStore", "GameDVR_Enabled").unwrap(), Some(RegValue::Dword(1)));
     assert_eq!(fresh.entries.len(), 2);
     assert!(fresh.entries.iter().all(|e| e.before == Some(RegValue::Dword(0)) && !e.reverted));
@@ -212,4 +212,63 @@ fn turn_off_with_no_log_changes_nothing_and_offers_a_reset_only_where_the_defaul
     let mut reg2 = MemoryRegistry::default();
     apply(&mut reg2, &mut j2, &ids(&["dvr"]), "2026-12-20 20:00:00").unwrap();
     assert!(unlogged(&reg2, &j2, "dvr").unwrap().is_empty());
+}
+
+/// A registry whose writes fail, to stand in for a crash or refusal right after the undo record was saved.
+struct FailingSet(MemoryRegistry);
+impl Registry for FailingSet {
+    fn get(&self, h: Hive, p: &str, n: &str) -> Result<Option<RegValue>> {
+        self.0.get(h, p, n)
+    }
+    fn set(&mut self, _: Hive, _: &str, _: &str, _: &RegValue) -> Result<()> {
+        Err("refused".into())
+    }
+    fn delete(&mut self, h: Hive, p: &str, n: &str) -> Result<()> {
+        self.0.delete(h, p, n)
+    }
+}
+
+#[test]
+fn a_reset_is_in_the_log_on_disk_before_the_registry_changes() {
+    use crate::journal::reset_to_default;
+    let mut reg = MemoryRegistry::default();
+    let mut j = Journal::default();
+    apply(&mut reg, &mut j, &ids(&["dvr"]), "2026-12-20 20:00:00").unwrap();
+    let key = (Hive::Hkcu, r"System\GameConfigStore".to_string(), "GameDVR_Enabled".to_string());
+    // What was saved at each save, and what the registry held at that moment.
+    let mut saves: Vec<(bool, Option<RegValue>)> = Vec::new();
+    let mut fresh = Journal::default();
+    let held = reg.values.get(&key).cloned();
+    let n = reset_to_default(&mut reg, &mut fresh, "dvr", "2026-12-22 12:00:00", &mut |jr| {
+        saves.push((jr.entries.first().is_some_and(|e| e.pending), held.clone()));
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(n, 2);
+    // The first save held a pending entry while the value still had the old setting (0).
+    assert_eq!(saves[0], (true, Some(RegValue::Dword(0))));
+    assert!(fresh.entries.iter().all(|e| !e.pending && !e.reverted));
+    // A log that cannot be saved stops the reset before anything is written.
+    let mut reg2 = MemoryRegistry::default();
+    let mut j2 = Journal::default();
+    apply(&mut reg2, &mut j2, &ids(&["dvr"]), "2026-12-20 20:00:00").unwrap();
+    let mut fresh2 = Journal::default();
+    let e = reset_to_default(&mut reg2, &mut fresh2, "dvr", "2026-12-22 12:00:00", &mut |_| Err("disk full".into())).unwrap_err();
+    assert!(e.contains("nothing was changed"));
+    assert_eq!(reg2.get(Hive::Hkcu, r"System\GameConfigStore", "GameDVR_Enabled").unwrap(), Some(RegValue::Dword(0)));
+    assert!(fresh2.entries.is_empty());
+    // A refused write: the pending record was saved first, then removed again, and the log is saved without it.
+    let mut inner = MemoryRegistry::default();
+    let mut j3 = Journal::default();
+    apply(&mut inner, &mut j3, &ids(&["dvr"]), "2026-12-20 20:00:00").unwrap();
+    let mut failing = FailingSet(inner);
+    let mut fresh3 = Journal::default();
+    let mut saved_lens: Vec<(usize, bool)> = Vec::new();
+    let e = reset_to_default(&mut failing, &mut fresh3, "dvr", "2026-12-22 12:00:00", &mut |jr| {
+        saved_lens.push((jr.entries.len(), jr.entries.first().is_some_and(|e| e.pending)));
+        Ok(())
+    })
+    .unwrap_err();
+    assert_eq!(e, "refused");
+    assert_eq!(saved_lens, vec![(1, true), (0, false)], "pending record saved before the write, cleaned up after the refusal");
 }

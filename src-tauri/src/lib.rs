@@ -136,7 +136,7 @@ async fn reset_tweak_to_default(id: String) -> Result<usize, String> {
         let path = journal_path();
         let mut j = Journal::try_load(&path)?;
         let mut reg = WinRegistry;
-        let result = journal::reset_to_default(&mut reg, &mut j, &id, &pcopti_win::now_local());
+        let result = journal::reset_to_default(&mut reg, &mut j, &id, &pcopti_win::now_local(), &mut |j| j.save(&path));
         j.save(&path)?;
         result
     })

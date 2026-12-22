@@ -301,7 +301,10 @@ pub fn unlogged(reg: &dyn Registry, journal: &Journal, tweak_id: &str) -> Result
 
 /// Puts the values listed by [`unlogged`] back to the Windows default, but only those whose default is known, and
 /// only if they still hold what was listed. Every change goes through the log, so it can be undone too.
-pub fn reset_to_default(reg: &mut dyn Registry, journal: &mut Journal, tweak_id: &str, now: &str) -> Result<usize, String> {
+///
+/// Like [`apply_saving`], the undo record is on disk (as pending) before the registry is written, so a crash between
+/// the two cannot leave a changed value with no record. `save` is called with the journal at each of those points.
+pub fn reset_to_default(reg: &mut dyn Registry, journal: &mut Journal, tweak_id: &str, now: &str, save: &mut dyn FnMut(&Journal) -> Result<(), String>) -> Result<usize, String> {
     let items = unlogged(reg, journal, tweak_id)?;
     let Some(def) = find(tweak_id) else { return Ok(0) };
     let mut changed = 0;
@@ -326,13 +329,20 @@ pub fn reset_to_default(reg: &mut dyn Registry, journal: &mut Journal, tweak_id:
                 before,
                 after: default.clone(),
                 reverted: false,
-                pending: false,
+                pending: true,
             },
         );
+        if let Err(e) = save(journal) {
+            journal.entries.remove(0);
+            return Err(format!("The change log could not be saved, so nothing was changed: {e}"));
+        }
         if let Err(e) = reg.set(op.hive, op.path, op.name, &default) {
             journal.entries.remove(0);
+            let _ = save(journal);
             return Err(e);
         }
+        journal.entries[0].pending = false;
+        let _ = save(journal);
         changed += 1;
     }
     Ok(changed)
