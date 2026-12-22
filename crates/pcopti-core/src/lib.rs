@@ -13,12 +13,14 @@ pub mod games;
 pub mod gpu_pref;
 pub mod history;
 pub mod journal;
+pub mod netlog;
 pub mod power_plan;
 pub mod radar;
 pub mod radar_view;
 pub mod parse;
 pub mod registry;
 pub mod restore_frequency;
+pub mod saves_manifest;
 pub mod retention;
 pub mod scan;
 pub mod selfcost;
@@ -50,3 +52,4 @@ mod path_audit;
 
 #[cfg(test)]
 mod no_admin;
+mod undo_complete;
