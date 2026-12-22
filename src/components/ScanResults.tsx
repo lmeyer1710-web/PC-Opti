@@ -120,6 +120,7 @@ export function ScanResults(p: ScanResultsProps) {
         <Metric value={r.wifiDrops} label="Wi-Fi drops in 7 days" />
         <Metric value={r.blueScreens} label={r.blueScreens == null ? "Blue screens: could not be read" : "Blue screens in 30 days"} />
         <Metric value={r.passed} label="Checks passed" />
+        <Metric value={r.notEvaluated} label="Collected, not evaluated" />
       </Group>
       {healthy && (
         <Stack gap="sm" maw={720}>

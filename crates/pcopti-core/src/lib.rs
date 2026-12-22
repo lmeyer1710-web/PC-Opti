@@ -5,6 +5,7 @@
 //! trait; the app implements it with the real registry and the tests with memory.
 
 pub mod bench;
+pub mod app_error;
 pub mod availability;
 pub mod conflicts;
 pub mod driver_view;
@@ -49,4 +50,8 @@ mod repair_tests_extra;
 mod repair_tests_crash;
 
 #[cfg(test)]
+mod path_audit;
+
+#[cfg(test)]
+mod no_admin;
 mod undo_complete;
