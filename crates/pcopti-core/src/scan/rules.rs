@@ -43,7 +43,6 @@ pub fn evaluate(file: &FactFile, now: Time) -> Report {
         crash_bugcheck, crash_power_loss, crash_freeze, crash_no_evidence, hw_whea_fatal, hw_whea_corrected, gpu_hang,
         gpu_tdr_override, gpu_throttle, wifi_driver_drops, wifi_after_sleep, wifi_power_saving, wifi_new_driver, net_upstream_down, svc_disabled,
         boot_nondefault, driver_verifier_on, disk_errors, disk_health, boot_slower, battery_worn, game_anticheat, self_tweak_suspect,
-        boot_nondefault, driver_verifier_on, disk_errors, disk_health, boot_slower, self_tweak_suspect,
     ] {
         if let Some(x) = rule(&f) {
             findings.push(x);
