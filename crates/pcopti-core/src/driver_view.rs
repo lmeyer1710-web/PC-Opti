@@ -51,14 +51,20 @@ pub struct DriverView {
     pub rows: Vec<Row>,
 }
 
-/// The maker's driver page, for a GPU maker Lathe knows. Fixed addresses only.
+/// The words in a maker or product name, lower case, split at anything that is not a letter or a digit.
+fn words(s: &str) -> Vec<String> {
+    s.to_ascii_lowercase().split(|c: char| !c.is_ascii_alphanumeric()).filter(|w| !w.is_empty()).map(String::from).collect()
+}
+
+/// The maker's driver page, for a GPU maker Lathe knows. Fixed addresses only; whole words only.
 pub fn gpu_page(maker_or_name: &str) -> Option<&'static str> {
-    let m = maker_or_name.to_ascii_lowercase();
-    if m.contains("nvidia") || m.contains("geforce") {
+    let w = words(maker_or_name);
+    let has = |x: &str| w.iter().any(|y| y == x);
+    if has("nvidia") || has("geforce") {
         Some("https://www.nvidia.com/en-us/drivers/")
-    } else if m.contains("advanced micro devices") || m.contains("amd") || m.contains("radeon") {
+    } else if has("amd") || has("radeon") || (has("advanced") && has("micro") && has("devices")) {
         Some("https://www.amd.com/en/support/download/drivers.html")
-    } else if m.contains("intel") {
+    } else if has("intel") {
         Some("https://www.intel.com/content/www/us/en/download-center/home.html")
     } else {
         None
@@ -67,11 +73,11 @@ pub fn gpu_page(maker_or_name: &str) -> Option<&'static str> {
 
 /// The support page of a motherboard or PC maker Lathe knows. A BIOS is the maker's, so it is the board maker's page.
 pub fn board_page(maker: &str) -> Option<&'static str> {
-    let m = maker.to_ascii_lowercase();
-    let has = |s: &str| m.contains(s);
+    let w = words(maker);
+    let has = |x: &str| w.iter().any(|y| y == x);
     if has("asustek") || has("asus") {
         Some("https://www.asus.com/support/")
-    } else if has("micro-star") || has("msi") {
+    } else if has("msi") || (has("micro") && has("star")) {
         Some("https://www.msi.com/support")
     } else if has("gigabyte") {
         Some("https://www.gigabyte.com/Support")
@@ -79,7 +85,7 @@ pub fn board_page(maker: &str) -> Option<&'static str> {
         Some("https://www.asrock.com/support/")
     } else if has("dell") {
         Some("https://www.dell.com/support/home/")
-    } else if has("hewlett") || m == "hp" || m.starts_with("hp ") {
+    } else if has("hewlett") || has("hp") {
         Some("https://support.hp.com/")
     } else if has("lenovo") {
         Some("https://support.lenovo.com/")
@@ -182,6 +188,16 @@ mod tests {
         assert_eq!(v.rows[0].name, "NVIDIA RTX");
         let j = serde_json::to_value(&v).unwrap();
         assert!(j["rows"][0].get("ageDays").is_some());
+    }
+
+    #[test]
+    fn makers_match_on_whole_words_only() {
+        assert_eq!(gpu_page("Samsung Display"), None, "no 'amd' hidden in a longer word");
+        assert_eq!(gpu_page("Intelligent Graphics Co"), None);
+        assert_eq!(board_page("Comsmsiko Ltd"), None);
+        assert_eq!(board_page("Shipping Ltd"), None, "'hp' inside another word");
+        assert!(board_page("Micro-Star International Co., Ltd.").is_some());
+        assert!(gpu_page("Radeon RX 7800 XT").is_some());
     }
 
     #[test]
