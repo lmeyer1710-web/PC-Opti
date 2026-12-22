@@ -79,7 +79,7 @@ export function App() {
           <Group gap="xs" px="sm" py="xs">
             <Text size="xs" c="dimmed">v{version}</Text>
             {usingMockData && (
-              <Tooltip label="Real: system info, health checks, 11 registry tweaks, change log, restore points. Fans: real test and control. Live sensors: real CPU and GPU load, clocks, GPU temperature (NVIDIA), memory. Still sample data: benchmarks, game profiles, other tweaks.">
+              <Tooltip label="Real: system info, health checks, 11 registry tweaks, change log, restore points. Fans: real test and control. Live sensors: real CPU and GPU load, clocks, GPU temperature (NVIDIA), memory. Game profiles: your installed games, with a watcher that applies a profile while the game runs. Still sample data: benchmarks, other tweaks.">
                 <Badge size="sm" color="yellow" variant="light">Mock data</Badge>
               </Tooltip>
             )}
