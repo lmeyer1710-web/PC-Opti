@@ -3,6 +3,7 @@
 // queries, restore points and health checks). This file only exposes them to the UI.
 
 mod history;
+mod tray;
 mod scan;
 use pcopti_core::games::{self, FoundGame};
 use pcopti_core::journal::{self, Journal};
@@ -596,6 +597,7 @@ pub fn run() {
     tauri::Builder::default()
         .setup(|app| {
             // The updater reads its saved state first, before anything else writes to the data folder.
+            tray::start(app.handle());
             updater::start(app.handle().clone());
             // An earlier restore point call may have been killed before it put its setting back.
             std::thread::spawn(|| { let _ = restore::repair(); });
@@ -606,6 +608,7 @@ pub fn run() {
             history::get_timeline, history::get_since_fine, history::get_reset_tweaks, history::get_history_snapshots, history::mark_fine, history::clear_fine,
             app_version,
             get_data_sizes, preview_trim, trim_old_data,
+            tray::get_tray_enabled, tray::set_tray_enabled, tray::set_tray_status,
             is_elevated,
             get_system_info,
             get_health,
