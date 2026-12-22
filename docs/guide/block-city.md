@@ -1,4 +1,3 @@
-<!-- Needs PR #69 (Block City) merged. -->
 # Block City (the 3D test for fans and the GPU)
 
 **Block City** is the 3D window the fan test opens when you choose **Block City (3D)**. It replaces the earlier abstract 3D test with a small voxel city you can walk and drive in. Its job is to keep your graphics card busy while Lathe watches temperatures and fan response. It is a load test, not a game and not a score.

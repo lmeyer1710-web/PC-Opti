@@ -4,7 +4,7 @@
 //! into a title, line or reason; evidence lines carry fact names and counts only.
 
 use super::apply;
-use super::ai_input::{AiInput, Catalog, CatalogItem};
+use super::ai_input::{fmt_time, AiInput, Catalog, CatalogItem};
 use super::diagnosis::{Checked, Confidence};
 use super::fact::{FactFile, FactState, Facts, Time};
 use super::rules::Report;
@@ -31,6 +31,64 @@ pub struct FindingView {
     pub state: &'static str,
     pub changes: Vec<Change>,
     pub restart: bool,
+    /// "Show your work": exactly what this finding rests on.
+    pub work: WorkView,
+}
+
+/// What a finding rests on, in plain words: the rule, its threshold, and each fact with its value and where it came from.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkView {
+    /// Stable rule id, such as `wifi.driver-drops`.
+    pub rule: String,
+    /// The rule's trigger in plain words (the same line the card shows).
+    pub trigger: &'static str,
+    pub facts: Vec<WorkFact>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkFact {
+    /// Fact id as the collector wrote it; `id@N` is record N of an event fact, newest first.
+    pub id: String,
+    pub label: String,
+    /// The value, in the same plain words as the evidence line.
+    pub shows: String,
+    /// When that one event happened (UTC), for `id@N` facts.
+    pub happened: Option<String>,
+    /// Where the collector says it read this from, cleaned and shortened. Empty if it did not say.
+    pub source: String,
+    /// When the collector read it.
+    pub read_at: Option<String>,
+}
+
+fn clean_source(s: &str) -> String {
+    let t: String = s.chars().filter(|c| !c.is_control()).take(80).collect();
+    t.trim().to_string()
+}
+
+fn work(f: &Facts, rule: &'static str, trigger: &'static str, evidence: &[String]) -> WorkView {
+    let mut facts: Vec<WorkFact> = Vec::new();
+    for e in evidence {
+        let (base, rec) = match e.split_once('@') {
+            Some((b, n)) => (b, n.parse::<usize>().ok()),
+            None => (e.as_str(), None),
+        };
+        let fact = f.get(base);
+        let happened = rec.and_then(|n| f.records(base, 3650).into_iter().find(|r| r.index == n)).map(|r| fmt_time(r.at));
+        let item = WorkFact {
+            id: e.clone(),
+            label: label(e),
+            shows: evidence_line(f, e),
+            happened,
+            source: fact.map(|x| clean_source(&x.source)).unwrap_or_default(),
+            read_at: fact.and_then(|x| x.read_at.as_deref()).map(clean_source),
+        };
+        if !facts.iter().any(|x| x.id == item.id) {
+            facts.push(item);
+        }
+    }
+    WorkView { rule: rule.to_string(), trigger, facts }
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -75,7 +133,10 @@ pub struct ScanReportView {
     pub claude: &'static str,
     pub unchecked: Vec<NoteView>,
     pub changes: Vec<ChangeView>,
+    /// Facts a rule looked at, that were read, and that no finding cites.
     pub passed: usize,
+    /// Facts that were read but no rule looked at. Collected, not judged: never counted as passed.
+    pub not_evaluated: usize,
     pub wifi_drops: Option<usize>,
     pub blue_screens: Option<usize>,
     pub outcomes: Vec<()>,
@@ -104,6 +165,7 @@ fn rule_text(rule: &str) -> (&'static str, &'static str, &'static str, &'static 
         "boot.nondefault" => ("Settings", "warn", "Test signing is on", "A boot option Windows does not use by default.", "It lets unsigned drivers load. It is a setting, not a proven cause of any problem, and changing it needs a restart."),
         "driver.verifier-on" => ("Settings", "warn", "Driver Verifier is checking drivers", "It is meant for driver testing.", "It can slow the PC and cause crashes on purpose, to catch faulty drivers."),
         "disk.errors" => ("Stability", "problem", "The drive reported retries", "Three or more in a week.", "A drive that retries is struggling. Back up what matters before anything else."),
+        "disk.health" => ("Stability", "problem", "A drive reports a problem", "Its health status, error count or wear is outside normal.", "This is what the drive says about itself. A quiet drive can still fail without warning, so keep backups either way. Back up what matters before anything else."),
         "boot.slower" => ("Stability", "warn", "Windows has become slower to start", "The last three starts took at least half as long again as the ones before.", "Windows timed each start. This says it got slower, not why: new startup programs, a driver or Windows update, or a nearly full drive are common causes. Compare with what changed around then."),
         "self.tweak-suspect" => ("Stability", "warn", "The first failure came after a PC-Opti change", "Within 72 hours.", "This is a flag to look, not a verdict. The timing could be chance; undoing the change is a way to find out."),
         _ => ("Settings", "warn", "A rule found something", "", ""),
@@ -133,6 +195,9 @@ fn label(id: &str) -> String {
         "hw.whea#18" => "Fatal hardware errors (WHEA 18)",
         "hw.whea#20" => "Fatal hardware errors (WHEA 20)",
         "hw.whea#46" => "Fatal hardware errors (WHEA 46)",
+        _ if base.starts_with("disk.health#") => return format!("Drive health ({})", &base[12..]),
+        _ if base.starts_with("disk.media_errors#") => return format!("Drive uncorrected errors ({})", &base[18..]),
+        _ if base.starts_with("disk.wear#") => return format!("Drive wear used, % ({})", &base[10..]),
         _ => return base.strip_prefix("svc.start#").map_or_else(|| base.to_string(), |s| format!("{s} service start type")),
     };
     name.to_string()
@@ -200,11 +265,13 @@ pub fn view(file: &FactFile, report: &Report, input: Option<&AiInput>, now: Time
             let fixes: Vec<_> = report.automatic_fixes.iter().filter(|fx| apply::finding_for(fx) == Some(x.rule)).filter_map(|fx| apply::fix_text(fx)).collect();
             let changes: Vec<Change> = fixes.iter().map(|t| Change { kind: t.kind, target: t.target.to_string(), from: t.from.to_string(), to: t.to.to_string() }).collect();
             let handling = if changes.is_empty() { "none" } else { "auto" };
-            FindingView { id: x.rule.to_string(), area, severity, title, line, why, evidence, handling, state: "open", restart: !changes.is_empty(), changes }
+            FindingView { id: x.rule.to_string(), area, severity, title, line, why, evidence, handling, state: "open", restart: !changes.is_empty(), changes, work: work(&f, x.rule, line, &x.evidence) }
         })
         .collect();
     let cited: std::collections::HashSet<&str> = report.findings.iter().flat_map(|x| x.evidence.iter().map(|e| e.split('@').next().unwrap_or(e))).collect();
-    let passed = file.facts.iter().filter(|x| x.state.is_read() && !cited.contains(x.id.as_str())).count();
+    let evaluated: std::collections::HashSet<&str> = report.evaluated.iter().map(|s| s.as_str()).collect();
+    let passed = file.facts.iter().filter(|x| x.state.is_read() && evaluated.contains(x.id.as_str()) && !cited.contains(x.id.as_str())).count();
+    let not_evaluated = file.facts.iter().filter(|x| x.state.is_read() && !evaluated.contains(x.id.as_str()) && !cited.contains(x.id.as_str())).count();
     let unchecked = report
         .not_checked
         .iter()
@@ -229,6 +296,7 @@ pub fn view(file: &FactFile, report: &Report, input: Option<&AiInput>, now: Time
         unchecked,
         changes,
         passed,
+        not_evaluated,
         wifi_drops: count_in(&f, "wifi.disconnected", 7),
         blue_screens: blue,
         outcomes: vec![],
