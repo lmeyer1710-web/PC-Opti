@@ -361,6 +361,7 @@ fn disk_health(f: &Facts) -> Option<Finding> {
 /// 2008 page dated 2010-02-02, the only Microsoft page found for the id; the event is still logged by current Windows,
 /// which that page does not say). Counts failed attempts, not different updates: one stuck update retried daily counts
 /// each time. It says updates failed to install, never why, and promises nothing about fixing it.
+/// Info level only, because the source is weak: raise it only after a real scan shows event 20 on a current PC.
 fn update_repeated_failure(f: &Facts) -> Option<Finding> {
     if f.records("update.install_failed", 14).len() >= 3 { finding("update.repeated-failure", vec!["update.install_failed".into()]) } else { None }
 }
