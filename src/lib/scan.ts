@@ -87,6 +87,8 @@ export interface ScanReport {
   unchecked: ScanNote[]
   changes: ScanChange[]
   passed: number
+  /** The scan was stopped part-way. Show it as partial; no fix is offered from it. */
+  partial: boolean
   wifiDrops: number | null
   blueScreens: number | null
   outcomes: ScanOutcome[]
@@ -249,6 +251,7 @@ export function sampleReport(o: ScanOptions, scenario: Scenario = "default"): Sc
     unchecked,
     changes: healthy ? [] : CHANGES,
     passed: healthy ? 49 : unread ? 37 : follow ? 45 : 41,
+    partial: false,
     wifiDrops: healthy || follow ? 0 : 14,
     blueScreens: unread ? null : healthy ? 0 : follow ? 1 : 3,
     outcomes: follow ? [

@@ -21,7 +21,7 @@ fn report(rel: &str) -> Value {
 #[test]
 fn the_shape_matches_the_screen() {
     let v = report("pcs/two-faults.json");
-    for k in ["scannedAt", "findings", "opinions", "claude", "unchecked", "changes", "passed", "wifiDrops", "blueScreens", "outcomes", "sentText", "gameRunning"] {
+    for k in ["scannedAt", "findings", "opinions", "claude", "unchecked", "changes", "passed", "partial", "wifiDrops", "blueScreens", "outcomes", "sentText", "gameRunning"] {
         assert!(v.get(k).is_some(), "missing {k}");
     }
     let f = &v["findings"][0];
@@ -109,4 +109,29 @@ fn a_collector_that_timed_out_or_was_skipped_leaves_its_facts_not_measured_with_
     assert!(reasons.iter().any(|x| x.contains("took too long") && x.contains("not measured")), "{reasons:?}");
     assert!(reasons.iter().any(|x| x.contains("time limit") && x.contains("not measured")), "{reasons:?}");
     assert!(v["findings"].as_array().unwrap().is_empty(), "missing facts never make a finding");
+}
+
+#[test]
+fn a_scan_stopped_part_way_is_labelled_partial_offers_no_fix_and_says_why_facts_are_missing() {
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/rules/crash.no-evidence/fires.json");
+    let exp: Value = serde_json::from_str(&std::fs::read_to_string(p.with_extension("expect.json")).unwrap()).unwrap();
+    let now = parse_time(exp["now"].as_str().unwrap()).unwrap();
+    let mut raw: Value = serde_json::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap();
+    let build = |raw: &Value| {
+        let file: FactFile = serde_json::from_value(raw.clone()).unwrap();
+        let r = evaluate(&file, now);
+        serde_json::to_value(view(&file, &r, None, now, String::new())).unwrap()
+    };
+    let whole = build(&raw);
+    assert_eq!(whole["partial"], false);
+    assert_eq!(whole["findings"][0]["handling"], "auto", "the whole scan offers the fix");
+    raw["scan"]["partial"] = true.into();
+    raw["facts"].as_array_mut().unwrap().retain(|f| f["id"] != "gpu.timeout");
+    raw["collectors"] = serde_json::json!([{"id": "crash.events", "state": "cancelled", "ms": 0, "note": null, "owns": ["gpu.timeout"]}]);
+    let part = build(&raw);
+    assert_eq!(part["partial"], true);
+    assert_eq!(part["findings"][0]["handling"], "none", "nothing is changed from a partial scan");
+    assert!(part["findings"][0]["changes"].as_array().unwrap().is_empty());
+    let reasons: Vec<&str> = part["unchecked"].as_array().unwrap().iter().map(|n| n["reason"].as_str().unwrap()).collect();
+    assert!(reasons.iter().any(|r| r.contains("stopped the scan") && r.contains("not measured")), "{reasons:?}");
 }

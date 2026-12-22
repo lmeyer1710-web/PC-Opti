@@ -63,6 +63,16 @@ pub struct FactFile {
     /// One entry per collector, including the ones that failed. Old files have none.
     #[serde(default)]
     pub collectors: Vec<CollectorStatus>,
+    /// About the scan itself. Old files have none.
+    #[serde(default)]
+    pub scan: ScanMeta,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct ScanMeta {
+    /// True when the scan was stopped before it finished: what is there was read, the rest was not measured.
+    #[serde(default)]
+    pub partial: bool,
 }
 
 /// How one collector finished. A collector that is not `ok` leaves its facts missing: they were not measured.
