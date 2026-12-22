@@ -3,6 +3,7 @@ import { useEffect, useState } from "react"
 import { Anchor, Button, Collapse, DataList, Group, Stack, Text, Title } from "@mantine/core"
 import { useDisclosure } from "@mantine/hooks"
 import { Metric } from "@/components/Metric"
+import { Reveal } from "@/components/Reveal"
 import { PageHeader } from "@/components/PageHeader"
 import { TrendChart } from "@/components/TrendChart"
 import { api, type LogEntry, type SystemInfo, type SystemScore } from "@/lib/api"
@@ -35,9 +36,9 @@ export function Overview() {
     <Stack gap="xl" maw={1100}>
       <PageHeader title="Overview" context={sys && `${sys.cpu} · ${sys.gpu} · ${sys.windows}`} />
 
-      <Stack gap="sm">
+      <Reveal><Stack gap="sm">
         <Group gap="xl" align="flex-end">
-          <Metric value={score?.score ?? "–"} label="System score out of 100" size="xl" color="lathe" />
+          <Metric value={score?.score ?? "–"} label="System score out of 100" size="xl" color="lathe" countUp />
           {worst && (
             <Stack gap={6} pb={4}>
               <Text size="sm">Biggest gain: <Text span fw={500}>{worst.label.toLowerCase()}</Text> <Text span c="dimmed">(+{worst.max - worst.points})</Text></Text>
@@ -63,9 +64,9 @@ export function Overview() {
             ))}
           </DataList>
         </Collapse>
-      </Stack>
+      </Stack></Reveal>
 
-      <Stack gap="md">
+      <Reveal index={4}><Stack gap="md">
         <Title order={2}>Right now</Title>
         <Group gap={56}>
           <Metric value={now.cpuTemp} decimals={0} unit="°C" label="CPU temperature" />
@@ -91,10 +92,10 @@ export function Overview() {
             <DataList.Item><DataList.ItemLabel>Chipset driver</DataList.ItemLabel><DataList.ItemValue>{sys?.chipsetDriver}</DataList.ItemValue></DataList.Item>
           </DataList>
         </Collapse>
-      </Stack>
+      </Stack></Reveal>
 
       {recent.length > 0 && (
-        <Stack gap="md">
+        <Reveal index={8}><Stack gap="md">
           <Group justify="space-between">
             <Title order={2}>Last changes</Title>
             <Anchor size="sm" component="button" onClick={() => go("restore")}>All changes and restore points</Anchor>
@@ -110,7 +111,7 @@ export function Overview() {
               </DataList.Item>
             ))}
           </DataList>
-        </Stack>
+        </Stack></Reveal>
       )}
     </Stack>
   )

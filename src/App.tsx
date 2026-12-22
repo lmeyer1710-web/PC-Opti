@@ -73,7 +73,7 @@ export function App() {
     <AppShell navbar={{ width: 216, breakpoint: 0 }} padding="xl">
       <AppShell.Navbar p="sm">
         <AppShell.Section>
-          <Text ff="monospace" fw={700} size="lg" px="sm" py="xs" mb="sm">Lathe</Text>
+          <Reveal transition="fade-right" duration={500}><Text ff="monospace" fw={700} size="lg" px="sm" py="xs" mb="sm">Lathe</Text></Reveal>
         </AppShell.Section>
         <AppShell.Section grow>
           <Stack gap={2}>

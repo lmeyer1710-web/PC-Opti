@@ -1,3 +1,4 @@
+import { Reveal } from "@/components/Reveal"
 import { RowAction } from "@/components/RowAction"
 import { useEffect, useRef, useState } from "react"
 import { Alert, Anchor, Button, Collapse, Group, Popover, Stack, Table, Text } from "@mantine/core"
@@ -137,8 +138,9 @@ function QuickCheck({ onFullScan }: { onFullScan?: () => void }) {
       {open.length > 0 && (
         <Table layout="fixed">
           <Table.Tbody>
-            {open.map((f) => (
-              <Table.Tr key={f.id} bg={focus === f.id ? "var(--mantine-color-dark-6)" : undefined}>
+            {open.map((f, i) => (
+              <Reveal key={f.id} index={i}>{(st) => (
+              <Table.Tr style={st} bg={focus === f.id ? "var(--mantine-color-dark-6)" : undefined}>
                 <Table.Td>
                   <Group gap="sm" mb={2}>
                     <Text size="sm" fw={500}>{f.check}</Text>
@@ -157,6 +159,7 @@ function QuickCheck({ onFullScan }: { onFullScan?: () => void }) {
                   )}
                 </Table.Td>
               </Table.Tr>
+              )}</Reveal>
             ))}
           </Table.Tbody>
         </Table>
