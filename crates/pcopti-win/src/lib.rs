@@ -10,6 +10,7 @@ pub mod procs;
 pub mod restore;
 pub mod system;
 pub mod updater;
+pub mod telemetry;
 pub mod winreg_impl;
 
 pub use pcopti_core::Registry;

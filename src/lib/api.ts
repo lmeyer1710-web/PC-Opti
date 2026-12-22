@@ -38,15 +38,16 @@ export interface SystemInfo {
   powerPlan: string
 }
 
+/** A live sample. A null field means the PC doesn't report it (shown as a dash, never guessed). */
 export interface Telemetry {
   t: number
-  cpuTemp: number
-  cpuLoad: number
-  cpuClock: number
-  gpuTemp: number
-  gpuLoad: number
-  gpuClock: number
-  ramUsedGb: number
+  cpuTemp: number | null
+  cpuLoad: number | null
+  cpuClock: number | null
+  gpuTemp: number | null
+  gpuLoad: number | null
+  gpuClock: number | null
+  ramUsedGb: number | null
 }
 
 export interface ScoreFactor {
@@ -158,7 +159,7 @@ export interface FanPlanFan {
 }
 export interface FanPlan {
   when: string
-  load: "Cpu" | "Game"
+  load: "Cpu" | "Gpu" | "Game"
   targets: { cpu: number; gpu: number; cpuLimit: number; gpuLimit: number }
   predictedCpu: number
   predictedGpu: number | null
@@ -176,7 +177,8 @@ export interface FanStatus {
   service: { installed: boolean; running: boolean; cpu: number | null; gpu: number | null; fans: { fan: string; duty: number }[] }
   plan: FanPlan | null
 }
-export interface FanTestOptions { game: boolean; cpuTarget: number; gpuTarget: number }
+export type TestLoad = "cpu" | "gpu" | "game"
+export interface FanTestOptions { load: TestLoad; cpuTarget: number; gpuTarget: number }
 
 export interface Settings {
   startWithWindows: boolean
@@ -215,7 +217,7 @@ export const isTauri = () => typeof window !== "undefined" && "__TAURI_INTERNALS
 
 /**
  * True when some screens still show sample data. In the desktop app the system info, health checks,
- * eight registry tweaks, change log and restore points are real; benchmarks, game profiles and the
+ * eleven registry tweaks, change log and restore points are real; benchmarks, game profiles and the
  * live sensors are still samples. In the browser everything is a sample.
  */
 export const usingMockData = true
@@ -282,6 +284,12 @@ const tweaks: Tweak[] = [
     changes: [{ kind: "service", target: "SysMain", from: "Automatic", to: "Manual" }] },
   { id: "dvr", recommended: true, name: "Xbox Game Bar background recording off", category: "Windows services", summary: "Stops automatic clip capture", risk: "low", status: "applied",
     changes: [{ kind: "registry", target: "HKCU\\System\\GameConfigStore\\GameDVR_Enabled", from: "1", to: "0" }] },
+  { id: "game-mode", recommended: true, name: "Game Mode on", category: "Windows services", summary: "Windows favours the game and holds back update installs; X3D chips need it to pick the cache die", risk: "low", status: "not-applied",
+    changes: [{ kind: "registry", target: "HKCU\\Software\\Microsoft\\GameBar\\AutoGameModeEnabled", from: "0", to: "1" }, { kind: "registry", target: "HKCU\\Software\\Microsoft\\GameBar\\AllowAutoGameMode", from: "(not set)", to: "1" }] },
+  { id: "windowed-opt", recommended: true, name: "Optimizations for windowed games", category: "GPU / NVIDIA", summary: "Lower latency for DX10/11 games in borderless windows; needed for Auto HDR", risk: "low", status: "not-applied",
+    changes: [{ kind: "registry", target: "HKCU\\Software\\Microsoft\\DirectX\\UserGpuPreferences\\DirectXUserGlobalSettings", from: "(not set)", to: "SwapEffectUpgradeEnable=1;" }] },
+  { id: "mpo-off", name: "Multiplane overlay off", category: "GPU / NVIDIA", summary: "Fixes flicker or stutter on some driver and monitor combinations. Only use it if you see those; needs a restart", risk: "medium", status: "not-applied",
+    changes: [{ kind: "registry", target: "HKLM\\SOFTWARE\\Microsoft\\Windows\\Dwm\\OverlayTestMode", from: "(not set)", to: "5" }] },
   { id: "diagtrack", name: "Connected User Experiences paused while gaming", category: "Windows services", summary: "Pauses telemetry uploads during sessions", risk: "high", status: "not-applied",
     changes: [{ kind: "service", target: "DiagTrack", from: "Automatic", to: "Manual (resumed after the game)" }] },
   { id: "visual-perf", name: "Visual effects for performance", category: "Visual effects", summary: "Turns off window animations and shadows", risk: "low", status: "not-applied",
@@ -389,6 +397,7 @@ const health: HealthFinding[] = [
   { id: "chipset", area: "CPU", check: "AMD chipset driver", severity: "ok", detail: "7.06.02.123 installed.", fix: "" },
   { id: "pbo", area: "CPU", check: "Curve Optimizer", severity: "info", detail: "A small negative offset usually runs 5-8 °C cooler at the same speed.", fix: "BIOS > PBO > Curve Optimizer > All cores > Negative 15, then test stability.", fixKind: "bios" },
   { id: "hdd", area: "Storage", check: "Game library drive", severity: "warn", detail: "Your Steam library is on a hard drive. Expect long loads and stutter.", fix: "Move your most-played games to the NVMe drive C:.", fixKind: "manual" },
+  { id: "vbs", area: "Windows", check: "Memory Integrity", severity: "info", detail: "Memory Integrity (core isolation) is on. It blocks malicious drivers; in tests it cost games about 5% FPS on average, more in some titles.", fix: "Your call: Windows Security > Device security > Core isolation details > Memory integrity off, then restart. Benchmark before and after.", fixKind: "manual" },
   { id: "space", area: "Storage", check: "Free space C:", severity: "ok", detail: "412 GB free (41%).", fix: "" },
   { id: "startup", area: "Windows", check: "Startup programs", severity: "warn", detail: "14 programs start with Windows; 6 don't need to.", fix: "Disable the 6 that don't need to run at sign-in.", fixKind: "auto",
     changes: [
@@ -427,7 +436,7 @@ const mockFan: { status: FanStatus; timer?: number } = {
   status: { admin: true, library: false, pawnIO: false, testRunning: false, progress: "", error: "", service: { installed: false, running: false, cpu: null, gpu: null, fans: [] }, plan: null },
 }
 const mockPlan = (o: FanTestOptions): FanPlan => ({
-  when: stamp(new Date()), load: o.game ? "Game" : "Cpu",
+  when: stamp(new Date()), load: o.load === "game" ? "Game" : o.load === "gpu" ? "Gpu" : "Cpu",
   targets: { cpu: o.cpuTarget, gpu: o.gpuTarget, cpuLimit: 92, gpuLimit: 85 },
   predictedCpu: o.cpuTarget - 2, predictedGpu: o.gpuTarget - 3,
   fans: [
@@ -454,10 +463,10 @@ export function onActivity(cb: (a: Activity | null) => void): () => void {
 
 // ---------------------------------------------------------------- telemetry
 
-let last: Telemetry = { t: Date.now(), cpuTemp: 62, cpuLoad: 38, cpuClock: 4950, gpuTemp: 58, gpuLoad: 71, gpuClock: 1905, ramUsedGb: 14.2 }
+let last = { t: Date.now(), cpuTemp: 62, cpuLoad: 38, cpuClock: 4950, gpuTemp: 58, gpuLoad: 71, gpuClock: 1905, ramUsedGb: 14.2 }
 const walk = (v: number, step: number, lo: number, hi: number) => clamp(v + (Math.random() - 0.5) * step, lo, hi)
 
-function nextSample(): Telemetry {
+function nextSample(): Telemetry & { [K in keyof Telemetry]: number } {
   const cpuLoad = walk(last.cpuLoad, 14, 8, 96)
   const gpuLoad = walk(last.gpuLoad, 12, 20, 99)
   last = {
@@ -475,12 +484,22 @@ function nextSample(): Telemetry {
 
 /** Seeds 60 s of history so the graph is full on first paint. */
 export function getTelemetryHistory(seconds = 60): Telemetry[] {
+  if (isTauri()) return [] // real samples only, no made-up history
   const out: Telemetry[] = []
   for (let i = 0; i < seconds; i++) out.push({ ...nextSample(), t: Date.now() - (seconds - i) * 1000 })
   return out
 }
 
 export function subscribeTelemetry(cb: (s: Telemetry) => void, intervalMs = settings.refreshMs): () => void {
+  if (isTauri()) {
+    const id = setInterval(async () => {
+      try {
+        const s = await call<Omit<Telemetry, "t"> | null>("get_telemetry")
+        if (s) cb({ ...s, t: Date.now() })
+      } catch { /* sensor reader unavailable; keep the last value */ }
+    }, intervalMs)
+    return () => clearInterval(id)
+  }
   const id = setInterval(() => cb(nextSample()), intervalMs)
   return () => clearInterval(id)
 }
@@ -702,7 +721,11 @@ export const api = {
     return "Sensor library and PawnIO driver installed."
   },
   async fanStartTest(o: FanTestOptions): Promise<void> {
-    if (isTauri()) return call("fan_start_test", { game: o.game, cpuTarget: o.cpuTarget, gpuTarget: o.gpuTarget })
+    if (isTauri()) {
+      if (o.load === "gpu") await call("open_stress_window")
+      try { return await call("fan_start_test", { load: o.load, cpuTarget: o.cpuTarget, gpuTarget: o.gpuTarget }) }
+      catch (e) { if (o.load === "gpu") await call("close_stress_window").catch(() => undefined); throw e }
+    }
     const st = mockFan.status
     st.testRunning = true; st.error = ""
     const steps = ["Learning which control drives which fan...", "All fans 100%: CPU 71 C, GPU 63 C (45s)", "All fans 50%: CPU 79 C, GPU 68 C (45s)", "Motherboard / Chassis Fan #1 at 100%: CPU 74 C, GPU 67 C (40s)", "Motherboard / Chassis Fan #2 at 100%: CPU 78 C, GPU 64 C (40s)"]
@@ -719,6 +742,9 @@ export const api = {
       st.service = { installed: true, running: true, cpu: 61, gpu: 57, fans: st.plan.fans.filter((f) => f.curve.length).map((f) => ({ fan: f.fan, duty: f.floor ?? 30 })) }
       emit("Fan test finished; curves applied", "fans")
     }, 1500)
+  },
+  async closeStressWindow(): Promise<void> {
+    if (isTauri()) await call("close_stress_window").catch(() => undefined)
   },
   async fanStopTest(): Promise<void> {
     if (isTauri()) return call("fan_stop_test")

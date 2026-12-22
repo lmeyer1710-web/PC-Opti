@@ -2,9 +2,9 @@
 # One script, run by the app (Action = what to do) and by the Windows startup task (Action = Service).
 # Progress and results are files in the data folder; the app reads them.
 param(
-    [Parameter(Mandatory)][ValidateSet('Status', 'Setup', 'Test', 'Stop', 'Apply', 'Remove', 'Service')][string]$Action,
+    [Parameter(Mandatory)][ValidateSet('Status', 'Setup', 'Test', 'Stop', 'Apply', 'Remove', 'Service', 'LibCheck')][string]$Action,
     [string]$DataDir,
-    [ValidateSet('Cpu', 'Game')][string]$Load = 'Cpu',
+    [ValidateSet('Cpu', 'Gpu', 'Game')][string]$Load = 'Cpu',
     [double]$CpuTarget = 80,
     [double]$GpuTarget = 75
 )
@@ -77,39 +77,56 @@ function Write-PCOptiLog {
 
 $script:Lhm = $null
 
+# The sensor library and everything it needs, from nuget.org, pinned so the set always matches.
+# Windows PowerShell 5.1 runs on .NET Framework 4.x, so each package contributes its net4x build.
+$script:LhmVersion = '0.9.6'
+$script:LhmPackages = @(
+    @('LibreHardwareMonitorLib', '0.9.6'), @('DiskInfoToolkit', '1.1.2'), @('BlackSharp.Core', '1.0.7'), @('HidSharp', '2.6.4'),
+    @('RAMSPDToolkit-NDD', '1.4.2'), @('System.Management', '10.0.2'), @('System.CodeDom', '10.0.2'), @('System.Memory', '4.6.3'),
+    @('System.Buffers', '4.6.1'), @('System.Numerics.Vectors', '4.6.1'), @('System.Runtime.CompilerServices.Unsafe', '6.1.2'),
+    @('System.Threading.AccessControl', '10.0.3'), @('System.Security.AccessControl', '6.0.0'), @('System.Security.Principal.Windows', '5.0.0')
+)
+
+function Get-PCOptiHardwareLibDir { Join-Path (Get-PCOptiPath 'tools') "lhm-nuget-$($script:LhmVersion)" }
+
 function Find-PCOptiHardwareLib {
-    $candidates = @()
-    if ($env:PCOPTI_LHM) { $candidates += $env:PCOPTI_LHM }
-    $tools = Get-PCOptiPath 'tools'
-    if (Test-Path $tools) {
-        $all = @(Get-ChildItem $tools -Recurse -Filter 'LibreHardwareMonitorLib.dll' -ErrorAction SilentlyContinue)
-        # Windows PowerShell 5.1 runs on .NET Framework, so prefer the net472 build there.
-        $preferred = if ($PSVersionTable.PSEdition -eq 'Desktop') { 'net4' } else { 'net[5-9]' }
-        $candidates += @($all | Sort-Object { if ($_.FullName -match $preferred) { 0 } else { 1 } } | ForEach-Object FullName)
-    }
-    return ($candidates | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1)
+    $dll = Join-Path (Get-PCOptiHardwareLibDir) 'LibreHardwareMonitorLib.dll'
+    if ($env:PCOPTI_LHM -and (Test-Path $env:PCOPTI_LHM)) { return $env:PCOPTI_LHM }
+    if (Test-Path $dll) { return $dll }
+    return $null
 }
 
 function Install-PCOptiHardwareLib {
     [CmdletBinding()]
     param()
     [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
-    $rel = Invoke-RestMethod -Uri 'https://api.github.com/repos/LibreHardwareMonitor/LibreHardwareMonitor/releases/latest' -Headers @{ 'User-Agent' = 'PCOpti' }
-    $zips = @($rel.assets | Where-Object { $_.name -match '\.zip$' })
-    $asset = $zips | Where-Object { $_.name -match 'net4' } | Select-Object -First 1
-    if (-not $asset) { $asset = $zips | Where-Object { $_.name -notmatch 'net[5-9]|linux|arm' } | Select-Object -First 1 }
-    if (-not $asset) { $asset = $zips | Select-Object -First 1 }
-    if (-not $asset) { throw "No download found in LibreHardwareMonitor $($rel.tag_name)." }
-    $dest = Join-Path (Get-PCOptiPath 'tools') ("lhm-" + $rel.tag_name)
-    New-Item -ItemType Directory -Path $dest -Force | Out-Null
-    $zip = Join-Path $dest $asset.name
-    Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $zip -UseBasicParsing -Headers @{ 'User-Agent' = 'PCOpti' }
-    Expand-Archive -Path $zip -DestinationPath $dest -Force
-    Remove-Item $zip -Force
-    Get-ChildItem $dest -Recurse -File | Unblock-File -ErrorAction SilentlyContinue
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $dest = Get-PCOptiHardwareLibDir
+    $work = Join-Path $dest '_download'
+    New-Item -ItemType Directory -Path $work -Force | Out-Null
+    # Best build first; the first folder a package has wins.
+    $folders = 'runtimes/win-x64/lib/net472/', 'lib/net472/', 'lib/net471/', 'lib/net47/', 'lib/net462/', 'lib/net461/', 'lib/net46/', 'lib/net45/', 'lib/netstandard2.0/'
+    foreach ($pkg in $script:LhmPackages) {
+        $id = $pkg[0]; $ver = $pkg[1]
+        $file = Join-Path $work "$id.$ver.nupkg"
+        $url = "https://api.nuget.org/v3-flatcontainer/$($id.ToLower())/$ver/$($id.ToLower()).$ver.nupkg"
+        Invoke-WebRequest -Uri $url -OutFile $file -UseBasicParsing -Headers @{ 'User-Agent' = 'PCOpti' }
+        $zip = [IO.Compression.ZipFile]::OpenRead($file)
+        try {
+            $names = @($zip.Entries | Where-Object { $_.FullName -like '*.dll' })
+            $folder = $folders | Where-Object { $f = $_; $names | Where-Object { $_.FullName.StartsWith($f) } } | Select-Object -First 1
+            if (-not $folder) { throw "$id $ver has no build for Windows PowerShell." }
+            foreach ($e in ($names | Where-Object { $_.FullName.StartsWith($folder) })) {
+                [IO.Compression.ZipFileExtensions]::ExtractToFile($e, (Join-Path $dest $e.Name), $true)
+            }
+        }
+        finally { $zip.Dispose() }
+    }
+    Remove-Item $work -Recurse -Force -ErrorAction SilentlyContinue
+    Get-ChildItem $dest -File | Unblock-File -ErrorAction SilentlyContinue
     $dll = Find-PCOptiHardwareLib
-    if (-not $dll) { throw "Downloaded $($asset.name) but it had no LibreHardwareMonitorLib.dll." }
-    Write-PCOptiLog "installed LibreHardwareMonitor $($rel.tag_name)"
+    if (-not $dll) { throw 'The sensor library download had no LibreHardwareMonitorLib.dll.' }
+    Write-PCOptiLog "installed LibreHardwareMonitorLib $($script:LhmVersion) with $($script:LhmPackages.Count) packages"
     return $dll
 }
 
@@ -167,18 +184,46 @@ function Install-PCOptiFanPrerequisite {
     return ($msgs -join ' ')
 }
 
+# Loads the library and returns a Computer object. Version mismatches between the library and the
+# System.* packages are common on .NET Framework, so any assembly Windows can't bind exactly is
+# loaded from the library folder by name. Errors say which file is the problem.
+function New-PCOptiComputer {
+    $dll = Find-PCOptiHardwareLib
+    if (-not $dll) { throw "Couldn't find the sensor library. Run Set up fan control again." }
+    $dir = Split-Path $dll
+    if (-not ('PCOptiResolver' -as [type])) {
+        Add-Type -TypeDefinition @'
+using System; using System.IO; using System.Reflection;
+public static class PCOptiResolver {
+    public static string Dir;
+    public static void Install(string dir) { Dir = dir; AppDomain.CurrentDomain.AssemblyResolve += Resolve; }
+    static Assembly Resolve(object sender, ResolveEventArgs e) {
+        string f = Path.Combine(Dir, new AssemblyName(e.Name).Name + ".dll");
+        return File.Exists(f) ? Assembly.LoadFrom(f) : null;
+    }
+}
+'@
+        [PCOptiResolver]::Install($dir)
+    }
+    try {
+        $asm = [Reflection.Assembly]::LoadFrom($dll)
+        $type = $asm.GetType('LibreHardwareMonitor.Hardware.Computer', $true)
+        return [Activator]::CreateInstance($type)
+    }
+    catch {
+        $ex = $_.Exception
+        while ($ex.InnerException) { $ex = $ex.InnerException }
+        $detail = $ex.Message
+        if ($ex -is [Reflection.ReflectionTypeLoadException]) { $detail = (@($ex.LoaderExceptions | ForEach-Object { $_.Message } | Select-Object -Unique) -join ' ') }
+        throw "The sensor library could not start: $detail"
+    }
+}
+
 function Open-PCOptiHardware {
     if ($script:Lhm) { return $script:Lhm }
     if (-not (Test-PCOptiAdmin)) { throw 'Reading fans needs admin rights.' }
     if (-not (Find-PCOptiHardwareLib) -or -not (Test-PCOptiPawnIO)) { $null = Install-PCOptiFanPrerequisite }
-    $dll = Find-PCOptiHardwareLib
-    if (-not $dll) { throw "Couldn't set up the sensor library." }
-    $dir = Split-Path $dll
-    foreach ($dep in (Get-ChildItem $dir -Filter *.dll | Where-Object { $_.Name -ne 'LibreHardwareMonitorLib.dll' })) {
-        try { $null = [Reflection.Assembly]::LoadFrom($dep.FullName) } catch { Write-Verbose "skip $($dep.Name)" }
-    }
-    $null = [Reflection.Assembly]::LoadFrom($dll)
-    $c = New-Object LibreHardwareMonitor.Hardware.Computer
+    $c = New-PCOptiComputer
     $c.IsCpuEnabled = $true; $c.IsGpuEnabled = $true; $c.IsMotherboardEnabled = $true; $c.IsControllerEnabled = $true
     $c.Open()
     $script:Lhm = $c
@@ -321,7 +366,7 @@ function New-PCOptiFanCurve {
 function Invoke-PCOptiFanOptimizer {
     [CmdletBinding()]
     param(
-        [ValidateSet('Cpu', 'Game')][string]$Load = 'Cpu',
+        [ValidateSet('Cpu', 'Gpu', 'Game')][string]$Load = 'Cpu',
         [double]$CpuTarget = 80, [double]$GpuTarget = 75,
         [double]$CpuLimit = 92, [double]$GpuLimit = 85,
         [int]$MaxSecondsPerStep = 90,
@@ -427,10 +472,13 @@ function Invoke-PCOptiFanOptimizer {
         foreach ($c in @($controls | Where-Object Locked)) { Set-PCOptiFanDuty -Control $c -Percent 100 }
 
         # ---- 2. Start the load ----
-        if ($Load -eq 'Cpu') {
-            & $say 'Starting CPU load on all cores...'
-            $pool = [runspacefactory]::CreateRunspacePool(1, [Environment]::ProcessorCount); $pool.Open()
-            for ($i = 0; $i -lt [Environment]::ProcessorCount; $i++) {
+        if ($Load -ne 'Game') {
+            # Cpu: every core. Gpu: the app's 3D test window loads the graphics card; half the cores
+            # run alongside it, like a game's CPU side.
+            $threads = if ($Load -eq 'Gpu') { [math]::Max(1, [int]([Environment]::ProcessorCount / 2)) } else { [Environment]::ProcessorCount }
+            & $say $(if ($Load -eq 'Gpu') { "3D stress test running with CPU load on $threads threads..." } else { 'Starting CPU load on all cores...' })
+            $pool = [runspacefactory]::CreateRunspacePool(1, $threads); $pool.Open()
+            for ($i = 0; $i -lt $threads; $i++) {
                 $ps = [powershell]::Create().AddScript({ $x = 0.0; while ($true) { for ($k = 0; $k -lt 500000; $k++) { $x = [math]::Sqrt($x + $k) } } })
                 $ps.RunspacePool = $pool
                 $jobs += [pscustomobject]@{ Ps = $ps; Handle = $ps.BeginInvoke() }
@@ -705,4 +753,10 @@ switch ($Action) {
     'Apply' { Install-PCOptiFanService }
     'Remove' { Uninstall-PCOptiFanService }
     'Service' { Start-PCOptiFanService }
+    'LibCheck' {
+        $null = Install-PCOptiHardwareLib
+        $c = New-PCOptiComputer
+        $c.IsCpuEnabled = $true
+        'OK: ' + $c.GetType().FullName + ' from ' + $c.GetType().Assembly.Location
+    }
 }

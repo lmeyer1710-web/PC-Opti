@@ -60,3 +60,26 @@ pub fn gpu_driver_version(vendor_is_nvidia: bool, raw: &str) -> String {
     let last5 = &digits[digits.len() - 5..];
     format!("{}.{}", &last5[..3], &last5[3..])
 }
+
+/// What the CPU name says about AMD's 3D V-Cache layout.
+#[derive(Debug, PartialEq, Eq)]
+pub enum VCache {
+    None,
+    /// One die with the cache (5800X3D, 7800X3D, 9800X3D): nothing to schedule.
+    SingleDie,
+    /// Two dies, only one with the cache (7900X3D, 7950X3D, 9900X3D, 9950X3D): Windows must
+    /// keep games on the cache die, which AMD's chipset driver and Game Mode handle.
+    DualDie,
+}
+
+pub fn vcache(cpu: &str) -> VCache {
+    let up = cpu.to_uppercase();
+    let Some(i) = up.find("X3D") else { return VCache::None };
+    let digits: String = up[..i].chars().rev().take_while(|c| c.is_ascii_digit()).collect::<Vec<_>>().into_iter().rev().collect();
+    // Model numbers ending in 900 or 950 are the 12- and 16-core parts with two dies.
+    if digits.len() == 4 && (digits.ends_with("900") || digits.ends_with("950")) {
+        VCache::DualDie
+    } else {
+        VCache::SingleDie
+    }
+}

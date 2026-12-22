@@ -69,6 +69,41 @@ pub fn findings(raw: &Raw, startup_count: usize, today: &str) -> Vec<Finding> {
         });
     }
 
+    // Memory Integrity: Windows turns it on by default from the 13 October 2026 update.
+    // Independent tests measured about 5% lower average FPS, up to 10-15% in some games.
+    match raw.hvci {
+        Some(true) => out.push(f("vbs", "Windows", "Memory Integrity", "info",
+            "Memory Integrity (core isolation) is on. It blocks malicious drivers; in tests it cost games about 5% FPS on average, more in some titles.".into(),
+            "Your call: Windows Security > Device security > Core isolation details > Memory integrity off, then restart. This removes a protection against kernel malware. Benchmark before and after to see if it matters on your PC.", Some("manual"))),
+        Some(false) => out.push(f("vbs", "Windows", "Memory Integrity", "ok", "Off. Windows updates can turn it back on, so this is checked every time.".into(), "", None)),
+        None => {}
+    }
+
+    // Dual-die X3D chips: games belong on the die with the extra cache. AMD's chipset driver
+    // (3D V-Cache Performance Optimizer) and Game Mode steer them there, with the Balanced plan.
+    if parse::vcache(&raw.cpu) == parse::VCache::DualDie {
+        let plan = parse::power_plan(&raw.plan).unwrap_or_default();
+        if !raw.vcache_svc.eq_ignore_ascii_case("Running") {
+            out.push(f("x3d-driver", "CPU", "3D V-Cache scheduling", "problem",
+                format!("Your {} has the extra cache on one of its two dies, but AMD's 3D V-Cache Performance Optimizer isn't running, so games can land on the slower die.", raw.cpu.trim()),
+                "Install the latest AMD chipset driver from amd.com, restart, and keep Game Mode on.", Some("manual")));
+        } else if !plan.eq_ignore_ascii_case("Balanced") {
+            out.push(f("x3d-driver", "CPU", "3D V-Cache scheduling", "warn",
+                format!("The power plan is {plan}. AMD's core parking for dual-die X3D chips is designed around the Balanced plan; other plans can keep games spread over both dies."),
+                "Switch to the Balanced plan: Settings > System > Power > Power mode, or run powercfg /s 381b4222-f694-41f0-9685-ff5bb260df2e.", Some("manual")));
+        } else {
+            out.push(f("x3d-driver", "CPU", "3D V-Cache scheduling", "ok", "AMD's optimizer is running with the Balanced plan.".into(), "", None));
+        }
+    }
+
+    // Interrupt mode: modern drivers use message-signaled interrupts by default. Only an explicit 0
+    // (line-based) is worth flagging; it can cause audio pops and dropped frames.
+    if raw.gpu_msi == Some(0) {
+        out.push(f("gpu-msi", "GPU", "GPU interrupt mode", "warn",
+            "The GPU is set to line-based interrupts instead of message-signaled ones. That can show up as audio crackle or stutter.".into(),
+            "Reinstalling the GPU driver usually restores the default. A restart is needed after any change.", Some("manual")));
+    }
+
     if !winreg_impl::is_elevated() {
         out.push(f("admin", "Windows", "Administrator rights", "warn", "PC-Opti isn't running as administrator, so optimizations that change system settings will fail.".into(), "Close PC-Opti, then open it with Run as administrator.", Some("manual")));
     }

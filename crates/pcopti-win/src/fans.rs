@@ -54,8 +54,19 @@ pub fn setup() -> Result<String, String> {
     run_fans(&["-Action", "Setup", "-DataDir", &data_arg()])
 }
 
-pub fn start_test(game: bool, cpu_target: u32, gpu_target: u32) -> Result<(), String> {
-    spawn_fans(&["-Action", "Test", "-DataDir", &data_arg(), "-Load", if game { "Game" } else { "Cpu" }, "-CpuTarget", &cpu_target.to_string(), "-GpuTarget", &gpu_target.to_string()])
+/// `load` is "cpu", "gpu" (CPU on half the cores while PC-Opti's 3D window loads the card) or "game".
+pub fn load_arg(load: &str) -> Result<&'static str, String> {
+    match load {
+        "cpu" => Ok("Cpu"),
+        "gpu" => Ok("Gpu"),
+        "game" => Ok("Game"),
+        other => Err(format!("Unknown test load \"{other}\"")),
+    }
+}
+
+pub fn start_test(load: &str, cpu_target: u32, gpu_target: u32) -> Result<(), String> {
+    let load = load_arg(load)?;
+    spawn_fans(&["-Action", "Test", "-DataDir", &data_arg(), "-Load", load, "-CpuTarget", &cpu_target.to_string(), "-GpuTarget", &gpu_target.to_string()])
 }
 
 pub fn stop_test() -> Result<(), String> {
@@ -74,6 +85,14 @@ pub fn remove() -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn test_loads_map_to_script_names_and_reject_the_rest() {
+        assert_eq!(super::load_arg("gpu").unwrap(), "Gpu");
+        assert_eq!(super::load_arg("cpu").unwrap(), "Cpu");
+        assert_eq!(super::load_arg("game").unwrap(), "Game");
+        assert!(super::load_arg("rm -rf").is_err());
+    }
+
     use super::*;
 
     #[test]

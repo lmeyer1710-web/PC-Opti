@@ -66,7 +66,8 @@ pub fn apply(reg: &mut dyn Registry, journal: &mut Journal, ids: &[String], now:
         let def = find(tweak_id).ok_or_else(|| format!("{tweak_id} is not a registry tweak"))?;
         for op in def.ops {
             let before = reg.get(op.hive, op.path, op.name)?;
-            if before.as_ref() == Some(&op.value) {
+            let after = op.desired(before.as_ref());
+            if before.as_ref() == Some(&after) {
                 continue;
             }
             journal.entries.insert(
@@ -79,11 +80,11 @@ pub fn apply(reg: &mut dyn Registry, journal: &mut Journal, ids: &[String], now:
                     path: op.path.to_string(),
                     name: op.name.to_string(),
                     before,
-                    after: op.value.clone(),
+                    after: after.clone(),
                     reverted: false,
                 },
             );
-            reg.set(op.hive, op.path, op.name, &op.value)?;
+            reg.set(op.hive, op.path, op.name, &after)?;
             written += 1;
         }
     }
@@ -110,12 +111,48 @@ pub fn revert(reg: &mut dyn Registry, journal: &mut Journal, entry_id: &str) -> 
 }
 
 /// Reverts every un-reverted entry of one tweak, newest first.
+///
+/// If the log has nothing for the tweak (PC-Opti was reinstalled, or the log was deleted) but the
+/// registry still holds the tweaked values, the values are returned to the Windows default instead:
+/// removed, or for a "Key=Value;" string only that one pair removed. Those are the values Windows
+/// has when nobody has set them, so nothing a user or another program chose is lost for these tweaks.
 pub fn revert_tweak(reg: &mut dyn Registry, journal: &mut Journal, tweak_id: &str) -> Result<usize, String> {
     let ids: Vec<String> = journal.entries.iter().filter(|e| e.tweak_id == tweak_id && !e.reverted).map(|e| e.id.clone()).collect();
     for id in &ids {
         revert(reg, journal, id)?;
     }
+    if ids.is_empty() {
+        if let Some(def) = find(tweak_id) {
+            let mut undone = 0;
+            for op in &def.ops {
+                let cur = reg.get(op.hive, op.path, op.name)?;
+                let Some(cur) = cur else { continue };
+                if cur != op.desired(Some(&cur)) {
+                    continue;
+                }
+                match (&cur, op.kv, &op.value) {
+                    (RegValue::Str(text), true, RegValue::Str(pair)) => {
+                        let key = pair.split_once('=').map_or(pair.as_str(), |(k, _)| k);
+                        let rest = remove_kv(text, key);
+                        if rest.is_empty() { reg.delete(op.hive, op.path, op.name)? } else { reg.set(op.hive, op.path, op.name, &RegValue::Str(rest))? }
+                    }
+                    _ => reg.delete(op.hive, op.path, op.name)?,
+                }
+                undone += 1;
+            }
+            return Ok(undone);
+        }
+    }
     Ok(ids.len())
+}
+
+fn remove_kv(current: &str, key: &str) -> String {
+    current
+        .split(';')
+        .map(str::trim)
+        .filter(|p| !p.is_empty() && !p.split_once('=').map_or(*p, |(k, _)| k).eq_ignore_ascii_case(key))
+        .map(|p| format!("{p};"))
+        .collect()
 }
 
 #[cfg(test)]
