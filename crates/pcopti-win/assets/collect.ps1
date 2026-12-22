@@ -473,6 +473,13 @@ $Collectors['crash.config'] = {
   } catch { Add-Fact 'crash.config.page_files' $null (Get-FailState $_) $src 'send' }
 }
 
+# How long each Windows start took, from Windows' own startup timing (milliseconds). Only the times are read.
+$Collectors['boot'] = {
+  Add-EventGroup 'boot.time' 'Microsoft-Windows-Diagnostics-Performance/Operational' 'Microsoft-Windows-Diagnostics-Performance' 100 'send' {
+    param($d) Select-Fields $d 'BootTime', 'MainPathBootTime', 'BootPostBootTime'
+  }
+}
+
 # What each drive says about itself. Drives are numbered; names and serial numbers are never read into facts.
 # The reliability counters often need administrator rights; when denied they stay "not checked".
 $Collectors['storage'] = {
@@ -776,6 +783,7 @@ $Owns = @{
   'crash.files' = @('crash.dump_count', 'crash.dump#*', 'crash.full_dump_present', 'gpu.live_report_count')
   'crash.config' = @('crash.config.*', 'gpu.config.*', 'driver.verifier.drivers')
   'storage' = @('disk.health#*', 'disk.wear#*', 'disk.media_errors#*')
+  'boot' = @('boot.time')
   'wifi.adapters' = @('wifi.adapter_count', 'wifi.adapter.*', 'net.virtual_adapters')
   'wifi.events' = @('wifi.connected', 'wifi.connect_failed', 'wifi.disconnected', 'wifi.security_event#*', 'wifi.excluded_other_interface', 'wifi.limited_connectivity', 'wifi.adapter_reset', 'wifi.driver_installed')
   'gpu.throttle' = @('gpu.throttle#*')

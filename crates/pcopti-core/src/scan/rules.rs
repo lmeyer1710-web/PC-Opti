@@ -42,7 +42,7 @@ pub fn evaluate(file: &FactFile, now: Time) -> Report {
     for rule in [
         crash_bugcheck, crash_power_loss, crash_freeze, crash_no_evidence, hw_whea_fatal, hw_whea_corrected, gpu_hang,
         gpu_tdr_override, gpu_throttle, wifi_driver_drops, wifi_after_sleep, wifi_power_saving, wifi_new_driver, net_upstream_down, svc_disabled,
-        boot_nondefault, driver_verifier_on, disk_errors, disk_health, self_tweak_suspect,
+        boot_nondefault, driver_verifier_on, disk_errors, disk_health, boot_slower, self_tweak_suspect,
     ] {
         if let Some(x) = rule(&f) {
             findings.push(x);
@@ -289,6 +289,27 @@ fn driver_verifier_on(f: &Facts) -> Option<Finding> {
 
 fn disk_errors(f: &Facts) -> Option<Finding> {
     if f.records("disk.event#153", 7).len() >= 3 { finding("disk.errors", vec!["disk.event#153".into()]) } else { None }
+}
+
+fn median(mut v: Vec<i64>) -> i64 {
+    v.sort_unstable();
+    v[v.len() / 2]
+}
+
+/// The newest three starts took at least half as long again as the earlier ones in the window, and at least
+/// 20 seconds more. Uses medians so one odd start moves nothing, and needs three earlier starts to compare with.
+/// It says it got slower, never why.
+fn boot_slower(f: &Facts) -> Option<Finding> {
+    // Newest first. A record with no readable BootTime (milliseconds) is left out.
+    // Sorted here by time: the order of records in a file is whatever the collector got from Windows.
+    let mut starts: Vec<(Time, i64)> = f.records("boot.time", WINDOW_DAYS).iter().filter_map(|r| Some((r.at, code(r, "BootTime")?.parse::<i64>().ok()?))).filter(|(_, t)| *t > 0).collect();
+    starts.sort_by(|a, b| b.0.cmp(&a.0));
+    let times: Vec<i64> = starts.into_iter().map(|(_, t)| t).collect();
+    if times.len() < 6 {
+        return None;
+    }
+    let (recent, earlier) = (median(times[..3].to_vec()), median(times[3..].to_vec()));
+    if recent * 2 >= earlier * 3 && recent - earlier >= 20_000 { finding("boot.slower", vec!["boot.time".into()]) } else { None }
 }
 
 /// What the drive says about itself. No prediction: a drive can fail with no warning, and a quiet answer here
