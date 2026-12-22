@@ -118,6 +118,33 @@ async fn revert_registry_tweak(id: String) -> Result<usize, String> {
     .await
 }
 
+/// Values that hold a tweak's setting although Lathe has no record of setting them. The screen shows these and
+/// says "Lathe didn't set this, so there is nothing to undo"; a reset is offered only where `default` is set.
+#[tauri::command]
+async fn get_unlogged_tweak(id: String) -> Result<Vec<journal::Unlogged>, String> {
+    blocking(move || {
+        let j = Journal::try_load(&journal_path())?;
+        journal::unlogged(&WinRegistry, &j, &id)
+    })
+    .await
+}
+
+/// Puts the unlogged values of one tweak back to the Windows default, where that default is known. The screen
+/// must first confirm, naming each value that will be replaced. The change is logged and can be undone.
+#[tauri::command]
+async fn reset_tweak_to_default(id: String) -> Result<usize, String> {
+    blocking(move || {
+        let _guard = WRITE_LOCK.lock().map_err(|_| "Another change is running".to_string())?;
+        let path = journal_path();
+        let mut j = Journal::try_load(&path)?;
+        let mut reg = WinRegistry;
+        let result = journal::reset_to_default(&mut reg, &mut j, &id, &pcopti_win::now_local(), &mut |j| j.save(&path));
+        j.save(&path)?;
+        result
+    })
+    .await
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct LogRow {
@@ -668,6 +695,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             saves::saves_status, saves::saves_download, saves::saves_for_game, saves::saves_backup, saves::saves_restore,
+            get_unlogged_tweak, reset_tweak_to_default,
             history::get_timeline, history::get_whats_new, history::get_since_fine, history::get_reset_tweaks, history::get_history_snapshots, history::mark_fine, history::clear_fine,
             app_version,
             get_data_sizes, preview_trim, trim_old_data,
