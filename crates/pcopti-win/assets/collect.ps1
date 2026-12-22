@@ -19,7 +19,9 @@ param(
   # Where the real Wi-Fi names and adapter IDs go. Default: next to -OutFile, named *.aliases.json.
   [string]$AliasFile,
   [ValidateRange(1, 365)][int]$Days = 30,
-  [ValidateRange(5, 300)][int]$CollectorTimeoutSeconds = 45
+  [ValidateRange(5, 300)][int]$CollectorTimeoutSeconds = 45,
+  # All collectors together. One that would start after this is skipped and listed as not measured.
+  [ValidateRange(20, 280)][int]$TotalBudgetSeconds = 150
 )
 
 $ErrorActionPreference = 'Stop'
@@ -790,7 +792,14 @@ $Owns = @{
   'net.context' = @('power.*', 'net.dhcp_problem', 'net.dns_timeout', 'svc.start#*', 'wifi.power_plan_saving#*')
 }
 
+$overall = [Diagnostics.Stopwatch]::StartNew()
 foreach ($id in $Collectors.Keys) {
+  $left = $TotalBudgetSeconds - $overall.Elapsed.TotalSeconds
+  if ($left -lt 2) {
+    # Out of time: not started at all, so everything it owns is "not measured", never "fine".
+    [void]$status.Add([ordered]@{ id = $id; state = 'skipped'; ms = 0; note = 'total time budget used up'; owns = $Owns[$id] })
+    continue
+  }
   # Each collector has its own list, so one that was stopped cannot add facts to a finished report.
   $sink = [Collections.ArrayList]::Synchronized((New-Object Collections.ArrayList))
   $watch = [Diagnostics.Stopwatch]::StartNew()
@@ -802,7 +811,7 @@ foreach ($id in $Collectors.Keys) {
   $ps.Runspace = $rs
   [void]$ps.AddScript($Common.ToString() + "`n" + $Collectors[$id].ToString())
   $run = $ps.BeginInvoke()
-  if ($run.AsyncWaitHandle.WaitOne($CollectorTimeoutSeconds * 1000)) {
+  if ($run.AsyncWaitHandle.WaitOne([int]([Math]::Min($CollectorTimeoutSeconds, $left) * 1000))) {
     try { [void]$ps.EndInvoke($run) } catch { $state = 'error'; $note = $_.Exception.GetBaseException().GetType().Name }
     $ps.Dispose(); $rs.Dispose()
   } else {
