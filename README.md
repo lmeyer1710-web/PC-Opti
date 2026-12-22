@@ -11,11 +11,11 @@ Project site: <https://lmeyer1710-web.github.io/PC-Opti/> (once GitHub Pages is 
 ## What it does
 
 - **Health check.** A quick check of the usual suspects (refresh rate, Resizable BAR, drivers, RAM speed, game drive, startup load, Memory Integrity), each with a plain explanation and what to do about it.
-- **Full scan.** A deeper, **read-only** look at crashes, Wi-Fi drops, disk and driver trouble. It reports and explains. It changes nothing. [How the scan works](docs/guide/scan.md).
+- **Full scan.** A deeper look at crashes, Wi-Fi drops, disk and driver trouble. The scan itself is **read-only**: it reports and explains. After it, Lathe can fix up to four wrong settings (next release), never on the first scan of a PC, with a restore point first and an Undo for each. [How the scan works](docs/guide/scan.md).
 - **Optimizations.** A table of tweaks (power, NVIDIA, AMD, network, services, visual effects). Each shows exactly what it changes, how risky it is and whether it is applied. Nothing is applied until you press **Apply selected** and read the list of exact changes. [Optimizations](docs/guide/undo-and-restore.md#applying-tweaks).
 - **Restore & log.** Windows restore points, plus a log of every change Lathe made, each with a **Revert**. [Undo and restore points](docs/guide/undo-and-restore.md).
 - **Game profiles.** Tweaks that apply only while a given game runs, and are put back when it closes.
-- **Benchmarks, Fans, Overview.** Frame-time runs compared against a baseline, fan curves, and live temperatures and load.
+- **Benchmarks, Fans, Overview.** Frame-time runs compared against a baseline, fan curves, and live temperatures and load. After you change tweaks, Benchmarks says whether the numbers moved more than normal run-to-run noise ("Did it help?", next release). [Benchmarks](docs/guide/benchmarks.md).
 - **WiFi radar (preview).** Watches how the signal of the networks your PC already sees changes, and shows when something moves near the PC. [WiFi radar](docs/guide/radar.md).
 
 ## Install
@@ -23,7 +23,7 @@ Project site: <https://lmeyer1710-web.github.io/PC-Opti/> (once GitHub Pages is 
 1. Open the [Releases page](https://github.com/lmeyer1710-web/PC-Opti/releases) and download the newest `PC-Opti_<version>_x64-setup.exe` (the installer keeps the old name for now). An `.msi` may be attached as well; the setup `.exe` is the one to use.
 2. Run it. It installs for your user only, to `%LOCALAPPDATA%\PC-Opti`, with no administrator prompt.
 3. **Windows SmartScreen will say "Windows protected your PC".** The installer is not code-signed yet, so Windows doesn't know the publisher. Click **More info**, then **Run anyway**. If you'd rather check first, GitHub shows a SHA-256 next to each file on the release page; compare it with `Get-FileHash <file>` in PowerShell.
-4. Start Lathe from the Start menu.
+4. Start Lathe from the Start menu. The first time, a short welcome says that Lathe checks the PC, makes a restore point before changing anything, and lets you revert changes. **Run a health check** or **Not now**.
 
 Some features need administrator rights (restore points, services, fan control). Lathe tells you when it does.
 
@@ -37,7 +37,7 @@ The installer isn't code-signed, so protect the GitHub account that publishes re
 
 ## Privacy
 
-- **The scan runs on your PC.** The collector only reads. It changes no setting, service, driver, log or registry value.
+- **The scan runs on your PC.** The collector only reads. It changes no setting, service, driver, log or registry value. Fixes are a separate, logged step.
 - **Claude is optional and opt-in.** If you save a Claude API key and tick "Ask Claude", Lathe first shows you the **exact text** it would send and lets you press **Skip Claude**. Your name, the PC's name, Wi-Fi names, addresses and serial numbers are left out or replaced (a network becomes `network-1`). Nothing is sent without your press of **Send**.
 - **The API key** is stored in Windows Credential Manager for your account. It is never shown again and never given to the app's web view.
 - **No uploads of crash dumps or logs.** Claude's answers are shown as opinions and never run anything: Lathe doesn't run commands an AI wrote.
@@ -49,7 +49,7 @@ The installer isn't code-signed, so protect the GitHub account that publishes re
 
 Said plainly, so nothing here surprises you:
 
-- **The full scan only reports.** It applies no fixes. (Automatic fixes are being built and are not in a release yet.)
+- **Automatic fixes are new** (next release) and have not run on a real PC yet. The scan itself only reads.
 - **Little has been run on real Windows PCs so far.** The scan, the radar and the automatic update install were built and tested mostly on test machines and by reading the code. Compare what the scan reports with what you see in Windows (Event Viewer, Device Manager) before you act on it.
 - **The radar is a preview.** It senses movement near the PC from how the signal wobbles. It doesn't know who or what moved, and it can false-alarm on a noisy link.
 - **Not code-signed.** SmartScreen will warn, and antivirus may too.
@@ -93,8 +93,10 @@ The look is governed by [`style.md`](style.md): stock Mantine components, one th
 ## Documentation
 
 - [Full scan](docs/guide/scan.md)
+- [Benchmarks and "Did it help?"](docs/guide/benchmarks.md)
 - [WiFi radar](docs/guide/radar.md)
 - [Undo and restore points](docs/guide/undo-and-restore.md)
+- [FAQ](docs/guide/faq.md)
 - [How updates work](docs/updates.md)
 - [Layout spec](docs/layout-spec.md)
 

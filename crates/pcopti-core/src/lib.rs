@@ -14,8 +14,11 @@ pub mod registry;
 pub mod restore_frequency;
 pub mod scan;
 pub mod startup;
+pub mod shader_cache;
 pub mod tweaks;
 pub mod updates;
+pub mod upscaler_view;
+pub mod upscalers;
 pub mod watcher;
 
 pub use journal::{apply, revert, Journal, JournalEntry};
