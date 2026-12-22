@@ -39,7 +39,7 @@ fn is_frame(l: &str) -> bool {
 /// "C:\Users\louis\Desktop" becomes "C:\Users\<you>\Desktop". Case-insensitive on "users", both slash kinds.
 /// The name ends at the next slash, so a folder name with a space is hidden whole.
 fn hide_user(s: &str) -> String {
-    let lower = s.to_lowercase();
+    let lower = s.to_ascii_lowercase();
     let mut out = String::new();
     let mut i = 0;
     loop {
@@ -93,6 +93,14 @@ pub fn append(existing: &str, stamp: &str, new: &[String]) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_non_ascii_letter_before_the_users_folder_does_not_shift_the_hiding() {
+        // "İ" lowercases to more bytes than it has, which used to move the cut and leak part of the name.
+        let out = hide_user("İİ C:\\Users\\louis\\Desktop and Ünï C:\\USERS\\Zoë Müller\\x");
+        assert!(!out.contains("louis") && !out.contains("Zo") && !out.contains("ller"), "{out}");
+        assert!(out.contains("Users\\<you>\\Desktop") && out.contains("USERS\\<you>\\x"), "{out}");
+    }
+
     use super::*;
 
     fn file(json: serde_json::Value) -> FactFile {
