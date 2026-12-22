@@ -421,6 +421,7 @@ pub fn run() {
             claude_key_clear,
             scan::scan_collect,
             scan::scan_claude,
+            scan::scan_cancel,
             fan_status,
             fan_setup,
             fan_start_test,

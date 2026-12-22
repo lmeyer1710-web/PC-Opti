@@ -10,6 +10,13 @@ pub const SCRIPT: &str = include_str!("../assets/collect.ps1");
 /// The whole run may not take longer than this. Each collector inside has its own, shorter limit.
 pub const LIMIT_SECS: u64 = 300;
 
+static CANCEL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Stops a scan that is running. The script is killed and its folder deleted; it had changed nothing.
+pub fn cancel() {
+    CANCEL.store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
 pub struct Collected {
     /// `pcopti.facts` JSON, with aliases (network-1, adapter-1) in place of real names.
     pub facts_json: String,
@@ -25,6 +32,7 @@ pub fn collect() -> Result<Collected, String> {
     use std::time::{Duration, Instant};
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
+    CANCEL.store(false, std::sync::atomic::Ordering::SeqCst);
     let base = crate::powershell::fans_dir().parent().map(|p| p.join("scan")).ok_or("No data folder")?;
     // Old folders from a scan that was cut short.
     let _ = std::fs::remove_dir_all(&base);
@@ -59,6 +67,11 @@ pub fn collect() -> Result<Collected, String> {
         let status = loop {
             match child.try_wait().map_err(|e| e.to_string())? {
                 Some(st) => break st,
+                None if CANCEL.load(std::sync::atomic::Ordering::SeqCst) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err("The scan was cancelled. Nothing was changed.".into());
+                }
                 None if start.elapsed() > Duration::from_secs(LIMIT_SECS) => {
                     let _ = child.kill();
                     let _ = child.wait();

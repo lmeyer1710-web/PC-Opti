@@ -107,3 +107,9 @@ pub async fn scan_claude() -> Result<ClaudeAnswer, String> {
         Analysis::NotRun { why, .. } => Ok(ClaudeAnswer { opinions: vec![], claude: "failed", note: Some(why.message().into()) }),
     }
 }
+
+/// Stops the collector if a scan is running. Harmless otherwise.
+#[tauri::command]
+pub fn scan_cancel() {
+    pcopti_win::collector::cancel();
+}

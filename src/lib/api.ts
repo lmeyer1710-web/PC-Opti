@@ -253,10 +253,12 @@ async function runRealScan(o: ScanOptions, hooks: ScanHooks): Promise<ScanReport
   const timer = setInterval(() => {
     if (i < lastCollect) { i++; hooks.onStep(i, names.length, names[i]) }
   }, 4000)
+  const stop = () => { void call("scan_cancel").catch(() => undefined) }
+  hooks.signal?.addEventListener("abort", stop, { once: true })
   let res: { report: ScanReport; sentText: string | null; claudeStatus: ScanReport["claude"] }
   try {
     res = await invokeText("scan_collect", { options: o })
-  } finally { clearInterval(timer) }
+  } finally { clearInterval(timer); hooks.signal?.removeEventListener("abort", stop) }
   if (hooks.signal?.aborted) throw abortError()
   const report = res.report
   report.claude = "off"
