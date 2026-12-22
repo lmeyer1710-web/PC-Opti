@@ -22,6 +22,7 @@ const subscribe = (l: () => void) => { listeners.add(l); return () => { listener
 /** True when animations may play: the Settings switch is on and Windows has not asked for reduced motion. */
 export function useMotion(): boolean {
   const setting = useSyncExternalStore(subscribe, read, () => true)
-  const reduced = useReducedMotion()
+  // Read the preference before the first paint, so a person who asked for reduced motion never sees a blank frame.
+  const reduced = useReducedMotion(undefined, { getInitialValueInEffect: false })
   return setting && !reduced
 }
