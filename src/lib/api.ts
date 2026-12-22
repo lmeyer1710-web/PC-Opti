@@ -2,6 +2,7 @@
 // returns realistic mock data; the Tauri build will route the same calls to Rust
 // commands (registry, services, power plans, NVAPI) later.
 
+import { sampleComparison, type Comparison } from "@/lib/scanCompare"
 import { sampleReset, sampleScans, sampleSinceFine, sampleTimeline, type ResetTweak, type ScanPoint, type SinceFine, type TimelineEvent } from "@/lib/history"
 import { getAutoFixLevel, sampleReport, setAutoFixLevel, stepNames, type AutoFixLevel, type ScanFinding, type ScanOptions, type ScanReport, type Scenario } from "@/lib/scan"
 import { sampleBackups, sampleUpgrades, type GameUpgrade, type UpgradeBackup } from "@/lib/upgrades"
@@ -912,6 +913,10 @@ export const api = {
   async getHistorySnapshots(): Promise<ScanPoint[]> {
     if (isTauri()) return call<ScanPoint[]>("get_history_snapshots")
     return sampleScans.map((s) => ({ ...s, fine: s.takenAt === fineAt }))
+  },
+  async compareScans(a: string, b: string): Promise<Comparison> {
+    if (isTauri()) return call<Comparison>("compare_scans", { a, b })
+    return sampleComparison(a, b, sampleScans[sampleScans.length - 1].takenAt)
   },
   async markFine(takenAt: string): Promise<void> {
     if (isTauri()) { await call("mark_fine", { takenAt }); return }
