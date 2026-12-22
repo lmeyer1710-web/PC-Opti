@@ -2,6 +2,7 @@
 //! saying so, so the app still builds and the UI falls back to sample data.
 
 pub mod fans;
+pub mod games;
 pub mod health;
 pub mod powershell;
 pub mod restore;

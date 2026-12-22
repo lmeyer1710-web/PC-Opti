@@ -87,6 +87,30 @@ mod imp {
     pub fn read_string(path: &str, name: &str) -> String {
         RegKey::predef(HKEY_LOCAL_MACHINE).open_subkey_with_flags(path, KEY_READ).and_then(|k| k.get_value::<String, _>(name)).unwrap_or_default()
     }
+
+    /// Everything in Windows' installed-programs list (all three Uninstall locations).
+    pub fn installed_programs() -> Vec<InstalledProgram> {
+        let mut out = Vec::new();
+        let unins = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall";
+        let unins32 = r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall";
+        for (hive, path) in [(HKEY_LOCAL_MACHINE, unins), (HKEY_LOCAL_MACHINE, unins32), (HKEY_CURRENT_USER, unins)] {
+            let Ok(root) = RegKey::predef(hive).open_subkey_with_flags(path, KEY_READ) else { continue };
+            for name in root.enum_keys().flatten() {
+                let Ok(k) = root.open_subkey_with_flags(&name, KEY_READ) else { continue };
+                let get = |v: &str| k.get_value::<String, _>(v).unwrap_or_default();
+                let display = get("DisplayName");
+                if !display.is_empty() {
+                    out.push(InstalledProgram { name: display, publisher: get("Publisher"), location: get("InstallLocation") });
+                }
+            }
+        }
+        out
+    }
+
+    /// A string value under HKEY_CURRENT_USER, or "" if it is missing.
+    pub fn read_user_string(path: &str, name: &str) -> String {
+        RegKey::predef(HKEY_CURRENT_USER).open_subkey_with_flags(path, KEY_READ).and_then(|k| k.get_value::<String, _>(name)).unwrap_or_default()
+    }
 }
 
 #[cfg(not(windows))]
@@ -113,6 +137,20 @@ mod imp {
     pub fn read_string(_: &str, _: &str) -> String {
         String::new()
     }
+    pub fn read_user_string(_: &str, _: &str) -> String {
+        String::new()
+    }
+    pub fn installed_programs() -> Vec<InstalledProgram> {
+        vec![]
+    }
 }
 
-pub use imp::{is_elevated, read_string, startup_programs};
+/// One line of Windows' installed-programs list.
+#[derive(Debug, Clone)]
+pub struct InstalledProgram {
+    pub name: String,
+    pub publisher: String,
+    pub location: String,
+}
+
+pub use imp::{installed_programs, is_elevated, read_string, read_user_string, startup_programs};

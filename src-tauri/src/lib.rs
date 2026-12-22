@@ -166,6 +166,12 @@ async fn fan_start_test(game: bool, cpu_target: u32, gpu_target: u32) -> Result<
     blocking(move || pcopti_win::fans::start_test(game, cpu_target, gpu_target)).await
 }
 
+/// Installed games found on this PC's drives (Steam, Epic, Xbox, EA, GOG...).
+#[tauri::command]
+async fn scan_games() -> Result<Vec<pcopti_core::games::FoundGame>, String> {
+    blocking(pcopti_win::games::scan).await
+}
+
 #[tauri::command]
 async fn fan_stop_test() -> Result<(), String> {
     blocking(pcopti_win::fans::stop_test).await
@@ -202,7 +208,8 @@ pub fn run() {
             fan_start_test,
             fan_stop_test,
             fan_apply,
-            fan_remove
+            fan_remove,
+            scan_games
         ])
         .run(tauri::generate_context!())
         .expect("error while running PC-Opti");

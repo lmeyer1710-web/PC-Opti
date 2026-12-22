@@ -105,8 +105,10 @@ export interface GameProfile {
 export interface Game {
   id: string
   name: string
-  store: "Steam" | "Epic" | "Battle.net" | "EA"
+  /** Where it was found: Steam, Epic, Xbox, EA, Rockstar, Other... */
+  store: string
   exe: string
+  /** "YYYY-MM-DD HH:MM", or "" when the store does not record it. */
   lastPlayed: string
   profileActive: boolean
   profile: GameProfile
@@ -270,6 +272,13 @@ const games: Game[] = [
   { id: "hd2", name: "Helldivers 2", store: "Steam", exe: "helldivers2.exe", lastPlayed: "2026-12-09 23:55", profileActive: true, profile: defaultProfile() },
   { id: "fc25", name: "EA Sports FC 25", store: "EA", exe: "FC25.exe", lastPlayed: "2026-11-30 18:20", profileActive: false, profile: defaultProfile() },
 ]
+
+interface ScannedGame { id: string; name: string; store: string; exe: string; installDir: string; lastPlayed: number }
+const PROFILES_KEY = "pcopti.profiles"
+let scanned: Game[] = []
+const loadProfiles = (): Record<string, { profile: GameProfile; active: boolean }> => {
+  try { return JSON.parse(localStorage.getItem(PROFILES_KEY) ?? "{}") } catch { return {} }
+}
 
 const restorePoints: RestorePoint[] = ([
   { id: "rp4", created: "2026-12-18 02:10:44", description: "PC-Opti: before 3 changes", type: "Before change", sizeMb: 412 },
@@ -529,8 +538,33 @@ export const api = {
     emit(`Applied ${todo.length} ${todo.length === 1 ? "optimization" : "optimizations"}${opts.createRestorePoint ? " after a restore point" : ""}`, "restore")
   },
 
-  async getGames(): Promise<Game[]> { return games.map((g) => ({ ...g, profile: structuredClone(g.profile) })) },
+  /** Installed games. In the app this scans the PC's drives; in the browser preview it is sample data. */
+  async getGames(): Promise<Game[]> {
+    if (isTauri()) {
+      const found = await call<ScannedGame[]>("scan_games")
+      const saved = loadProfiles()
+      scanned = found.map((f) => ({
+        id: f.id,
+        name: f.name,
+        store: f.store,
+        exe: f.exe,
+        lastPlayed: f.lastPlayed ? stamp(new Date(f.lastPlayed * 1000)).slice(0, 16) : "",
+        profileActive: saved[f.id]?.active ?? false,
+        profile: saved[f.id]?.profile ?? defaultProfile(),
+      }))
+      return structuredClone(scanned)
+    }
+    return games.map((g) => ({ ...g, profile: structuredClone(g.profile) }))
+  },
   async saveProfile(id: string, profile: GameProfile, active = true): Promise<void> {
+    if (isTauri()) {
+      const g = scanned.find((x) => x.id === id)
+      const saved = loadProfiles()
+      saved[id] = { profile, active }
+      localStorage.setItem(PROFILES_KEY, JSON.stringify(saved))
+      if (g) emit(active ? `Saved profile: ${g.name}` : `Profile off: ${g.name}`)
+      return
+    }
     const g = games.find((x) => x.id === id)
     if (g) { g.profile = structuredClone(profile); g.profileActive = active; emit(active ? `Saved profile: ${g.name}` : `Profile off: ${g.name}`) }
     await wait(150)
