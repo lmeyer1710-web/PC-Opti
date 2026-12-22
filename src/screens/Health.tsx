@@ -5,6 +5,7 @@ import { Alert, Anchor, Button, Collapse, Group, Popover, Stack, Table, Text } f
 import { useDisclosure } from "@mantine/hooks"
 import { notifications } from "@mantine/notifications"
 import { ChangeDialog } from "@/components/ChangeDialog"
+import { PcFacts } from "@/components/PcFacts"
 import { PageHeader } from "@/components/PageHeader"
 import { SeverityBadge } from "@/components/Severity"
 import { api, isTauri, type HealthFinding, type Severity } from "@/lib/api"
@@ -184,6 +185,8 @@ function QuickCheck({ onFullScan }: { onFullScan?: () => void }) {
           </Collapse>
         </Stack>
       )}
+
+      <PcFacts />
 
       <ChangeDialog
         opened={!!fixing}
