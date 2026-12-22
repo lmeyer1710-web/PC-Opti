@@ -51,7 +51,7 @@ pub fn evaluate_touching(file: &FactFile, now: Time) -> (Report, Vec<String>) {
     for rule in [
         crash_bugcheck, crash_power_loss, crash_freeze, crash_no_evidence, hw_whea_fatal, hw_whea_corrected, gpu_hang,
         gpu_tdr_override, gpu_throttle, wifi_driver_drops, wifi_after_sleep, wifi_power_saving, wifi_new_driver, net_upstream_down, svc_disabled,
-        boot_nondefault, driver_verifier_on, disk_errors, disk_health, boot_slower, self_tweak_suspect,
+        boot_nondefault, driver_verifier_on, disk_errors, disk_health, update_repeated_failure, boot_slower, self_tweak_suspect,
     ] {
         if let Some(x) = rule(&f) {
             findings.push(x);
@@ -354,6 +354,15 @@ fn disk_health(f: &Facts) -> Option<Finding> {
     }
     ev.sort();
     if ev.is_empty() { None } else { finding("disk.health", ev) }
+}
+
+/// WindowsUpdateClient event 20, "Installation failure: Windows failed to install the following update with error",
+/// three or more times in 14 days (Microsoft Learn archive, "Event ID 20 - WUA Update Installation", Windows Server
+/// 2008 page dated 2010-02-02, the only Microsoft page found for the id; the event is still logged by current Windows,
+/// which that page does not say). Counts failed attempts, not different updates: one stuck update retried daily counts
+/// each time. It says updates failed to install, never why, and promises nothing about fixing it.
+fn update_repeated_failure(f: &Facts) -> Option<Finding> {
+    if f.records("update.install_failed", 14).len() >= 3 { finding("update.repeated-failure", vec!["update.install_failed".into()]) } else { None }
 }
 
 /// The first failure came within 72 hours after a change PC-Opti made. This is a flag to look, not a verdict.
