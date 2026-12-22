@@ -16,6 +16,7 @@ const Profiles = lazy(() => import("@/screens/Profiles").then((m) => ({ default:
 const RestoreLog = lazy(() => import("@/screens/RestoreLog").then((m) => ({ default: m.RestoreLog })))
 const SettingsScreen = lazy(() => import("@/screens/Settings").then((m) => ({ default: m.SettingsScreen })))
 const Sonar = lazy(() => import("@/screens/Sonar").then((m) => ({ default: m.Sonar })))
+const MouseTest = lazy(() => import("@/screens/MouseTest").then((m) => ({ default: m.MouseTest })))
 const Upgrades = lazy(() => import("@/screens/Upgrades").then((m) => ({ default: m.Upgrades })))
 const Radar = lazy(() => import("@/screens/Radar").then((m) => ({ default: m.Radar })))
 
@@ -27,6 +28,7 @@ const screens: { id: ScreenId; label: string; el: React.ComponentType }[] = [
   { id: "fans", label: "Fans", el: Fans },
   { id: "radar", label: "WiFi radar", el: Radar },
   { id: "sonar", label: "Desk sonar", el: Sonar },
+  { id: "mouse", label: "Mouse test", el: MouseTest },
   { id: "profiles", label: "Game profiles", el: Profiles },
   { id: "upgrades", label: "Game upgrades", el: Upgrades },
   { id: "restore", label: "Restore & log", el: RestoreLog },
@@ -34,7 +36,7 @@ const screens: { id: ScreenId; label: string; el: React.ComponentType }[] = [
 ]
 
 // Grouped by job: check, tune, measure, then the app itself.
-const groups: ScreenId[][] = [["overview", "health"], ["optimizations", "profiles", "upgrades", "fans"], ["benchmarks", "radar", "sonar"], ["restore", "settings"]]
+const groups: ScreenId[][] = [["overview", "health"], ["optimizations", "profiles", "upgrades", "fans"], ["benchmarks", "radar", "sonar", "mouse"], ["restore", "settings"]]
 
 const fromHash = (): ScreenId => {
   const h = window.location.hash.replace("#/", "").split("?")[0]
