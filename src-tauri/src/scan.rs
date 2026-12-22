@@ -342,25 +342,55 @@ pub fn scan_support_report() -> Result<String, String> {
 /// existing one.
 #[tauri::command]
 pub fn save_support_report(_text: Option<String>) -> Result<String, String> {
+    write_download("Lathe-support-report", "txt", &build_support_report()?)
+}
+
+/// Writes `text` as a new file in Downloads and returns its path. Never replaces a file: a taken name gets a number.
+fn write_download(prefix: &str, ext: &str, text: &str) -> Result<String, String> {
     use std::io::Write;
-    let text = build_support_report()?;
     let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).ok_or("Could not find your user folder.")?;
     let dir = std::path::PathBuf::from(home).join("Downloads");
     std::fs::create_dir_all(&dir).map_err(|e| format!("Could not open Downloads: {e}"))?;
     let stamp = pcopti_win::now_local().replace([' ', ':'], "-");
     for n in 0..100 {
-        let name = if n == 0 { format!("Lathe-support-report-{stamp}.txt") } else { format!("Lathe-support-report-{stamp}-{n}.txt") };
+        let name = if n == 0 { format!("{prefix}-{stamp}.{ext}") } else { format!("{prefix}-{stamp}-{n}.{ext}") };
         let path = dir.join(name);
         match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
             Ok(mut f) => {
-                f.write_all(text.as_bytes()).map_err(|e| format!("Could not save the report: {e}"))?;
+                f.write_all(text.as_bytes()).map_err(|e| format!("Could not save the file: {e}"))?;
                 return Ok(path.display().to_string());
             }
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(e) => return Err(format!("Could not save the report: {e}")),
+            Err(e) => return Err(format!("Could not save the file: {e}")),
         }
     }
     Err("Could not find a free file name in Downloads.".into())
+}
+
+/// The scan report as Markdown (`"md"`) or one HTML page (`"html"`), redacted, built from the last scan. This is the
+/// preview: the saved file is built again by `scan_report_save`, so what is written never depends on the web view.
+fn build_report(format: &str) -> Result<(String, &'static str), String> {
+    let s = SESSION.lock().unwrap();
+    let s = s.as_ref().ok_or("There is no scan to report on. Run a scan first.")?;
+    let view = scan::view(&s.file, &s.report, s.input.as_ref(), s.now, String::new());
+    let private: Vec<String> = ["USERNAME", "COMPUTERNAME", "USERDOMAIN"].iter().filter_map(|k| std::env::var(k).ok()).collect();
+    match format {
+        "md" => Ok((scan::report_markdown(&view, env!("CARGO_PKG_VERSION"), &private), "md")),
+        "html" => Ok((scan::report_html(&view, env!("CARGO_PKG_VERSION"), &private), "html")),
+        _ => Err("Choose Markdown or HTML.".into()),
+    }
+}
+
+#[tauri::command]
+pub fn scan_report_text(format: String) -> Result<String, String> {
+    build_report(&format).map(|(t, _)| t)
+}
+
+/// Saves the report into Downloads and returns where. Nothing is uploaded.
+#[tauri::command]
+pub fn scan_report_save(format: String) -> Result<String, String> {
+    let (text, ext) = build_report(&format)?;
+    write_download("Lathe-scan-report", ext, &text)
 }
 
 #[derive(serde::Serialize)]

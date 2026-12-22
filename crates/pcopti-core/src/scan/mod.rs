@@ -14,6 +14,7 @@ mod diagnosis;
 mod fact;
 pub mod known_issues;
 mod rules;
+mod report_export;
 mod support;
 mod view;
 
@@ -23,6 +24,7 @@ pub use diagnosis::{check, Checked, Confidence, Diagnosis, NextCheck, Problem};
 pub use view::{catalog, finding_title, manual_steps, opinions, view, CatalogItemFull, OpinionView, ScanReportView};
 pub use crashes::{app_crash_groups, CrashGroup};
 pub use rules::{evaluate, Finding, Report};
+pub use report_export::{html as report_html, markdown as report_markdown};
 pub use support::{redact, support_report};
 
 #[cfg(test)]
