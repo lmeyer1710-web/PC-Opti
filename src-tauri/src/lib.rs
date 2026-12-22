@@ -281,6 +281,13 @@ async fn get_power_plan() -> Result<pcopti_core::power_plan::PowerPlanView, Stri
     blocking(pcopti_win::power_plan::read).await
 }
 
+/// Boot times from Windows' own boot events, and whether the newest boots are clearly longer.
+/// Read-only; it points at Startup items and names no cause.
+#[tauri::command]
+async fn get_boot_time() -> Result<pcopti_core::boot_time::BootView, String> {
+    blocking(pcopti_win::boot_time::read).await
+}
+
 /// The scanned games, scanning once if that has not happened yet.
 fn games_scanned() -> Result<Vec<FoundGame>, String> {
     if scanned().lock().unwrap_or_else(|e| e.into_inner()).is_none() {
@@ -626,6 +633,7 @@ pub fn run() {
             get_shader_cache,
             get_game_upgrades,
             get_power_plan,
+            get_boot_time,
             get_upgrade_backups,
             apply_upgrade,
             restore_upgrade,
