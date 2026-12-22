@@ -701,7 +701,7 @@ pub fn run() {
             claude_key_clear,
             scan::scan_collect,
             scan::scan_claude,
-            scan::scan_cancel, scan::scan_sent_log,
+            scan::scan_cancel, scan::scan_sent_log, scan::scan_ignore, scan::scan_unignore,
             scan::scan_get_level,
             scan::scan_set_level,
             scan::scan_apply_fixes,
