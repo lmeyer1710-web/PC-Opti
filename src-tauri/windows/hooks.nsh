@@ -28,21 +28,3 @@
   ${EndIf}
   ${EndIf}
 !macroend
-
-; --- Rename PC-Opti to Lathe ---
-; The product used to be called PC-Opti and installed to %LOCALAPPDATA%\PC-Opti. A Lathe install lives in
-; %LOCALAPPDATA%\Lathe, so before installing, remove an older per-user PC-Opti install; otherwise the PC would
-; end up with two copies. The user's settings and data are left alone (they live under %APPDATA%, not in the
-; install folder, and the silent uninstall does not delete them).
-!macro NSIS_HOOK_PREINSTALL
-  ReadRegStr $R0 HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\PC-Opti" "UninstallString"
-  ReadRegStr $R1 HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\PC-Opti" "InstallLocation"
-  ${If} $R0 != ""
-  ${AndIf} $R1 != ""
-    DetailPrint "Removing the previous PC-Opti install in $R1"
-    ; _?= makes the uninstaller run in place and wait, instead of copying itself to a temp folder and returning at once.
-    ExecWait '$R0 /S _?=$R1'
-    Delete "$R1\uninstall.exe"
-    RMDir "$R1"
-  ${EndIf}
-!macroend

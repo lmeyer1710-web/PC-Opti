@@ -96,20 +96,20 @@ jobs:
           Start-Process $old.FullName -ArgumentList '/S' -Wait
           $new = Get-ChildItem src-tauri/target/release/bundle/nsis/*-setup.exe | Select-Object -First 1
           Start-Process $new.FullName -ArgumentList '/S','/UPDATE' -Wait
-          # The rename: the old PC-Opti copy must be gone and the new Lathe copy installed, never both.
-          $oldDir = Join-Path $env:LOCALAPPDATA 'PC-Opti'
-          if ($old.Name -like 'PC-Opti*' -and (Get-ChildItem $oldDir -Recurse -File -ErrorAction SilentlyContinue)) {
-            Get-ChildItem $oldDir -Recurse | Out-String | Write-Host
-            throw "the previous PC-Opti install was not removed"
-          }
-          $app = Get-ChildItem "$env:LOCALAPPDATA\Lathe" -Filter *.exe -ErrorAction SilentlyContinue | Where-Object { $_.Name -notmatch 'uninstall' } | Select-Object -First 1
+          # The rename: Tauri's installer finds the old install through the unchanged app identifier and updates it in place
+          # (so it keeps its folder), while a fresh install goes to the Lathe folder. Either way there must be exactly one copy.
+          $dirs = @('Lathe', 'PC-Opti') | ForEach-Object { Join-Path $env:LOCALAPPDATA $_ } | Where-Object { Get-ChildItem $_ -Recurse -File -ErrorAction SilentlyContinue }
+          Write-Host "Install folders with files: $($dirs -join ', ')"
+          if (@($dirs).Count -ne 1) { throw "expected exactly one install folder after the upgrade, found $(@($dirs).Count)" }
+          $installDir = @($dirs)[0]
+          $app = Get-ChildItem $installDir -Filter *.exe | Where-Object { $_.Name -notmatch 'uninstall' } | Select-Object -First 1
           if (-not $app) { throw "app missing after upgrade" }
           $p = Start-Process $app.FullName -PassThru
           Start-Sleep -Seconds 15
           if ($p.HasExited) { throw "app exited after upgrade with code $($p.ExitCode)" }
           Stop-Process -Id $p.Id -Force
           Write-Host "Upgrade from $tag works"
-          $un = Get-ChildItem "$env:LOCALAPPDATA\Lathe" -Filter 'uninstall*.exe' -ErrorAction SilentlyContinue | Select-Object -First 1
+          $un = Get-ChildItem $installDir -Filter 'uninstall*.exe' -ErrorAction SilentlyContinue | Select-Object -First 1
           if ($un) { Start-Process $un.FullName -ArgumentList '/S' -Wait }
       - name: MSI installs and uninstalls silently
         shell: pwsh
