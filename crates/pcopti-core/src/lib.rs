@@ -13,6 +13,7 @@ pub mod parse;
 pub mod registry;
 pub mod restore_frequency;
 pub mod scan;
+pub mod selfcost;
 pub mod tweaks;
 pub mod updates;
 pub mod watcher;

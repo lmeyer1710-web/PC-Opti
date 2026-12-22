@@ -11,6 +11,7 @@ pub mod powershell;
 pub mod procs;
 pub mod restore;
 pub mod secret;
+pub mod selfcost;
 pub mod system;
 pub mod updater;
 pub mod wifi;

@@ -61,3 +61,18 @@ describe("Settings sections", () => {
     for (const t of ["Scanning", "Updates", "This PC"]) expect(await screen.findByText(t)).toBeTruthy()
   })
 })
+
+describe("Settings: what Lathe uses", () => {
+  it("shows the memory, the CPU share and the budget", async () => {
+    vi.spyOn(api, "getSelfCost").mockResolvedValue({ processes: 5, memoryMb: 230, cpuPercent: 0.6, memoryBudgetMb: 400, cpuBudgetPercent: 2, overBudget: false })
+    render(<SettingsScreen />)
+    expect(await screen.findByText("230 MB · 0.6% CPU")).toBeTruthy()
+    expect(screen.getByText(/5 processes. Budget while idle: 400 MB and 2% of one core/)).toBeTruthy()
+  })
+
+  it("says measuring until there are two readings", async () => {
+    vi.spyOn(api, "getSelfCost").mockResolvedValue({ processes: 3, memoryMb: 150, cpuPercent: null, memoryBudgetMb: 400, cpuBudgetPercent: 2, overBudget: false })
+    render(<SettingsScreen />)
+    expect(await screen.findByText("150 MB · measuring")).toBeTruthy()
+  })
+})
