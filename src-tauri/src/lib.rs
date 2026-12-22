@@ -373,6 +373,12 @@ async fn launch_game(id: String) -> Result<(), String> {
     blocking(move || pcopti_win::launch::launch(&scanned_game(&id)?)).await
 }
 
+/// The installed graphics driver and BIOS, with the maker's page for each. Read-only; Lathe installs nothing.
+#[tauri::command]
+async fn get_driver_info() -> Result<pcopti_core::driver_view::DriverView, String> {
+    blocking(pcopti_win::driver_info::read).await
+}
+
 fn icon_cache_file(g: &FoundGame) -> PathBuf {
     // The exe's size and time are part of the key, so a game update with a new icon is re-read.
     let stamp = std::fs::metadata(std::path::Path::new(&g.install_dir).join(&g.exe))
@@ -557,6 +563,7 @@ pub fn run() {
             apply_upgrade,
             restore_upgrade,
             launch_game,
+            get_driver_info,
             game_icon,
             watcher_status,
             watcher_set_profiles,
