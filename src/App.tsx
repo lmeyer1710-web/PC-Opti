@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { lazy, Suspense, useEffect, useState } from "react"
 import { Anchor, AppShell, Badge, Divider, Group, NavLink, Stack, Text, Tooltip } from "@mantine/core"
 import { notifications } from "@mantine/notifications"
 import { Fragment } from "react"
@@ -8,16 +8,16 @@ import { ChangelogModal } from "@/components/ChangelogModal"
 import { WelcomeDialog } from "@/components/WelcomeDialog"
 import { go, type ScreenId } from "@/lib/nav"
 import { Overview } from "@/screens/Overview"
-import { Health } from "@/screens/Health"
-import { Optimizations } from "@/screens/Optimizations"
-import { Benchmarks } from "@/screens/Benchmarks"
-import { Fans } from "@/screens/Fans"
-import { Radar } from "@/screens/Radar"
-import { Profiles } from "@/screens/Profiles"
-import { RestoreLog } from "@/screens/RestoreLog"
-import { SettingsScreen } from "@/screens/Settings"
+const Health = lazy(() => import("@/screens/Health").then((m) => ({ default: m.Health })))
+const Optimizations = lazy(() => import("@/screens/Optimizations").then((m) => ({ default: m.Optimizations })))
+const Benchmarks = lazy(() => import("@/screens/Benchmarks").then((m) => ({ default: m.Benchmarks })))
+const Fans = lazy(() => import("@/screens/Fans").then((m) => ({ default: m.Fans })))
+const Profiles = lazy(() => import("@/screens/Profiles").then((m) => ({ default: m.Profiles })))
+const RestoreLog = lazy(() => import("@/screens/RestoreLog").then((m) => ({ default: m.RestoreLog })))
+const SettingsScreen = lazy(() => import("@/screens/Settings").then((m) => ({ default: m.SettingsScreen })))
+const Radar = lazy(() => import("@/screens/Radar").then((m) => ({ default: m.Radar })))
 
-const screens: { id: ScreenId; label: string; el: () => React.JSX.Element | null }[] = [
+const screens: { id: ScreenId; label: string; el: React.ComponentType }[] = [
   { id: "overview", label: "Overview", el: Overview },
   { id: "health", label: "Health check", el: Health },
   { id: "optimizations", label: "Optimizations", el: Optimizations },
@@ -102,7 +102,7 @@ export function App() {
         </AppShell.Section>
       </AppShell.Navbar>
       <AppShell.Main>
-        <Reveal key={screen}><Screen /></Reveal>
+        <Reveal key={screen}><Suspense fallback={null}><Screen /></Suspense></Reveal>
       </AppShell.Main>
     </AppShell>
     </>
