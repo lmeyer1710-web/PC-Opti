@@ -50,6 +50,16 @@ impl Version {
     }
 }
 
+impl Version {
+    /// File versions as Windows writes them: `310.2.1.0`, `3, 7, 10, 0` or `3.7.10.0 (extra)`. Only the leading
+    /// numbers count; anything with no leading number is not a version.
+    pub fn parse_loose(s: &str) -> Option<Version> {
+        let head = s.trim().split(|c: char| !(c.is_ascii_digit() || c == '.' || c == ',' || c == ' ')).next()?;
+        let normal = head.split(|c: char| c == '.' || c == ',' || c.is_whitespace()).filter(|p| !p.is_empty()).collect::<Vec<_>>().join(".");
+        Version::parse(&normal)
+    }
+}
+
 impl TryFrom<String> for Version {
     type Error = String;
     fn try_from(s: String) -> Result<Self, String> {
@@ -198,6 +208,52 @@ pub fn plan_swap(installed: &Installed, online: bool, game_running: bool, candid
     })
 }
 
+/// What the Windows side read about one file: its version text and its signature.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileInfo {
+    pub path: String,
+    pub version: Option<String>,
+    /// Authenticode status as Windows words it: "Valid", "NotSigned", "HashMismatch" and so on.
+    pub status: String,
+    /// Subject of the signing certificate, such as `CN=NVIDIA Corporation, O=NVIDIA Corporation, C=US`.
+    pub subject: Option<String>,
+}
+
+impl FileInfo {
+    /// A signature counts only when Windows says exactly "Valid".
+    pub fn signature_valid(&self) -> bool {
+        self.status == "Valid"
+    }
+    pub fn signer(&self) -> String {
+        self.subject.as_deref().and_then(signer_cn).unwrap_or_default()
+    }
+}
+
+/// The common name in a certificate subject. Handles a quoted name that holds commas.
+pub fn signer_cn(subject: &str) -> Option<String> {
+    // "CN=" must start a part ("CN=..." first, or after ", "), not sit inside another value such as O=ACN=x.
+    let at = if subject.starts_with("CN=") { 0 } else { subject.find(", CN=").map(|i| i + 2).or_else(|| subject.find(",CN=").map(|i| i + 1))? };
+    let rest = &subject[at + 3..];
+    let name = if let Some(q) = rest.strip_prefix('"') {
+        q.split('"').next()?.to_string()
+    } else {
+        rest.split(',').next()?.trim().to_string()
+    };
+    if name.is_empty() { None } else { Some(name) }
+}
+
+/// Reads the list the PowerShell side prints. A single object (what PowerShell prints for one file) is a list of one.
+pub fn parse_file_info(json: &str) -> Result<Vec<FileInfo>, String> {
+    let v: serde_json::Value = serde_json::from_str(json.trim()).map_err(|e| e.to_string())?;
+    let items = match v {
+        serde_json::Value::Array(a) => a,
+        serde_json::Value::Null => vec![],
+        other => vec![other],
+    };
+    items.into_iter().map(|i| serde_json::from_value(i).map_err(|e| e.to_string())).collect()
+}
+
 /// What is written next to the backup so a swap can be undone later.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BackupManifest {
@@ -323,6 +379,51 @@ mod tests {
         assert_eq!(plan_swap(&installed("3.7.0.0"), true, false, &c, &k), Err(Refusal::OnlineGame));
         assert_eq!(plan_swap(&installed("3.7.0.0"), false, true, &c, &k), Err(Refusal::GameRunning));
         assert_eq!(plan_swap(&installed("3.7.0.0"), true, true, &c, &k), Err(Refusal::OnlineGame));
+    }
+
+    #[test]
+    fn windows_file_versions_are_read_loosely() {
+        assert_eq!(Version::parse_loose("310.2.1.0"), Some(v("310.2.1.0")));
+        assert_eq!(Version::parse_loose("3, 7, 10, 0"), Some(v("3.7.10.0")));
+        assert_eq!(Version::parse_loose("  3.7.10.0 (release)"), Some(v("3.7.10.0")));
+        assert_eq!(Version::parse_loose("v1"), None);
+        assert_eq!(Version::parse_loose(""), None);
+    }
+
+    #[test]
+    fn the_signer_is_the_common_name_of_the_subject() {
+        assert_eq!(signer_cn("CN=NVIDIA Corporation, O=NVIDIA Corporation, L=Santa Clara, S=CA, C=US").as_deref(), Some("NVIDIA Corporation"));
+        assert_eq!(signer_cn("CN=\"Advanced Micro Devices, Inc.\", O=\"Advanced Micro Devices, Inc.\", C=US").as_deref(), Some("Advanced Micro Devices, Inc."));
+        assert_eq!(signer_cn("O=Nobody"), None);
+        assert_eq!(signer_cn("O=ACN=NVIDIA Corporation, C=US"), None);
+        assert_eq!(signer_cn("CN="), None);
+    }
+
+    #[test]
+    fn a_name_that_only_contains_an_allowed_signer_does_not_pass() {
+        let info = FileInfo { path: "x".into(), version: Some("1.0".into()), status: "Valid".into(), subject: Some("CN=NVIDIA Corporation Fake, O=x".into()) };
+        assert!(!ALLOWED_SIGNERS.contains(&info.signer().as_str()));
+        let spoof = FileInfo { path: "x".into(), version: None, status: "Valid".into(), subject: Some("O=NVIDIA Corporation, CN=Evil".into()) };
+        assert_eq!(spoof.signer(), "Evil");
+    }
+
+    #[test]
+    fn only_the_status_valid_counts_as_a_signature() {
+        let mk = |s: &str| FileInfo { path: "x".into(), version: None, status: s.into(), subject: None };
+        assert!(mk("Valid").signature_valid());
+        for bad in ["NotSigned", "HashMismatch", "NotTrusted", "UnknownError", "valid", ""] {
+            assert!(!mk(bad).signature_valid(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn the_file_info_list_parses_whether_it_has_one_item_or_many() {
+        let one = r#"{"path":"C:\\g\\a.dll","version":"3.7.0.0","status":"Valid","subject":"CN=NVIDIA Corporation, C=US"}"#;
+        assert_eq!(parse_file_info(one).unwrap().len(), 1);
+        assert_eq!(parse_file_info(&format!("[{one},{one}]")).unwrap().len(), 2);
+        assert!(parse_file_info("").is_err());
+        assert!(parse_file_info("null").unwrap().is_empty());
+        assert!(parse_file_info(r#"[{"path":1}]"#).is_err());
     }
 
     #[test]
