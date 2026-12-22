@@ -10,7 +10,7 @@ describe("App navigation", () => {
     render(<App />)
     const nav = await screen.findByRole("link", { name: "Health check" })
     expect(nav.getAttribute("href")).toBe("#/health")
-    expect(screen.getByRole("link", { name: "Overview" }).getAttribute("aria-current")).toBe("page")
+    expect(screen.getByRole("link", { name: "Home" }).getAttribute("aria-current")).toBe("page")
     expect(screen.getAllByRole("link").length).toBeGreaterThanOrEqual(8)
   })
 })
