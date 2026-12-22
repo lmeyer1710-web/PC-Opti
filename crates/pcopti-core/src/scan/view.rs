@@ -105,6 +105,9 @@ fn rule_text(rule: &str) -> (&'static str, &'static str, &'static str, &'static 
         "driver.verifier-on" => ("Settings", "warn", "Driver Verifier is checking drivers", "It is meant for driver testing.", "It can slow the PC and cause crashes on purpose, to catch faulty drivers."),
         "game.anticheat" => ("Settings", "warn", "Some games' anti-cheat may not start", "Secure Boot is off, or this PC has no TPM 2.0.", "A few recent online games check for both before they run. If you do not play them, this does not matter. Changing it means a BIOS setting, so PC-Opti only explains it and never changes it."),
         "disk.errors" => ("Stability", "problem", "The drive reported retries", "Three or more in a week.", "A drive that retries is struggling. Back up what matters before anything else."),
+        "battery.worn" => ("Settings", "warn", "The battery holds less charge than when new", "It holds under 70% of the charge it was designed for.", "Batteries lose capacity as they age; this is normal wear, not a fault, and it only means shorter time away from the charger. A replacement is the only fix. Lathe cannot change it."),
+        "disk.health" => ("Stability", "problem", "A drive reports a problem", "Its health status, error count or wear is outside normal.", "This is what the drive says about itself. A quiet drive can still fail without warning, so keep backups either way. Back up what matters before anything else."),
+        "boot.slower" => ("Stability", "warn", "Windows has become slower to start", "The last three starts took at least half as long again as the ones before.", "Windows timed each start. This says it got slower, not why: new startup programs, a driver or Windows update, or a nearly full drive are common causes. Compare with what changed around then."),
         "self.tweak-suspect" => ("Stability", "warn", "The first failure came after a PC-Opti change", "Within 72 hours.", "This is a flag to look, not a verdict. The timing could be chance; undoing the change is a way to find out."),
         _ => ("Settings", "warn", "A rule found something", "", ""),
     }
@@ -124,8 +127,11 @@ fn label(id: &str) -> String {
         "gpu.timeout" => "Graphics driver timeouts (Display 4101)",
         "gpu.config.tdr_delay" => "TdrDelay",
         "gpu.config.tdr_level" => "TdrLevel",
+        "battery.design_capacity" => "Battery design capacity (mWh)",
+        "battery.full_capacity" => "Battery full charge now (mWh)",
         "disk.event#153" => "Drive retries (disk 153)",
         "journal.change" => "PC-Opti changes",
+        "boot.time" => "Startup times (Diagnostics-Performance 100)",
         "boot.option#testsigning" => "Test signing",
         "driver.verifier.drivers" => "Driver Verifier",
         "sys.secure_boot" => "Secure Boot",
@@ -135,6 +141,9 @@ fn label(id: &str) -> String {
         "hw.whea#18" => "Fatal hardware errors (WHEA 18)",
         "hw.whea#20" => "Fatal hardware errors (WHEA 20)",
         "hw.whea#46" => "Fatal hardware errors (WHEA 46)",
+        _ if base.starts_with("disk.health#") => return format!("Drive health ({})", &base[12..]),
+        _ if base.starts_with("disk.media_errors#") => return format!("Drive uncorrected errors ({})", &base[18..]),
+        _ if base.starts_with("disk.wear#") => return format!("Drive wear used, % ({})", &base[10..]),
         _ => return base.strip_prefix("svc.start#").map_or_else(|| base.to_string(), |s| format!("{s} service start type")),
     };
     name.to_string()

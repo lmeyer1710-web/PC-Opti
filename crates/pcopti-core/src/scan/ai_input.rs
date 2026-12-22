@@ -100,6 +100,9 @@ fn finding_text(rule: &str) -> (&'static str, &'static str) {
         "driver.verifier-on" => ("notice", "Driver Verifier is checking one or more drivers."),
         "game.anticheat" => ("notice", "Secure Boot is off or the TPM is missing or older than 2.0, which some online games' anti-cheat requires."),
         "disk.errors" => ("warning", "The drive reported three or more retries in a week."),
+        "battery.worn" => ("notice", "The battery's full charge is under 70% of its design capacity."),
+        "disk.health" => ("warning", "A drive reports a Warning or Unhealthy status, uncorrected errors, or 90% or more of its rated endurance used."),
+        "boot.slower" => ("notice", "The last three Windows starts took at least half as long again, and 20 seconds more, than the earlier starts in the last 30 days."),
         "self.tweak-suspect" => ("notice", "The first failure came within 72 hours after a change PC-Opti made."),
         _ => ("notice", "A rule found something."),
     }
