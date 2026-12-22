@@ -46,7 +46,7 @@ fn saved() -> &'static Mutex<Saved> {
     static SAVED: OnceLock<Mutex<Saved>> = OnceLock::new();
     SAVED.get_or_init(|| {
         let dir_has_files = std::fs::read_dir(data_dir()).map(|mut d| d.next().is_some()).unwrap_or(false);
-        let loaded: Option<UpdateState> = std::fs::read_to_string(state_path()).ok().and_then(|s| serde_json::from_str(&s).ok());
+        let loaded: Option<UpdateState> = std::fs::read_to_string(state_path()).ok().and_then(|s| pcopti_core::schema::parse(&s, "update settings").ok());
         let had_data = dir_has_files || loaded.is_some();
         Mutex::new(Saved { st: loaded.unwrap_or_default(), had_data })
     })
@@ -54,9 +54,8 @@ fn saved() -> &'static Mutex<Saved> {
 
 fn save(st: &UpdateState) {
     let path = state_path();
-    if let Ok(text) = serde_json::to_string_pretty(st) {
-        let _ = pcopti_core::atomic::write(&path, text.as_bytes());
-    }
+    // A file from a newer Lathe is left as it is (the save is refused).
+    let _ = pcopti_core::schema::save(&path, st, "update settings", true);
 }
 
 /// Changes the saved state and writes it.
