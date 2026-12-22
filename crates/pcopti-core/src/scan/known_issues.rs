@@ -238,8 +238,10 @@ fn leaf_one(f: &Facts, id: &str, l: &Leaf) -> Match {
         "in" => yes(want.as_array().is_some_and(|a| a.iter().filter_map(text_of).any(|w| same(&actual, &w)))),
         "lt" | "ge" => {
             let Some(w) = text_of(want) else { return Match::NotChecked };
+            // Anything with a dot is a dotted version, compared part by part ("26200.7309" is above
+            // "26200.801"); plain decimals are never assumed. Whole numbers compare as numbers.
             let ord = match (actual.parse::<f64>(), w.parse::<f64>()) {
-                (Ok(a), Ok(b)) if !actual.contains('.') || !w.contains('.') || actual.matches('.').count() < 2 => a.partial_cmp(&b),
+                (Ok(a), Ok(b)) if !actual.contains('.') && !w.contains('.') => a.partial_cmp(&b),
                 _ => compare_versions(&actual, &w),
             };
             match ord {
@@ -389,6 +391,25 @@ mod tests {
         assert!(parse(&dup).is_err(), "a repeated id");
         assert!(parse(&list(&ok)).is_ok());
         assert!(parse(&list("")).is_ok(), "an empty list is valid");
+    }
+
+    #[test]
+    fn two_part_versions_compare_part_by_part_not_as_decimals() {
+        let cmp = |op: &str, have: &str, want: &str| {
+            let m = list(&issue("v", &format!(r#"{{"fact":"v","op":"{op}","value":"{want}"}}"#), ""));
+            run(&m, &facts(&format!(r#"{{"id":"v","value":"{have}","state":"ok"}}"#)), now())[0].clone()
+        };
+        // The four pairs a tester found going the wrong way.
+        assert_eq!(cmp("lt", "26200.7309", "26200.801"), Status::NotMatched);
+        assert_eq!(cmp("ge", "26200.801", "26200.7309"), Status::NotMatched);
+        assert_eq!(cmp("ge", "3.7", "3.10"), Status::NotMatched);
+        assert_eq!(cmp("lt", "552.44", "552.9"), Status::NotMatched);
+        // And the right way round.
+        assert_eq!(cmp("ge", "26200.7309", "26200.801"), Status::Reported);
+        assert_eq!(cmp("lt", "26200.801", "26200.7309"), Status::Reported);
+        assert_eq!(cmp("lt", "3.7", "3.10"), Status::Reported);
+        assert_eq!(cmp("ge", "26200.1", "26100"), Status::Reported);
+        assert_eq!(cmp("lt", "9", "10"), Status::Reported, "whole numbers still compare as numbers");
     }
 
     #[test]
