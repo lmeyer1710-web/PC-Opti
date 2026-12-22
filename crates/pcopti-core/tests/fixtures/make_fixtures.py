@@ -9,7 +9,7 @@ from datetime import datetime, timedelta
 ROOT = pathlib.Path(__file__).resolve().parent
 NOW = datetime(2026, 12, 22, 12, 0, 0)
 # Names the collector does not write yet; follow fact-format.md once they are added.
-PROVISIONAL = ("gpu.config.tdr_", "boot.option", "driver.verifier.drivers", "disk.event", "journal.change", "wifi.adapter_reset", "hw.whea#20", "hw.whea#46")
+PROVISIONAL = ("boot.time", "gpu.config.tdr_", "boot.option", "driver.verifier.drivers", "disk.event", "journal.change", "wifi.adapter_reset", "hw.whea#20", "hw.whea#46")
 STATES = {"ok", "not_set", "denied", "unsupported", "timeout", "error"}
 
 def ts(**ago): return (NOW - timedelta(**ago)).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -104,6 +104,11 @@ def main():
     rule("svc.disabled", [fact("svc.start#Dhcp", 4)], [fact("svc.start#Dhcp", 3)], ["svc.start#Dhcp"], "DHCP is disabled", "DHCP is on demand", auto=["svc.start#Dhcp"])
     rule("boot.nondefault", [fact("boot.option#testsigning", True)], [fact("boot.option#testsigning", False)], ["boot.option#testsigning"], "Test signing on", "Present but off")
     rule("driver.verifier-on", [fact("driver.verifier.drivers", ["example.sys"])], [], ["driver.verifier.drivers"], "Verifier watches a driver", "Not configured")
+    bt = lambda recs: group("boot.time", "Microsoft-Windows-Diagnostics-Performance", 100, [(d * 24, dict(BootTime=str(ms))) for d, ms in recs])
+    rule("boot.slower", [bt([(1, 90000), (3, 95000), (5, 88000), (8, 40000), (12, 42000), (16, 39000), (20, 41000)])], [bt([(1, 56000), (3, 57000), (5, 55000), (8, 40000), (12, 41000), (16, 39000)])],
+         ["boot.time"], "Newest three starts about 90 s after steady 40 s starts", "Newest three 56 s: 1.4 times slower and 16 s more, under both limits")
+    scan("rules/boot.slower/one-odd-start", [bt([(1, 120000), (3, 40000), (5, 41000), (8, 40000), (12, 42000), (16, 39000)])], [], "One slow start among steady ones")
+    scan("rules/boot.slower/too-few", [bt([(1, 90000), (3, 95000), (5, 88000), (8, 40000), (12, 42000)])], [], "Only five starts: not enough to compare")
     rule("disk.errors", [disk([2 * i + 1 for i in range(41)])], [disk([5])], ["disk.event#153"], "41 retries on one drive", "One retry in 30 days")
     rule("self.tweak-suspect", [journal([(210, "hags")]), kp41([(50, 0, 0), (200, 0, 0)])], [journal([(273, "hags")]), kp41([(50, 0, 0), (200, 0, 0)])],
          ["journal.change@0", "crash.unclean_restart@1"], "First failure 10 hours after a PC-Opti change", "First failure 73 hours after",
@@ -196,6 +201,12 @@ def check():
             if not inst: return False
             t = inst[0]; b = len([a for a, _ in dr if a > t]) / max((30 * 24 * H - t) / (24 * H), 1); c = [a for a, _ in dr if a <= t]
             return len(c) >= 5 and len(c) / (t / (24 * H)) >= 2 * b
+        def slower(rs):
+            t = [int(x["BootTime"]) for _, x in sorted(rs, key=lambda r: r[0]) if x.get("BootTime", "").isdigit() and int(x["BootTime"]) > 0]
+            if len(t) < 6: return False
+            med = lambda v: sorted(v)[len(v) // 2]
+            a, b = med(t[:3]), med(t[3:])
+            return a * 2 >= b * 3 and a - b >= 20000
         got = {r for r, on in {
             "crash.bugcheck": recs("crash.bugcheck") or [1 for _, x in k41 if x.get("BugcheckCode", "0") != "0"], "crash.power-loss": len(loss) >= 2, "crash.freeze": len(froze) >= 2,
             "crash.no-evidence": val("crash.config.dump_type") == 0, "hw.whea-fatal": any(recs(f"hw.whea#{n}") for n in (18, 20, 46)),
@@ -205,6 +216,7 @@ def check():
             "wifi.power-saving": val("wifi.adapter.power_off_allowed#adapter-1") == "Enabled" and most(slept), "wifi.new-driver": rose(),
             "svc.disabled": any(v["value"] == 4 for k, v in F.items() if k.startswith("svc.start#")), "boot.nondefault": val("boot.option#testsigning"),
             "driver.verifier-on": val("driver.verifier.drivers"), "disk.errors": len(recs("disk.event#153", 7)) >= 3,
+            "boot.slower": slower(recs("boot.time")),
             "self.tweak-suspect": fails and any(timedelta(0) < j - max(fails) <= 72 * H for j, _ in recs("journal.change")),
         }.items() if on}
         want = {x["rule"] for x in e["findings"]}
