@@ -1,0 +1,57 @@
+# Measures what Lathe costs while it sits idle: the app plus every process it started (the web view),
+# and fails when it is over the ceiling. Run on Windows against a running app:
+#   scripts/idle-cost.ps1 -RootPid <pid>
+# The same sums as "What Lathe uses" in Settings. The ceilings here are looser than the in-app budget
+# (600 MB, 2% of one core) because a shared CI runner is slower and noisier than a PC; tighten them once
+# a few CI runs and Louis's PC have given real numbers. First CI run (this script's own PR): 9 processes,
+# 480 MB, 1% of one core; a later run on the same code measured 481 MB and 4%, so the CPU ceiling is 10%.
+param(
+  [Parameter(Mandatory)][int]$RootPid,
+  [int]$SettleSeconds = 25,
+  [int]$MeasureSeconds = 30,
+  [int]$MemoryMb = 750,
+  [double]$CpuPercent = 10
+)
+$ErrorActionPreference = 'Stop'
+
+function Get-Family([int]$Root) {
+  $all = @(Get-CimInstance Win32_Process -Property ProcessId, ParentProcessId)
+  $ids = New-Object 'System.Collections.Generic.HashSet[int]'
+  [void]$ids.Add($Root)
+  do {
+    $grew = $false
+    foreach ($p in $all) {
+      if ($ids.Contains([int]$p.ParentProcessId) -and $ids.Add([int]$p.ProcessId)) { $grew = $true }
+    }
+  } while ($grew)
+  $ids
+}
+
+function Read-Cost([int]$Root) {
+  $mem = 0.0; $cpu = 0.0; $n = 0
+  foreach ($id in (Get-Family $Root)) {
+    $p = Get-Process -Id $id -ErrorAction SilentlyContinue
+    if (-not $p) { continue }
+    try { $c = $p.TotalProcessorTime.TotalMilliseconds } catch { continue }  # protected or just exited
+    $n++; $mem += $p.WorkingSet64; $cpu += $c
+  }
+  [pscustomobject]@{ Count = $n; MemoryMb = [math]::Round($mem / 1MB); CpuMs = $cpu }
+}
+
+if (-not (Get-Process -Id $RootPid -ErrorAction SilentlyContinue)) { throw "Process $RootPid is not running" }
+Start-Sleep -Seconds $SettleSeconds
+$a = Read-Cost $RootPid
+$clock = [Diagnostics.Stopwatch]::StartNew()
+Start-Sleep -Seconds $MeasureSeconds
+$b = Read-Cost $RootPid
+$elapsedMs = $clock.Elapsed.TotalMilliseconds
+$cpu = [math]::Max(0, ($b.CpuMs - $a.CpuMs) * 100.0 / $elapsedMs)
+$mem = [math]::Max($a.MemoryMb, $b.MemoryMb)
+$line = "Idle cost over $MeasureSeconds s after $SettleSeconds s settling: $($b.Count) processes, $mem MB, $([math]::Round($cpu, 2))% of one core (ceilings $MemoryMb MB, $CpuPercent%)"
+Write-Host $line
+$short = $b.Count -lt 2
+if ($short) { $line += " (WARNING: only $($b.Count) process found, the web view may not have started, so this figure is too low to trust)" }
+if ($env:GITHUB_STEP_SUMMARY) { Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value "### Lathe idle cost`n$line" }
+if ($short) { Write-Warning "Expected the app and its web view processes, found $($b.Count): the figure may be too low" }
+if ($mem -gt $MemoryMb) { throw "Over the memory ceiling: $mem MB > $MemoryMb MB" }
+if ($cpu -gt $CpuPercent) { throw "Over the CPU ceiling: $([math]::Round($cpu, 2))% > $CpuPercent%" }
