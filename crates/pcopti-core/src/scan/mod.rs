@@ -14,6 +14,7 @@ mod diagnosis;
 mod fact;
 pub mod known_issues;
 mod rules;
+mod severity;
 mod support;
 mod view;
 
