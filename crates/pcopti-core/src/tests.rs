@@ -171,19 +171,45 @@ fn x3d_layouts() {
 }
 
 #[test]
-fn turn_off_still_works_after_a_reinstall_lost_the_change_log() {
+fn turn_off_with_no_log_changes_nothing_and_offers_a_reset_only_where_the_default_is_known() {
+    use crate::journal::{reset_to_default, unlogged};
     let mut reg = MemoryRegistry::default();
     let mut j = Journal::default();
-    // Apply with one journal, then "reinstall": a fresh, empty journal and the registry as it was left.
-    apply(&mut reg, &mut j, &ids(&["windowed-opt", "game-mode"]), "2026-12-20 20:00:00").unwrap();
+    // Applied with one journal, then the log is lost ("reinstall"), or the value was set before Lathe came.
+    apply(&mut reg, &mut j, &ids(&["windowed-opt", "dvr"]), "2026-12-20 20:00:00").unwrap();
     reg.set(Hive::Hkcu, r"Software\Microsoft\DirectX\UserGpuPreferences", "DirectXUserGlobalSettings", &RegValue::Str("VRROptimizeEnable=1;SwapEffectUpgradeEnable=1;".into())).unwrap();
     let mut fresh = Journal::default();
-    // Status reads the registry, so both still show as applied.
-    assert_eq!(status(&reg, &find("windowed-opt").unwrap()).unwrap(), TweakStatus::Applied);
-    assert_eq!(status(&reg, &find("game-mode").unwrap()).unwrap(), TweakStatus::Applied);
-    // Turning off removes only our pair and our values.
-    assert!(revert_tweak(&mut reg, &mut fresh, "windowed-opt").unwrap() >= 1);
-    assert_eq!(reg.get(Hive::Hkcu, r"Software\Microsoft\DirectX\UserGpuPreferences", "DirectXUserGlobalSettings").unwrap(), Some(RegValue::Str("VRROptimizeEnable=1;".into())));
-    assert!(revert_tweak(&mut reg, &mut fresh, "game-mode").unwrap() >= 1);
-    assert_eq!(status(&reg, &find("game-mode").unwrap()).unwrap(), TweakStatus::NotApplied);
+    let snapshot = |r: &MemoryRegistry| {
+        let mut v: Vec<_> = r.values.iter().map(|(k, v)| format!("{k:?}={v:?}")).collect();
+        v.sort();
+        v
+    };
+    let before = snapshot(&reg);
+    // Turn off does nothing: Lathe did not set these, so there is nothing to undo.
+    assert_eq!(revert_tweak(&mut reg, &mut fresh, "windowed-opt").unwrap(), 0);
+    assert_eq!(revert_tweak(&mut reg, &mut fresh, "dvr").unwrap(), 0);
+    assert_eq!(snapshot(&reg), before);
+    assert!(fresh.entries.is_empty());
+    // The current value is shown. No default is known for the DirectX string, so nothing is offered for it.
+    let u = unlogged(&reg, &fresh, "windowed-opt").unwrap();
+    assert_eq!(u.len(), 1);
+    assert!(u[0].current.contains("SwapEffectUpgradeEnable=1") && u[0].default.is_none());
+    assert_eq!(reset_to_default(&mut reg, &mut fresh, "windowed-opt", "2026-12-22 12:00:00").unwrap(), 0);
+    assert_eq!(snapshot(&reg), before);
+    // Game DVR has a known default: it is listed with that default, and the reset is journaled and undoable.
+    let u = unlogged(&reg, &fresh, "dvr").unwrap();
+    assert_eq!(u.len(), 2);
+    assert!(u.iter().all(|i| i.default.as_deref() == Some("1") && i.current == "0"));
+    assert_eq!(reset_to_default(&mut reg, &mut fresh, "dvr", "2026-12-22 12:00:00").unwrap(), 2);
+    assert_eq!(reg.get(Hive::Hkcu, r"System\GameConfigStore", "GameDVR_Enabled").unwrap(), Some(RegValue::Dword(1)));
+    assert_eq!(fresh.entries.len(), 2);
+    assert!(fresh.entries.iter().all(|e| e.before == Some(RegValue::Dword(0)) && !e.reverted));
+    // Its own undo record puts back exactly what was there.
+    assert_eq!(revert_tweak(&mut reg, &mut fresh, "dvr").unwrap(), 2);
+    assert_eq!(reg.get(Hive::Hkcu, r"System\GameConfigStore", "GameDVR_Enabled").unwrap(), Some(RegValue::Dword(0)));
+    // A tweak Lathe did log is not "unlogged".
+    let mut j2 = Journal::default();
+    let mut reg2 = MemoryRegistry::default();
+    apply(&mut reg2, &mut j2, &ids(&["dvr"]), "2026-12-20 20:00:00").unwrap();
+    assert!(unlogged(&reg2, &j2, "dvr").unwrap().is_empty());
 }

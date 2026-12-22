@@ -258,38 +258,84 @@ pub fn revert(reg: &mut dyn Registry, journal: &mut Journal, entry_id: &str) -> 
 
 /// Reverts every un-reverted entry of one tweak, newest first.
 ///
-/// If the log has nothing for the tweak (PC-Opti was reinstalled, or the log was deleted) but the
-/// registry still holds the tweaked values, the values are returned to the Windows default instead:
-/// removed, or for a "Key=Value;" string only that one pair removed. Those are the values Windows
-/// has when nobody has set them, so nothing a user or another program chose is lost for these tweaks.
+/// If the log has nothing for the tweak, nothing is changed and 0 is returned: Lathe did not set that value, so
+/// there is nothing to undo. (It may have been set before Lathe, by the person or by another program, or the log
+/// may have been lost; in neither case is deleting it Lathe's call.) What the person can do instead is shown by
+/// [`unlogged`] and done by [`reset_to_default`], which needs their confirmation and leaves its own undo record.
 pub fn revert_tweak(reg: &mut dyn Registry, journal: &mut Journal, tweak_id: &str) -> Result<usize, String> {
     let ids: Vec<String> = journal.entries.iter().filter(|e| e.tweak_id == tweak_id && !e.reverted).map(|e| e.id.clone()).collect();
     for id in &ids {
         revert(reg, journal, id)?;
     }
-    if ids.is_empty() {
-        if let Some(def) = find(tweak_id) {
-            let mut undone = 0;
-            for op in &def.ops {
-                let cur = reg.get(op.hive, op.path, op.name)?;
-                let Some(cur) = cur else { continue };
-                if cur != op.desired(Some(&cur)) {
-                    continue;
-                }
-                match (&cur, op.kv, &op.value) {
-                    (RegValue::Str(text), true, RegValue::Str(pair)) => {
-                        let key = pair.split_once('=').map_or(pair.as_str(), |(k, _)| k);
-                        let rest = remove_kv(text, key);
-                        if rest.is_empty() { reg.delete(op.hive, op.path, op.name)? } else { reg.set(op.hive, op.path, op.name, &RegValue::Str(rest))? }
-                    }
-                    _ => reg.delete(op.hive, op.path, op.name)?,
-                }
-                undone += 1;
-            }
-            return Ok(undone);
-        }
-    }
     Ok(ids.len())
+}
+
+/// One value that holds a tweak's setting although Lathe has no record of putting it there.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Unlogged {
+    pub target: String,
+    /// What it holds now, as the UI shows it.
+    pub current: String,
+    /// What "reset" would put there. `None` when the Windows default is not known: then nothing is offered.
+    pub default: Option<String>,
+}
+
+/// The values of a tweak that currently hold its setting while the log has no open entry for the tweak.
+/// Empty when Lathe did set it (undo works) or when the tweak is not on.
+pub fn unlogged(reg: &dyn Registry, journal: &Journal, tweak_id: &str) -> Result<Vec<Unlogged>, String> {
+    if journal.entries.iter().any(|e| e.tweak_id == tweak_id && !e.reverted) {
+        return Ok(Vec::new());
+    }
+    let Some(def) = find(tweak_id) else { return Ok(Vec::new()) };
+    let mut out = Vec::new();
+    for op in &def.ops {
+        let Some(cur) = reg.get(op.hive, op.path, op.name)? else { continue };
+        if cur != op.desired(Some(&cur)) {
+            continue;
+        }
+        out.push(Unlogged { target: op.target(), current: show(&Some(cur)), default: crate::tweaks::known_default(tweak_id, op).map(|d| show(&Some(d))) });
+    }
+    Ok(out)
+}
+
+/// Puts the values listed by [`unlogged`] back to the Windows default, but only those whose default is known, and
+/// only if they still hold what was listed. Every change goes through the log, so it can be undone too.
+pub fn reset_to_default(reg: &mut dyn Registry, journal: &mut Journal, tweak_id: &str, now: &str) -> Result<usize, String> {
+    let items = unlogged(reg, journal, tweak_id)?;
+    let Some(def) = find(tweak_id) else { return Ok(0) };
+    let mut changed = 0;
+    for op in &def.ops {
+        let Some(default) = crate::tweaks::known_default(tweak_id, op) else { continue };
+        if !items.iter().any(|i| i.target == op.target()) {
+            continue;
+        }
+        let before = reg.get(op.hive, op.path, op.name)?;
+        if before.as_ref() == Some(&default) {
+            continue;
+        }
+        journal.entries.insert(
+            0,
+            JournalEntry {
+                id: format!("j{}-{}", now.replace([' ', ':', '-'], ""), journal.entries.len()),
+                time: now.to_string(),
+                tweak_id: tweak_id.to_string(),
+                hive: op.hive,
+                path: op.path.to_string(),
+                name: op.name.to_string(),
+                before,
+                after: default.clone(),
+                reverted: false,
+                pending: false,
+            },
+        );
+        if let Err(e) = reg.set(op.hive, op.path, op.name, &default) {
+            journal.entries.remove(0);
+            return Err(e);
+        }
+        changed += 1;
+    }
+    Ok(changed)
 }
 
 fn remove_kv(current: &str, key: &str) -> String {
