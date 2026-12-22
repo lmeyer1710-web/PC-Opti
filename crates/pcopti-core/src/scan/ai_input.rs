@@ -97,6 +97,7 @@ fn finding_text(rule: &str) -> (&'static str, &'static str) {
         "svc.disabled" => ("notice", "A Windows service is set to Disabled."),
         "boot.nondefault" => ("notice", "A boot option that Windows does not use by default (test signing) is on."),
         "driver.verifier-on" => ("notice", "Driver Verifier is checking one or more drivers."),
+        "game.anticheat" => ("notice", "Secure Boot is off or the TPM is missing or older than 2.0, which some online games' anti-cheat requires."),
         "disk.errors" => ("warning", "The drive reported three or more retries in a week."),
         "self.tweak-suspect" => ("notice", "The first failure came within 72 hours after a change PC-Opti made."),
         _ => ("notice", "A rule found something."),

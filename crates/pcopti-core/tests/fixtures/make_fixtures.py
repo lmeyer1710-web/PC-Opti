@@ -9,7 +9,7 @@ from datetime import datetime, timedelta
 ROOT = pathlib.Path(__file__).resolve().parent
 NOW = datetime(2026, 12, 22, 12, 0, 0)
 # Names the collector does not write yet; follow fact-format.md once they are added.
-PROVISIONAL = ("gpu.config.tdr_", "boot.option", "driver.verifier.drivers", "disk.event", "journal.change", "wifi.adapter_reset", "hw.whea#20", "hw.whea#46")
+PROVISIONAL = ("sys.secure_boot", "sys.tpm.", "gpu.config.tdr_", "boot.option", "driver.verifier.drivers", "disk.event", "journal.change", "wifi.adapter_reset", "hw.whea#20", "hw.whea#46")
 STATES = {"ok", "not_set", "denied", "unsupported", "timeout", "error"}
 
 def ts(**ago): return (NOW - timedelta(**ago)).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -104,6 +104,13 @@ def main():
     rule("svc.disabled", [fact("svc.start#Dhcp", 4)], [fact("svc.start#Dhcp", 3)], ["svc.start#Dhcp"], "DHCP is disabled", "DHCP is on demand", auto=["svc.start#Dhcp"])
     rule("boot.nondefault", [fact("boot.option#testsigning", True)], [fact("boot.option#testsigning", False)], ["boot.option#testsigning"], "Test signing on", "Present but off")
     rule("driver.verifier-on", [fact("driver.verifier.drivers", ["example.sys"])], [], ["driver.verifier.drivers"], "Verifier watches a driver", "Not configured")
+    sb = lambda v: fact("sys.secure_boot", v, r"reg:HKLM\SYSTEM\CurrentControlSet\Control\SecureBoot\State\UEFISecureBootEnabled")
+    tpm = lambda p, v=None: [fact("sys.tpm.present", p, "cim:Win32_Tpm")] + ([fact("sys.tpm.version", v, "cim:Win32_Tpm")] if v else [])
+    rule("game.anticheat", [sb(0), *tpm(True, "2.0")], [sb(1), *tpm(True, "2.0")], ["sys.secure_boot"], "Secure Boot is off, TPM 2.0 present", "Secure Boot on and TPM 2.0 present")
+    scan("rules/game.anticheat/no-tpm", [sb(1), *tpm(False)], [("game.anticheat", ["sys.tpm.present"])], "Secure Boot on but no TPM")
+    scan("rules/game.anticheat/old-tpm", [sb(1), *tpm(True, "1.2")], [("game.anticheat", ["sys.tpm.version"])], "TPM is version 1.2")
+    scan("rules/game.anticheat/unread", [fact("sys.secure_boot", None, state="not_set"), fact("sys.tpm.present", None, state="denied")], [],
+         "Legacy BIOS (Secure Boot not set) and a TPM query denied: nothing is said either way")
     rule("disk.errors", [disk([2 * i + 1 for i in range(41)])], [disk([5])], ["disk.event#153"], "41 retries on one drive", "One retry in 30 days")
     rule("self.tweak-suspect", [journal([(210, "hags")]), kp41([(50, 0, 0), (200, 0, 0)])], [journal([(273, "hags")]), kp41([(50, 0, 0), (200, 0, 0)])],
          ["journal.change@0", "crash.unclean_restart@1"], "First failure 10 hours after a PC-Opti change", "First failure 73 hours after",
@@ -204,7 +211,8 @@ def check():
             "wifi.driver-drops": most([1 for _, x in dr if x["ReasonCode"] in ("229378", "229387", "229388", "229391")]) and bool(rose() or recs("wifi.adapter_reset")), "wifi.after-sleep": most(slept),
             "wifi.power-saving": val("wifi.adapter.power_off_allowed#adapter-1") == "Enabled" and most(slept), "wifi.new-driver": rose(),
             "svc.disabled": any(v["value"] == 4 for k, v in F.items() if k.startswith("svc.start#")), "boot.nondefault": val("boot.option#testsigning"),
-            "driver.verifier-on": val("driver.verifier.drivers"), "disk.errors": len(recs("disk.event#153", 7)) >= 3,
+            "driver.verifier-on": val("driver.verifier.drivers"),
+            "game.anticheat": val("sys.secure_boot") == 0 or val("sys.tpm.present") is False or (val("sys.tpm.present") is True and not str(val("sys.tpm.version")).startswith("2.")), "disk.errors": len(recs("disk.event#153", 7)) >= 3,
             "self.tweak-suspect": fails and any(timedelta(0) < j - max(fails) <= 72 * H for j, _ in recs("journal.change")),
         }.items() if on}
         want = {x["rule"] for x in e["findings"]}

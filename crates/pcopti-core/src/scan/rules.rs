@@ -42,7 +42,7 @@ pub fn evaluate(file: &FactFile, now: Time) -> Report {
     for rule in [
         crash_bugcheck, crash_power_loss, crash_freeze, crash_no_evidence, hw_whea_fatal, hw_whea_corrected, gpu_hang,
         gpu_tdr_override, wifi_driver_drops, wifi_after_sleep, wifi_power_saving, wifi_new_driver, net_upstream_down, svc_disabled,
-        boot_nondefault, driver_verifier_on, disk_errors, self_tweak_suspect,
+        boot_nondefault, driver_verifier_on, disk_errors, game_anticheat, self_tweak_suspect,
     ] {
         if let Some(x) = rule(&f) {
             findings.push(x);
@@ -272,6 +272,23 @@ fn driver_verifier_on(f: &Facts) -> Option<Finding> {
 
 fn disk_errors(f: &Facts) -> Option<Finding> {
     if f.records("disk.event#153", 7).len() >= 3 { finding("disk.errors", vec!["disk.event#153".into()]) } else { None }
+}
+
+/// Some online games refuse to start unless Secure Boot is on and a TPM 2.0 is present. Only a fact that was
+/// read as "off" or "absent" counts: Secure Boot "not set" is a PC in legacy BIOS mode, which is not the same
+/// as off, and a TPM query that was denied says nothing. This is explained, never changed: a wrong BIOS
+/// change can leave a PC unable to start.
+fn game_anticheat(f: &Facts) -> Option<Finding> {
+    let mut ev = Vec::new();
+    if f.number("sys.secure_boot") == Some(0) {
+        ev.push("sys.secure_boot".to_string());
+    }
+    if f.flag("sys.tpm.present") == Some(false) {
+        ev.push("sys.tpm.present".to_string());
+    } else if f.flag("sys.tpm.present") == Some(true) && f.text("sys.tpm.version").is_some_and(|v| !v.starts_with("2.")) {
+        ev.push("sys.tpm.version".to_string());
+    }
+    if ev.is_empty() { None } else { finding("game.anticheat", ev) }
 }
 
 /// The first failure came within 72 hours after a change PC-Opti made. This is a flag to look, not a verdict.

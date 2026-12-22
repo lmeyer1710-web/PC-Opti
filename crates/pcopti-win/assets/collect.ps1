@@ -288,6 +288,15 @@ $Collectors['system'] = {
   try { Add-Fact 'sys.has_battery' ([bool](@(Get-CimInstance Win32_Battery -Property Availability).Count -gt 0)) 'ok' 'cim:Win32_Battery' 'send' }
   catch { Add-Fact 'sys.has_battery' $null (Get-FailState $_) 'cim:Win32_Battery' 'send' }
 
+  # Anti-cheat readiness. Secure Boot is read from the registry (no admin needed); a PC in legacy BIOS mode has no
+  # such value, which is "not set", not "off". The TPM query may be denied without admin rights.
+  Add-RegNumber 'sys.secure_boot' 'SYSTEM\CurrentControlSet\Control\SecureBoot\State' 'UEFISecureBootEnabled'
+  try {
+    $t = @(Get-CimInstance -Namespace 'root/cimv2/Security/MicrosoftTpm' -ClassName Win32_Tpm -Property SpecVersion) | Select-Object -First 1
+    Add-Fact 'sys.tpm.present' ([bool]($null -ne $t)) 'ok' 'cim:Win32_Tpm' 'send'
+    if ($null -ne $t) { Add-Value 'sys.tpm.version' ([string]$t.SpecVersion -split ',' | Select-Object -First 1) 'cim:Win32_Tpm' }
+  } catch { Add-Fact 'sys.tpm.present' $null (Get-FailState $_) 'cim:Win32_Tpm' 'send' }
+
   try { Add-Value 'sys.boot_time' (Format-Utc (Get-CimInstance Win32_OperatingSystem -Property LastBootUpTime).LastBootUpTime) 'cim:Win32_OperatingSystem' }
   catch { Add-Fact 'sys.boot_time' $null (Get-FailState $_) 'cim:Win32_OperatingSystem' 'send' }
 }
