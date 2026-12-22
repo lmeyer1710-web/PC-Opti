@@ -15,6 +15,7 @@ const Fans = lazy(() => import("@/screens/Fans").then((m) => ({ default: m.Fans 
 const Profiles = lazy(() => import("@/screens/Profiles").then((m) => ({ default: m.Profiles })))
 const RestoreLog = lazy(() => import("@/screens/RestoreLog").then((m) => ({ default: m.RestoreLog })))
 const SettingsScreen = lazy(() => import("@/screens/Settings").then((m) => ({ default: m.SettingsScreen })))
+const Sonar = lazy(() => import("@/screens/Sonar").then((m) => ({ default: m.Sonar })))
 const Radar = lazy(() => import("@/screens/Radar").then((m) => ({ default: m.Radar })))
 
 const screens: { id: ScreenId; label: string; el: React.ComponentType }[] = [
@@ -24,13 +25,14 @@ const screens: { id: ScreenId; label: string; el: React.ComponentType }[] = [
   { id: "benchmarks", label: "Benchmarks", el: Benchmarks },
   { id: "fans", label: "Fans", el: Fans },
   { id: "radar", label: "WiFi radar", el: Radar },
+  { id: "sonar", label: "Desk sonar", el: Sonar },
   { id: "profiles", label: "Game profiles", el: Profiles },
   { id: "restore", label: "Restore & log", el: RestoreLog },
   { id: "settings", label: "Settings", el: SettingsScreen },
 ]
 
 // Grouped by job: check, tune, measure, then the app itself.
-const groups: ScreenId[][] = [["overview", "health"], ["optimizations", "profiles", "fans"], ["benchmarks", "radar"], ["restore", "settings"]]
+const groups: ScreenId[][] = [["overview", "health"], ["optimizations", "profiles", "fans"], ["benchmarks", "radar", "sonar"], ["restore", "settings"]]
 
 const fromHash = (): ScreenId => {
   const h = window.location.hash.replace("#/", "").split("?")[0]
