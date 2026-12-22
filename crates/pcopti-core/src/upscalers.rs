@@ -420,6 +420,32 @@ mod tests {
     }
 
     #[test]
+    fn an_empty_known_list_refuses_every_file() {
+        // The list that ships before anyone has added a hash: nothing is ever swapped.
+        let c = [cand("310.2.1.0", B), cand("310.3.0.0", C)];
+        assert_eq!(plan_swap(&installed("3.7.0.0"), false, false, &c, &[]), Err(Refusal::NoNewerTrustedFile));
+    }
+
+    #[test]
+    fn a_listed_hash_does_not_unlock_another_version_or_kind() {
+        // The same file bytes listed for 310.1.0.0 must not be accepted as 310.2.1.0, or as another kind.
+        let k = [known("310.1.0.0", B)];
+        assert_eq!(plan_swap(&installed("3.7.0.0"), false, false, &[cand("310.2.1.0", B)], &k), Err(Refusal::NoNewerTrustedFile));
+        let mut other_kind = cand("310.1.0.0", B);
+        other_kind.kind = Kind::Xess;
+        assert_eq!(plan_swap(&installed("3.7.0.0"), false, false, &[other_kind], &k), Err(Refusal::NoNewerTrustedFile));
+        // The exact kind, version and hash is accepted, so the refusals above are about the list and not the setup.
+        assert!(plan_swap(&installed("3.7.0.0"), false, false, &[cand("310.1.0.0", B)], &k).is_ok());
+    }
+
+    #[test]
+    fn an_upper_case_hash_from_the_scan_still_matches_the_lower_case_list() {
+        let mut c = cand("310.2.1.0", B);
+        c.sha256 = c.sha256.to_ascii_uppercase();
+        assert!(plan_swap(&installed("3.7.0.0"), false, false, &[c], &[known("310.2.1.0", B)]).is_ok());
+    }
+
+    #[test]
     fn a_bad_signature_or_a_stranger_signer_is_never_used() {
         let k = [known("310.2.1.0", B)];
         let mut bad = cand("310.2.1.0", B);
