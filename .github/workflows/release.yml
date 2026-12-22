@@ -31,14 +31,17 @@ jobs:
           tagName: ${{ github.ref_type == 'tag' && github.ref_name || 'v__VERSION__' }}
           releaseName: Lathe v__VERSION__ (preview)
           releaseBody: |
-            **PC-Opti v0.7.0 (preview)**
+            **Lathe v0.8.0 (preview)**
 
-            New: a read-only full PC scan on the Health screen. It reads Windows settings, services, drivers, event logs and network state, checks them against 18 rules (crashes, Wi-Fi dropping, power and driver settings), and lists what it found with the next step to try. Optionally, Claude can explain the findings: add your own Anthropic API key in Settings (stored in Windows Credential Manager). Real Wi-Fi names and other private values are never sent.
+            PC-Opti is now called **Lathe**, with a new icon and a yellow accent, and the whole app got a UX pass.
 
-            **This is a preview.** The scan reports problems and **applies no fixes yet**. It has not yet been run on a real PC outside the automated Windows build, so expect rough edges. Please report anything wrong.
+            - **New look:** grouped navigation, one date style, one look for row buttons, and a sticky Apply bar on Optimizations that only appears once you select tweaks.
+            - **Overview:** a "Last changes" list of what the app changed on your PC.
+            - **Optimizations:** each tweak shows a one-line description and a check mark when applied. Restore & log shows plain tweak names instead of registry paths.
+            - **Settings and profiles:** Settings is grouped (Scanning, Updates, This PC). Game profile sections that aren't finished are shown off and disabled. Fan setup now explains what it installs.
+            - **Health check scan (preview, from 0.7.0):** it still only reports problems and applies no fixes. Under the hood, the fix path and a Watch-mode rule are built but switched off.
+            - **Updater:** it now also recognises installers named Lathe_.
 
-            Also in this release: the undo log is now saved before each change and survives crashes, and the Claude key moved from memory into Windows secure storage.
-
-            **Install:** download the file ending in `x64-setup.exe` (or the `.msi`) below. The installer isn't code-signed yet, so Windows SmartScreen will say "Windows protected your PC": click **More info, then Run anyway**. Automatic update install stays off by default.
+            The installer and installed folder keep the PC-Opti name for now, so existing installs are unaffected. Installed 0.6.x and 0.7.0 can't update themselves, so install this version by hand. The installer isn't code-signed yet, so Windows SmartScreen will say "Windows protected your PC": click **More info, then Run anyway**. Automatic update install stays off by default.
           releaseDraft: false
           prerelease: true
