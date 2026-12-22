@@ -8,6 +8,7 @@ import { generateCity, KIND, SIZE, TINTS } from "./city"
 import { LoadController, MAX_LEVEL, settingsFor } from "./load"
 import { World } from "./player"
 import { stressStore } from "./state"
+import { Pedestrians } from "./peds"
 import { Traffic } from "./traffic"
 
 const $ = (id: string) => document.getElementById(id) as HTMLElement
@@ -30,6 +31,7 @@ const params = new URLSearchParams(location.search)
 const city = generateCity(Number(params.get("seed")) || 42)
 const traffic = new Traffic(city, 48, 1)
 const world = new World(city, traffic)
+const peds = new Pedestrians(city, 60, 1)
 const load = new LoadController(Number(params.get("level")) || 5)
 
 // A sidewalk or road cell near the middle to start on.
@@ -136,14 +138,15 @@ function voxelCar(color: number) {
   return g
 }
 
-function voxelPerson() {
+const JACKETS = [0xf2c94c, 0x6b7280, 0x4a5568, 0x7fae8a, 0xb06a6a, 0x6f8fb5]
+function voxelPerson(jacket = 0xf2c94c) {
   const g = new Group()
   const part = (w: number, h: number, d: number, x: number, y: number, col: number) => {
     const m = new Mesh(cube, new MeshLambertMaterial({ color: col }))
     m.scale.set(w, h, d); m.position.set(x, y, 0); m.castShadow = true; g.add(m)
   }
   part(0.5, 0.8, 0.35, 0, 0.4, 0x2d4a7a)
-  part(0.6, 0.8, 0.4, 0, 1.2, 0xf2c94c)
+  part(0.6, 0.8, 0.4, 0, 1.2, jacket)
   part(0.45, 0.45, 0.45, 0, 1.85, 0xe6b894)
   return g
 }
@@ -154,6 +157,7 @@ const driven = new Group()
 let drivenColor = -1
 const person = voxelPerson()
 scene.add(person, driven)
+const pedViews = peds.people.map((p) => { const v = voxelPerson(JACKETS[(p.tone + 1) % JACKETS.length]); scene.add(v); return v })
 
 function place(g: Group, x: number, y: number, angle: number) {
   g.position.set(x, 0, y)
@@ -196,6 +200,25 @@ function applySettings() {
 }
 addEventListener("resize", () => { applied = -1 })
 
+// Temperatures come from the same sensor reader the main window uses. In a browser there is none, so they stay empty.
+const temps: { cpu: number | null; gpu: number | null } = { cpu: null, gpu: null }
+if ((window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__) {
+  const poll = async () => {
+    try {
+      const { invoke } = await import("@tauri-apps/api/core")
+      const t = await invoke<{ cpuTemp: number | null; gpuTemp: number | null } | null>("get_telemetry")
+      temps.cpu = t?.cpuTemp ?? null; temps.gpu = t?.gpuTemp ?? null
+    } catch { temps.cpu = null; temps.gpu = null }
+  }
+  void poll()
+  setInterval(poll, 2000)
+}
+
+const tempText = () => {
+  if (!(window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__) return ""
+  const f = (v: number | null) => (v === null ? "not available" : `${Math.round(v)} °C`)
+  return ` · CPU ${f(temps.cpu)} · GPU ${f(temps.gpu)}`
+}
 const stats = $("stats")
 let last = performance.now(), shown = 0
 
@@ -216,6 +239,8 @@ function frame(now: number) {
     world.walk(dt, lx * fwd - ly * side, ly * fwd + lx * side)
   } else world.drive(dt, fwd, side)
   traffic.step(dt, world.blockers())
+  peds.step(dt)
+  peds.people.forEach((p, i) => place(pedViews[i], p.x, p.y, p.angle))
 
   // Views follow the simulation.
   for (const c of traffic.cars) {
@@ -248,8 +273,8 @@ function frame(now: number) {
   for (let i = 0; i < s.passes; i++) renderer.render(scene, camera)
 
   if (load.frameMs) shown = load.frameMs
-  if (shown) stats.textContent = `${Math.round(1000 / shown)} fps · ${shown.toFixed(0)} ms · load level ${load.level} of ${MAX_LEVEL}${load.auto ? " (auto)" : ""} · ${world.mode === "drive" ? "driving" : "on foot"}`
-  stressStore.publish({ level: load.level, auto: load.auto, frameMs: shown, mode: world.mode, cars: traffic.cars.length, pedestrians: 0 })
+  if (shown) stats.textContent = `${Math.round(1000 / shown)} fps · ${shown.toFixed(0)} ms · load level ${load.level} of ${MAX_LEVEL}${load.auto ? " (auto)" : ""} · ${world.mode === "drive" ? "driving" : "on foot"}${tempText()}`
+  stressStore.publish({ level: load.level, auto: load.auto, frameMs: shown, mode: world.mode, cars: traffic.cars.length, pedestrians: peds.people.length, cpuTemp: temps.cpu, gpuTemp: temps.gpu })
   ;(window as unknown as { __stress: unknown }).__stress = stressStore.get()
   requestAnimationFrame(frame)
 }

@@ -18,6 +18,7 @@ pub mod scan;
 pub mod settings_links;
 pub mod selfcost;
 pub mod shader_cache;
+pub mod tray;
 pub mod tweaks;
 pub mod updates;
 pub mod upscaler_view;
