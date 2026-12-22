@@ -1,4 +1,4 @@
-import { screen, waitFor } from "@testing-library/react"
+import { fireEvent, screen, waitFor } from "@testing-library/react"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { render } from "@/test/render"
 import { api } from "@/lib/api"
@@ -13,16 +13,45 @@ describe("Settings automatic-fix controls", () => {
     expect(screen.getByText("Settings Lathe leaves alone")).toBeTruthy()
   })
 
-  it("are hidden in the desktop app, where the scan applies nothing", async () => {
+  it("are shown in the desktop app and use the saved choice from the app", async () => {
     const base = await api.getSettings()
     ;(window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {}
     vi.spyOn(api, "getSettings").mockResolvedValue(base)
     vi.spyOn(api, "getUpdateStatus").mockResolvedValue({ current: "0.7.0", canInstall: false, message: "" } as never)
     vi.spyOn(api, "getClaudeKeyStatus").mockResolvedValue(false)
+    vi.spyOn(api, "getScanLevel").mockResolvedValue("ask")
+    const save = vi.spyOn(api, "setScanLevel").mockResolvedValue(undefined)
     render(<SettingsScreen />)
-    await waitFor(() => expect(screen.getByText("Restore point before changes")).toBeTruthy())
-    expect(screen.queryByText("Automatic fixes")).toBeNull()
-    expect(screen.queryByText("Settings Lathe leaves alone")).toBeNull()
+    expect(await screen.findByText("Automatic fixes")).toBeTruthy()
+    expect(screen.getByText("Settings Lathe leaves alone")).toBeTruthy()
+    await waitFor(() => expect((screen.getByLabelText("Automatic fixes") as HTMLSelectElement).value).toBe("ask"))
+    fireEvent.change(screen.getByLabelText("Automatic fixes"), { target: { value: "off" } })
+    expect(save).toHaveBeenCalledWith("off")
+  })
+})
+
+describe("Settings automatic-fix level while loading and on failure", () => {
+  const desktop = async () => {
+    const base = await api.getSettings()
+    ;(window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {}
+    vi.spyOn(api, "getSettings").mockResolvedValue(base)
+    vi.spyOn(api, "getUpdateStatus").mockResolvedValue({ current: "0.7.0", canInstall: false, message: "" } as never)
+    vi.spyOn(api, "getClaudeKeyStatus").mockResolvedValue(false)
+  }
+  it("is disabled and shows no choice until the saved level is known", async () => {
+    await desktop()
+    vi.spyOn(api, "getScanLevel").mockReturnValue(new Promise(() => undefined))
+    render(<SettingsScreen />)
+    const select = (await screen.findByLabelText("Automatic fixes")) as HTMLSelectElement
+    expect(select.disabled).toBe(true)
+    expect(select.value).not.toBe("auto")
+  })
+  it("shows Ask first when the saved level cannot be read", async () => {
+    await desktop()
+    vi.spyOn(api, "getScanLevel").mockRejectedValue(new Error("unreadable"))
+    render(<SettingsScreen />)
+    await waitFor(() => expect((screen.getByLabelText("Automatic fixes") as HTMLSelectElement).value).toBe("ask"))
+    expect((screen.getByLabelText("Automatic fixes") as HTMLSelectElement).disabled).toBe(false)
   })
 })
 

@@ -3,6 +3,7 @@
 //! Everything here is fixed text written by us. Nothing from the PC (a program, device or network name) is put
 //! into a title, line or reason; evidence lines carry fact names and counts only.
 
+use super::apply;
 use super::ai_input::{AiInput, Catalog, CatalogItem};
 use super::diagnosis::{Checked, Confidence};
 use super::fact::{FactFile, FactState, Facts, Time};
@@ -165,6 +166,11 @@ fn why_not_read(f: &Facts, id: &str) -> &'static str {
     }
 }
 
+/// The plain title of a finding, for lists outside the report (such as "Lathe leaves these alone").
+pub fn finding_title(rule: &str) -> &'static str {
+    rule_text(rule).2
+}
+
 /// Checks the collector does not make yet. Listed, never shown as passed.
 const NOT_COLLECTED_YET: [&str; 2] = ["journal.change", "boot.option#testsigning"];
 
@@ -186,8 +192,12 @@ pub fn view(file: &FactFile, report: &Report, input: Option<&AiInput>, now: Time
                     evidence.push(l);
                 }
             }
-            // Offered automatically in a later release; for now every finding only reports.
-            FindingView { id: x.rule.to_string(), area, severity, title, line, why, evidence, handling: "none", state: "open", changes: vec![], restart: false }
+            // A finding with a fix that passed the rules gate is eligible: the app decides whether to apply it
+            // by itself, ask first or leave it to a button, from the person's setting.
+            let fixes: Vec<_> = report.automatic_fixes.iter().filter(|fx| apply::finding_for(fx) == Some(x.rule)).filter_map(|fx| apply::fix_text(fx)).collect();
+            let changes: Vec<Change> = fixes.iter().map(|t| Change { kind: t.kind, target: t.target.to_string(), from: t.from.to_string(), to: t.to.to_string() }).collect();
+            let handling = if changes.is_empty() { "none" } else { "auto" };
+            FindingView { id: x.rule.to_string(), area, severity, title, line, why, evidence, handling, state: "open", restart: !changes.is_empty(), changes }
         })
         .collect();
     let cited: std::collections::HashSet<&str> = report.findings.iter().flat_map(|x| x.evidence.iter().map(|e| e.split('@').next().unwrap_or(e))).collect();
