@@ -149,7 +149,7 @@ export function Profiles() {
               <CrashCards groups={gameCrashes} sample={!isTauri()} title="Last crash" order={3} />
               <Stack gap="sm"><Title order={3}>Profile</Title>
               <Switch label="Use a profile for this game" checked={active} onChange={(e) => setActive(e.currentTarget.checked)} />
-              {groups.map(({ key, label, live }) => (
+              {groups.filter(({ key }) => key !== "registry" || Object.keys(draft.registry).length > 0).map(({ key, label, live }) => (
                 <Stack key={key} gap="sm" opacity={active ? 1 : 0.45}>
                   <Title order={4} fz="md">{label}</Title>
                   {!live && <Text size="sm" c="dimmed">Not available yet. Nothing here is applied while you play.</Text>}

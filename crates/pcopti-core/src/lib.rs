@@ -4,10 +4,12 @@
 //! Nothing here touches Windows. The registry is reached through the [`Registry`]
 //! trait; the app implements it with the real registry and the tests with memory.
 
+pub mod disk_report;
 pub mod game_tools;
 pub mod games;
 pub mod history;
 pub mod journal;
+pub mod power_plan;
 pub mod radar;
 pub mod radar_view;
 pub mod parse;
@@ -16,6 +18,8 @@ pub mod restore_frequency;
 pub mod saves;
 pub mod saves_manifest;
 pub mod scan;
+pub mod selfcost;
+pub mod shader_cache;
 pub mod tweaks;
 pub mod updates;
 pub mod upscaler_view;
