@@ -1,3 +1,4 @@
+import { StateNote } from "@/components/StateNote"
 import { useState } from "react"
 import { Button, Group, Select, Stack, Text, Title } from "@mantine/core"
 import { ChangeTimeline } from "@/components/ChangeTimeline"
@@ -20,7 +21,7 @@ export function FineMarker({ scans, since, names, onMark, onClear }: Props) {
     <Stack gap="sm">
       <Title order={2}>Since it was fine</Title>
       {!scans.length ? (
-        <Text size="sm" c="dimmed">No scans yet. Run a health check, then come back and mark the one from when everything worked.</Text>
+        <StateNote kind="empty">No scans yet. Run a health check, then come back and mark the one from when everything worked.</StateNote>
       ) : fine ? (
         <Group justify="space-between">
           <Text size="sm">Marked as fine: {when(fine.takenAt)}</Text>
