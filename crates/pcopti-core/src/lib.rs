@@ -7,6 +7,7 @@
 pub mod games;
 pub mod history;
 pub mod journal;
+pub mod netlog;
 pub mod radar;
 pub mod radar_view;
 pub mod parse;
