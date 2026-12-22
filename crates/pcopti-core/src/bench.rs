@@ -32,11 +32,20 @@ pub struct Options {
     pub disk_bytes: u64,
     /// Where the disk test writes its one temporary file (deleted afterwards). `None` skips the disk test.
     pub disk_dir: Option<PathBuf>,
+    /// Free bytes on the drive holding `disk_dir`, as the caller read them. The disk test needs
+    /// `disk_bytes` plus `DISK_RESERVE` free; when this is `None` (unknown) the test is skipped.
+    pub disk_free_bytes: Option<u64>,
 }
+
+/// Room that must stay free after the disk test's file, so the drive is never filled to zero.
+pub const DISK_RESERVE: u64 = 2 * 1024 * 1024 * 1024;
+/// How many tweak ids and how long each one a saved capture keeps.
+const MAX_TWEAKS: usize = 50;
+const MAX_TWEAK_ID: usize = 100;
 
 impl Default for Options {
     fn default() -> Options {
-        Options { passes: 5, cpu_mops: 400, mem_bytes: 192 * 1024 * 1024, disk_bytes: 256 * 1024 * 1024, disk_dir: None }
+        Options { passes: 5, cpu_mops: 400, mem_bytes: 192 * 1024 * 1024, disk_bytes: 256 * 1024 * 1024, disk_dir: None, disk_free_bytes: None }
     }
 }
 
@@ -180,6 +189,38 @@ fn disk_write(dir: &std::path::Path, bytes: u64) -> Result<f64, String> {
     result
 }
 
+/// Two zeroed buffers of `bytes` each, or `None` if the memory is not there (no abort).
+fn alloc_pair(bytes: usize) -> Option<(Vec<u8>, Vec<u8>)> {
+    let mut a: Vec<u8> = Vec::new();
+    a.try_reserve_exact(bytes).ok()?;
+    a.resize(bytes, 0xA5);
+    let mut b: Vec<u8> = Vec::new();
+    b.try_reserve_exact(bytes).ok()?;
+    b.resize(bytes, 0);
+    Some((a, b))
+}
+
+/// Removes `lathe-bench-<digits>.tmp` files left behind by an earlier run that was closed or crashed
+/// mid-test. Only that exact name pattern, and only files untouched for ten minutes (so another
+/// running copy's file is left alone). Returns how many were removed.
+pub fn clean_stale(dir: &std::path::Path) -> usize {
+    let mut n = 0;
+    let Ok(rd) = std::fs::read_dir(dir) else { return 0 };
+    for e in rd.flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        let ours = name.strip_prefix("lathe-bench-").and_then(|r| r.strip_suffix(".tmp")).is_some_and(|mid| !mid.is_empty() && mid.chars().all(|c| c.is_ascii_digit()));
+        if !ours {
+            continue;
+        }
+        let Ok(md) = e.metadata() else { continue };
+        let old = md.modified().ok().and_then(|m| m.elapsed().ok()).is_some_and(|d| d.as_secs() >= 600);
+        if md.is_file() && old && std::fs::remove_file(e.path()).is_ok() {
+            n += 1;
+        }
+    }
+    n
+}
+
 /// Runs a capture. `progress` is called before each stage. A failed disk test is a note, not an error.
 pub fn run(opts: &Options, progress: &mut dyn FnMut(Progress)) -> Result<Capture, String> {
     run_until(opts, &|| false, progress)
@@ -195,10 +236,33 @@ pub fn run_until(opts: &Options, stop: &dyn Fn() -> bool, progress: &mut dyn FnM
         return Err(format!("Run {MIN_PASSES} to {MAX_PASSES} passes: fewer cannot show how much the numbers move by themselves."));
     }
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get() as u32);
-    let src = vec![0xA5u8; opts.mem_bytes];
-    let mut dst = vec![0u8; opts.mem_bytes];
-    let (mut single, mut multi, mut mem, mut disk) = (vec![], vec![], vec![], vec![]);
     let mut notes = Vec::new();
+    // Two buffers of `mem_bytes`; if the PC cannot spare them the memory test is skipped, not the app.
+    let mut buffers = alloc_pair(opts.mem_bytes);
+    if buffers.is_none() {
+        notes.push("The memory test was skipped: there was not enough free memory for its buffers.".to_string());
+    }
+    // The disk test needs room for its file and a reserve, and a folder it can clean up in.
+    let disk_dir = match (&opts.disk_dir, opts.disk_free_bytes) {
+        (None, _) => None,
+        (Some(_), None) => {
+            notes.push("The disk test was skipped: the free space on the drive could not be read.".to_string());
+            None
+        }
+        (Some(_), Some(free)) if free < opts.disk_bytes.saturating_add(DISK_RESERVE) => {
+            notes.push(format!(
+                "The disk test was skipped: it needs {:.1} GB free on the drive and there is {:.1} GB.",
+                (opts.disk_bytes + DISK_RESERVE) as f64 / 1e9,
+                free as f64 / 1e9
+            ));
+            None
+        }
+        (Some(dir), Some(_)) => {
+            clean_stale(dir);
+            Some(dir.clone())
+        }
+    };
+    let (mut single, mut multi, mut mem, mut disk) = (vec![], vec![], vec![], vec![]);
     let mut disk_note_done = false;
     // Pass 0 is the warm-up: same work, results dropped.
     for pass in 0..=opts.passes {
@@ -217,8 +281,8 @@ pub fn run_until(opts: &Options, stop: &dyn Fn() -> bool, progress: &mut dyn FnM
             return Err(STOPPED.into());
         }
         progress(Progress { pass, passes: opts.passes, stage: "memory" });
-        let c = memory_copy(&src, &mut dst);
-        let d = match &opts.disk_dir {
+        let c = buffers.as_mut().map(|(src, dst)| memory_copy(src, dst));
+        let d = match &disk_dir {
             Some(dir) => {
                 if stop() {
                     return Err(STOPPED.into());
@@ -240,15 +304,14 @@ pub fn run_until(opts: &Options, stop: &dyn Fn() -> bool, progress: &mut dyn FnM
         if keep {
             single.push(a);
             multi.push(b);
-            mem.push(c);
+            mem.extend(c);
             disk.extend(d);
         }
     }
-    let mut metrics = vec![
-        metric("cpu-single", "Processor, one core", "million steps/s", single),
-        metric("cpu-multi", "Processor, all cores", "million steps/s", multi),
-        metric("memory-copy", "Memory copy", "GB/s", mem),
-    ];
+    let mut metrics = vec![metric("cpu-single", "Processor, one core", "million steps/s", single), metric("cpu-multi", "Processor, all cores", "million steps/s", multi)];
+    if mem.len() == opts.passes as usize {
+        metrics.push(metric("memory-copy", "Memory copy", "GB/s", mem));
+    }
     if disk.len() == opts.passes as usize {
         metrics.push(metric("disk-write", "Disk write (synced)", "MB/s", disk));
     } else if opts.disk_dir.is_none() {
@@ -289,7 +352,16 @@ impl Store {
     pub fn add(&mut self, when: &str, label: &str, tweaks: Vec<String>, capture: Capture) -> Saved {
         let label = label.trim();
         let label: String = if label.is_empty() { "unnamed".into() } else { label.chars().take(60).collect() };
-        let saved = Saved { id: format!("c{}-{}", when.chars().filter(|c| c.is_ascii_digit()).collect::<String>(), self.runs.len()), when: when.into(), label, tweaks, capture };
+        let tweaks: Vec<String> = tweaks.into_iter().take(MAX_TWEAKS).map(|t| t.chars().take(MAX_TWEAK_ID).collect()).collect();
+        // The full timestamp, plus a counter if two captures share one: ids stay unique after the history is full.
+        let base = format!("c{}", when.chars().filter(|c| c.is_ascii_digit()).collect::<String>());
+        let mut id = base.clone();
+        let mut n = 2;
+        while self.runs.iter().any(|r| r.id == id) {
+            id = format!("{base}-{n}");
+            n += 1;
+        }
+        let saved = Saved { id, when: when.into(), label, tweaks, capture };
         self.runs.push(saved.clone());
         if self.runs.len() > KEEP {
             let extra = self.runs.len() - KEEP;
@@ -320,7 +392,7 @@ mod tests {
     use super::*;
 
     fn tiny(passes: u32) -> Options {
-        Options { passes, cpu_mops: 1, mem_bytes: 1024 * 1024, disk_bytes: 2 * 1024 * 1024, disk_dir: None }
+        Options { passes, cpu_mops: 1, mem_bytes: 1024 * 1024, disk_bytes: 2 * 1024 * 1024, disk_dir: None, disk_free_bytes: None }
     }
 
     #[test]
@@ -358,6 +430,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let mut o = tiny(3);
         o.disk_dir = Some(dir.clone());
+        o.disk_free_bytes = Some(u64::MAX);
         let calls = std::cell::Cell::new(0u32);
         // Say stop from the sixth stage on, which is inside the first measured pass.
         let stop = || {
@@ -368,6 +441,60 @@ mod tests {
         assert_eq!(e, "Stopped. Nothing was saved.");
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_nearly_full_or_unreadable_drive_skips_the_disk_test_with_a_note() {
+        let dir = std::env::temp_dir().join(format!("pcopti-benchfull-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for (free, word) in [(Some(DISK_RESERVE), "needs"), (None, "could not be read")] {
+            let mut o = tiny(3);
+            o.disk_dir = Some(dir.clone());
+            o.disk_free_bytes = free;
+            let c = run(&o, &mut |_| {}).unwrap();
+            assert!(c.metrics.iter().all(|m| m.id != "disk-write"));
+            assert_eq!(c.notes.iter().filter(|n| n.contains("disk test was skipped") && n.contains(word)).count(), 1);
+            assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0, "nothing was written");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn only_old_files_with_the_exact_temp_name_are_cleaned_up() {
+        let dir = std::env::temp_dir().join(format!("pcopti-benchstale-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let old = dir.join("lathe-bench-4242.tmp");
+        let fresh = dir.join("lathe-bench-77.tmp");
+        let other = dir.join("lathe-bench-notes.tmp");
+        let unrelated = dir.join("keep.tmp");
+        for f in [&old, &fresh, &other, &unrelated] {
+            std::fs::write(f, b"x").unwrap();
+        }
+        let ten_min_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(1200);
+        std::fs::File::options().write(true).open(&old).unwrap().set_modified(ten_min_ago).unwrap();
+        assert_eq!(clean_stale(&dir), 1);
+        assert!(!old.exists() && fresh.exists() && other.exists() && unrelated.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn saved_ids_stay_unique_and_tweak_lists_are_capped() {
+        let c = run(&tiny(3), &mut |_| {}).unwrap();
+        let mut store = Store::default();
+        let many: Vec<String> = (0..80).map(|i| format!("{i}{}", "x".repeat(200))).collect();
+        let a = store.add("2026-12-22 08:00:00", "a", many, c.clone());
+        assert_eq!(a.tweaks.len(), 50);
+        assert!(a.tweaks.iter().all(|t| t.chars().count() <= 100));
+        let b = store.add("2026-12-22 08:00:00", "b", vec![], c.clone());
+        assert_ne!(a.id, b.id);
+        for i in 0..(KEEP + 10) {
+            store.add("2026-12-22 08:00:00", &i.to_string(), vec![], c.clone());
+        }
+        let mut ids: Vec<&str> = store.runs.iter().map(|r| r.id.as_str()).collect();
+        let n = ids.len();
+        ids.sort();
+        ids.dedup();
+        assert_eq!(ids.len(), n, "no two saved runs share an id");
     }
 
     #[test]
@@ -382,6 +509,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let mut o = tiny(3);
         o.disk_dir = Some(dir.clone());
+        o.disk_free_bytes = Some(u64::MAX);
         let c = run(&o, &mut |_| {}).unwrap();
         assert_eq!(c.metrics.last().unwrap().id, "disk-write");
         assert_eq!(c.metrics.last().unwrap().values.len(), 3);
@@ -393,6 +521,7 @@ mod tests {
     fn a_disk_that_cannot_be_written_is_a_note_not_a_failure() {
         let mut o = tiny(3);
         o.disk_dir = Some(std::env::temp_dir().join("pcopti-bench-does-not-exist").join("nope"));
+        o.disk_free_bytes = Some(u64::MAX);
         let c = run(&o, &mut |_| {}).unwrap();
         assert!(c.metrics.iter().all(|m| m.id != "disk-write"));
         assert_eq!(c.notes.iter().filter(|n| n.contains("disk test was skipped")).count(), 1, "said once, not once per pass");
