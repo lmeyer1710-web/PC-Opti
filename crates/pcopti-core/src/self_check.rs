@@ -1,7 +1,7 @@
 //! "What is Lathe itself doing on this PC?": a plain list of facts about Lathe, with no score and no verdict.
 //!
-//! Rows: its version, how much space its data folder takes, whether it runs as administrator, which permissions
-//! it holds, which optional helpers are installed, when it last made a backup and when it last checked for an
+//! Rows: its version, how much space its data folder takes, whether it runs as administrator, which devices it
+//! uses (the microphone, only for Desk sonar), which optional helpers are installed, when it last made a backup and when it last checked for an
 //! update. Everything is fixed text plus numbers the caller read; nothing from the PC (a user name, a path, a
 //! game or network name) is put into a row.
 //!
@@ -92,7 +92,7 @@ pub fn compose(i: &Inputs) -> Vec<Row> {
             "Administrator rights",
             if i.elevated { "Running as administrator." } else { "Not running as administrator. Some checks and tweaks say so when they need it." },
         ),
-        row("privacy", "Microphone and camera", "Not used. Lathe has no feature that uses them, and would ask first if one ever did."),
+        row("privacy", "Microphone and camera", "Microphone: used only by Desk sonar, only while you press Start, and a badge shows while it runs. Camera: not used."),
         row(
             "fan-service",
             "Fan control helper (optional)",
@@ -187,6 +187,14 @@ mod tests {
         let rows = compose(&i);
         assert_eq!(value(&rows, "admin"), "Running as administrator.");
         assert_eq!(value(&rows, "fan-service"), "Installed.");
+    }
+
+    #[test]
+    fn the_microphone_row_names_desk_sonar_and_does_not_say_never_used() {
+        let rows = compose(&inputs());
+        let v = value(&rows, "privacy");
+        assert!(v.contains("Desk sonar") && v.contains("only while you press Start") && v.contains("Camera: not used"), "{v}");
+        assert!(!v.to_lowercase().starts_with("not used"), "{v}");
     }
 
     #[test]
