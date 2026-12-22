@@ -122,6 +122,39 @@ impl Environment {
     }
 }
 
+/// Why Windows says it is waiting for a restart, for the "restart first" notice before a benchmark or a change.
+/// Read-only: three registry reads, nothing is written or restarted.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PendingRestart {
+    /// `Some(true)` when any source says so, `Some(false)` when all three could be read and none does, `None` when
+    /// none says so and at least one could not be read (unknown is never shown as "no restart needed").
+    pub pending: Option<bool>,
+    /// Plain sentences, one per source that says a restart is waiting.
+    pub reasons: Vec<&'static str>,
+    /// What to show: the notice when a restart is waiting, a plain "could not tell" when unknown, nothing otherwise.
+    pub notice: Option<&'static str>,
+}
+
+/// Reads the three places Windows records a pending restart: Windows Update (`RebootRequired`), servicing
+/// (`RebootPending`) and queued file renames (`PendingFileRenameOperations`).
+pub fn pending_restart(reg: &dyn Registry) -> PendingRestart {
+    let sources: [(&'static str, Result<bool, String>); 3] = [
+        ("Windows Update is waiting for a restart.", reg.key_exists(Hive::Hklm, &format!(r"{WU}\RebootRequired"))),
+        ("Windows servicing (an update or a feature) is waiting for a restart.", reg.key_exists(Hive::Hklm, &format!(r"{CBS}\RebootPending"))),
+        ("A file is queued to be replaced at the next start.", reg.get(Hive::Hklm, SESSION, "PendingFileRenameOperations").map(|v| v.is_some())),
+    ];
+    let reasons: Vec<&'static str> = sources.iter().filter(|(_, r)| matches!(r, Ok(true))).map(|(t, _)| *t).collect();
+    let unreadable = sources.iter().any(|(_, r)| r.is_err());
+    let pending = if !reasons.is_empty() { Some(true) } else if unreadable { None } else { Some(false) };
+    let notice = match pending {
+        Some(true) => Some("Windows is waiting for a restart. Restart first for a fair result."),
+        None => Some("Lathe could not tell whether Windows is waiting for a restart."),
+        Some(false) => None,
+    };
+    PendingRestart { pending, reasons, notice }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Decision {
     Apply,
@@ -483,6 +516,29 @@ mod tests {
             fn delete(&mut self, _: Hive, _: &str, _: &str) -> Result<(), String> { Ok(()) }
         }
         assert_eq!(Environment::from_registry(&Blind).restart_pending, None);
+    }
+
+    #[test]
+    fn the_pending_restart_notice_names_each_source_and_never_calls_unknown_fine() {
+        let none = pending_restart(&MemoryRegistry::default());
+        assert_eq!((none.pending, none.notice, none.reasons.len()), (Some(false), None, 0));
+        let mut r = MemoryRegistry::default();
+        r.empty_keys.push((Hive::Hklm, format!(r"{WU}\RebootRequired")));
+        r.set(Hive::Hklm, SESSION, "PendingFileRenameOperations", &RegValue::Str("x".into())).unwrap();
+        let some = pending_restart(&r);
+        assert_eq!(some.pending, Some(true));
+        assert_eq!(some.reasons, vec!["Windows Update is waiting for a restart.", "A file is queued to be replaced at the next start."]);
+        assert!(some.notice.unwrap().contains("Restart first for a fair result"));
+        // A registry that cannot be read says so; it never shows "no restart needed".
+        struct Broken;
+        impl Registry for Broken {
+            fn get(&self, _: Hive, _: &str, _: &str) -> Result<Option<RegValue>, String> { Err("denied".into()) }
+            fn set(&mut self, _: Hive, _: &str, _: &str, _: &RegValue) -> Result<(), String> { Ok(()) }
+            fn delete(&mut self, _: Hive, _: &str, _: &str) -> Result<(), String> { Ok(()) }
+        }
+        let unknown = pending_restart(&Broken);
+        assert_eq!(unknown.pending, None);
+        assert!(unknown.notice.unwrap().contains("could not tell"));
     }
 
     #[test]
