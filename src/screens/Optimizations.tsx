@@ -1,3 +1,4 @@
+import { Reveal } from "@/components/Reveal"
 import { RowAction } from "@/components/RowAction"
 import { notifications } from "@mantine/notifications"
 import { Check } from "lucide-react"
@@ -83,7 +84,7 @@ export function Optimizations() {
                       <Table.Tr>
                         <Table.Td>
                           {done
-                            ? <Check size={16} aria-label={`${t.name} is applied`} color="var(--mantine-color-green-5)" />
+                            ? <Reveal transition="pop" duration={320}><Check size={16} aria-label={`${t.name} is applied`} color="var(--mantine-color-green-5)" /></Reveal>
                             : <Checkbox aria-label={`Select ${t.name}`} checked={selected.has(t.id)} onChange={() => toggle(t.id)} />}
                         </Table.Td>
                         <Table.Td>

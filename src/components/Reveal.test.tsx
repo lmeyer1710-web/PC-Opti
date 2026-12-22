@@ -5,6 +5,7 @@ import { render } from "@/test/render"
 import { getMotionSetting, setMotionSetting } from "@/lib/motion"
 import { SettingsScreen } from "@/screens/Settings"
 import * as stories from "./Reveal.stories"
+import { Reveal } from "./Reveal"
 
 const { Default, Staggered } = composeStories(stories)
 
@@ -30,6 +31,14 @@ describe("Animations setting", () => {
   })
 })
 
+describe("Reveal with a row", () => {
+  it("passes no animation styles when animations are off", () => {
+    let got: object | null = null
+    render(<Reveal>{(st) => { got = st; return <span>row</span> }}</Reveal>)
+    expect(got).toEqual({})
+  })
+})
+
 describe("Reveal with animations on", () => {
   it("still renders its content in the wrapper", async () => {
     setMotionSetting(true)
@@ -39,3 +48,16 @@ describe("Reveal with animations on", () => {
     } finally { setMotionSetting(false) }
   })
 })
+
+describe("Reveal in a long list", () => {
+  it("passes no animation styles to rows past the first dozen, even with animations on", () => {
+    setMotionSetting(true)
+    try {
+      let late: object | null = null
+      render(<Reveal index={40}>{(st) => { late = st; return <span>late row</span> }}</Reveal>)
+      expect(late).toEqual({})
+      expect(screen.getByText("late row")).toBeTruthy()
+    } finally { setMotionSetting(false) }
+  })
+})
+

@@ -55,9 +55,9 @@ export function Benchmarks() {
       {current && (
         <Stack gap="md">
           <Group gap={56}>
-            <Metric value={current.avgFps} decimals={1} label="Average FPS" diff={vsBase ? pct(current.avgFps, baseline.avgFps) : undefined} />
-            <Metric value={current.low1Fps} decimals={1} label={<Tooltip label="The frame rate of your slowest 1% of frames. It shows stutter better than the average does."><Text span>1% low FPS</Text></Tooltip>} diff={vsBase ? pct(current.low1Fps, baseline.low1Fps) : undefined} />
-            <Metric value={current.stutters} label="Stutters" diff={vsBase ? pct(current.stutters, baseline.stutters) : undefined} lowerIsBetter />
+            <Metric value={current.avgFps} decimals={1} countUp label="Average FPS" diff={vsBase ? pct(current.avgFps, baseline.avgFps) : undefined} />
+            <Metric value={current.low1Fps} decimals={1} countUp label={<Tooltip label="The frame rate of your slowest 1% of frames. It shows stutter better than the average does."><Text span>1% low FPS</Text></Tooltip>} diff={vsBase ? pct(current.low1Fps, baseline.low1Fps) : undefined} />
+            <Metric value={current.stutters} countUp label="Stutters" diff={vsBase ? pct(current.stutters, baseline.stutters) : undefined} lowerIsBetter />
           </Group>
           <TrendChart
             label={`Frame times for ${named(current.label)}${vsBase ? " and the baseline" : ""}`}
