@@ -3,7 +3,11 @@ use serde_json::json;
 
 const NOW: &str = "2026-12-22T12:00:00Z";
 
-fn file(facts: serde_json::Value) -> FactFile {
+fn file(mut facts: serde_json::Value) -> FactFile {
+    // Facts here count as read in this scan; the freshness check has its own tests in tests/scan_gate.rs.
+    for f in facts.as_array_mut().unwrap() {
+        f.as_object_mut().unwrap().entry("readAt").or_insert(json!(NOW));
+    }
     serde_json::from_value(json!({"format":"pcopti.facts","version":1,"facts":facts})).unwrap()
 }
 fn run(f: &FactFile) -> Report {

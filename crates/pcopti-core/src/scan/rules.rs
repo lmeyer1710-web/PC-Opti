@@ -85,7 +85,7 @@ fn crash_bugcheck(f: &Facts) -> Option<Finding> {
     if k41.is_empty() && wer.is_empty() {
         return None;
     }
-    // The same blue screen shows in two logs; the rule fires once, with the first record of each as evidence.
+    // The same blue screen shows in two logs; the rule fires once, and cites every record in the window.
     let mut ev = refs("crash.unclean_restart", &k41);
     ev.extend(refs("crash.bugcheck", &wer));
     finding("crash.bugcheck", ev)
@@ -184,6 +184,12 @@ fn rate_rose(f: &Facts, drops: &[Record]) -> bool {
     if t <= 0 {
         return false;
     }
+    // The quiet period before the install must be known: the Wi-Fi log has to reach back at least a week before it.
+    // A log that starts later says nothing about the rate before, which is unknown and not zero.
+    match f.time("log.oldest#wlan") {
+        Some(oldest) if inst - oldest >= 7 * DAY => {}
+        _ => return false,
+    }
     let before = drops.iter().filter(|d| d.at < inst).count() as f64 / ((WINDOW_DAYS * DAY - t) as f64 / DAY as f64).max(1.0);
     let after = drops.iter().filter(|d| d.at >= inst).count();
     after >= 5 && after as f64 / (t as f64 / DAY as f64) >= 2.0 * before
@@ -274,6 +280,9 @@ fn self_tweak_suspect(f: &Facts) -> Option<Finding> {
 // ---- automatic fixes ----
 
 /// Services whose disabled state is fixed without asking (plan section 9). Any other disabled service is a question.
+/// How old a fact may be and still count as read in this scan. A scan takes well under a minute.
+const FRESH: i64 = HOUR;
+
 const AUTO_SERVICES: [&str; 3] = ["Dhcp", "Dnscache", "EventLog"];
 
 fn automatic_fixes(f: &Facts, findings: &[Finding]) -> Vec<String> {
@@ -282,12 +291,23 @@ fn automatic_fixes(f: &Facts, findings: &[Finding]) -> Vec<String> {
     if !managed_known_free {
         return vec![];
     }
+    // A drive that reports errors blocks every automatic fix: a restore point means heavy writing (condition 10).
+    if findings.iter().any(|x| x.rule == "disk.errors") {
+        return vec![];
+    }
+    // The facts must have been read in this scan, not carried over from an earlier one (condition 2).
+    if !(f.fresh("sys.domain_joined", FRESH) && f.fresh("sys.mdm_enrollments", FRESH)) {
+        return vec![];
+    }
+    // A fact the policy sets is not ours to change (condition 5). `policy` is null for most settings today, so
+    // for those the two machine facts above are the guard; "unknown" is not treated as "set".
+    let allowed = |id: &str| f.fresh(id, FRESH) && f.get(id).is_some_and(|x| matches!(x.policy.as_deref(), None | Some("none")));
     let mut out = Vec::new();
     for x in findings {
         match x.rule {
             "svc.disabled" => {
                 for id in &x.evidence {
-                    if id.strip_prefix("svc.start#").is_some_and(|s| AUTO_SERVICES.contains(&s)) {
+                    if id.strip_prefix("svc.start#").is_some_and(|s| AUTO_SERVICES.contains(&s)) && allowed(id) {
                         out.push(id.clone());
                     }
                 }
@@ -295,7 +315,7 @@ fn automatic_fixes(f: &Facts, findings: &[Finding]) -> Vec<String> {
             // Dumps off, and a page file exists to write them to.
             "crash.no-evidence" if f.number("crash.config.dump_type") == Some(0) => {
                 let page_file = f.value("crash.config.page_files").and_then(|v| v.as_array()).is_some_and(|a| !a.is_empty());
-                if page_file {
+                if page_file && allowed("crash.config.dump_type") && f.fresh("crash.config.page_files", FRESH) {
                     out.push("crash.dump_type".into());
                 }
             }
@@ -326,6 +346,12 @@ fn not_checked(f: &Facts) -> Vec<String> {
     for id in REQUIRED.iter().chain(if wifi { REQUIRED_WIFI } else { &[] }.iter()) {
         if f.get(id).is_none() {
             out.push(id.to_string());
+        }
+    }
+    // A driver install is there but the Wi-Fi log is too short to say what came before it.
+    if let Some(inst) = f.records("wifi.driver_installed", WINDOW_DAYS).first() {
+        if !f.time("log.oldest#wlan").is_some_and(|o| inst.at - o >= 7 * DAY) {
+            out.push("wifi.driver_installed".into());
         }
     }
     out.sort();

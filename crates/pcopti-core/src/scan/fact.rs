@@ -137,6 +137,14 @@ impl<'a> Facts<'a> {
     }
 
     /// Whether the fact is there and was read (a value, or known to be absent).
+    /// Whether the fact was read during this scan: it has a read time, not in the future and at most `max_age`
+    /// seconds old. A fact with no read time was not read in this scan.
+    pub fn fresh(&self, id: &str, max_age: i64) -> bool {
+        let Some(at) = self.get(id).and_then(|f| f.read_at.as_deref()).and_then(parse_time) else { return false };
+        let age = self.now - at;
+        (-5 * 60..=max_age).contains(&age)
+    }
+
     pub fn is_read(&self, id: &str) -> bool {
         self.get(id).is_some_and(|f| f.state.is_read())
     }
@@ -149,7 +157,9 @@ impl<'a> Facts<'a> {
             .enumerate()
             .filter_map(|(index, r)| {
                 let at = parse_time(r.get("at")?.as_str()?)?;
-                if self.now - at > days * 86_400 {
+                // Older than the window, or dated in the future (a wrong clock): not evidence. A few minutes of slack
+                // covers a clock that is slightly ahead of the one judging the scan.
+                if self.now - at > days * 86_400 || at - self.now > 5 * 60 {
                     return None;
                 }
                 let data = r.get("data").and_then(|d| d.as_object()).map(|o| o.iter().filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string()))).collect()).unwrap_or_default();

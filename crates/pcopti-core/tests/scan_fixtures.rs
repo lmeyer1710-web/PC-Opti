@@ -35,10 +35,17 @@ fn every_fixture_gives_the_expected_answer() {
         // as "no", as a PC at home would report. Without them no automatic fix is allowed.
         for (id, v) in [("sys.domain_joined", serde_json::json!(false)), ("sys.mdm_enrollments", serde_json::json!(0))] {
             if !file.facts.iter().any(|f| f.id == id) {
-                file.facts.push(serde_json::from_value::<Fact>(serde_json::json!({"id": id, "value": v, "state": "ok"})).unwrap());
+                file.facts.push(serde_json::from_value::<Fact>(serde_json::json!({"id": id, "value": v, "state": "ok", "readAt": exp["now"]})).unwrap());
             }
         }
         let now = parse_time(exp["now"].as_str().unwrap()).unwrap();
+        // The fixtures do not carry `readAt` yet; the collector writes it on every fact. Set it to the scan time
+        // so the "read in this scan" check passes. scan_gate.rs covers the old-fact case.
+        for f in file.facts.iter_mut() {
+            if f.read_at.is_none() {
+                f.read_at = Some(exp["now"].as_str().unwrap().to_string());
+            }
+        }
         let r = evaluate(&file, now);
         let name = p.strip_prefix(&root).unwrap().display().to_string();
         let mut got: Vec<(String, Vec<String>)> = r.findings.iter().map(|f| (f.rule.to_string(), { let mut e = f.evidence.clone(); e.sort(); e })).collect();
