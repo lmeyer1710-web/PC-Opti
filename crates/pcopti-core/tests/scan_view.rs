@@ -90,3 +90,55 @@ fn a_finding_with_a_gated_fix_is_eligible_and_says_what_it_changes() {
     let f = v["findings"].as_array().unwrap().iter().find(|f| f["id"] == "svc.disabled").unwrap();
     assert_eq!((f["handling"].as_str(), f["changes"].as_array().unwrap().len()), (Some("none"), 0));
 }
+
+#[test]
+fn every_finding_shows_its_work_with_the_rule_and_each_fact() {
+    for rel in ["pcs/two-faults.json", "pcs/crash-bugcheck.json", "pcs/gpu-and-disk.json"] {
+        let v = report(rel);
+        let findings = v["findings"].as_array().unwrap();
+        assert!(!findings.is_empty(), "{rel}");
+        for f in findings {
+            let w = &f["work"];
+            assert_eq!(w["rule"], f["id"], "{rel}: the rule id is the finding's");
+            assert_eq!(w["trigger"], f["line"], "{rel}");
+            let facts = w["facts"].as_array().unwrap();
+            assert!(!facts.is_empty(), "{rel}: {} cites nothing", f["id"]);
+            for x in facts {
+                for k in ["id", "label", "shows", "happened", "source", "readAt"] {
+                    assert!(x.get(k).is_some(), "{rel}: work fact misses {k}");
+                }
+                let id = x["id"].as_str().unwrap();
+                assert_eq!(!x["happened"].is_null(), id.contains('@'), "{rel}: {id}: only single events have a time");
+            }
+            let ids: Vec<&str> = facts.iter().map(|x| x["id"].as_str().unwrap()).collect();
+            let mut unique = ids.clone();
+            unique.sort();
+            unique.dedup();
+            assert_eq!(ids.len(), unique.len(), "{rel}: a fact is listed once");
+        }
+    }
+}
+
+#[test]
+fn work_text_from_the_pc_is_cleaned_and_shortened() {
+    let (mut raw, now) = {
+        let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/pcs/crash-bugcheck.json");
+        let exp: Value = serde_json::from_str(&std::fs::read_to_string(p.with_extension("expect.json")).unwrap()).unwrap();
+        (serde_json::from_str::<Value>(&std::fs::read_to_string(&p).unwrap()).unwrap(), parse_time(exp["now"].as_str().unwrap()).unwrap())
+    };
+    for f in raw["facts"].as_array_mut().unwrap() {
+        f["source"] = format!("line one\nline two\u{7}{}", "x".repeat(500)).into();
+    }
+    let file: FactFile = serde_json::from_value(raw).unwrap();
+    let r = evaluate(&file, now);
+    let v = serde_json::to_value(view(&file, &r, None, now, String::new())).unwrap();
+    let mut seen = 0;
+    for f in v["findings"].as_array().unwrap() {
+        for x in f["work"]["facts"].as_array().unwrap() {
+            let s = x["source"].as_str().unwrap();
+            assert!(s.chars().count() <= 80 && !s.chars().any(|c| c.is_control()), "{s:?}");
+            seen += 1;
+        }
+    }
+    assert!(seen > 0);
+}
