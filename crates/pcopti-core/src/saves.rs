@@ -187,9 +187,28 @@ fn hash_file(p: &Path) -> Result<String, String> {
 /// Whether `child` is `parent` or below it. Windows paths are not case-sensitive, so neither is this; a link in
 /// either path is resolved first when it can be, so a junction cannot hide an overlap.
 fn inside(child: &Path, parent: &Path) -> bool {
+    // Resolve the deepest folder that exists (so a link or a short name cannot hide an overlap), then add the
+    // rest as written. Both paths go through the same steps, so they are always compared like with like.
     fn parts(p: &Path) -> Vec<String> {
-        let p = fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
-        p.components().filter(|c| !matches!(c, Component::RootDir | Component::CurDir)).map(|c| c.as_os_str().to_string_lossy().to_lowercase().trim_start_matches("\\\\?\\").to_string()).collect()
+        let mut rest: Vec<std::ffi::OsString> = Vec::new();
+        let mut base = p.to_path_buf();
+        let resolved = loop {
+            if let Ok(c) = fs::canonicalize(&base) {
+                break c;
+            }
+            match (base.file_name().map(|n| n.to_os_string()), base.parent().map(Path::to_path_buf)) {
+                (Some(n), Some(parent)) => {
+                    rest.push(n);
+                    base = parent;
+                }
+                _ => break p.to_path_buf(),
+            }
+        };
+        let mut full = resolved;
+        for r in rest.iter().rev() {
+            full.push(r);
+        }
+        full.components().filter(|c| !matches!(c, Component::RootDir | Component::CurDir)).map(|c| c.as_os_str().to_string_lossy().to_lowercase().trim_start_matches(r"\\?\").to_string()).collect()
     }
     let (c, p) = (parts(child), parts(parent));
     c.len() >= p.len() && c[..p.len()] == p[..]
@@ -608,7 +627,8 @@ mod tests {
 
     #[test]
     fn a_broad_but_deep_enough_folder_passes_the_shape_check_so_the_caller_must_use_the_locator() {
-        assert!(check_source(Path::new("/home/user/Documents")).is_ok(), "documented limit: shape only");
+        let broad = std::env::temp_dir().join("someone").join("Documents");
+        assert!(check_source(&broad).is_ok(), "documented limit: shape only");
     }
 
     #[test]
