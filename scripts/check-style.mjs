@@ -4,7 +4,7 @@ import { readFileSync, readdirSync, statSync } from "node:fs"
 import { join } from "node:path"
 
 const base = process.env.BASE_URL ?? "http://localhost:1420"
-const screens = ["overview", "health", "optimizations", "benchmarks", "fans", "profiles", "restore", "settings"]
+const screens = ["overview", "health", "optimizations", "benchmarks", "fans", "radar", "profiles", "restore", "settings"]
 let failed = 0
 const check = (ok, msg) => { console.log(`${ok ? "PASS" : "FAIL"}  ${msg}`); if (!ok) failed++ }
 
@@ -23,7 +23,15 @@ check(emoji.length === 0, `no emoji in the UI${emoji.length ? ": " + emoji.join(
 check(!/gradient/i.test(src.map((f) => readFileSync(f, "utf8")).join("")), "no gradients in source")
 
 const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH ?? "/usr/bin/google-chrome", args: ["--no-sandbox"] })
+// First run: the welcome dialog shows once, with one primary button.
+const first = await browser.newPage({ viewport: { width: 1440, height: 900 } })
+await first.goto(`${base}/#/overview`)
+await first.getByText("Welcome to Lathe").waitFor({ timeout: 10000 })
+check((await first.locator("[role=dialog] .mantine-Button-root:not([data-variant])").count()) === 1, "welcome: one primary button")
+await first.close()
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
+// Every other check runs after the welcome has been seen.
+await page.addInitScript(() => window.localStorage.setItem("pcopti.welcomed", "yes"))
 // The full scan: the screens the scan flow shows on Health check, checked with the same rules.
 const scanStates = ["scan: options", "scan: results"]
 async function reach(name) {

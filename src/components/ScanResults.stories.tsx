@@ -29,4 +29,5 @@ export const NoClaudeKey: Story = { args: { report: make("default", (r) => { aut
 export const ClaudeDidNotAnswer: Story = { args: { report: make("default", (r) => { autoFixed(r); r.claude = "failed" }) } }
 export const FixPutBack: Story = { args: { report: make("putback", (r) => { for (const f of r.findings) if (f.handling === "auto") f.state = f.id === "dump" ? "put-back" : "fixed-auto" }) } }
 export const WaitingForAGame: Story = { args: { report: make("waiting", (r) => { for (const f of r.findings) if (f.handling === "auto") f.state = "waiting" }) } }
+export const FirstScanNothingChanged: Story = { args: { level: "auto", report: make("default", (r) => { r.fixNotes = ["This is the first scan on this PC, so nothing was changed. Press Fix to apply what is listed. Later scans follow your Automatic fixes setting."] }) } }
 export const DidItWork: Story = { args: { report: make("followup") } }
