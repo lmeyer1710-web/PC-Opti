@@ -298,6 +298,37 @@ pub fn plan_undo(m: &BackupManifest, current_sha256: &str, game_running: bool) -
     Ok(())
 }
 
+/// Where a file stands compared with a swap Lathe made earlier.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SwapState {
+    /// The file Lathe wrote is still there.
+    InPlace,
+    /// The game's own original file is back (Steam's "verify files", or a repair), so the swap is gone.
+    BackToOriginal,
+    /// Some other file is there: the game updated it, so the swap is gone.
+    ReplacedByGame,
+    /// The file could not be read.
+    Unreadable,
+}
+
+impl SwapState {
+    /// True when the swap Lathe made is no longer in the game, so the screen can offer to apply it again.
+    pub fn is_reverted(self) -> bool {
+        matches!(self, SwapState::BackToOriginal | SwapState::ReplacedByGame)
+    }
+}
+
+/// Compares the file in the game now with the two files the manifest remembers. `current_sha256` is None when the
+/// file could not be read.
+pub fn swap_state(m: &BackupManifest, current_sha256: Option<&str>) -> SwapState {
+    match current_sha256 {
+        None => SwapState::Unreadable,
+        Some(c) if c.eq_ignore_ascii_case(&m.written_sha256) => SwapState::InPlace,
+        Some(c) if c.eq_ignore_ascii_case(&m.original_sha256) => SwapState::BackToOriginal,
+        Some(_) => SwapState::ReplacedByGame,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -461,6 +492,18 @@ mod tests {
         assert!(parse_known(r#"[{"kind":"dlss-super-resolution","version":"310.2.1.0","sha256":"abc"}]"#).is_err());
         assert!(parse_known(r#"[{"kind":"nope","version":"1.0","sha256":""}]"#).is_err());
         assert!(parse_known("not json").is_err());
+    }
+
+    #[test]
+    fn a_swap_is_in_place_back_to_the_original_or_replaced() {
+        let m = BackupManifest { game_id: "g1".into(), rel_path: "x.dll".into(), backup_file: "b".into(), original_sha256: A.into(), written_sha256: B.into() };
+        assert_eq!(swap_state(&m, Some(B)), SwapState::InPlace);
+        assert_eq!(swap_state(&m, Some(&B.to_uppercase())), SwapState::InPlace);
+        assert_eq!(swap_state(&m, Some(A)), SwapState::BackToOriginal);
+        assert_eq!(swap_state(&m, Some(C)), SwapState::ReplacedByGame);
+        assert_eq!(swap_state(&m, None), SwapState::Unreadable);
+        assert!(SwapState::BackToOriginal.is_reverted() && SwapState::ReplacedByGame.is_reverted());
+        assert!(!SwapState::InPlace.is_reverted() && !SwapState::Unreadable.is_reverted());
     }
 
     #[test]

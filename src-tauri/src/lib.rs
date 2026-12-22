@@ -3,6 +3,7 @@
 // queries, restore points and health checks). This file only exposes them to the UI.
 
 mod history;
+mod tray;
 mod scan;
 use pcopti_core::games::{self, FoundGame};
 use pcopti_core::journal::{self, Journal};
@@ -326,12 +327,19 @@ async fn apply_upgrade(game_id: String, file: String) -> Result<(), String> {
 #[serde(rename_all = "camelCase")]
 struct UpgradeBackup {
     id: String,
+    /// The game's id and the file name: what `apply_upgrade` takes to swap the same file again.
+    game_id: String,
     game_name: String,
     file: String,
     time: String,
     backed_up_version: String,
     can_restore: bool,
     note: Option<String>,
+    /// True when the swap is gone from the game (Steam's verify put the original back, or an update replaced it).
+    /// The screen then offers to apply it again instead of restore.
+    reverted: bool,
+    /// "backToOriginal", "replacedByGame", "inPlace" or "unknown".
+    state: &'static str,
 }
 
 /// Backups of replaced files, newest first, with whether each can be put back right now.
@@ -341,11 +349,21 @@ async fn get_upgrade_backups() -> Result<Vec<UpgradeBackup>, String> {
         let games = games_scanned()?;
         let root = pcopti_win::upscale_apply::backups_dir();
         let running = pcopti_win::procs::running_exes().unwrap_or_default();
+        use pcopti_core::upscalers::SwapState;
         Ok(pcopti_win::upscale_apply::list(&root)
             .into_iter()
+            .filter(|b| !b.superseded)
             .map(|b| {
                 let note = pcopti_win::upscale_apply::restore_blocker(&b, &games, &running, &root);
-                UpgradeBackup { id: b.id, game_name: b.game_name, file: b.file, time: b.time, backed_up_version: b.backed_up_version, can_restore: note.is_none(), note }
+                let st = pcopti_win::upscale_apply::swap_state(&b, &games, &root);
+                let state = match st {
+                    Some(SwapState::InPlace) => "inPlace",
+                    Some(SwapState::BackToOriginal) => "backToOriginal",
+                    Some(SwapState::ReplacedByGame) => "replacedByGame",
+                    _ => "unknown",
+                };
+                let reverted = st.is_some_and(|s| s.is_reverted());
+                UpgradeBackup { game_id: b.manifest.game_id.clone(), id: b.id, game_name: b.game_name, file: b.file, time: b.time, backed_up_version: b.backed_up_version, can_restore: note.is_none(), note, reverted, state }
             })
             .collect())
     })
@@ -529,6 +547,23 @@ async fn get_telemetry() -> Result<Option<serde_json::Value>, String> {
     blocking(pcopti_win::telemetry::latest).await
 }
 
+/// What Lathe itself costs right now: its own process and the web view processes it started. The
+/// CPU figure is the share of one core since the previous call, so Settings asks every few seconds.
+#[tauri::command]
+async fn get_self_cost() -> Result<pcopti_core::selfcost::View, String> {
+    use std::sync::{Mutex, OnceLock};
+    use std::time::Instant;
+    static METER: OnceLock<Mutex<pcopti_core::selfcost::CpuMeter>> = OnceLock::new();
+    static START: OnceLock<Instant> = OnceLock::new();
+    blocking(|| {
+        let procs = pcopti_win::selfcost::processes()?;
+        let now = START.get_or_init(Instant::now).elapsed().as_millis() as u64;
+        let mut meter = METER.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
+        Ok(pcopti_core::selfcost::view(&procs, std::process::id(), now, &mut meter))
+    })
+    .await
+}
+
 /// One look at the Wi-Fi radio for the radar screen. Read-only; the screen asks about once a second.
 #[tauri::command]
 async fn radar_sample() -> Result<pcopti_core::radar_view::Snapshot, String> {
@@ -552,6 +587,7 @@ pub fn run() {
     tauri::Builder::default()
         .setup(|app| {
             // The updater reads its saved state first, before anything else writes to the data folder.
+            tray::start(app.handle());
             updater::start(app.handle().clone());
             // An earlier restore point call may have been killed before it put its setting back.
             std::thread::spawn(|| { let _ = restore::repair(); });
@@ -562,6 +598,7 @@ pub fn run() {
             history::get_timeline, history::get_since_fine, history::get_reset_tweaks, history::get_history_snapshots, history::mark_fine, history::clear_fine,
             app_version,
             get_quick_fixes, run_quick_fix,
+            tray::get_tray_enabled, tray::set_tray_enabled, tray::set_tray_status,
             is_elevated,
             get_system_info,
             get_health,
@@ -614,6 +651,7 @@ pub fn run() {
             open_release_page,
             get_telemetry,
             radar_sample,
+            get_self_cost,
             radar_calibrate,
             radar_sensitivity
         ])

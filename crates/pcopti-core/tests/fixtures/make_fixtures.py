@@ -9,7 +9,7 @@ from datetime import datetime, timedelta
 ROOT = pathlib.Path(__file__).resolve().parent
 NOW = datetime(2026, 12, 22, 12, 0, 0)
 # Names the collector does not write yet; follow fact-format.md once they are added.
-PROVISIONAL = ("boot.time", "gpu.config.tdr_", "boot.option", "driver.verifier.drivers", "disk.event", "journal.change", "wifi.adapter_reset", "hw.whea#20", "hw.whea#46")
+PROVISIONAL = ("disk.health", "disk.wear", "disk.media_errors", "boot.time", "gpu.config.tdr_", "boot.option", "driver.verifier.drivers", "disk.event", "journal.change", "wifi.adapter_reset", "hw.whea#20", "hw.whea#46")
 STATES = {"ok", "not_set", "denied", "unsupported", "timeout", "error"}
 
 def ts(**ago): return (NOW - timedelta(**ago)).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -107,6 +107,11 @@ def main():
     rule("svc.disabled", [fact("svc.start#Dhcp", 4)], [fact("svc.start#Dhcp", 3)], ["svc.start#Dhcp"], "DHCP is disabled", "DHCP is on demand", auto=["svc.start#Dhcp"])
     rule("boot.nondefault", [fact("boot.option#testsigning", True)], [fact("boot.option#testsigning", False)], ["boot.option#testsigning"], "Test signing on", "Present but off")
     rule("driver.verifier-on", [fact("driver.verifier.drivers", ["example.sys"])], [], ["driver.verifier.drivers"], "Verifier watches a driver", "Not configured")
+    dh = lambda n, h, w=10, e=0: [fact(f"disk.health#disk-{n}", h, "cim:MSFT_PhysicalDisk"), fact(f"disk.wear#disk-{n}", w, "cim:MSFT_StorageReliabilityCounter"), fact(f"disk.media_errors#disk-{n}", e, "cim:MSFT_StorageReliabilityCounter")]
+    rule("disk.health", dh(1, "Warning"), dh(1, "Healthy"), ["disk.health#disk-1"], "The drive says Warning", "Healthy, 10% worn, no errors")
+    scan("rules/disk.health/media-errors", dh(1, "Healthy", 10, 4), [("disk.health", ["disk.media_errors#disk-1"])], "Healthy status but 4 uncorrected errors")
+    scan("rules/disk.health/worn", dh(1, "Healthy", 93) + dh(2, "Healthy"), [("disk.health", ["disk.wear#disk-1"])], "One of two drives 93% worn; the other is quiet")
+    scan("rules/disk.health/denied", [fact("disk.health#disk-1", None, state="denied"), fact("disk.wear#disk-1", None, state="denied")], [], "Reliability counters denied without admin: not checked, never passed")
     bt = lambda recs: group("boot.time", "Microsoft-Windows-Diagnostics-Performance", 100, [(d * 24, dict(BootTime=str(ms))) for d, ms in recs])
     rule("boot.slower", [bt([(1, 90000), (3, 95000), (5, 88000), (8, 40000), (12, 42000), (16, 39000), (20, 41000)])], [bt([(1, 56000), (3, 57000), (5, 55000), (8, 40000), (12, 41000), (16, 39000)])],
          ["boot.time"], "Newest three starts about 90 s after steady 40 s starts", "Newest three 56 s: 1.4 times slower and 16 s more, under both limits")
@@ -212,6 +217,7 @@ def check():
             return a * 2 >= b * 3 and a - b >= 20000
         got = {r for r, on in {
             "crash.bugcheck": recs("crash.bugcheck") or [1 for _, x in k41 if x.get("BugcheckCode", "0") != "0"], "crash.power-loss": len(loss) >= 2, "crash.freeze": len(froze) >= 2,
+            "disk.health": any((k.startswith("disk.health#") and v["value"] in ("Warning", "Unhealthy")) or (k.startswith("disk.media_errors#") and (v["value"] or 0) > 0) or (k.startswith("disk.wear#") and (v["value"] or 0) >= 90) for k, v in F.items()),
             "crash.no-evidence": val("crash.config.dump_type") == 0, "hw.whea-fatal": any(recs(f"hw.whea#{n}") for n in (18, 20, 46)),
             "hw.whea-corrected": len([a for a, _ in recs("hw.whea#17", 7) if not timedelta(0) <= (NOW - a) - boot <= H / 60]) >= 3,
             "gpu.hang": len(recs("gpu.timeout", 7)) >= 3, "gpu.throttle": any(k.startswith("gpu.throttle#") and v["state"] == "ok" and set(v["value"]) & {"thermal_hw", "thermal_sw", "power_brake"} for k, v in F.items()), "gpu.tdr-override": val("gpu.config.tdr_delay") is not None,
