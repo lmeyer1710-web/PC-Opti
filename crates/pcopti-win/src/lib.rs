@@ -33,6 +33,13 @@ pub fn now_local() -> String {
     chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string()
 }
 
+/// "YYYY-MM-DD HH:MM:SS" local time to seconds since 1970, or None for text that is not that layout.
+pub fn local_to_epoch(s: &str) -> Option<i64> {
+    use chrono::TimeZone;
+    let n = chrono::NaiveDateTime::parse_from_str(s, "%Y-%m-%d %H:%M:%S").ok()?;
+    chrono::Local.from_local_datetime(&n).earliest().map(|d| d.timestamp())
+}
+
 pub fn today_local() -> String {
     chrono::Local::now().format("%Y-%m-%d").to_string()
 }
