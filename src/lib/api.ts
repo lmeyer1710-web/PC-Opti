@@ -737,7 +737,8 @@ export const api = {
       const total = todo.length + (opts.createRestorePoint ? 1 : 0)
       if (opts.createRestorePoint) {
         opts.onProgress?.(0, total, "Creating restore point")
-        await call("create_restore_point", { description: `Lathe: before ${todo.length} changes` })
+        // The Rust side labels a restore point "Before change" by this prefix, so it keeps the old name for now.
+        await call("create_restore_point", { description: `PC-Opti: before ${todo.length} changes` })
       }
       opts.onProgress?.(opts.createRestorePoint ? 1 : 0, total, "Applying")
       await call("apply_registry_tweaks", { ids: todo.map((t) => t.id) })
