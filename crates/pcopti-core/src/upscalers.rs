@@ -10,7 +10,9 @@ use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
 
 /// Signers whose files may be offered.
-pub const ALLOWED_SIGNERS: [&str; 3] = ["NVIDIA Corporation", "Advanced Micro Devices, Inc.", "Intel Corporation"];
+/// Exact certificate subject names, no prefix matching. AMD signs some files (FidelityFX SDK 1.1.4)
+/// as "Advanced Micro Devices" without ", Inc.", so both exact spellings are listed.
+pub const ALLOWED_SIGNERS: [&str; 4] = ["NVIDIA Corporation", "Advanced Micro Devices, Inc.", "Advanced Micro Devices", "Intel Corporation"];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -525,6 +527,16 @@ mod tests {
         }
         // an entry with no source or date at all is not accepted either
         assert!(parse_known(&format!(r#"[{{"kind":"dlss-super-resolution","version":"310.2.1.0","sha256":"{B}"}}]"#)).is_err());
+    }
+
+    #[test]
+    fn both_exact_amd_signer_spellings_pass_and_near_misses_do_not() {
+        for ok in ["Advanced Micro Devices", "Advanced Micro Devices, Inc."] {
+            assert!(ALLOWED_SIGNERS.contains(&ok), "{ok}");
+        }
+        for bad in ["Advanced Micro Devices Ltd", "Advanced Micro Devices, Inc", "advanced micro devices", "Advanced Micro Devices, Inc.x", "Advanced Micro", ""] {
+            assert!(!ALLOWED_SIGNERS.contains(&bad), "{bad:?}");
+        }
     }
 
     #[test]
