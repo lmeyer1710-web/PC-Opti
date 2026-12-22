@@ -484,7 +484,9 @@ function frameSeries(avgMs: number, spikes: number, n = 600): number[] {
 
 const benchmarks: BenchmarkRun[] = [
   { id: "b1", game: "Cyberpunk 2077", label: "baseline", when: "2026-12-16 18:30", avgFps: 92.4, low1Fps: 61.8, low01Fps: 44.0, stutters: 23, latencyMs: 38.2, frameTimes: frameSeries(10.8, 23), tweaks: [] },
+  { id: "b6", game: "Cyberpunk 2077", label: "baseline", when: "2026-12-16 18:41", avgFps: 91.7, low1Fps: 61.2, low01Fps: 43.5, stutters: 24, latencyMs: 38.5, frameTimes: frameSeries(10.9, 24), tweaks: [] },
   { id: "b2", game: "Cyberpunk 2077", label: "165 Hz + HAGS", when: "2026-12-16 18:52", avgFps: 94.1, low1Fps: 66.5, low01Fps: 50.3, stutters: 15, latencyMs: 35.9, frameTimes: frameSeries(10.6, 15), tweaks: ["hags", "power-plan"] },
+  { id: "b7", game: "Cyberpunk 2077", label: "165 Hz + HAGS", when: "2026-12-16 19:03", avgFps: 93.6, low1Fps: 65.9, low01Fps: 49.8, stutters: 16, latencyMs: 36.2, frameTimes: frameSeries(10.7, 16), tweaks: ["hags", "power-plan"] },
   { id: "b3", game: "Cyberpunk 2077", label: "profile on", when: "2026-12-17 22:10", avgFps: 97.8, low1Fps: 72.9, low01Fps: 58.7, stutters: 6, latencyMs: 31.4, frameTimes: frameSeries(10.2, 6), tweaks: ["hags", "power-plan", "nv-latency", "dvr"] },
   { id: "b4", game: "Helldivers 2", label: "baseline", when: "2026-12-09 23:20", avgFps: 118.3, low1Fps: 74.0, low01Fps: 51.2, stutters: 31, latencyMs: 29.8, frameTimes: frameSeries(8.5, 31), tweaks: [] },
   { id: "b5", game: "Helldivers 2", label: "profile on", when: "2026-12-10 00:05", avgFps: 121.0, low1Fps: 83.6, low01Fps: 63.9, stutters: 12, latencyMs: 27.2, frameTimes: frameSeries(8.3, 12), tweaks: ["hags", "power-plan", "nv-latency"] },

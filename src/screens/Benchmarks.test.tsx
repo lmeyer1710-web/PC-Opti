@@ -9,4 +9,12 @@ describe("Benchmarks", () => {
     expect((await screen.findAllByText("Profile on")).length).toBeGreaterThan(0)
     expect(screen.queryByText("profile on")).toBeNull()
   })
+
+  it("says whether each change helped, using the repeat runs to know the noise", async () => {
+    render(<Benchmarks />)
+    expect(await screen.findByText("Did it help?")).toBeTruthy()
+    expect(screen.getByText("Sample runs, not measured on this PC")).toBeTruthy()
+    expect(screen.getAllByText(/Needs a repeat|No measurable change|Better|Worse|Mixed/).length).toBeGreaterThan(0)
+    expect(screen.getByText(/not a promise of more frames/)).toBeTruthy()
+  })
 })
