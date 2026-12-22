@@ -17,6 +17,16 @@ const SAVE_EVERY: u32 = 10;
 static ENABLED: AtomicBool = AtomicBool::new(false);
 static RUNNING: AtomicBool = AtomicBool::new(false);
 static LOG: Mutex<Option<Log>> = Mutex::new(None);
+/// Why sampling stopped by itself (counters not available), shown in the status.
+static PROBLEM: Mutex<Option<String>> = Mutex::new(None);
+/// This many failed readings in a row stop sampling.
+const MAX_FAILURES: u32 = 5;
+
+fn set_problem(p: Option<String>) {
+    if let Ok(mut g) = PROBLEM.lock() {
+        *g = p;
+    }
+}
 
 fn log_path() -> PathBuf {
     journal_path().with_file_name("drive-latency-log.json")
@@ -68,10 +78,11 @@ fn spawn_loop() {
         // The counter query is opened here, on the thread that uses it.
         match pcopti_win::drivecounters::Reader::new() {
             Ok(mut reader) => {
-                let mut n = 0u32;
+                let (mut n, mut failures) = (0u32, 0u32);
                 while ENABLED.load(Ordering::SeqCst) {
                     match reader.read(unix_now()) {
                         Ok(Some(s)) => {
+                            failures = 0;
                             if with_log(|l| l.push(s)).is_err() {
                                 // A damaged log file: stop here and leave it as it is.
                                 ENABLED.store(false, Ordering::SeqCst);
@@ -82,14 +93,24 @@ fn spawn_loop() {
                                 save_log();
                             }
                         }
-                        // The first reading only primes the rate counters; an empty one is skipped.
+                        // The first reading only primes the rate counters.
                         Ok(None) => {}
-                        Err(_) => {}
+                        Err(e) => {
+                            failures += 1;
+                            if failures >= MAX_FAILURES {
+                                set_problem(Some(format!("Drive latency stopped: {e}")));
+                                ENABLED.store(false, Ordering::SeqCst);
+                                break;
+                            }
+                        }
                     }
                     std::thread::sleep(EVERY);
                 }
             }
-            Err(_) => ENABLED.store(false, Ordering::SeqCst),
+            Err(e) => {
+                set_problem(Some(format!("Drive latency could not start: {e}")));
+                ENABLED.store(false, Ordering::SeqCst);
+            }
         }
         save_log();
         RUNNING.store(false, Ordering::SeqCst);
@@ -110,7 +131,7 @@ pub struct Status {
 
 fn status_now() -> Status {
     let loaded = LOG.lock().map_or(false, |g| g.is_some());
-    let problem = if loaded { None } else { Log::try_load(&log_path()).err() };
+    let problem = if loaded { None } else { Log::try_load(&log_path()).err() }.or_else(|| PROBLEM.lock().ok().and_then(|g| g.clone()));
     Status { enabled: ENABLED.load(Ordering::SeqCst) && problem.is_none(), problem }
 }
 
@@ -132,6 +153,9 @@ pub async fn drivelat_set_enabled(enabled: bool) -> Result<Status, String> {
             let _ = std::fs::create_dir_all(dir);
         }
         std::fs::write(&path, serde_json::to_string(&Settings { enabled }).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+        // Switching off only asks the loop to stop: a reading already under way may still finish
+        // and be saved, up to 30 seconds later.
+        set_problem(None);
         ENABLED.store(enabled, Ordering::SeqCst);
         if enabled {
             spawn_loop();

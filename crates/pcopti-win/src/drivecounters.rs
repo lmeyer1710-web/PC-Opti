@@ -14,7 +14,8 @@ impl Reader {
     pub fn new() -> Result<Reader, String> {
         Ok(Reader { imp: imp::Inner::new()? })
     }
-    /// One reading stamped `unix_secs`; `None` for the priming one or when Windows returned nothing usable.
+    /// One reading stamped `unix_secs`; `None` only for the priming one. A reading with no usable
+    /// drive is an error, so the caller can tell "no drives yet" from "counters not working".
     pub fn read(&mut self, unix_secs: u64) -> Result<Option<Sample>, String> {
         self.imp.read(unix_secs)
     }
@@ -96,7 +97,8 @@ mod imp {
             for i in 0..count as usize {
                 // SAFETY: Windows filled `count` items inside `buf`; names point into the same buffer.
                 let item = unsafe { &*items.add(i) };
-                if item.FmtValue.CStatus != PDH_CSTATUS_VALID_DATA || item.szName.is_null() {
+                // PDH reports a good value as VALID_DATA, or as NEW_DATA for a counter read for the first time.
+                if !(item.FmtValue.CStatus == PDH_CSTATUS_VALID_DATA || item.FmtValue.CStatus == PDH_CSTATUS_NEW_DATA) || item.szName.is_null() {
                     continue;
                 }
                 let mut len = 0;
@@ -119,7 +121,10 @@ mod imp {
                 return Ok(None);
             }
             let s = assemble(unix_secs, &Self::values(self.read_lat), &Self::values(self.write_lat), &Self::values(self.reads), &Self::values(self.writes));
-            Ok((!s.drives.is_empty()).then_some(s))
+            if s.drives.is_empty() {
+                return Err("Windows returned no usable disk readings.".into());
+            }
+            Ok(Some(s))
         }
     }
 
