@@ -4,6 +4,9 @@ name: Known upscalers
 # on a Windows runner, so signatures are checked with Windows' own trust store. The result is an artifact to review and commit.
 on:
   workflow_dispatch:
+  push:
+    branches: [release/known-upscalers]
+    paths: ['scripts/gen-known-upscalers.ps1', '.github/workflows/known-upscalers.yml']
 
 permissions:
   contents: read
