@@ -10,7 +10,6 @@ ROOT = pathlib.Path(__file__).resolve().parent
 NOW = datetime(2026, 12, 22, 12, 0, 0)
 # Names the collector does not write yet; follow fact-format.md once they are added.
 PROVISIONAL = ("battery.", "disk.health", "disk.wear", "disk.media_errors", "boot.time", "gpu.config.tdr_", "boot.option", "driver.verifier.drivers", "disk.event", "journal.change", "wifi.adapter_reset", "hw.whea#20", "hw.whea#46")
-PROVISIONAL = ("disk.health", "disk.wear", "disk.media_errors", "boot.time", "gpu.config.tdr_", "boot.option", "driver.verifier.drivers", "disk.event", "journal.change", "wifi.adapter_reset", "hw.whea#20", "hw.whea#46")
 STATES = {"ok", "not_set", "denied", "unsupported", "timeout", "error"}
 
 def ts(**ago): return (NOW - timedelta(**ago)).strftime("%Y-%m-%dT%H:%M:%SZ")
