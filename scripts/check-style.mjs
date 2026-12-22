@@ -71,7 +71,8 @@ for (const s of [...screens, ...scanStates, "restore: timeline"]) {
   check(r.primaries <= 1, `${s}: ${r.primaries} primary button(s)`)
   check(r.digits === 0, `${s}: tabular figures on every number`)
 }
-// The support report preview (the last scene above was the scan results).
+// The support report preview, from the scan results.
+await reach("scan: results")
 await page.getByText("Support report", { exact: true }).click()
 await page.getByLabel("Support report text").waitFor()
 check((await page.locator("[role=dialog] .mantine-Button-root:not([data-variant])").count()) === 1, "support report: one primary button")
