@@ -5,7 +5,7 @@
 
 use pcopti_ai::{analyse, Analysis, AnthropicTransport, Model};
 use pcopti_core::journal::Journal;
-use pcopti_core::scan::apply::{self as fixes, Outcome};
+use pcopti_core::scan::apply::{self as fixes, Level, Outcome};
 use std::collections::HashMap;
 use pcopti_core::scan::{self, AiInput, FactFile, Report, ScanReportView};
 use serde::{Deserialize, Serialize};
@@ -94,7 +94,11 @@ pub async fn scan_collect(options: Options) -> Result<Collect, String> {
     // At "fix automatically" and "fix and tell me after", eligible fixes apply now. At "ask first" and "off"
     // nothing changes until the person presses the button.
     let mut fix_notes = Vec::new();
-    if matches!(level(), Level::Auto | Level::Tell) && view.findings.iter().any(|f| f.handling == "auto") {
+    let eligible = view.findings.iter().any(|f| f.handling == "auto");
+    if eligible && matches!(level(), Level::Auto | Level::Tell) && !fixes::scanned_before(&record_path()) {
+        // The first scan on a PC changes nothing by itself: the person sees what would be fixed and presses Fix.
+        fix_notes.push("This is the first scan on this PC, so nothing was changed. Press Fix to apply what is listed. Later scans follow your Automatic fixes setting.".to_string());
+    } else if eligible && fixes::may_apply_by_itself(level(), &record_path()) {
         let f = file.clone();
         match crate::blocking(move || apply_now(&f, None, true)).await {
             Ok(done) => {
@@ -109,6 +113,8 @@ pub async fn scan_collect(options: Options) -> Result<Collect, String> {
             Err(e) => fix_notes.push(format!("Fixes were not applied: {e}")),
         }
     }
+    // Recorded only now that the scan completed. A failure to save it just means the next scan counts as the first.
+    let _ = fixes::mark_scanned(&record_path());
     *SESSION.lock().unwrap() = Some(Session { file, report, input, now });
     Ok(Collect { report: view, sent_text: sent, claude_status, fix_notes })
 }
@@ -139,32 +145,9 @@ pub fn scan_cancel() {
 
 // ---------------------------------------------------------------- automatic fixes
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Level {
-    Auto,
-    Tell,
-    Ask,
-    Off,
-}
-
-impl Level {
-    fn name(self) -> &'static str {
-        match self {
-            Level::Auto => "auto",
-            Level::Tell => "tell",
-            Level::Ask => "ask",
-            Level::Off => "off",
-        }
-    }
-    fn parse(s: &str) -> Option<Level> {
-        Some(match s {
-            "auto" => Level::Auto,
-            "tell" => Level::Tell,
-            "ask" => Level::Ask,
-            "off" => Level::Off,
-            _ => return None,
-        })
-    }
+/// Whether this PC has finished a scan before; see `fixes::may_apply_by_itself`.
+fn record_path() -> std::path::PathBuf {
+    crate::journal_path().with_file_name("scan-record.json")
 }
 
 fn settings_path() -> std::path::PathBuf {
@@ -251,7 +234,8 @@ fn apply_now(file: &FactFile, only: Option<&[String]>, automatic: bool) -> Resul
         &mut journal,
         &pcopti_win::now_local(),
         &mut |j| j.save(&path),
-        &mut || pcopti_win::restore::create("Lathe: automatic fixes from a scan"),
+        // restore.rs recognises this prefix as one of the app's own points.
+        &mut |n| pcopti_win::restore::create(&format!("PC-Opti: before {n} {}", if n == 1 { "change" } else { "changes" })),
     );
     journal.save(&path)?;
     let mut by_finding: HashMap<&'static str, Vec<&Outcome>> = HashMap::new();

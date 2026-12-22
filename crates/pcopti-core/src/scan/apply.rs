@@ -10,6 +10,64 @@ use crate::journal::{apply_saving, Journal};
 use crate::registry::{Hive, RegValue, Registry};
 use crate::tweaks;
 
+/// The "Automatic fixes" setting.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Level {
+    /// Fix by itself and list what was done.
+    Auto,
+    /// Fix by itself and tell the person after, with Undo.
+    Tell,
+    /// Nothing changes until the person reviews it.
+    Ask,
+    /// The scan only reports; every fix is a button.
+    Off,
+}
+
+impl Level {
+    pub fn name(self) -> &'static str {
+        match self {
+            Level::Auto => "auto",
+            Level::Tell => "tell",
+            Level::Ask => "ask",
+            Level::Off => "off",
+        }
+    }
+    pub fn parse(s: &str) -> Option<Level> {
+        Some(match s {
+            "auto" => Level::Auto,
+            "tell" => Level::Tell,
+            "ask" => Level::Ask,
+            "off" => Level::Off,
+            _ => return None,
+        })
+    }
+}
+
+/// Whether this PC has finished a scan before. The first scan on a PC never changes anything by itself, whatever
+/// the level: the person sees what would be fixed and presses Fix. Anything unreadable counts as "no".
+pub fn scanned_before(record: &std::path::Path) -> bool {
+    std::fs::read_to_string(record)
+        .ok()
+        .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+        .is_some_and(|v| v.get("scanned").and_then(|s| s.as_bool()) == Some(true))
+}
+
+/// Records that a scan finished. Call it after the scan completed, never before.
+pub fn mark_scanned(record: &std::path::Path) -> Result<(), String> {
+    if let Some(dir) = record.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    }
+    let tmp = record.with_extension("json.tmp");
+    std::fs::write(&tmp, r#"{"scanned":true}"#).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, record).map_err(|e| e.to_string())
+}
+
+/// May a scan apply fixes by itself, without the person pressing Fix? Only at auto or tell, and not on the
+/// first scan on this PC.
+pub fn may_apply_by_itself(level: Level, record: &std::path::Path) -> bool {
+    matches!(level, Level::Auto | Level::Tell) && scanned_before(record)
+}
+
 /// What the PC is doing right now. `None` means it could not be found out, and that blocks like a "yes".
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Environment {
@@ -181,7 +239,7 @@ pub fn run(
     journal: &mut Journal,
     now: &str,
     save: &mut dyn FnMut(&Journal) -> Result<(), String>,
-    restore_point: &mut dyn FnMut() -> Result<(), String>,
+    restore_point: &mut dyn FnMut(usize) -> Result<(), String>,
 ) -> Vec<(String, Outcome)> {
     let mut unique: Vec<&String> = Vec::new();
     for f in fixes {
@@ -191,8 +249,9 @@ pub fn run(
     }
     let decisions: Vec<(String, Decision)> = unique.into_iter().map(|f| (f.clone(), decide(f, env, journal, reg))).collect();
     let mut out: Vec<(String, Outcome)> = Vec::new();
-    let to_apply = decisions.iter().any(|(_, d)| *d == Decision::Apply);
-    let rp_failed = to_apply && restore_point().is_err();
+    let to_apply = decisions.iter().filter(|(_, d)| *d == Decision::Apply).count();
+    // The number is for the restore point's name ("before N changes").
+    let rp_failed = to_apply > 0 && restore_point(to_apply).is_err();
     for (id, d) in decisions {
         out.push((id.clone(), match d {
             Decision::Wait(w) => Outcome::Waiting(w),
@@ -237,7 +296,7 @@ mod tests {
     fn start(r: &MemoryRegistry, name: &str) -> Option<RegValue> {
         r.get(Hive::Hklm, &format!(r"SYSTEM\CurrentControlSet\Services\{name}"), "Start").unwrap()
     }
-    fn go(fixes: &[&str], env: &Environment, r: &mut MemoryRegistry, j: &mut Journal, rp: &mut dyn FnMut() -> Result<(), String>) -> Vec<(String, Outcome)> {
+    fn go(fixes: &[&str], env: &Environment, r: &mut MemoryRegistry, j: &mut Journal, rp: &mut dyn FnMut(usize) -> Result<(), String>) -> Vec<(String, Outcome)> {
         let ids: Vec<String> = fixes.iter().map(|s| s.to_string()).collect();
         run(&ids, env, r, j, "now", &mut |_| Ok(()), rp)
     }
@@ -247,7 +306,7 @@ mod tests {
         let (mut r, mut j, mut points) = (MemoryRegistry::default(), Journal::default(), 0);
         svc(&mut r, "Dhcp", 4);
         r.set(Hive::Hklm, r"SYSTEM\CurrentControlSet\Control\CrashControl", "CrashDumpEnabled", &RegValue::Dword(0)).unwrap();
-        let out = go(&["svc.start#Dhcp", "crash.dump_type"], &calm(), &mut r, &mut j, &mut || { points += 1; Ok(()) });
+        let out = go(&["svc.start#Dhcp", "crash.dump_type"], &calm(), &mut r, &mut j, &mut |_| { points += 1; Ok(()) });
         assert!(out.iter().all(|(_, o)| *o == Outcome::Applied { restart: true }), "{out:?}");
         assert_eq!(points, 1, "one restore point for the whole run");
         assert_eq!(start(&r, "Dhcp"), Some(RegValue::Dword(2)));
@@ -258,7 +317,7 @@ mod tests {
     fn every_fix_can_be_undone_through_the_journal() {
         let (mut r, mut j) = (MemoryRegistry::default(), Journal::default());
         svc(&mut r, "Dnscache", 4);
-        go(&["svc.start#Dnscache"], &calm(), &mut r, &mut j, &mut || Ok(()));
+        go(&["svc.start#Dnscache"], &calm(), &mut r, &mut j, &mut |_| Ok(()));
         revert_tweak(&mut r, &mut j, "fix.svc-dnscache").unwrap();
         assert_eq!(start(&r, "Dnscache"), Some(RegValue::Dword(4)));
     }
@@ -278,7 +337,7 @@ mod tests {
             svc(&mut r, "Dhcp", 4);
             let mut env = calm();
             tweak(&mut env);
-            let out = go(&["svc.start#Dhcp"], &env, &mut r, &mut j, &mut || { points += 1; Ok(()) });
+            let out = go(&["svc.start#Dhcp"], &env, &mut r, &mut j, &mut |_| { points += 1; Ok(()) });
             assert!(matches!(out[0].1, Outcome::Waiting(_)), "{out:?}");
             assert_eq!((points, start(&r, "Dhcp")), (0, Some(RegValue::Dword(4))));
             assert!(j.entries.is_empty());
@@ -291,7 +350,7 @@ mod tests {
             let (mut r, mut j) = (MemoryRegistry::default(), Journal::default());
             svc(&mut r, "Dhcp", 4);
             let env = Environment { restore_point_ready: rp, ..calm() };
-            let out = go(&["svc.start#Dhcp"], &env, &mut r, &mut j, &mut || Ok(()));
+            let out = go(&["svc.start#Dhcp"], &env, &mut r, &mut j, &mut |_| Ok(()));
             assert!(matches!(out[0].1, Outcome::Skipped(_)));
             assert_eq!(start(&r, "Dhcp"), Some(RegValue::Dword(4)));
         }
@@ -301,7 +360,7 @@ mod tests {
     fn a_failed_restore_point_changes_nothing() {
         let (mut r, mut j) = (MemoryRegistry::default(), Journal::default());
         svc(&mut r, "Dhcp", 4);
-        let out = go(&["svc.start#Dhcp"], &calm(), &mut r, &mut j, &mut || Err("no".into()));
+        let out = go(&["svc.start#Dhcp"], &calm(), &mut r, &mut j, &mut |_| Err("no".into()));
         assert!(matches!(out[0].1, Outcome::Asked(_)));
         assert_eq!(start(&r, "Dhcp"), Some(RegValue::Dword(4)));
         assert!(j.entries.is_empty());
@@ -311,23 +370,23 @@ mod tests {
     fn what_the_person_undid_is_left_alone_and_what_came_back_is_a_question() {
         let (mut r, mut j) = (MemoryRegistry::default(), Journal::default());
         svc(&mut r, "Dhcp", 4);
-        go(&["svc.start#Dhcp"], &calm(), &mut r, &mut j, &mut || Ok(()));
+        go(&["svc.start#Dhcp"], &calm(), &mut r, &mut j, &mut |_| Ok(()));
         // Something sets it back to Disabled: PC-Opti stops and asks.
         svc(&mut r, "Dhcp", 4);
-        let out = go(&["svc.start#Dhcp"], &calm(), &mut r, &mut j, &mut || Ok(()));
+        let out = go(&["svc.start#Dhcp"], &calm(), &mut r, &mut j, &mut |_| Ok(()));
         assert!(matches!(out[0].1, Outcome::Asked(_)), "{out:?}");
         // The person undoes the fix: from then on it is left alone.
         svc(&mut r, "Dhcp", 2);
         revert_tweak(&mut r, &mut j, "fix.svc-dhcp").unwrap();
         svc(&mut r, "Dhcp", 4);
-        let out = go(&["svc.start#Dhcp"], &calm(), &mut r, &mut j, &mut || Ok(()));
+        let out = go(&["svc.start#Dhcp"], &calm(), &mut r, &mut j, &mut |_| Ok(()));
         assert!(matches!(out[0].1, Outcome::Skipped(_)), "{out:?}");
     }
 
     #[test]
     fn unknown_fix_ids_are_skipped() {
         let (mut r, mut j) = (MemoryRegistry::default(), Journal::default());
-        let out = go(&["svc.start#WlanSvc", "gpu.tdr-override"], &calm(), &mut r, &mut j, &mut || Ok(()));
+        let out = go(&["svc.start#WlanSvc", "gpu.tdr-override"], &calm(), &mut r, &mut j, &mut |_| Ok(()));
         assert!(out.iter().all(|(_, o)| matches!(o, Outcome::Skipped(_))));
     }
 
@@ -336,7 +395,7 @@ mod tests {
         let (mut r, mut j) = (MemoryRegistry::default(), Journal::default());
         svc(&mut r, "Dhcp", 4);
         let ids = vec!["svc.start#Dhcp".to_string()];
-        let out = run(&ids, &calm(), &mut r, &mut j, "now", &mut |_| Err("disk full".into()), &mut || Ok(()));
+        let out = run(&ids, &calm(), &mut r, &mut j, "now", &mut |_| Err("disk full".into()), &mut |_| Ok(()));
         assert!(matches!(out[0].1, Outcome::Failed(_)));
         assert_eq!(start(&r, "Dhcp"), Some(RegValue::Dword(4)));
     }
@@ -356,12 +415,12 @@ mod tests {
     fn a_value_that_is_no_longer_the_bad_one_is_not_overwritten() {
         let (mut r, mut j) = (MemoryRegistry::default(), Journal::default());
         svc(&mut r, "Dhcp", 3);
-        let out = go(&["svc.start#Dhcp"], &calm(), &mut r, &mut j, &mut || Ok(()));
+        let out = go(&["svc.start#Dhcp"], &calm(), &mut r, &mut j, &mut |_| Ok(()));
         assert!(matches!(out[0].1, Outcome::Skipped(_)), "{out:?}");
         assert_eq!(start(&r, "Dhcp"), Some(RegValue::Dword(3)));
         // Dumps: only "off" (0) is replaced, not a setting the person chose.
         r.set(Hive::Hklm, r"SYSTEM\CurrentControlSet\Control\CrashControl", "CrashDumpEnabled", &RegValue::Dword(3)).unwrap();
-        let out = go(&["crash.dump_type"], &calm(), &mut r, &mut j, &mut || Ok(()));
+        let out = go(&["crash.dump_type"], &calm(), &mut r, &mut j, &mut |_| Ok(()));
         assert!(matches!(out[0].1, Outcome::Skipped(_)), "{out:?}");
         assert!(j.entries.is_empty());
     }
@@ -370,7 +429,7 @@ mod tests {
     fn a_fix_already_in_place_or_a_missing_value_is_skipped_with_no_journal_entry() {
         let (mut r, mut j) = (MemoryRegistry::default(), Journal::default());
         svc(&mut r, "Dhcp", 2);
-        let out = go(&["svc.start#Dhcp", "svc.start#Dnscache"], &calm(), &mut r, &mut j, &mut || Ok(()));
+        let out = go(&["svc.start#Dhcp", "svc.start#Dnscache"], &calm(), &mut r, &mut j, &mut |_| Ok(()));
         assert!(out.iter().all(|(_, o)| matches!(o, Outcome::Skipped(_))), "{out:?}");
         assert!(j.entries.is_empty());
     }
@@ -379,7 +438,7 @@ mod tests {
     fn the_same_fix_twice_in_one_run_is_applied_once() {
         let (mut r, mut j) = (MemoryRegistry::default(), Journal::default());
         svc(&mut r, "Dhcp", 4);
-        let out = go(&["svc.start#Dhcp", "svc.start#Dhcp"], &calm(), &mut r, &mut j, &mut || Ok(()));
+        let out = go(&["svc.start#Dhcp", "svc.start#Dhcp"], &calm(), &mut r, &mut j, &mut |_| Ok(()));
         assert_eq!((out.len(), j.entries.len()), (1, 1));
     }
 
@@ -427,5 +486,56 @@ mod tests {
         }
         assert_eq!(fixes_of("svc.disabled").len(), 3);
         assert!(fixes_of("wifi.new-driver").is_empty());
+    }
+
+    fn record(name: &str) -> std::path::PathBuf {
+        let d = std::env::temp_dir().join(format!("lathe-first-scan-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        d.join("scan-record.json")
+    }
+
+    #[test]
+    fn the_first_scan_never_applies_by_itself_even_at_auto() {
+        let r = record("first");
+        for level in [Level::Auto, Level::Tell, Level::Ask, Level::Off] {
+            assert!(!may_apply_by_itself(level, &r), "{level:?}");
+        }
+    }
+
+    #[test]
+    fn after_a_finished_scan_auto_and_tell_apply_but_ask_and_off_do_not() {
+        let r = record("second");
+        mark_scanned(&r).unwrap();
+        assert!(may_apply_by_itself(Level::Auto, &r) && may_apply_by_itself(Level::Tell, &r));
+        assert!(!may_apply_by_itself(Level::Ask, &r) && !may_apply_by_itself(Level::Off, &r));
+    }
+
+    #[test]
+    fn a_damaged_or_wrong_record_counts_as_the_first_scan() {
+        let r = record("damaged");
+        std::fs::create_dir_all(r.parent().unwrap()).unwrap();
+        for bad in ["", "not json", "{}", r#"{"scanned":false}"#, r#"{"scanned":"yes"}"#, "[true]"] {
+            std::fs::write(&r, bad).unwrap();
+            assert!(!scanned_before(&r), "{bad:?}");
+            assert!(!may_apply_by_itself(Level::Auto, &r));
+        }
+    }
+
+    #[test]
+    fn the_level_names_round_trip_and_unknown_ones_are_refused() {
+        for l in [Level::Auto, Level::Tell, Level::Ask, Level::Off] {
+            assert_eq!(Level::parse(l.name()), Some(l));
+        }
+        assert_eq!(Level::parse("yes"), None);
+    }
+
+    #[test]
+    fn the_restore_point_is_told_how_many_changes_are_coming() {
+        let (mut r, mut j) = (MemoryRegistry::default(), Journal::default());
+        svc(&mut r, "Dhcp", 4);
+        svc(&mut r, "Dnscache", 4);
+        let mut told = vec![];
+        run(&["svc.start#Dhcp".to_string(), "svc.start#Dnscache".to_string(), "svc.start#EventLog".to_string()], &calm(), &mut r, &mut j, "now", &mut |_| Ok(()), &mut |n| { told.push(n); Ok(()) });
+        assert_eq!(told, [2], "EventLog has no bad value to fix, so two changes");
     }
 }
