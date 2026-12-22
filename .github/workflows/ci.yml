@@ -4,8 +4,44 @@ on:
   push:
   pull_request:
 
+# A newer push to the same pull request replaces the run still going for it. Pushes to branches
+# (main) are never cancelled, so every merge keeps its own result.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
+  # Decides which of the two heavy jobs a pull request needs. Pushes always run both. A skipped job
+  # counts as passed for branch protection, so a UI-only change does not wait for a Windows runner.
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      ui: ${{ steps.f.outputs.ui }}
+      rust: ${{ steps.f.outputs.rust }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: f
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if [ "$EVENT" != "pull_request" ]; then echo "ui=true" >> "$GITHUB_OUTPUT"; echo "rust=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          files=$(git diff --name-only "$BASE...$HEAD" || echo "UNKNOWN")
+          echo "$files"
+          # The workflow itself, or a diff that could not be read: run everything.
+          if echo "$files" | grep -qE '^(UNKNOWN$|\.github/workflows/ci\.yml$)'; then echo "ui=true" >> "$GITHUB_OUTPUT"; echo "rust=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          # Rust side: crates, the Tauri shell, Cargo files, the PowerShell assets, and the tauri config.
+          if echo "$files" | grep -qE '^(crates/|src-tauri/|Cargo\.|rust-toolchain|scripts/.*\.ps1$)'; then echo "rust=true" >> "$GITHUB_OUTPUT"; else echo "rust=false" >> "$GITHUB_OUTPUT"; fi
+          # UI side: the React app, its scripts and config, and its packages.
+          if echo "$files" | grep -qE '^(src/|public/|scripts/|index\.html$|package(-lock)?\.json$|vite\.config|vitest\.config|tsconfig|eslint|\.npmrc)'; then echo "ui=true" >> "$GITHUB_OUTPUT"; else echo "ui=false" >> "$GITHUB_OUTPUT"; fi
+
   ui:
+    needs: changes
+    if: needs.changes.outputs.ui == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -25,12 +61,16 @@ jobs:
           npm run check:style
 
   windows-backend:
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
+          # Only main saves the cache; pull requests just read it (saving took up to 35 s at the end of each run).
+          save-if: ${{ github.ref == 'refs/heads/main' }}
           workspaces: |
             crates/pcopti-core
             crates/pcopti-win

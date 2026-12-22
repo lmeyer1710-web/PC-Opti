@@ -7,6 +7,11 @@ on:
   push:
   pull_request:
 
+# A newer push to the same pull request replaces the build still going for it; pushes to branches never cancel.
+concurrency:
+  group: installer-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   build-and-smoke-test:
     runs-on: windows-latest
@@ -19,6 +24,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: swatinem/rust-cache@v2
         with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
           workspaces: src-tauri -> target
       - run: npm ci
       - name: Build installers
