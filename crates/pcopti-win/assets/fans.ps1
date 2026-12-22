@@ -6,7 +6,8 @@ param(
     [string]$DataDir,
     [ValidateSet('Cpu', 'Gpu', 'Game')][string]$Load = 'Cpu',
     [double]$CpuTarget = 80,
-    [double]$GpuTarget = 75
+    [double]$GpuTarget = 75,
+    [string]$ExpectedSha256
 )
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -661,7 +662,7 @@ function Start-PCOptiFanService {
 
 function Get-PCOptiFanServiceStatus {
     $task = Get-ScheduledTask -TaskName $script:FanTaskName -ErrorAction SilentlyContinue
-    $st = Read-PCOptiJson -Path (Get-PCOptiPath 'fan-service.json') -Default $null
+    $st = Read-PCOptiJson -Path (Get-PCOptiServicePath 'fan-service.json') -Default $null
     $running = $false
     if ($st -and $st.Updated) { $running = ((Get-Date) - [datetime]$st.Updated).TotalSeconds -lt 30 }
     [pscustomobject]@{
@@ -671,19 +672,77 @@ function Get-PCOptiFanServiceStatus {
     }
 }
 
-# Starts automatic fan control now and at every boot.
+# The startup task runs as SYSTEM, so everything it runs or loads must be writable only by administrators.
+# The user's data folder (ProgramData or LocalAppData) is not: whoever created it first may own it. So the task
+# runs a copy of the script, the plan and the sensor library from a folder under Program Files, which Windows
+# only lets administrators write to. Nothing the task runs comes from a user-writable place.
+function Get-PCOptiServiceDir { Join-Path $env:ProgramFiles 'PC-Opti\fan-service' }
+function Get-PCOptiServicePath { param([Parameter(Mandatory)][string]$Name) Join-Path (Get-PCOptiServiceDir) $Name }
+
+# Makes the folder owned by Administrators, with SYSTEM and Administrators able to write and everyone else
+# only read. Inherited rules are removed, so a folder that was pre-created with other rights is reset.
+function Protect-PCOptiServiceDir {
+    param([Parameter(Mandatory)][string]$Dir)
+    if (-not (Test-Path -LiteralPath $Dir)) { New-Item -ItemType Directory -Path $Dir -Force | Out-Null }
+    $item = Get-Item -LiteralPath $Dir -Force
+    if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "$Dir is a link, so it was not used." }
+    & icacls.exe $Dir /setowner '*S-1-5-32-544' /Q | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "Could not set the owner of $Dir." }
+    & icacls.exe $Dir /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-32-545:(OI)(CI)RX' /Q | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "Could not lock $Dir to administrators." }
+    # Start empty: nothing that was in it before is trusted.
+    Get-ChildItem -LiteralPath $Dir -Force | Remove-Item -Recurse -Force
+}
+
+# True when only SYSTEM, Administrators and TrustedInstaller can write to the folder (used to check the result).
+function Test-PCOptiServiceDirLocked {
+    param([Parameter(Mandatory)][string]$Dir)
+    $trusted = 'NT AUTHORITY\SYSTEM', 'BUILTIN\Administrators', 'NT SERVICE\TrustedInstaller', 'CREATOR OWNER'
+    $write = [Security.AccessControl.FileSystemRights]::WriteData -bor [Security.AccessControl.FileSystemRights]::AppendData -bor
+        [Security.AccessControl.FileSystemRights]::Delete -bor [Security.AccessControl.FileSystemRights]::ChangePermissions -bor
+        [Security.AccessControl.FileSystemRights]::TakeOwnership -bor [Security.AccessControl.FileSystemRights]::CreateFiles -bor
+        [Security.AccessControl.FileSystemRights]::DeleteSubdirectoriesAndFiles
+    $acl = Get-Acl -LiteralPath $Dir
+    if ($acl.Owner -notin 'BUILTIN\Administrators', 'NT AUTHORITY\SYSTEM', 'NT SERVICE\TrustedInstaller') { return $false }
+    foreach ($r in $acl.Access) {
+        if ($r.AccessControlType -ne 'Allow') { continue }
+        if (($r.FileSystemRights -band $write) -and ($r.IdentityReference.Value -notin $trusted)) { return $false }
+    }
+    return $true
+}
+
+function Get-PCOptiFileHash { param([Parameter(Mandatory)][string]$Path) (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant() }
+
+# Starts automatic fan control now and at every boot. -ExpectedSha256 is the hash of the script the app wrote;
+# the copy the task will run must match it, or nothing is installed.
 function Install-PCOptiFanService {
-    param([string]$EntryScript = $script:PCOptiEntryScript)
+    param([string]$EntryScript = $script:PCOptiEntryScript, [string]$ExpectedSha256 = $script:ExpectedSha256)
     if (-not (Get-PCOptiFanPlanReport)) { throw 'Run the fan optimizer first.' }
     if (-not (Test-PCOptiAdmin)) { throw 'Automatic fan control needs admin rights to set up.' }
-    $data = Get-PCOptiDataDir
-    $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$EntryScript`" -Action Service -DataDir `"$data`""
+    $dir = Get-PCOptiServiceDir
+    $null = Stop-PCOptiFanService -Disable
+    Protect-PCOptiServiceDir -Dir $dir
+    if (-not (Test-PCOptiServiceDirLocked -Dir $dir)) { throw "$dir could not be locked to administrators, so automatic fan control was not installed." }
+    # Copy first (into the locked folder), then check the copy, so the file that is checked is the file that runs.
+    $script = Join-Path $dir 'fans.ps1'
+    Copy-Item -LiteralPath $EntryScript -Destination $script -Force
+    if (-not $ExpectedSha256 -or (Get-PCOptiFileHash $script) -ne $ExpectedSha256.ToLowerInvariant()) {
+        Remove-Item -LiteralPath $script -Force -ErrorAction SilentlyContinue
+        throw 'The fan script does not match what the app wrote, so automatic fan control was not installed.'
+    }
+    Copy-Item -LiteralPath (Get-PCOptiPath 'fan-plan.json') -Destination (Join-Path $dir 'fan-plan.json') -Force
+    $lib = Get-PCOptiHardwareLibDir
+    if (-not (Test-Path -LiteralPath $lib)) { throw 'The sensor library is missing. Run the fan setup first.' }
+    $libDest = Join-Path $dir ('tools\' + (Split-Path $lib -Leaf))
+    New-Item -ItemType Directory -Path $libDest -Force | Out-Null
+    Copy-Item -Path (Join-Path $lib '*') -Destination $libDest -Recurse -Force
+    $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$script`" -Action Service -DataDir `"$dir`""
     $trigger = New-ScheduledTaskTrigger -AtStartup
     $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) `
         -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -MultipleInstances IgnoreNew -StartWhenAvailable
     $principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
     Register-ScheduledTask -TaskName $script:FanTaskName -Action $action -Trigger $trigger -Settings $settings -Principal $principal -Force | Out-Null
-    Remove-Item (Get-PCOptiPath 'fan-service-stop'), (Get-PCOptiPath 'fan-auto-off') -ErrorAction SilentlyContinue
+    Remove-Item (Get-PCOptiPath 'fan-auto-off') -ErrorAction SilentlyContinue
     Start-ScheduledTask -TaskName $script:FanTaskName
     Write-PCOptiLog 'automatic fan control installed' -File 'fans.log'
 }
@@ -695,10 +754,10 @@ function Stop-PCOptiFanService {
     $task = Get-ScheduledTask -TaskName $script:FanTaskName -ErrorAction SilentlyContinue
     if (-not $task) { return $false }
     if ($Disable) { Disable-ScheduledTask -TaskName $script:FanTaskName -ErrorAction SilentlyContinue | Out-Null }
-    Set-Content -Path (Get-PCOptiPath 'fan-service-stop') -Value 'stop'
+    if (Test-Path -LiteralPath (Get-PCOptiServiceDir)) { Set-Content -Path (Get-PCOptiServicePath 'fan-service-stop') -Value 'stop' }
     for ($i = 0; $i -lt 15 -and (Get-ScheduledTask -TaskName $script:FanTaskName -ErrorAction SilentlyContinue).State -eq 'Running'; $i++) { Start-Sleep -Seconds 1 }
     Stop-ScheduledTask -TaskName $script:FanTaskName -ErrorAction SilentlyContinue
-    Remove-Item (Get-PCOptiPath 'fan-service-stop') -ErrorAction SilentlyContinue
+    Remove-Item (Get-PCOptiServicePath 'fan-service-stop') -ErrorAction SilentlyContinue
     return $true
 }
 
@@ -707,7 +766,7 @@ function Uninstall-PCOptiFanService {
     Unregister-ScheduledTask -TaskName $script:FanTaskName -Confirm:$false -ErrorAction SilentlyContinue
     Set-Content -Path (Get-PCOptiPath 'fan-auto-off') -Value 'turned off by user'
     try { $ctx = Get-PCOptiFanContext; Reset-PCOptiFans -Ctx $ctx } catch { Write-Verbose 'reset skipped' } finally { Close-PCOptiHardware }
-    Remove-Item (Get-PCOptiPath 'fan-service-stop') -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath (Get-PCOptiServiceDir) -Recurse -Force -ErrorAction SilentlyContinue
     Write-PCOptiLog 'automatic fan control removed; fans on BIOS control' -File 'fans.log'
 }
 
