@@ -1,0 +1,41 @@
+import { composeStories } from "@storybook/react-vite"
+import { fireEvent, screen } from "@testing-library/react"
+import { describe, expect, it } from "vitest"
+import { render } from "@/test/render"
+import { getMotionSetting, setMotionSetting } from "@/lib/motion"
+import { SettingsScreen } from "@/screens/Settings"
+import * as stories from "./Reveal.stories"
+
+const { Default, Staggered } = composeStories(stories)
+
+describe("Reveal", () => {
+  it("shows its content at once when animations are off", () => {
+    render(<Default />)
+    expect(screen.getByText("Content that fades in")).toBeTruthy()
+  })
+  it("does not hold a late list item back when animations are off", () => {
+    render(<Staggered />)
+    expect(screen.getByText("The fifth item in a list")).toBeTruthy()
+  })
+})
+
+describe("Animations setting", () => {
+  it("is off in tests and can be switched from Settings", async () => {
+    expect(getMotionSetting()).toBe(false)
+    render(<SettingsScreen />)
+    const sw = await screen.findByLabelText("Animations")
+    fireEvent.click(sw)
+    expect(getMotionSetting()).toBe(true)
+    setMotionSetting(false)
+  })
+})
+
+describe("Reveal with animations on", () => {
+  it("still renders its content in the wrapper", async () => {
+    setMotionSetting(true)
+    try {
+      render(<Default />)
+      expect(await screen.findByText("Content that fades in")).toBeTruthy()
+    } finally { setMotionSetting(false) }
+  })
+})
