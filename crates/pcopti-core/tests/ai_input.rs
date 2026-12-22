@@ -150,3 +150,21 @@ fn a_reply_with_a_command_field_is_not_an_answer() {
         "fix_ids":[],"manual_step_ids":[],"confirm_by":"c","command":"del C:\\"}],"next_checks":[]});
     assert!(serde_json::from_value::<Diagnosis>(bad).is_err());
 }
+
+#[test]
+fn a_local_only_or_unread_log_start_is_not_sent() {
+    let (mut file, exp) = load("pcs/wifi-driver.json");
+    let now = parse_time(exp["now"].as_str().unwrap()).unwrap();
+    for f in file.facts.iter_mut() {
+        match f.id.as_str() {
+            "log.oldest#system" => f.privacy = pcopti_core::scan::Privacy::LocalOnly,
+            "log.oldest#wlan" => { f.state = pcopti_core::scan::FactState::Denied; f.value = None; }
+            _ => {}
+        }
+    }
+    let input = build_input(&file, &evaluate(&file, now), now, &catalog(), "").unwrap();
+    let names: Vec<&str> = input.scan.log_oldest.iter().map(|(n, _)| n.as_str()).collect();
+    assert!(!names.contains(&"system") && !names.contains(&"wlan"), "{names:?}");
+    assert!(names.contains(&"application"));
+    assert!(!input.to_json().contains("log.oldest#system"));
+}

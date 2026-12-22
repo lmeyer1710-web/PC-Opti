@@ -173,6 +173,8 @@ pub fn build_input(file: &FactFile, report: &Report, now: Time, catalog: &Catalo
     let mut log_oldest: Vec<(String, String)> = file
         .facts
         .iter()
+        // Same rule as every other fact: read, and not local-only.
+        .filter(|x| x.state == FactState::Ok && x.privacy != Privacy::LocalOnly)
         .filter_map(|x| Some((x.id.strip_prefix("log.oldest#")?.to_string(), x.value.as_ref()?.as_str()?.to_string())))
         .collect();
     log_oldest.sort();
