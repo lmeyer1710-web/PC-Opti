@@ -338,17 +338,14 @@ fn scan_all() -> Result<Vec<FoundGame>, String> {
     Ok(pcopti_core::manual_games::merge(found, &manual, &|p| std::path::Path::new(p).is_file()))
 }
 
-/// The scanned games, scanning once if that has not happened yet. Games the person added by hand join the
-/// list if their program still exists.
-}
-
 /// The power plans on this PC, the active one, and its processor limits. Read-only: Lathe never switches a plan.
 #[tauri::command]
 async fn get_power_plan() -> Result<pcopti_core::power_plan::PowerPlanView, String> {
     blocking(pcopti_win::power_plan::read).await
 }
 
-/// The scanned games, scanning once if that has not happened yet.
+/// The scanned games, scanning once if that has not happened yet. Games the person added by hand join the
+/// list if their program still exists.
 fn games_scanned() -> Result<Vec<FoundGame>, String> {
     if scanned().lock().unwrap_or_else(|e| e.into_inner()).is_none() {
         let found = scan_all()?;
