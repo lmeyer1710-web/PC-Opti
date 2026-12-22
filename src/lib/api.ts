@@ -9,6 +9,9 @@ import { getAutoFixLevel, sampleReport, setAutoFixLevel, stepNames, type AutoFix
 import { sampleBackups, sampleUpgrades, type GameUpgrade, type UpgradeBackup } from "@/lib/upgrades"
 import { scenarioParam } from "@/lib/nav"
 
+export { toAppError } from "@/lib/appError"
+export type { AppError, ErrorCode } from "@/lib/appError"
+
 export type Risk = "low" | "medium" | "high"
 export type TweakStatus = "applied" | "not-applied" | "unavailable"
 export type Category = "Power" | "GPU / NVIDIA" | "CPU / AMD" | "Network" | "Windows services" | "Visual effects"
