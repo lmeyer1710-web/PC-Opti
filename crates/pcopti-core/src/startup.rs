@@ -221,14 +221,24 @@ fn is_flag(v: &RegValue) -> bool {
     matches!(v, RegValue::Other { kind: 3, bytes } if bytes.len() >= 4 && matches!(bytes[0], 2 | 3 | 6 | 7))
 }
 
-/// Whether a change-log entry is one of ours: a flag under a StartupApproved key, holding a
-/// flag-shaped value. The log file can be edited by the user, so undo checks this before it
-/// writes anything, and writes nothing else.
+/// Whether a change-log entry is one of ours: the 12-byte flag of one named startup entry, in the hive and key
+/// that entry's source uses. The log file can be edited by the user, so undo checks every part of the entry
+/// before it writes anything, and writes nothing else: the id must be `startup:<source>:<name>` for the same
+/// name as the value, the hive and key must be that source's own, a protected name is refused, and the values
+/// must be exactly flag-sized.
 pub fn owns(e: &JournalEntry) -> bool {
-    let key_ok = [Source::RunUser, Source::RunMachine32, Source::FolderUser]
-        .iter()
-        .any(|s| e.path.eq_ignore_ascii_case(&format!("{APPROVED_ROOT}\\{}", s.approved_key())));
-    e.tweak_id.starts_with(TWEAK_PREFIX) && key_ok && is_flag(&e.after) && e.before.as_ref().map_or(true, is_flag)
+    let Some(rest) = e.tweak_id.strip_prefix(TWEAK_PREFIX) else { return false };
+    if e.name.is_empty() || is_protected(&e.name, "") || !is_flag12(&e.after) || !e.before.as_ref().map_or(true, is_flag12) {
+        return false;
+    }
+    [Source::RunUser, Source::RunMachine, Source::RunMachine32, Source::FolderUser, Source::FolderCommon].iter().any(|&s| {
+        let (hive, path, name) = flag_location(s, &e.name);
+        rest == format!("{}:{}", s.key(), e.name) && e.hive == hive && e.path.eq_ignore_ascii_case(&path) && e.name == name
+    })
+}
+
+fn is_flag12(v: &RegValue) -> bool {
+    matches!(v, RegValue::Other { kind: 3, bytes } if bytes.len() == 12 && matches!(bytes[0], 2 | 3 | 6 | 7))
 }
 
 /// What the change log and the screen show for one of our entries: (what, from, to).
@@ -556,5 +566,33 @@ mod tests {
         go(&mut reg, &mut j, &item(Source::RunUser, "Discord", "d.exe", None), false, false).unwrap();
         let (what, from, to) = describe(&j.entries[0]).unwrap();
         assert_eq!((what.as_str(), from.as_str(), to.as_str()), ("Startup: Discord", "Starts with Windows", "Switched off"));
+    }
+
+    fn doctored(tweak_id: &str, hive: Hive, path: &str, name: &str, before: Option<RegValue>, after: RegValue) -> JournalEntry {
+        JournalEntry { id: "j1".into(), time: "t".into(), tweak_id: tweak_id.into(), hive, path: path.into(), name: name.into(), before, after, reverted: false, pending: false }
+    }
+
+    #[test]
+    fn a_doctored_change_log_entry_is_not_owned_unless_every_part_matches_one_startup_entry() {
+        let key = format!("{APPROVED_ROOT}\\Run");
+        let on = flag_value(true, 0);
+        let off = flag_value(false, 1);
+        // A genuine entry for a user Run value.
+        assert!(owns(&doctored("startup:run-user:Discord", Hive::Hkcu, &key, "Discord", Some(on.clone()), off.clone())));
+        // The tester's probe: any id, HKLM, a protected name and a 100,004-byte blob.
+        let big = RegValue::Other { kind: 3, bytes: vec![3; 100_004] };
+        assert!(!owns(&doctored("startup:anything-at-all", Hive::Hklm, &key, "SecurityHealth", Some(big.clone()), off.clone())));
+        // Each part on its own.
+        assert!(!owns(&doctored("startup:run-user:Discord", Hive::Hkcu, &key, "Discord", Some(big), off.clone())), "a flag is exactly 12 bytes");
+        assert!(!owns(&doctored("startup:run-user:Discord", Hive::Hkcu, &key, "Discord", None, RegValue::Other { kind: 3, bytes: vec![3, 0, 0, 0] })), "after too short");
+        assert!(!owns(&doctored("startup:run-user:Other", Hive::Hkcu, &key, "Discord", None, off.clone())), "id names a different entry");
+        assert!(!owns(&doctored("startup:run-machine:Discord", Hive::Hkcu, &key, "Discord", None, off.clone())), "that source lives in HKLM");
+        assert!(!owns(&doctored("startup:run-user:Discord", Hive::Hklm, &key, "Discord", None, off.clone())), "wrong hive for the source");
+        assert!(!owns(&doctored("startup:run-user:Discord", Hive::Hkcu, &format!("{APPROVED_ROOT}\\StartupFolder"), "Discord", None, off.clone())), "wrong key for the source");
+        assert!(!owns(&doctored("startup:run-user:SecurityHealth", Hive::Hkcu, &key, "SecurityHealth", None, off.clone())), "protected names are refused even if the id matches");
+        assert!(!owns(&doctored("startup:run-user:", Hive::Hkcu, &key, "", None, off.clone())), "empty name");
+        assert!(!owns(&doctored("run-user:Discord", Hive::Hkcu, &key, "Discord", None, off.clone())), "missing prefix");
+        // An entry for the machine-wide Run key needs HKLM.
+        assert!(owns(&doctored("startup:run-machine:Steam", Hive::Hklm, &key, "Steam", None, off)));
     }
 }
