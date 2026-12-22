@@ -2,6 +2,9 @@
 // returns realistic mock data; the Tauri build will route the same calls to Rust
 // commands (registry, services, power plans, NVAPI) later.
 
+import { sampleReport, stepNames, type ScanOptions, type ScanReport, type Scenario } from "@/lib/scan"
+import { scenarioParam } from "@/lib/nav"
+
 export type Risk = "low" | "medium" | "high"
 export type TweakStatus = "applied" | "not-applied" | "unavailable"
 export type Category = "Power" | "GPU / NVIDIA" | "CPU / AMD" | "Network" | "Windows services" | "Visual effects"
@@ -213,6 +216,13 @@ export interface ApplyOptions {
   onProgress?: (done: number, total: number, label: string) => void
 }
 
+export interface ScanHooks {
+  onStep: (index: number, total: number, label: string) => void
+  /** Shows the exact text and resolves true to send it to Claude, false to skip Claude. */
+  confirmSend: (text: string) => Promise<boolean>
+  signal?: AbortSignal
+}
+
 export const isTauri = () => typeof window !== "undefined" && "__TAURI_INTERNALS__" in window
 
 /**
@@ -386,6 +396,11 @@ let log: LogEntry[] = [
   { id: "l1", time: "2026-12-16 18:04:59", area: "registry", target: "HKCU\\Control Panel\\Mouse\\MouseThreshold1", from: "6", to: "0", reverted: false },
 ]
 
+let scanState: ScanReport | null = null
+const leftAlone: string[] = []
+const logChange = (kind: Change["kind"], target: string, from: string, to: string) =>
+  log.unshift({ id: `l${Date.now()}${Math.random()}`, time: stamp(new Date()), area: kind, target, from, to, reverted: false })
+
 let settings: Settings = { startWithWindows: true, restorePointFirst: true, refreshMs: 1000, tempUnit: "C", gameWatcher: true, autoUpdate: false, claudeKey: "" }
 
 const health: HealthFinding[] = [
@@ -556,6 +571,72 @@ export const api = {
     f.detail = f.id === "refresh" ? "Display 1 runs at 165 Hz, its highest refresh rate." : "6 startup programs disabled; 8 remain."
     f.fix = ""
     if (!opts.quiet) emit(`Fixed: ${f.check}`, "restore")
+  },
+  /** The full scan is a sample until the collector is wired in; it is hidden in the desktop app. */
+  scanAvailable(): boolean { return !isTauri() },
+  async runScan(o: ScanOptions, hooks: ScanHooks): Promise<ScanReport> {
+    if (isTauri()) throw new Error("The full scan isn't built into the app yet.")
+    const scenario = scenarioParam() as Scenario
+    const names = stepNames(o)
+    let claude = o.ai ? (scenario === "nokey" ? "nokey" : scenario === "failed" ? "failed" : "ok") : "off"
+    for (const [i, label] of names.entries()) {
+      if (hooks.signal?.aborted) throw new DOMException("Scan cancelled", "AbortError")
+      hooks.onStep(i, names.length, label)
+      if (label === "Claude" && claude === "ok" && !(await hooks.confirmSend(sampleReport(o, scenario).sentText))) claude = "off"
+      await wait(label === "Claude" ? 400 : 750)
+    }
+    if (hooks.signal?.aborted) throw new DOMException("Scan cancelled", "AbortError")
+    scanState = sampleReport(o, scenario)
+    scanState.claude = claude as ScanReport["claude"]
+    if (o.level === "auto" || o.level === "tell") {
+      const waiting = scanState.gameRunning
+      for (const f of scanState.findings) {
+        if (f.handling !== "auto") continue
+        if (waiting) { f.state = "waiting"; continue }
+        if (scenario === "putback" && f.id === "dump") { f.state = "put-back"; continue }
+        f.state = "fixed-auto"
+        for (const c of f.changes) logChange(c.kind, c.target, c.from, c.to)
+      }
+    }
+    return structuredClone(scanState)
+  },
+  async applyScanFixes(ids: string[], opts: ApplyOptions): Promise<ScanReport> {
+    if (!scanState) throw new Error("No scan to apply.")
+    const list = scanState.findings.filter((f) => ids.includes(f.id) && f.state !== "fixed" && f.state !== "fixed-auto")
+    const total = list.length + (opts.createRestorePoint ? 1 : 0)
+    let done = 0
+    if (opts.createRestorePoint) { opts.onProgress?.(0, total, "Creating restore point"); await wait(600); done++ }
+    for (const f of list) {
+      opts.onProgress?.(done, total, f.title); await wait(300)
+      for (const c of f.changes) logChange(c.kind, c.target, c.from, c.to)
+      f.state = "fixed"; done++
+    }
+    emit(`Applied ${list.length} ${list.length === 1 ? "fix" : "fixes"}`, "restore")
+    return structuredClone(scanState)
+  },
+  /** Undo one fix. Undoing an automatic one also puts it on the list PC-Opti leaves alone. */
+  async undoScanFix(id: string): Promise<ScanReport> {
+    if (!scanState) throw new Error("No scan to undo.")
+    const f = scanState.findings.find((x) => x.id === id)
+    if (f && (f.state === "fixed" || f.state === "fixed-auto")) {
+      if (f.state === "fixed-auto" && !leftAlone.includes(f.id)) leftAlone.push(f.id)
+      for (const c of f.changes) logChange(c.kind, c.target, c.to, c.from)
+      f.state = "open"
+      f.handling = "ask"
+    }
+    await wait(250)
+    emit(f?.handling === "ask" ? "Undone" : "Undone. PC-Opti won't fix this by itself again.", "restore")
+    return structuredClone(scanState)
+  },
+  /** Mock only: the game closed, so the waiting fixes apply. */
+  async resumeScanFixes(): Promise<ScanReport> {
+    if (!scanState) throw new Error("No scan.")
+    scanState.gameRunning = false
+    for (const f of scanState.findings) if (f.state === "waiting") { f.state = "fixed-auto"; for (const c of f.changes) logChange(c.kind, c.target, c.from, c.to) }
+    return structuredClone(scanState)
+  },
+  async getLeftAlone(): Promise<{ id: string; title: string }[]> {
+    return leftAlone.map((id) => ({ id, title: sampleReport({ symptoms: [], since: "", note: "", deep: false, ai: false, level: "off" }).findings.find((f) => f.id === id)?.title ?? id }))
   },
   async getBenchmarks(): Promise<BenchmarkRun[]> { return benchmarks.map((b) => ({ ...b })) },
   async recordBenchmark(game: string, label: string, seconds: number, onProgress?: (s: number) => void): Promise<BenchmarkRun> {

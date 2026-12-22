@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from "react"
-import { Button, Divider, Group, NumberInput, PasswordInput, SegmentedControl, Stack, Switch } from "@mantine/core"
+import { Button, Divider, Group, List, Modal, NativeSelect, NumberInput, PasswordInput, SegmentedControl, Stack, Switch, Text } from "@mantine/core"
 import { PageHeader } from "@/components/PageHeader"
 import { SettingRow } from "@/components/SettingRow"
 import { api, type Settings, type UpdateStatus } from "@/lib/api"
+import { getAutoFixLevel, LEVEL_HINT, setAutoFixLevel, type AutoFixLevel } from "@/lib/scan"
 
 /** Settings save themselves; a notification confirms each save. */
 export function SettingsScreen() {
@@ -10,6 +11,8 @@ export function SettingsScreen() {
   const timer = useRef<number | undefined>(undefined)
   const [u, setU] = useState<UpdateStatus | null>(null)
   const [checking, setChecking] = useState(false)
+  const [level, setLevel] = useState<AutoFixLevel>(getAutoFixLevel)
+  const [left, setLeft] = useState<{ id: string; title: string }[] | null>(null)
   useEffect(() => { api.getSettings().then(setS); api.getUpdateStatus().then(setU) }, [])
   const check = async (install: boolean) => {
     setChecking(true)
@@ -48,6 +51,19 @@ export function SettingsScreen() {
           </Group>
         </SettingRow>
         <Divider />
+        {api.scanAvailable() && (
+          <>
+            <SettingRow label="Automatic fixes" hint={LEVEL_HINT[level]} labelFor="level">
+              <NativeSelect id="level" w={220} value={level} onChange={(e) => { const v = e.currentTarget.value as AutoFixLevel; setLevel(v); setAutoFixLevel(v) }}
+                data={[{ value: "auto", label: "Fix automatically" }, { value: "tell", label: "Fix and tell me after" }, { value: "ask", label: "Ask first" }, { value: "off", label: "Off" }]} />
+            </SettingRow>
+            <Divider />
+            <SettingRow label="Settings PC-Opti leaves alone" hint="Fixes you undid, or chose to leave as they are">
+              <Button variant="default" onClick={async () => setLeft(await api.getLeftAlone())}>Show list</Button>
+            </SettingRow>
+            <Divider />
+          </>
+        )}
         <SettingRow label="Restore point before changes" labelFor="rp">
           <Switch id="rp" checked={s.restorePointFirst} onChange={(e) => up({ restorePointFirst: e.currentTarget.checked })} />
         </SettingRow>
@@ -64,6 +80,9 @@ export function SettingsScreen() {
           <PasswordInput id="key" w={280} placeholder="sk-ant-…" value={s.claudeKey} onChange={(e) => up({ claudeKey: e.currentTarget.value })} />
         </SettingRow>
       </Stack>
+      <Modal opened={!!left} onClose={() => setLeft(null)} title={<Text fw={600}>Settings PC-Opti leaves alone</Text>}>
+        {left?.length ? <List size="sm" spacing="xs">{left.map((l) => <List.Item key={l.id}>{l.title}</List.Item>)}</List> : <Text size="sm" c="dimmed">Nothing yet. A fix you undo is added here, and PC-Opti will not apply it by itself again.</Text>}
+      </Modal>
     </Stack>
   )
 }

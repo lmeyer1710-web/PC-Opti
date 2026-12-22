@@ -53,6 +53,15 @@ The UI is built from **stock Mantine components**. This file sets the rules for 
 
 Anything that writes to the registry, a service or the boot opens `ChangeDialog`. The dialog lists every change (area, setting, now, after) and has **"Create restore point first"** checked by default. Every change is logged and can be reverted.
 
+**Exception: automatic fixes.** A fix may apply without `ChangeDialog` only when all of these hold:
+
+- The Settings row "Automatic fixes" is "Fix automatically" or "Fix and tell me after". The default is "Fix automatically"; the other levels are "Ask first" and "Off".
+- A rule found it against a documented right value. Nothing found only by Claude is ever applied automatically.
+- It meets every condition in section 9 of the scanner plan (`holistic-pc-scanner.md`): facts read in this scan, a level 1 fix, no weakening of security, not managed by policy, not undone by the person before, no game running, no pending restart, a readable undo log, and no drive errors.
+- PC-Opti first creates the restore point and saves the undo record. If either fails, nothing is applied.
+
+Each automatic fix then appears on Health check under "Fixed automatically" with its old value, new value and **Undo**, and in Restore & log. Undoing one adds that setting to the "leaves alone" list, so it is never fixed automatically again. The wording says the setting was wrong, never that it caused a crash or drop.
+
 ## 7. Shared components
 
 | Component | Use |
@@ -64,6 +73,9 @@ Anything that writes to the registry, a service or the boot opens `ChangeDialog`
 | `ChangeDialog` | Confirmation for anything that writes |
 | `SettingRow` | A label, an optional hint, and a control |
 | `SeverityBadge`, `RiskBadge` | Plain-word status |
+| `FindingBadge`, `OpinionBadge`, `VerdictBadge` | Scan states. A rule finding has a filled dot; Claude's opinion is outlined with no dot |
+| `ScanOptions`, `ScanProgress`, `ScanResults`, `ScanRow` | The full scan on Health check: before, during and after |
+| `ClaudePreview`, `StepsDialog` | The exact text sent to Claude; manual steps for what PC-Opti won't change itself |
 
 Each component has a Storybook story (`npm run storybook`) and a test that renders that story (`npm test`).
 
