@@ -473,6 +473,7 @@ mod tests {
             unchecked: vec![NoteView { what: "Drive health".into(), reason: "could not be read" }],
             changes: vec![ChangeView { when: "2026-12-22 09:00:00".into(), what: "Dump type set".into() }],
             passed: 4,
+            not_evaluated: 0,
             wifi_drops: Some(14),
             blue_screens: None,
             outcomes: vec![],
