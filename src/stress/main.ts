@@ -1,10 +1,12 @@
 // Block City: a tiny third-person voxel city that doubles as Lathe's graphics stress test. You can walk about, get into
 // cars and drive, while the load level keeps the graphics card busy. Nothing here touches the network or the disk.
 import {
-  AmbientLight, BoxGeometry, Color, DirectionalLight, Fog, Group, InstancedMesh, Matrix4, Mesh, MeshLambertMaterial,
-  PCFSoftShadowMap, PerspectiveCamera, Scene, WebGLRenderer,
+  DataTexture, DirectionalLight, Fog, Group, HemisphereLight, LinearFilter, Mesh, MeshLambertMaterial,
+  PCFSoftShadowMap, PerspectiveCamera, RGBAFormat, Scene, SRGBColorSpace, WebGLRenderer,
 } from "three"
-import { generateCity, KIND, SIZE, TINTS } from "./city"
+import { generateCity, KIND, SIZE } from "./city"
+import { buildScenery, cube as scenery_cube, textureFor } from "./scenery"
+import { skyAt } from "./sky"
 import { LoadController, MAX_LEVEL, settingsFor } from "./load"
 import { World } from "./player"
 import { stressStore } from "./state"
@@ -42,99 +44,67 @@ const load = new LoadController(Number(params.get("level")) || 5)
   }
 }
 
+if (params.get("cam") === "car" && traffic.cars.length) { const c = traffic.cars[0]; world.player.x = c.x; world.player.y = c.y; world.toggleCar() }
+
 const scene = new Scene()
-scene.background = new Color(0x9ec9e8)
-scene.fog = new Fog(0x9ec9e8, 70, 190)
-scene.add(new AmbientLight(0xffffff, 0.75))
+const hemi = new HemisphereLight(0xbfd9ff, 0x6a5d4a, 0.7)
 const sun = new DirectionalLight(0xfff2d6, 1.6)
 sun.castShadow = true
 sun.shadow.camera.left = -45; sun.shadow.camera.right = 45; sun.shadow.camera.top = 45; sun.shadow.camera.bottom = -45
-sun.shadow.camera.near = 1; sun.shadow.camera.far = 160
+sun.shadow.camera.near = 1; sun.shadow.camera.far = 220
 sun.shadow.bias = -0.0008
-scene.add(sun, sun.target)
+scene.add(hemi, sun, sun.target)
 renderer.shadowMap.enabled = true
 renderer.shadowMap.type = PCFSoftShadowMap
-const camera = new PerspectiveCamera(60, 1, 0.5, 260)
+const camera = new PerspectiveCamera(60, 1, 0.5, 300)
+scene.fog = new Fog(0xffffff, 70, 190)
 
-const cube = new BoxGeometry(1, 1, 1)
-const lit = new MeshLambertMaterial({ color: 0xffffff })
-const m4 = new Matrix4()
+// The sky is a two-colour strip stretched over the screen, rewritten as the day goes by.
+const skyPixels = new Uint8Array(2 * 32 * 4)
+const skyTexture = new DataTexture(skyPixels, 2, 32, RGBAFormat)
+skyTexture.colorSpace = SRGBColorSpace
+skyTexture.magFilter = LinearFilter
+scene.background = skyTexture
 
-function instanced(count: number, cast: boolean, receive: boolean) {
-  const mesh = new InstancedMesh(cube, lit, Math.max(1, count))
-  mesh.castShadow = cast; mesh.receiveShadow = receive; mesh.frustumCulled = false
-  scene.add(mesh)
-  return mesh
-}
+const scenery = buildScenery(scene, city, 1)
+const cube = scenery_cube
 
-// Ground: one flat cube per cell, coloured by what it is. Dashes down the middle of the roads mark the two ways.
-{
-  const colors: Record<number, number> = { [KIND.road]: 0x3b4048, [KIND.sidewalk]: 0xb4b7bb, [KIND.building]: 0x8c8f94, [KIND.park]: 0x5aa05a }
-  const ground = instanced(SIZE * SIZE, false, true)
-  let n = 0
-  const c = new Color()
-  for (let y = 0; y < SIZE; y++) for (let x = 0; x < SIZE; x++) {
-    m4.makeScale(1, 0.4, 1).setPosition(x + 0.5, -0.2, y + 0.5)
-    ground.setMatrixAt(n, m4)
-    ground.setColorAt(n++, c.setHex(colors[city.at(x, y)]).offsetHSL(0, 0, ((x * 7 + y * 13) % 5) * 0.004))
+/** A time of day from 0 to 1, from the address (?time=0.5) or starting at mid-morning. The day runs about four minutes. */
+const fixedTime = params.get("time")
+let timeOfDay = fixedTime !== null ? Number(fixedTime) : 0.38
+function applySky(t: number) {
+  const k = skyAt(t)
+  for (let y = 0; y < 32; y++) {
+    // Row 0 is the bottom of the picture: horizon colour, fading to the top colour.
+    const f = Math.min(1, y / 24)
+    for (let x = 0; x < 2; x++) for (let c = 0; c < 3; c++) skyPixels[(y * 2 + x) * 4 + c] = Math.round((k.horizon[c] + (k.top[c] - k.horizon[c]) * f * f) * 255)
+    for (let x = 0; x < 2; x++) skyPixels[(y * 2 + x) * 4 + 3] = 255
   }
-}
-{
-  const dashes: [number, number, boolean][] = []
-  for (let y = 0; y < SIZE; y++) for (let x = 0; x < SIZE; x++) {
-    if (city.at(x, y) !== KIND.road) continue
-    const inV = x % 16 === 2 && x < SIZE - 3 && y % 4 < 2 && (y % 16 >= 4 || y >= 96), inH = y % 16 === 2 && y < SIZE - 3 && x % 4 < 2 && (x % 16 >= 4 || x >= 96)
-    if (inV) dashes.push([x, y, true]); else if (inH) dashes.push([x, y, false])
-  }
-  const marks = instanced(dashes.length, false, true)
-  dashes.forEach(([x, y, v], i) => { m4.makeScale(v ? 0.12 : 1, 0.05, v ? 1 : 0.12).setPosition(x + 0.5, 0.02, y + 0.5); marks.setMatrixAt(i, m4); marks.setColorAt(i, new Color(0xe8d36a)) })
+  skyTexture.needsUpdate = true
+  ;(scene.fog as Fog).color.setRGB(k.horizon[0], k.horizon[1], k.horizon[2])
+  sun.color.setRGB(...k.sunColor)
+  sun.intensity = Math.max(0.0, k.sun)
+  hemi.intensity = k.hemi
+  hemi.color.setRGB(k.top[0] * 0.6 + 0.35, k.top[1] * 0.6 + 0.35, k.top[2] * 0.6 + 0.4)
+  scenery.setNight(k.night)
+  return k
 }
 
-// Buildings: columns of cubes. A cube hidden inside the block (surrounded on every side) is left out.
-{
-  const palette = [0xc96f5a, 0xd9b36a, 0x6f8fb5, 0x8d7bb0, 0x7fae8a, 0xb8b2a4].slice(0, TINTS)
-  const h = (x: number, y: number) => (x < 0 || y < 0 || x >= SIZE || y >= SIZE ? 0 : city.height[y * SIZE + x])
-  let count = 0
-  for (let y = 0; y < SIZE; y++) for (let x = 0; x < SIZE; x++) {
-    const t = h(x, y)
-    for (let l = 0; l < t; l++) if (l === t - 1 || h(x - 1, y) <= l || h(x + 1, y) <= l || h(x, y - 1) <= l || h(x, y + 1) <= l) count++
-  }
-  const mesh = instanced(count, true, true)
-  let n = 0
-  const c = new Color()
-  for (let y = 0; y < SIZE; y++) for (let x = 0; x < SIZE; x++) {
-    const t = h(x, y)
-    for (let l = 0; l < t; l++) {
-      if (!(l === t - 1 || h(x - 1, y) <= l || h(x + 1, y) <= l || h(x, y - 1) <= l || h(x, y + 1) <= l)) continue
-      m4.makeTranslation(x + 0.5, l + 0.5, y + 0.5)
-      mesh.setMatrixAt(n, m4)
-      // Every other floor has a band of windows; the roof is darker.
-      const base = c.setHex(palette[city.tint[y * SIZE + x]])
-      if (l === t - 1) base.multiplyScalar(0.7)
-      else if (l % 2 === 1 && (x + y) % 3 !== 0) base.lerp(new Color(0x2a3b52), 0.55)
-      mesh.setColorAt(n++, base)
-    }
-  }
-}
-{
-  const trunks = instanced(city.trees.length * 2, true, true)
-  const leaves = instanced(city.trees.length * 3, true, true)
-  city.trees.forEach((t, i) => {
-    m4.makeScale(0.4, 2, 0.4).setPosition(t.x + 0.5, 1, t.y + 0.5); trunks.setMatrixAt(i, m4); trunks.setColorAt(i, new Color(0x7a5230))
-    m4.makeScale(2, 2, 2).setPosition(t.x + 0.5, 3, t.y + 0.5); leaves.setMatrixAt(i, m4); leaves.setColorAt(i, new Color(0x3f8a3f))
-  })
-  trunks.count = city.trees.length; leaves.count = city.trees.length
-}
-
+const paint = textureFor("carPaint", 1)
 function voxelCar(color: number) {
   const g = new Group()
-  const part = (w: number, h: number, d: number, x: number, y: number, z: number, col: number) => {
-    const m = new Mesh(cube, new MeshLambertMaterial({ color: col }))
+  const part = (w: number, h: number, d: number, x: number, y: number, z: number, mat: MeshLambertMaterial) => {
+    const m = new Mesh(cube, mat)
     m.scale.set(w, h, d); m.position.set(x, y, z); m.castShadow = true; g.add(m)
   }
-  part(2.2, 0.7, 1.1, 0, 0.55, 0, color)
-  part(1.1, 0.55, 0.95, -0.15, 1.17, 0, 0xcfe6f2)
-  for (const sx of [-0.7, 0.7]) for (const sz of [-0.5, 0.5]) part(0.5, 0.5, 0.2, sx, 0.25, sz * 1.1, 0x15171a)
+  const body = new MeshLambertMaterial({ color, map: paint })
+  part(2.2, 0.7, 1.1, 0, 0.55, 0, body)
+  part(1.1, 0.55, 0.95, -0.15, 1.17, 0, new MeshLambertMaterial({ color: 0x9fc4d8, map: textureFor("glass", 1) }))
+  for (const sx of [-0.7, 0.7]) for (const sz of [-0.5, 0.5]) part(0.5, 0.5, 0.2, sx, 0.25, sz * 1.1, new MeshLambertMaterial({ color: 0x15171a }))
+  for (const sz of [-0.38, 0.38]) {
+    part(0.06, 0.16, 0.22, 1.1, 0.6, sz, new MeshLambertMaterial({ color: 0xfff3c4, emissive: 0xfff3c4, emissiveIntensity: 0.6 }))
+    part(0.06, 0.16, 0.22, -1.1, 0.6, sz, new MeshLambertMaterial({ color: 0xc0392b, emissive: 0xc0392b, emissiveIntensity: 0.5 }))
+  }
   return g
 }
 
@@ -165,6 +135,7 @@ function place(g: Group, x: number, y: number, angle: number) {
   g.rotation.y = -angle
 }
 
+const preset = params.get("cam")
 let yaw = Math.PI / 2 + 0.4
 let pitchHeight = 11
 const keys = new Set<string>()
@@ -264,10 +235,16 @@ function frame(now: number) {
   if (world.car) yaw += (Math.atan2(Math.sin(world.car.angle + Math.PI - yaw), Math.cos(world.car.angle + Math.PI - yaw))) * Math.min(1, dt * 1.5)
   const dist = world.car ? 14 : 10
   const px = world.player.x, py = world.player.y
-  camera.position.set(px + Math.cos(yaw) * dist, pitchHeight + (world.car ? 2 : 0), py + Math.sin(yaw) * dist)
-  camera.lookAt(px, 1.2, py)
+  if (preset === "aerial") { (scene.fog as Fog).far = 600; camera.position.set(SIZE / 2 + 42, 62, SIZE / 2 + 58); camera.lookAt(SIZE / 2, 0, SIZE / 2) }
+  else if (preset === "street") { camera.position.set(px + Math.cos(yaw) * 6, 2.4, py + Math.sin(yaw) * 6); camera.lookAt(px + 0, 2, py - Math.sin(yaw) * 10) }
+  else {
+    camera.position.set(px + Math.cos(yaw) * dist, pitchHeight + (world.car ? 2 : 0), py + Math.sin(yaw) * dist)
+    camera.lookAt(px, 1.2, py)
+  }
   camera.aspect = innerWidth / Math.max(1, innerHeight); camera.updateProjectionMatrix()
-  sun.position.set(px + 40, 70, py + 25); sun.target.position.set(px, 0, py)
+  if (fixedTime === null) timeOfDay = (timeOfDay + dt / 240) % 1
+  const sky = applySky(timeOfDay)
+  sun.position.set(px + sky.sunDir[0] * 90, Math.max(8, sky.sunDir[1] * 90), py + sky.sunDir[2] * 90); sun.target.position.set(px, 0, py)
 
   const s = settingsFor(load.level)
   for (let i = 0; i < s.passes; i++) renderer.render(scene, camera)
