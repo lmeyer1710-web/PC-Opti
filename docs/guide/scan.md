@@ -1,6 +1,6 @@
 # Full scan
 
-The full scan looks for what is behind crashes, Wi-Fi drops and wrong settings. **In the current release it only reads and reports.** It changes no setting, service, driver, log or registry value. Automatic fixes are being built and are not in a release yet; this page will say so when that changes.
+The full scan looks for what is behind crashes, Wi-Fi drops and wrong settings. **The scan itself only reads.** Reading changes no setting, service, driver, log or registry value. Since the next release (not in 0.8.5), it can also fix a short list of wrong settings afterwards. See "Automatic fixes" below; you choose how much it does by itself.
 
 Open it from **Health check > Full scan**. (The quick check on the same screen is a shorter look at the usual suspects: refresh rate, Resizable BAR, drivers, RAM speed, game drive, startup load.)
 
@@ -35,6 +35,24 @@ Each finding has a plain title, how sure Lathe is, and an evidence list you can 
 
 Treat the findings as leads. Compare a count you're surprised by with Windows itself (Event Viewer > System; Kernel-Power 41 and BugCheck 1001 are the crash records) before you act on it.
 
+## Automatic fixes (next release, not in 0.8.5)
+
+Only four fixes exist, each for a setting that has one documented right value:
+
+- **Crash recording is off:** Crash dump type goes from Off to Automatic memory dump.
+- **A service is disabled that Windows needs:** DHCP Client, DNS Client or Windows Event Log goes from Disabled back to Automatic.
+
+Rules that never change:
+
+- **The first scan on a PC never fixes anything by itself.** It reports, and says so. Only later scans can apply fixes.
+- **A restore point is made first** ("PC-Opti: before …"). If System Protection is off, so none can be made, no automatic fix is applied and the scan says why.
+- **No fixes while a game is running.** They show as waiting and apply after the game closes.
+- **Every fix is logged and has Undo.** Undoing an automatic fix also puts it on **Settings Lathe leaves alone** (Settings > Scanning), and Lathe will not apply it by itself again.
+- If Windows does not keep the new value, Lathe restores the old one and tells you.
+- Nothing Claude says ever triggers a fix.
+
+Choose the level under **Settings > Scanning > Automatic fixes**: *Fix automatically* (the default), *Fix and tell me after*, *Ask first*, or *Off* (the scan only reports and every fix is a button you press).
+
 ## Using Claude (optional)
 
 If you saved an API key (Settings > Scanning), the scan can ask Claude to explain what might be behind the findings. This is always opt-in, and before anything leaves your PC:
@@ -51,4 +69,4 @@ The key is stored in Windows Credential Manager for your account, and can be rem
 
 - The scan has mostly run on test data and test machines, not on many real PCs.
 - Crash-dump parsing and some event names are written from documentation and haven't been compared with a wide range of real Windows installs.
-- It only reports. No automatic fixes are in a release.
+- Automatic fixes are new and have not been run on a real PC yet.
