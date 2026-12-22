@@ -390,6 +390,8 @@ async fn backup_make(ui: Option<String>) -> Result<(String, Vec<String>), String
     blocking(move || {
         let created = pcopti_win::today_local();
         pcopti_win::data_backup::make(&lathe_data_dir(), env!("CARGO_PKG_VERSION"), &created, ui)
+    })
+    .await
 }
 
 /// How much room each installed game takes, biggest first. Read-only; there is no delete command.
