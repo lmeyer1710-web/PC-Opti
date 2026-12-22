@@ -74,6 +74,21 @@ impl Drop for Guard {
     }
 }
 
+/// Runs every collector step once and reports, for each, whether it worked, was not measured or failed, and how long it
+/// took. Nothing is judged, applied, sent or saved: it exists so the first run on a real PC shows in one place what the
+/// collector could and could not read. The text is redacted and safe to paste into a message.
+#[tauri::command]
+pub async fn scan_self_test() -> Result<scan::SelfTest, String> {
+    if RUNNING.swap(true, Ordering::SeqCst) {
+        return Err("A scan is already running.".into());
+    }
+    let _guard = Guard;
+    let collected = crate::blocking(pcopti_win::collector::collect).await?;
+    let file: FactFile = serde_json::from_str(&collected.facts_json).map_err(|e| format!("The scan result could not be read: {e}"))?;
+    let private: Vec<String> = ["USERNAME", "COMPUTERNAME", "USERDOMAIN"].iter().filter_map(|k| std::env::var(k).ok()).collect();
+    Ok(scan::self_test(&file, &private))
+}
+
 #[tauri::command]
 pub async fn scan_collect(options: Options) -> Result<Collect, String> {
     if RUNNING.swap(true, Ordering::SeqCst) {
