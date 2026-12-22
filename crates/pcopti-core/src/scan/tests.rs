@@ -306,3 +306,4 @@ fn an_unread_or_missing_battery_is_not_checked_not_fine() {
     let desktop = file(json!([{"id":"battery.design_capacity","state":"not_set","value":null}]));
     assert!(run(&desktop).findings.is_empty());
 }
+
