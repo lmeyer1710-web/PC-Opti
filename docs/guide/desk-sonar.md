@@ -1,4 +1,5 @@
-<!-- Needs PR #66 (Desk sonar) merged. -->
+> **Not released yet.** Desk sonar is in an open pull request (#66) and is not in the app today.
+
 # Desk sonar (experimental)
 
 Desk sonar notices movement near your desk using only your PC's speaker and microphone. It is **experimental**: results depend on your speaker, microphone and room, and it has not been tried on real hardware yet. Open it from the sidebar under **Desk sonar** (next to the WiFi radar).
