@@ -4,13 +4,13 @@
 # The same sums as "What Lathe uses" in Settings. The ceilings here are looser than the in-app budget
 # (600 MB, 2% of one core) because a shared CI runner is slower and noisier than a PC; tighten them once
 # a few CI runs and Louis's PC have given real numbers. First CI run (this script's own PR): 9 processes,
-# 480 MB, 1% of one core.
+# 480 MB, 1% of one core; a later run on the same code measured 481 MB and 4%, so the CPU ceiling is 10%.
 param(
   [Parameter(Mandatory)][int]$RootPid,
   [int]$SettleSeconds = 25,
   [int]$MeasureSeconds = 30,
   [int]$MemoryMb = 750,
-  [double]$CpuPercent = 5
+  [double]$CpuPercent = 10
 )
 $ErrorActionPreference = 'Stop'
 
