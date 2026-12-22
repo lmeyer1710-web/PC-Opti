@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lathe: find what's holding your gaming PC back</title>
+<meta name="description" content="Lathe is a Windows app that scans a gaming PC read-only, explains what it finds, and lets you change settings one visible, undoable step at a time. Preview software.">
+<meta name="color-scheme" content="dark">
+<link rel="icon" href="favicon.png">
+<style>
+:root{--bg:#0b0d10;--panel:#12151a;--line:#242932;--text:#e8eaed;--dim:#9aa3af;--y:#facc15;--ink:#111}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+@media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+body{margin:0;background:var(--bg);color:var(--text);font:17px/1.6 system-ui,-apple-system,"Segoe UI",sans-serif}
+.mono{font-family:"JetBrains Mono",ui-monospace,"Cascadia Mono",Consolas,monospace}
+a{color:var(--y)}
+a:focus-visible,.btn:focus-visible{outline:2px solid var(--y);outline-offset:3px}
+.wrap{max-width:960px;margin:0 auto;padding:0 24px}
+header{border-bottom:1px solid var(--line)}
+header .wrap{display:flex;align-items:center;justify-content:space-between;height:64px}
+.word{font-weight:700;font-size:22px;letter-spacing:.02em;color:var(--text);text-decoration:none}
+nav a{margin-left:22px;color:var(--dim);text-decoration:none;font-size:15px}
+nav a:hover{color:var(--y)}
+.hero{padding:88px 0 64px}
+h1{font-size:clamp(34px,6vw,54px);line-height:1.1;margin:0 0 20px;max-width:16em}
+h1 em{font-style:normal;color:var(--y)}
+.lede{font-size:20px;color:var(--dim);max-width:36em;margin:0 0 32px}
+.btn{display:inline-block;background:var(--y);color:var(--ink);font-weight:700;padding:13px 22px;border-radius:6px;text-decoration:none}
+.btn:hover{filter:brightness(1.08)}
+.sub{margin-left:18px;font-size:15px}
+.note{color:var(--dim);font-size:14px;margin-top:14px}
+section{padding:56px 0;border-top:1px solid var(--line)}
+h2{font-size:26px;margin:0 0 20px}
+.grid{display:grid;gap:28px;grid-template-columns:repeat(auto-fit,minmax(260px,1fr))}
+.grid h3{margin:0 0 6px;font-size:18px;color:var(--y)}
+.grid p{margin:0;color:var(--dim)}
+figure{margin:32px 0 0}
+figure img{width:100%;height:auto;border:1px solid var(--line);border-radius:8px;display:block}
+figcaption{color:var(--dim);font-size:14px;margin-top:8px}
+ol,ul{padding-left:1.2em}
+li{margin:.4em 0}
+.callout{background:var(--panel);border:1px solid var(--line);border-left:3px solid var(--y);padding:16px 20px;border-radius:6px;margin:20px 0}
+code{font-family:"JetBrains Mono",ui-monospace,Consolas,monospace;font-size:.9em;background:var(--panel);padding:2px 6px;border-radius:4px}
+footer{border-top:1px solid var(--line);padding:32px 0;color:var(--dim);font-size:14px}
+</style>
+</head>
+<body>
+<header><div class="wrap">
+  <a class="word mono" href="#top">Lathe</a>
+  <nav aria-label="Site"><a href="#what">What it does</a><a href="#install">Install</a><a href="#privacy">Privacy</a><a href="#docs">Docs</a></nav>
+</div></header>
+
+<main id="top">
+<div class="wrap">
+  <div class="hero">
+    <h1>Find what's holding your PC back. <em>Change it, see it, undo it.</em></h1>
+    <p class="lede">Lathe is a Windows app for gaming PCs. It scans read-only, explains what it finds in plain words, and changes settings one visible step at a time, with a way back for each.</p>
+    <a class="btn" href="https://github.com/lmeyer1710-web/PC-Opti/releases">Download from GitHub</a>
+    <a class="sub" href="#install">Install steps and the SmartScreen warning</a>
+    <p class="note">Preview software. Windows 10 and 11. Free and open source (MIT).</p>
+  </div>
+</div>
+
+<section id="what"><div class="wrap">
+  <h2>What it does</h2>
+  <div class="grid">
+    <div><h3>Health check</h3><p>The usual suspects in one list: refresh rate, Resizable BAR, drivers, RAM speed, game drive, startup load. Each with what it means and what to do.</p></div>
+    <div><h3>Full scan, read-only</h3><p>Looks into crashes, Wi-Fi drops, disk and driver trouble. It reports and explains. It changes nothing.</p></div>
+    <div><h3>Visible changes</h3><p>Every tweak lists the exact setting, what it is now and what it will be, before you apply it.</p></div>
+    <div><h3>Undo and restore points</h3><p>A log with a Revert on every change, plus a Windows restore point made first by default.</p></div>
+    <div><h3>Game profiles</h3><p>Tweaks that apply only while a given game runs, and are put back when it closes.</p></div>
+    <div><h3>WiFi radar (preview)</h3><p>Senses movement near the PC from how your Wi-Fi signal wobbles. Stays on your PC.</p></div>
+  </div>
+  <figure><img src="img/02-health-check.png" width="1440" height="900" alt="The Lathe Health check screen: a list of findings such as refresh rate and Resizable BAR, each with a short explanation and an action button." loading="lazy">
+  <figcaption>Health check. Screenshot from the browser preview with sample data.</figcaption></figure>
+  <figure><img src="img/04-optimizations-apply-bar.png" width="1440" height="900" alt="The Optimizations screen: a table of tweaks with risk, status and a switch, and an Apply bar at the bottom." loading="lazy">
+  <figcaption>Optimizations. Nothing is applied until you press Apply and have read the list of changes.</figcaption></figure>
+</div></section>
+
+<section id="install"><div class="wrap">
+  <h2>Install</h2>
+  <ol>
+    <li>Go to the <a href="https://github.com/lmeyer1710-web/PC-Opti/releases">Releases page</a> and download the newest <code>PC-Opti_&lt;version&gt;_x64-setup.exe</code>. (The file keeps the old name, PC-Opti, for now.)</li>
+    <li>Run it. It installs for your user only, with no administrator prompt.</li>
+    <li>Windows SmartScreen will say <strong>"Windows protected your PC"</strong>. Click <strong>More info</strong>, then <strong>Run anyway</strong>.</li>
+    <li>Start Lathe from the Start menu.</li>
+  </ol>
+  <div class="callout"><strong>Why the warning?</strong> The installer isn't code-signed yet, so Windows doesn't recognise the publisher. To check the file first, compare the SHA-256 GitHub shows next to it with <code>Get-FileHash &lt;file&gt;</code> in PowerShell.</div>
+  <p>Lathe checks for newer versions at each start and tells you in Settings. Installing them automatically is <strong>off by default</strong>; <strong>Install now</strong> does it when you choose.</p>
+</div></section>
+
+<section id="privacy"><div class="wrap">
+  <h2>Privacy</h2>
+  <ul>
+    <li>The scan runs on your PC and only reads.</li>
+    <li>Asking Claude is optional and needs your own API key. You see the exact text first, with names, Wi-Fi names, addresses and serial numbers left out, and you press Send or Skip. Claude's answer is an opinion; it never runs anything.</li>
+    <li>The key is kept in Windows Credential Manager. Crash dumps and logs are never uploaded.</li>
+    <li>The radar never reads or sends network names off your PC.</li>
+    <li>No account, no analytics, no tracking.</li>
+  </ul>
+</div></section>
+
+<section id="preview"><div class="wrap">
+  <h2>What is preview</h2>
+  <ul>
+    <li>The full scan only reports. Automatic fixes are being built and aren't in a release yet.</li>
+    <li>Little of it has run on real Windows PCs so far. Compare what the scan says with Event Viewer or Device Manager before you act on it.</li>
+    <li>The radar senses movement, not people, and can false-alarm on a noisy link.</li>
+    <li>Lathe makes no promise of more FPS. Use Benchmarks to measure your own PC before and after.</li>
+    <li>The installer isn't code-signed, so SmartScreen and some antivirus tools will warn.</li>
+  </ul>
+</div></section>
+
+<section id="docs"><div class="wrap">
+  <h2>Docs</h2>
+  <ul>
+    <li><a href="https://github.com/lmeyer1710-web/PC-Opti/blob/main/docs/guide/scan.md">Full scan</a>: what it reads, how to read the results, using Claude</li>
+    <li><a href="https://github.com/lmeyer1710-web/PC-Opti/blob/main/docs/guide/radar.md">WiFi radar</a>: learning, sensitivity, the location permission</li>
+    <li><a href="https://github.com/lmeyer1710-web/PC-Opti/blob/main/docs/guide/undo-and-restore.md">Undo and restore points</a>: the change log, Revert, System Restore</li>
+    <li><a href="https://github.com/lmeyer1710-web/PC-Opti/blob/main/docs/updates.md">How updates work</a> and what they trust</li>
+    <li><a href="https://github.com/lmeyer1710-web/PC-Opti">Source code and issues</a></li>
+  </ul>
+</div></section>
+</main>
+
+<footer><div class="wrap">Lathe, formerly PC-Opti. MIT licensed. Changes Windows settings on your PC: read what it will change before you apply anything.</div></footer>
+</body>
+</html>
