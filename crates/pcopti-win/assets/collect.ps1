@@ -473,6 +473,39 @@ $Collectors['crash.config'] = {
   } catch { Add-Fact 'crash.config.page_files' $null (Get-FailState $_) $src 'send' }
 }
 
+# How long each Windows start took, from Windows' own startup timing (milliseconds). Only the times are read.
+$Collectors['boot'] = {
+  Add-EventGroup 'boot.time' 'Microsoft-Windows-Diagnostics-Performance/Operational' 'Microsoft-Windows-Diagnostics-Performance' 100 'send' {
+    param($d) Select-Fields $d 'BootTime', 'MainPathBootTime', 'BootPostBootTime'
+  }
+}
+
+# What each drive says about itself. Drives are numbered; names and serial numbers are never read into facts.
+# The reliability counters often need administrator rights; when denied they stay "not checked".
+$Collectors['storage'] = {
+  try {
+    $n = 0
+    foreach ($d in @(Get-PhysicalDisk | Sort-Object DeviceId)) {
+      $n++; $id = "disk-$n"
+      $h = [string]$d.HealthStatus
+      if ($h -in @('Healthy', 'Warning', 'Unhealthy')) { Add-Fact "disk.health#$id" $h 'ok' 'cim:MSFT_PhysicalDisk' 'send' }
+      else { Add-Fact "disk.health#$id" $null 'unsupported' 'cim:MSFT_PhysicalDisk' 'send' }
+      try {
+        $r = $d | Get-StorageReliabilityCounter
+        if ($null -ne $r.Wear) { Add-Fact "disk.wear#$id" ([long]$r.Wear) 'ok' 'cim:MSFT_StorageReliabilityCounter' 'send' }
+        else { Add-Fact "disk.wear#$id" $null 'not_set' 'cim:MSFT_StorageReliabilityCounter' 'send' }
+        if ($null -ne $r.ReadErrorsUncorrected -or $null -ne $r.WriteErrorsUncorrected) {
+          Add-Fact "disk.media_errors#$id" ([long]$r.ReadErrorsUncorrected + [long]$r.WriteErrorsUncorrected) 'ok' 'cim:MSFT_StorageReliabilityCounter' 'send'
+        } else { Add-Fact "disk.media_errors#$id" $null 'not_set' 'cim:MSFT_StorageReliabilityCounter' 'send' }
+      } catch {
+        $st = Get-FailState $_
+        Add-Fact "disk.wear#$id" $null $st 'cim:MSFT_StorageReliabilityCounter' 'send'
+        Add-Fact "disk.media_errors#$id" $null $st 'cim:MSFT_StorageReliabilityCounter' 'send'
+      }
+    }
+  } catch { Add-Fact 'disk.health#disk-1' $null (Get-FailState $_) 'cim:MSFT_PhysicalDisk' 'send' }
+}
+
 $Collectors['wifi.adapters'] = {
   $src = 'cim:MSFT_NetAdapter'
   try { $all = @(Get-NetAdapter) }
@@ -749,6 +782,8 @@ $Owns = @{
   'crash.events' = @('crash.unclean_restart', 'crash.bugcheck', 'crash.suspected_driver', 'crash.dump_problem', 'hw.thermal_shutdown', 'crash.unexpected_shutdown', 'crash.planned_shutdown', 'crash.dump_setup_failed', 'crash.dump_write_failed', 'hw.whea#*', 'gpu.timeout', 'gpu.driver_event#*', 'app.crash', 'app.hang', 'disk.event#*')
   'crash.files' = @('crash.dump_count', 'crash.dump#*', 'crash.full_dump_present', 'gpu.live_report_count')
   'crash.config' = @('crash.config.*', 'gpu.config.*', 'driver.verifier.drivers')
+  'storage' = @('disk.health#*', 'disk.wear#*', 'disk.media_errors#*')
+  'boot' = @('boot.time')
   'wifi.adapters' = @('wifi.adapter_count', 'wifi.adapter.*', 'net.virtual_adapters')
   'wifi.events' = @('wifi.connected', 'wifi.connect_failed', 'wifi.disconnected', 'wifi.security_event#*', 'wifi.excluded_other_interface', 'wifi.limited_connectivity', 'wifi.adapter_reset', 'wifi.driver_installed')
   'gpu.throttle' = @('gpu.throttle#*')

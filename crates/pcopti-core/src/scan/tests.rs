@@ -154,3 +154,119 @@ fn the_second_card_counts_too_and_only_throttled_cards_are_cited() {
     let r = run(&file(json!([throttle("gpu.throttle#nvidia-1", json!(["power_cap"])), throttle("gpu.throttle#nvidia-2", json!(["thermal_sw"]))])));
     assert_eq!(r.findings[0].evidence, ["gpu.throttle#nvidia-2"]);
 }
+
+// ---- slower startups ----
+
+/// Startup records: (days ago, BootTime in milliseconds).
+fn boots(list: &[(i64, i64)]) -> serde_json::Value {
+    let recs: Vec<serde_json::Value> = list
+        .iter()
+        .map(|(d, ms)| {
+            let at = fmt_time(parse_time(NOW).unwrap() - d * 86_400);
+            json!({"at": at, "data": {"BootTime": ms.to_string()}})
+        })
+        .collect();
+    json!({"id":"boot.time","state":"ok","value":{"records":recs}})
+}
+
+#[test]
+fn three_slow_starts_after_steady_ones_are_reported() {
+    let f = file(json!([boots(&[(1, 90_000), (3, 95_000), (5, 88_000), (8, 40_000), (12, 42_000), (16, 39_000), (20, 41_000)])]));
+    let r = run(&f);
+    assert_eq!(rules(&r), ["boot.slower"]);
+    assert_eq!(r.findings[0].evidence, ["boot.time"]);
+}
+
+#[test]
+fn steady_or_slightly_slower_starts_are_quiet() {
+    let steady = file(json!([boots(&[(1, 41_000), (3, 40_000), (5, 42_000), (8, 40_000), (12, 41_000), (16, 39_000)])]));
+    assert!(run(&steady).findings.is_empty());
+    // 1.4 times slower and 12 seconds more: not enough on either test.
+    let mild = file(json!([boots(&[(1, 56_000), (3, 57_000), (5, 55_000), (8, 40_000), (12, 41_000), (16, 39_000)])]));
+    assert!(run(&mild).findings.is_empty());
+    // Doubled, but only 10 seconds more: a fast PC getting a little slower is not news.
+    let small = file(json!([boots(&[(1, 20_000), (3, 21_000), (5, 19_000), (8, 10_000), (12, 11_000), (16, 9_000)])]));
+    assert!(run(&small).findings.is_empty());
+}
+
+#[test]
+fn too_few_starts_or_one_odd_start_say_nothing() {
+    let few = file(json!([boots(&[(1, 90_000), (3, 95_000), (5, 88_000), (8, 40_000), (12, 42_000)])]));
+    assert!(run(&few).findings.is_empty());
+    // One slow start among fast ones: the median of the newest three stays low.
+    let one = file(json!([boots(&[(1, 120_000), (3, 40_000), (5, 41_000), (8, 40_000), (12, 42_000), (16, 39_000)])]));
+    assert!(run(&one).findings.is_empty());
+}
+
+#[test]
+fn starts_outside_the_window_and_unreadable_times_are_ignored() {
+    let old = file(json!([boots(&[(1, 90_000), (3, 95_000), (5, 88_000), (40, 40_000), (45, 42_000), (50, 39_000)])]));
+    assert!(run(&old).findings.is_empty(), "the quiet period before is not in the 30-day window");
+    let denied = file(json!([{"id":"boot.time","state":"denied","value":null}]));
+    let r = run(&denied);
+    assert!(r.findings.is_empty());
+    assert!(r.not_checked.contains(&"boot.time".to_string()));
+}
+
+#[test]
+fn startup_records_in_any_order_give_the_same_answer() {
+    let newest_first = [(1, 90_000), (3, 95_000), (5, 88_000), (8, 40_000), (12, 42_000), (16, 39_000)];
+    let mut oldest_first = newest_first;
+    oldest_first.reverse();
+    assert_eq!(rules(&run(&file(json!([boots(&newest_first)])))), ["boot.slower"]);
+    assert_eq!(rules(&run(&file(json!([boots(&oldest_first)])))), ["boot.slower"], "oldest first must not compare the wrong starts");
+}
+
+// ---- drive health ----
+
+fn disk_facts(n: u32, health: &str, wear: Option<i64>, errors: Option<i64>) -> Vec<serde_json::Value> {
+    let opt = |id: String, v: Option<i64>| match v {
+        Some(x) => json!({"id":id,"state":"ok","value":x}),
+        None => json!({"id":id,"state":"not_set","value":null}),
+    };
+    vec![
+        json!({"id":format!("disk.health#disk-{n}"),"state":"ok","value":health}),
+        opt(format!("disk.wear#disk-{n}"), wear),
+        opt(format!("disk.media_errors#disk-{n}"), errors),
+    ]
+}
+
+#[test]
+fn a_healthy_drive_with_little_wear_is_quiet() {
+    let f = file(json!(disk_facts(1, "Healthy", Some(12), Some(0))));
+    assert!(run(&f).findings.is_empty());
+}
+
+#[test]
+fn a_drive_that_reports_warning_or_unhealthy_is_a_finding() {
+    for h in ["Warning", "Unhealthy"] {
+        let r = run(&file(json!(disk_facts(1, h, Some(5), Some(0)))));
+        assert_eq!(rules(&r), ["disk.health"], "{h}");
+        assert_eq!(r.findings[0].evidence, ["disk.health#disk-1"]);
+    }
+}
+
+#[test]
+fn media_errors_or_worn_out_drives_are_findings_with_their_own_evidence() {
+    let r = run(&file(json!(disk_facts(2, "Healthy", Some(95), Some(3)))));
+    assert_eq!(rules(&r), ["disk.health"]);
+    assert_eq!(r.findings[0].evidence, ["disk.media_errors#disk-2", "disk.wear#disk-2"]);
+    assert!(run(&file(json!(disk_facts(1, "Healthy", Some(89), Some(0))))).findings.is_empty());
+}
+
+#[test]
+fn unknown_health_is_not_checked_not_fine() {
+    let f = file(json!([{"id":"disk.health#disk-1","state":"denied","value":null}]));
+    let r = run(&f);
+    assert!(r.findings.is_empty());
+    assert!(r.not_checked.contains(&"disk.health#disk-1".to_string()));
+}
+
+#[test]
+fn an_unhealthy_drive_blocks_automatic_fixes() {
+    let mut facts = disk_facts(1, "Unhealthy", None, None);
+    facts.push(json!({"id":"svc.start#Dhcp","state":"ok","value":4}));
+    facts.push(json!({"id":"sys.domain_joined","state":"ok","value":false}));
+    facts.push(json!({"id":"sys.mdm_enrollments","state":"ok","value":0}));
+    assert!(run(&file(json!(facts))).automatic_fixes.is_empty());
+}
