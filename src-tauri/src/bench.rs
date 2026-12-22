@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::Emitter;
 
 static RUNNING: AtomicBool = AtomicBool::new(false);
+static STOP: AtomicBool = AtomicBool::new(false);
 
 fn store_path() -> PathBuf {
     journal_path().with_file_name("bench-captures.json")
@@ -32,10 +33,11 @@ pub async fn bench_run(app: tauri::AppHandle, label: String, tweaks: Vec<String>
             return Err("A test is already running.".to_string());
         }
         let _flag = Running;
+        STOP.store(false, Ordering::SeqCst);
         // Read the saved results first: a damaged file stops the run before any time is spent.
         let mut store = Store::try_load(&store_path())?;
         let opts = Options { passes: passes.unwrap_or(5), disk_dir: Some(std::env::temp_dir()), ..Options::default() };
-        let capture = bench::run(&opts, &mut |p| {
+        let capture = bench::run_until(&opts, &|| STOP.load(Ordering::SeqCst), &mut |p| {
             let _ = app.emit("bench-progress", p);
         })?;
         let saved = store.add(&pcopti_win::now_local(), &label, tweaks, capture);
@@ -49,4 +51,14 @@ pub async fn bench_run(app: tauri::AppHandle, label: String, tweaks: Vec<String>
 #[tauri::command]
 pub async fn bench_list() -> Result<Vec<Saved>, String> {
     blocking(|| Ok(Store::try_load(&store_path())?.runs)).await
+}
+
+/// Asks the running test to stop. It ends before its next stage (within a second or two), saves
+/// nothing, and `bench_run` returns "Stopped. Nothing was saved." Does nothing when no test is running.
+#[tauri::command]
+pub async fn bench_abort() -> Result<(), String> {
+    if RUNNING.load(Ordering::SeqCst) {
+        STOP.store(true, Ordering::SeqCst);
+    }
+    Ok(())
 }
