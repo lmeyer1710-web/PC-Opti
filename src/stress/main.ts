@@ -6,6 +6,7 @@ import {
 } from "three"
 import { generateCity, KIND, SIZE } from "./city"
 import { buildScenery } from "./scenery"
+import { createEffects } from "./post"
 import { skyAt } from "./sky"
 import { CAR_KINDS, carModel, personModel } from "./art"
 import { LoadController, MAX_LEVEL, settingsFor } from "./load"
@@ -36,6 +37,7 @@ const traffic = new Traffic(city, 48, 1)
 const world = new World(city, traffic)
 const peds = new Pedestrians(city, 60, 1)
 const load = new LoadController(Number(params.get("level")) || 5)
+if (params.get("auto") === "0") load.auto = false
 
 // A sidewalk or road cell near the middle to start on.
 {
@@ -68,6 +70,7 @@ skyTexture.magFilter = LinearFilter
 scene.background = skyTexture
 
 const scenery = buildScenery(scene, city, 1)
+const effects = createEffects(renderer, scene, camera)
 
 /** A time of day from 0 to 1, from the address (?time=0.5) or starting at mid-morning. The day runs about four minutes. */
 const fixedTime = params.get("time")
@@ -141,6 +144,9 @@ function applySettings() {
   const s = settingsFor(load.level)
   renderer.setPixelRatio(s.pixelRatio)
   renderer.setSize(innerWidth, innerHeight, false)
+  effects.setSize(innerWidth, innerHeight, s.pixelRatio)
+  // ?fx=1 turns the effects on at any level, to look at them in screenshots.
+  effects.setLevel(s.occlusion || params.get("fx") === "1", s.bloom || params.get("fx") === "1")
   if (sun.shadow.mapSize.x !== s.shadowSize) { sun.shadow.mapSize.set(s.shadowSize, s.shadowSize); sun.shadow.map?.dispose(); sun.shadow.map = null }
   applied = load.level
 }
@@ -222,7 +228,7 @@ function frame(now: number) {
   sun.position.set(px + sky.sunDir[0] * 90, Math.max(8, sky.sunDir[1] * 90), py + sky.sunDir[2] * 90); sun.target.position.set(px, 0, py)
 
   const s = settingsFor(load.level)
-  for (let i = 0; i < s.passes; i++) renderer.render(scene, camera)
+  for (let i = 0; i < s.passes; i++) effects.render()
 
   if (load.frameMs) shown = load.frameMs
   if (shown) stats.textContent = `${Math.round(1000 / shown)} fps · ${shown.toFixed(0)} ms · load level ${load.level} of ${MAX_LEVEL}${load.auto ? " (auto)" : ""} · ${world.mode === "drive" ? "driving" : "on foot"}${tempText()}`

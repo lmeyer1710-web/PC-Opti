@@ -10,6 +10,9 @@ export interface LoadSettings {
   shadowSize: number
   /** How many times the scene is drawn each frame. */
   passes: number
+  /** Ambient occlusion and bloom, from the middle of the scale upwards. */
+  occlusion: boolean
+  bloom: boolean
 }
 
 export function settingsFor(level: number): LoadSettings {
@@ -18,6 +21,8 @@ export function settingsFor(level: number): LoadSettings {
     pixelRatio: Math.min(2, 0.5 + 0.15 * l),
     shadowSize: [512, 1024, 2048, 4096][Math.min(3, Math.floor((l - 1) / 3))],
     passes: 1 + Math.floor(Math.max(0, l - 10) / 2),
+    occlusion: l >= 8,
+    bloom: l >= 12,
   }
 }
 

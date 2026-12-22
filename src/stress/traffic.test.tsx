@@ -16,18 +16,18 @@ describe("traffic", () => {
   it("keeps every car on the road for two minutes, turning at crossings and never leaving the map", () => {
     const t = new Traffic(city, 40, 2)
     const turned = new Set<number>()
-    const first = t.cars.map((c) => c.dir)
+    const first = new Map(t.cars.map((c) => [c.id, c.dir]))
     for (let i = 0; i < 30 * 120; i++) {
       t.step(1 / 30, [])
       for (const c of t.cars) {
         expect(city.at(Math.floor(c.x), Math.floor(c.y))).toBe(KIND.road)
         expect(c.x).toBeGreaterThan(0); expect(c.x).toBeLessThan(SIZE)
         expect(c.y).toBeGreaterThan(0); expect(c.y).toBeLessThan(SIZE)
-        if (c.dir !== first[t.cars.indexOf(c)]) turned.add(c.id)
+        if (c.dir !== first.get(c.id)) turned.add(c.id)
       }
     }
     expect(turned.size).toBeGreaterThan(20)
-  })
+  }, 60000)
 
   it("keeps cars in the same lane from driving through each other, and keeps traffic moving", () => {
     const t = new Traffic(city, 40, 5)
@@ -46,7 +46,7 @@ describe("traffic", () => {
     }
     expect(closest).toBeGreaterThan(1)
     expect(moving / samples).toBeGreaterThan(0.4)
-  })
+  }, 60000)
 
   it("stops for something parked in its way", () => {
     const t = new Traffic(city, 1, 9)

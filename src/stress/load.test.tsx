@@ -18,6 +18,17 @@ describe("load level", () => {
     expect(settingsFor(MAX_LEVEL).pixelRatio).toBeLessThanOrEqual(2)
   })
 
+  it("turns on ambient occlusion and bloom as the level rises, and never turns them off again", () => {
+    expect(settingsFor(1).occlusion).toBe(false)
+    expect(settingsFor(1).bloom).toBe(false)
+    expect(settingsFor(8).occlusion).toBe(true)
+    expect(settingsFor(12).bloom).toBe(true)
+    for (let l = 2; l <= MAX_LEVEL; l++) {
+      expect(Number(settingsFor(l).occlusion)).toBeGreaterThanOrEqual(Number(settingsFor(l - 1).occlusion))
+      expect(Number(settingsFor(l).bloom)).toBeGreaterThanOrEqual(Number(settingsFor(l - 1).bloom))
+    }
+  })
+
   it("in auto mode raises the level while frames are quick, lowers it when they are slow, and holds in between", () => {
     const c = new LoadController(5)
     feed(c, 10); expect(c.level).toBe(6)
