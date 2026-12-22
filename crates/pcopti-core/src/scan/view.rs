@@ -164,7 +164,7 @@ fn evidence_line(f: &Facts, id: &str) -> String {
 fn why_not_read(f: &Facts, id: &str) -> &'static str {
     match f.get(id).map(|x| (x.state, x.note.as_deref())) {
         None => "This check did not finish, so nothing is known about it.",
-        Some((FactState::Denied, _)) => "Windows denied access. Run PC-Opti as administrator and scan again.",
+        Some((FactState::Denied, _)) => "Needs administrator rights. Open Lathe as administrator and scan again.",
         Some((FactState::Timeout, _)) => "Windows took too long to answer.",
         Some((FactState::Unsupported, Some("channel_disabled"))) => "That Windows log is turned off, so there is no history.",
         Some((FactState::Unsupported, _)) => "This Windows doesn't offer it.",

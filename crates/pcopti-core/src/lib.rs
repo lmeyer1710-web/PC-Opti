@@ -44,3 +44,6 @@ mod repair_tests_crash;
 
 #[cfg(test)]
 mod path_audit;
+
+#[cfg(test)]
+mod no_admin;
