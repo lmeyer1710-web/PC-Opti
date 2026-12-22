@@ -74,7 +74,7 @@ pub fn compose(history: &History, journal: &Journal, alerts: &[AlertNote], since
     items.sort_by(|a, b| (a.kind != "alert").cmp(&(b.kind != "alert")).then(b.at.cmp(&a.at)).then(b.at_epoch.cmp(&a.at_epoch)));
     let more = items.len().saturating_sub(MAX_ITEMS);
     items.truncate(MAX_ITEMS);
-    Strip { since: Some(since_local.to_string()), items, more, empty: "Nothing has changed since your last scan.".into() }
+    Strip { since: Some(since_local.to_string()), items, more, empty: "No changes found since your last scan.".into() }
 }
 
 #[cfg(test)]
@@ -155,7 +155,7 @@ mod tests {
     fn nothing_new_says_so_and_a_long_list_is_cut_and_counted() {
         let s = compose(&history(vec![]), &Journal::default(), &[], S);
         assert!(s.items.is_empty());
-        assert_eq!(s.empty, "Nothing has changed since your last scan.");
+        assert_eq!(s.empty, "No changes found since your last scan.");
         let many: Vec<_> = (0..11).map(|i| AlertNote { title: format!("a{i}"), text: String::new(), first_seen: 2000 + i }).collect();
         let s = compose(&history(vec![]), &Journal::default(), &many, S);
         assert_eq!((s.items.len(), s.more), (MAX_ITEMS, 3));
