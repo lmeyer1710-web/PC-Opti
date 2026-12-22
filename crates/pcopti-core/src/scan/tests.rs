@@ -116,3 +116,41 @@ fn old_undated_or_stale_probes_say_nothing() {
     assert!(with(json!({"readAt":"2026-12-22T09:00:00Z"})).findings.is_empty());
     assert_eq!(with(json!({})).findings.len(), 1);
 }
+
+fn throttle(id: &str, reasons: serde_json::Value) -> serde_json::Value {
+    json!({"id":id,"state":"ok","value":reasons,"privacy":"send","readAt":NOW})
+}
+
+#[test]
+fn a_thermal_slowdown_or_power_brake_in_the_snapshot_is_a_finding() {
+    for reason in ["thermal_hw", "thermal_sw", "power_brake"] {
+        let r = run(&file(json!([throttle("gpu.throttle#nvidia-1", json!(["power_cap", reason]))])));
+        assert_eq!(rules(&r), ["gpu.throttle"], "{reason}");
+        assert_eq!(r.findings[0].evidence, ["gpu.throttle#nvidia-1"]);
+        assert!(r.automatic_fixes.is_empty());
+    }
+}
+
+#[test]
+fn a_power_cap_alone_or_idle_clocks_are_normal_and_say_nothing() {
+    for reasons in [json!(["power_cap"]), json!(["idle"]), json!(["hw_slowdown"]), json!([]), json!(["power_cap", "idle", "app_clocks"])] {
+        assert!(run(&file(json!([throttle("gpu.throttle#nvidia-1", reasons.clone())]))).findings.is_empty(), "{reasons}");
+    }
+}
+
+#[test]
+fn an_unread_or_stale_throttle_reading_says_nothing_and_is_not_checked() {
+    let unread = json!({"id":"gpu.throttle#nvidia-1","state":"unsupported","value":null,"note":"no_nvidia_smi"});
+    let r = run(&file(json!([unread])));
+    assert!(r.findings.is_empty());
+    assert!(r.not_checked.contains(&"gpu.throttle#nvidia-1".to_string()));
+    let mut stale = throttle("gpu.throttle#nvidia-1", json!(["thermal_hw"]));
+    stale["readAt"] = json!("2026-12-22T09:00:00Z");
+    assert!(run(&file(json!([stale]))).findings.is_empty());
+}
+
+#[test]
+fn the_second_card_counts_too_and_only_throttled_cards_are_cited() {
+    let r = run(&file(json!([throttle("gpu.throttle#nvidia-1", json!(["power_cap"])), throttle("gpu.throttle#nvidia-2", json!(["thermal_sw"]))])));
+    assert_eq!(r.findings[0].evidence, ["gpu.throttle#nvidia-2"]);
+}
