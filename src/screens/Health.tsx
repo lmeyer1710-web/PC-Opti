@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { Alert, Anchor, Button, Collapse, Popover, Stack, Table, Text } from "@mantine/core"
 import { useDisclosure } from "@mantine/hooks"
 import { notifications } from "@mantine/notifications"
@@ -6,11 +6,91 @@ import { ChangeDialog } from "@/components/ChangeDialog"
 import { PageHeader } from "@/components/PageHeader"
 import { SeverityBadge } from "@/components/Severity"
 import { api, type HealthFinding, type Severity } from "@/lib/api"
-import { focusParam } from "@/lib/nav"
+import { ClaudePreview } from "@/components/ClaudePreview"
+import { ScanOptions } from "@/components/ScanOptions"
+import { ScanProgress } from "@/components/ScanProgress"
+import { ScanResults } from "@/components/ScanResults"
+import { StepsDialog } from "@/components/StepsDialog"
+import { focusParam, go } from "@/lib/nav"
+import { getAutoFixLevel, setAutoFixLevel, stepNames, type AutoFixLevel, type Opinion, type ScanFinding, type ScanOptions as Options, type ScanReport } from "@/lib/scan"
 
 const order: Severity[] = ["problem", "warn", "info"]
 
+type Mode = "quick" | "options" | "scanning" | "results"
+
 export function Health() {
+  const [mode, setMode] = useState<Mode>("quick")
+  const [level, setLevel] = useState<AutoFixLevel>(getAutoFixLevel)
+  const [report, setReport] = useState<ScanReport | null>(null)
+  const [scan, setScan] = useState<{ steps: string[]; current: number; waiting?: string } | null>(null)
+  const [preview, setPreview] = useState<{ text: string; answer: (send: boolean) => void } | null>(null)
+  const [reviewing, setReviewing] = useState<ScanFinding[] | null>(null)
+  const [steps, setSteps] = useState<Opinion | null>(null)
+  const abort = useRef<AbortController | null>(null)
+  const lastOptions = useRef<Options | null>(null)
+
+  const changeLevel = (l: AutoFixLevel) => { setLevel(l); setAutoFixLevel(l) }
+  const startScan = async (o: Options) => {
+    lastOptions.current = o
+    abort.current = new AbortController()
+    const names = stepNames(o)
+    setScan({ steps: names, current: 0 }); setMode("scanning")
+    try {
+      setReport(await api.runScan(o, {
+        signal: abort.current.signal,
+        onStep: (i) => setScan({ steps: names, current: i }),
+        confirmSend: (text) => new Promise<boolean>((res) => { setScan({ steps: names, current: names.indexOf("Claude"), waiting: "Claude" }); setPreview({ text, answer: (send) => { setPreview(null); res(send) } }) }),
+      }))
+      setMode("results")
+    } catch (e) {
+      if ((e as Error).name !== "AbortError") notifications.show({ color: "red", title: "The scan didn't finish", message: String(e) })
+      setMode("options")
+    }
+  }
+  const cancelScan = () => { abort.current?.abort(); preview?.answer(false) }
+
+  if (mode !== "quick") {
+    return (
+      <Stack gap="xl" maw={1100}>
+        {mode === "results" && report ? (
+          <ScanResults
+            report={report} level={level}
+            onReview={setReviewing}
+            onRescan={() => setMode("options")}
+            onUndo={async (id) => setReport(await api.undoScanFix(id))}
+            onUndoAll={async (ids) => { let r = report; for (const id of ids) r = await api.undoScanFix(id); setReport(r) }}
+            onSteps={setSteps}
+            onRetryClaude={() => lastOptions.current && startScan({ ...lastOptions.current, ai: true })}
+            onOpenSettings={() => go("settings")}
+            onResume={async () => setReport(await api.resumeScanFixes())}
+            onSaveGood={() => notifications.show({ message: "Saved. Later scans will compare with today." })}
+            onCopyReport={() => notifications.show({ message: "Report copied, without names or addresses." })}
+          />
+        ) : (
+          <>
+            <PageHeader title="Health check" context={mode === "scanning" ? (scan && scan.steps[scan.current] === "Safe fixes" ? "Applying safe fixes. Each one is logged." : "Scanning. You can keep using your PC.") : "A full scan looks for what's behind crashes, Wi-Fi drops and wrong settings."} actions={<Button variant="default" onClick={() => (mode === "scanning" ? cancelScan() : setMode("quick"))}>{mode === "scanning" ? "Cancel" : "Back to quick check"}</Button>} />
+            {mode === "options" && <ScanOptions level={level} onLevelChange={changeLevel} onStart={startScan} />}
+            {mode === "scanning" && scan && <ScanProgress steps={scan.steps} current={scan.current} waiting={scan.waiting} onCancel={cancelScan} />}
+          </>
+        )}
+        <ClaudePreview opened={!!preview} text={preview?.text ?? ""} onSend={() => preview?.answer(true)} onSkip={() => preview?.answer(false)} />
+        <StepsDialog opinion={steps} onClose={() => setSteps(null)} />
+        <ChangeDialog
+          opened={!!reviewing}
+          onClose={() => setReviewing(null)}
+          title={`Review ${reviewing?.length === 1 ? "1 fix" : `${reviewing?.length ?? 0} fixes`}`}
+          description="These are all the settings that will change. Each one is logged and can be undone."
+          changes={reviewing?.flatMap((f) => f.changes) ?? []}
+          confirmLabel={`Apply ${reviewing?.length === 1 ? "1 fix" : `${reviewing?.length ?? 0} fixes`}`}
+          onConfirm={async (opts) => { setReport(await api.applyScanFixes((reviewing ?? []).map((f) => f.id), opts)) }}
+        />
+      </Stack>
+    )
+  }
+  return <QuickCheck onFullScan={api.scanAvailable() ? () => setMode("options") : undefined} />
+}
+
+function QuickCheck({ onFullScan }: { onFullScan?: () => void }) {
   const [items, setItems] = useState<HealthFinding[]>([])
   const [checking, setChecking] = useState(true)
   const [fixing, setFixing] = useState<HealthFinding[] | null>(null)
@@ -40,7 +120,8 @@ export function Health() {
         context={context}
         actions={<>
           <Button variant="default" onClick={run} loading={checking}>Check again</Button>
-          {auto.length > 0 && <Button onClick={() => setFixing(auto)}>Fix {auto.length} automatically</Button>}
+          {auto.length > 0 && <Button variant={onFullScan ? "default" : "filled"} onClick={() => setFixing(auto)}>Fix {auto.length} automatically</Button>}
+          {onFullScan && <Button onClick={onFullScan}>Full scan</Button>}
         </>}
       />
 

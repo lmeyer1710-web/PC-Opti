@@ -24,9 +24,19 @@ check(!/gradient/i.test(src.map((f) => readFileSync(f, "utf8")).join("")), "no g
 
 const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH ?? "/usr/bin/google-chrome", args: ["--no-sandbox"] })
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
-for (const s of screens) {
-  await page.goto(`${base}/#/${s}`)
-  await page.waitForTimeout(900)
+// The full scan: the screens the scan flow shows on Health check, checked with the same rules.
+const scanStates = ["scan: options", "scan: results"]
+async function reach(name) {
+  if (name === "scan: options") { await page.goto(`${base}/#/health`); await page.waitForTimeout(700); await page.getByRole("button", { name: "Full scan", exact: true }).click(); await page.waitForTimeout(400); return }
+  await page.goto(`${base}/#/health`); await page.reload(); await page.waitForTimeout(700)
+  await page.getByRole("button", { name: "Full scan", exact: true }).click()
+  await page.getByRole("button", { name: "Start full scan" }).click()
+  await page.getByRole("button", { name: "Send" }).click({ timeout: 15000 })
+  await page.getByRole("button", { name: "Scan again" }).waitFor({ timeout: 15000 })
+  await page.waitForTimeout(400)
+}
+for (const s of [...screens, ...scanStates]) {
+  if (s.startsWith("scan:")) await reach(s); else { await page.goto(`${base}/#/${s}`); await page.waitForTimeout(900) }
   const r = await page.evaluate(() => {
     const els = [...document.querySelectorAll("body *")].filter((e) => e.getClientRects().length)
     const cs = (e) => getComputedStyle(e)

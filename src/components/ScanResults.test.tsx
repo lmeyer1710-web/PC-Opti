@@ -1,0 +1,108 @@
+import { composeStories } from "@storybook/react-vite"
+import { fireEvent, screen, within } from "@testing-library/react"
+import { describe, expect, it, vi } from "vitest"
+import { render } from "@/test/render"
+import * as stories from "./ScanResults.stories"
+
+const S = composeStories(stories)
+const heads = () => screen.queryAllByRole("heading", { level: 2 }).map((h) => h.textContent)
+
+describe("ScanResults", () => {
+  it("puts Claude's opinion above the rule findings, and labels the rest by area", () => {
+    render(<S.AfterAScan />)
+    expect(heads()).toEqual(["Claude's opinion", "Fixed automatically", "Network", "Stability", "Settings"])
+  })
+  it("never offers to apply Claude's opinion, only its steps", () => {
+    render(<S.AfterAScan />)
+    expect(screen.getByRole("button", { name: "Show steps: Wi-Fi drops: probably the adapter's driver" })).toBeTruthy()
+    expect(screen.queryByLabelText(/Include fix: Wi-Fi drops: probably/)).toBeNull()
+  })
+  it("says a setting was wrong without claiming it caused the crash", () => {
+    render(<S.AfterAScan />)
+    expect(screen.getByText("Wrong settings, not proven causes")).toBeTruthy()
+    fireEvent.click(screen.getByText("Crash recording was turned off"))
+    expect(screen.getByText(/did not cause any crash/)).toBeTruthy()
+  })
+  it("shows old and new values for an automatic fix, with Undo and a restart note", () => {
+    const onUndo = vi.fn()
+    render(<S.AfterAScan onUndo={onUndo} />)
+    expect(screen.getByText(/CrashDumpEnabled: 0 → 7. Takes effect after a restart./)).toBeTruthy()
+    expect(screen.getAllByText("Fixed for you")).toHaveLength(2)
+    fireEvent.click(screen.getByRole("button", { name: "Undo: Crash recording was turned off" }))
+    expect(onUndo).toHaveBeenCalledWith("dump")
+  })
+  it("has one primary button, to review the fixes that are checked", () => {
+    const onReview = vi.fn()
+    render(<S.AfterAScan onReview={onReview} />)
+    fireEvent.click(screen.getByRole("button", { name: "Review 1 fix" }))
+    expect(onReview.mock.calls[0][0].map((f: { id: string }) => f.id)).toEqual(["hz"])
+  })
+  it("lets the person check and uncheck fixes before reviewing", () => {
+    render(<S.AfterAScan />)
+    fireEvent.click(screen.getByLabelText("Include fix: A graphics timeout override is set"))
+    expect(screen.getByRole("button", { name: "Review 2 fixes" })).toBeTruthy()
+    fireEvent.click(screen.getByLabelText("Include fix: Display runs at 60 Hz, not 165 Hz"))
+    fireEvent.click(screen.getByLabelText("Include fix: A graphics timeout override is set"))
+    expect(screen.queryByRole("button", { name: /^Review/ })).toBeNull()
+  })
+  it("adds a message after the scan when the level is fix and tell me after", () => {
+    const onUndoAll = vi.fn()
+    render(<S.FixAndTellMe onUndoAll={onUndoAll} />)
+    expect(screen.getByText("Fixed 2 things for you")).toBeTruthy()
+    fireEvent.click(screen.getByRole("button", { name: "Undo all" }))
+    expect(onUndoAll).toHaveBeenCalledWith(["dump", "dns"])
+  })
+  it("gives automatic-level fixes a checkbox when the level is ask first", () => {
+    render(<S.AskFirst />)
+    expect(heads()).not.toContain("Fixed automatically")
+    expect(screen.getByLabelText("Include fix: Crash recording was turned off")).toBeTruthy()
+  })
+  it("shows a healthy PC without a findings list", () => {
+    const onSaveGood = vi.fn()
+    render(<S.HealthyPc onSaveGood={onSaveGood} />)
+    expect(screen.getByText(/Nothing wrong found/)).toBeTruthy()
+    expect(heads()).toEqual([])
+    fireEvent.click(screen.getByRole("button", { name: "Remember this as a good state" }))
+    expect(onSaveGood).toHaveBeenCalled()
+  })
+  it("never counts an unread check as passed, and shows a dash instead of zero", () => {
+    render(<S.SomeChecksUnread />)
+    expect(screen.getByText("4 checks could not be read")).toBeTruthy()
+    expect(screen.getByText("Blue screens: could not be read")).toBeTruthy()
+    expect(screen.getByText("–")).toBeTruthy()
+    fireEvent.click(screen.getByRole("button", { name: "Show which" }))
+    expect(screen.getByText(/The log only goes back 12 days/)).toBeTruthy()
+  })
+  it("explains a missing Claude key, and a Claude failure, while keeping the rule findings", () => {
+    const { unmount } = render(<S.NoClaudeKey />)
+    expect(screen.getByText("Everything here was found without Claude")).toBeTruthy()
+    expect(heads()).not.toContain("Claude's opinion")
+    expect(heads()).toContain("Network")
+    unmount()
+    render(<S.ClaudeDidNotAnswer />)
+    expect(screen.getByText("Claude didn't answer")).toBeTruthy()
+    expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy()
+  })
+  it("says an automatic fix was put back and nothing is half changed", () => {
+    render(<S.FixPutBack />)
+    expect(screen.getByText("One automatic fix was put back")).toBeTruthy()
+    expect(screen.getByText("Put back")).toBeTruthy()
+    expect(screen.getByText("The new value did not stick, so the old one was restored.")).toBeTruthy()
+  })
+  it("holds fixes while a game runs", () => {
+    const onResume = vi.fn()
+    render(<S.WaitingForAGame onResume={onResume} />)
+    expect(heads()).toContain("Will be fixed automatically")
+    expect(screen.getByText("2 fixes waiting for your game to close")).toBeTruthy()
+    expect(screen.getAllByText("Waiting")).toHaveLength(2)
+    fireEvent.click(screen.getByRole("button", { name: "Game closed" }))
+    expect(onResume).toHaveBeenCalled()
+  })
+  it("reports whether earlier fixes worked", () => {
+    render(<S.DidItWork />)
+    expect(heads()[0]).toBe("Did it work?")
+    for (const w of ["No change", "Fixed", "Too early to tell"]) expect(screen.getByText(w)).toBeTruthy()
+    const row = screen.getByText("Wi-Fi power saving turned off, 22 December").closest("tr")!
+    expect(within(row).getByRole("button", { name: /Undo/ })).toBeTruthy()
+  })
+})

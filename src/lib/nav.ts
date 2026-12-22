@@ -5,3 +5,6 @@ export const go = (id: ScreenId, focus?: string) => {
 }
 
 export const focusParam = () => new URLSearchParams(window.location.hash.split("?")[1] ?? "").get("focus")
+
+/** Developer hook for the mock scan: #/health?scenario=healthy|unread|waiting|putback|followup|nokey|failed */
+export const scenarioParam = () => new URLSearchParams(window.location.hash.split("?")[1] ?? "").get("scenario") ?? "default"
