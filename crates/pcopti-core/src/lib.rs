@@ -44,3 +44,6 @@ mod repair_tests;
 mod repair_tests_extra;
 #[cfg(test)]
 mod repair_tests_crash;
+
+#[cfg(test)]
+mod undo_complete;
