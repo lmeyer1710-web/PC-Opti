@@ -21,6 +21,7 @@ export function Overview() {
   const [score, setScore] = useState<SystemScore | null>(null)
   const [recent, setRecent] = useState<LogEntry[]>([])
   const [findings, setFindings] = useState<HealthFinding[] | null>(null)
+  const [healthFailed, setHealthFailed] = useState(false)
   const [update, setUpdate] = useState<UpdateStatus | null>(null)
   const [games, setGames] = useState<Game[]>([])
   const [busy, setBusy] = useState(false)
@@ -32,7 +33,7 @@ export function Overview() {
     const fail = (e: unknown) => notifications.show({ color: "red", title: "Couldn't read your system", message: String(e) })
     api.getSystemInfo().then(setSys).catch(fail)
     api.getScore().then(setScore).catch(() => undefined)
-    api.getHealth().then(setFindings).catch(() => setFindings([]))
+    api.getHealth().then(setFindings).catch(() => setHealthFailed(true))
     api.getUpdateStatus().then(setUpdate).catch(() => undefined)
     api.getGames().then((g) => setGames(recentGames(g))).catch(() => undefined)
     api.getLog().then((l) => setRecent(l.filter((e) => !e.reverted).slice(0, 3))).catch(() => undefined)
@@ -42,7 +43,7 @@ export function Overview() {
   const now = history[history.length - 1] ?? blank
   const r1 = (v: number | null) => (v == null ? null : +v.toFixed(1))
   const items = needsLook(findings ?? [], update)
-  const status = homeStatus(items, score)
+  const status = homeStatus(items, score, findings !== null)
   const restorePoint = async () => {
     setBusy(true)
     try { await api.createRestorePoint(); notifications.show({ message: "Restore point created." }) }
@@ -58,10 +59,10 @@ export function Overview() {
         <Group gap="xl" align="flex-end">
           <Metric value={score?.score ?? "–"} label="System score out of 100" size="xl" color="lathe" countUp />
           <Stack gap={6} pb={4}>
-            <Text size="lg" fw={500}>{findings ? status.sentence : "Checking your PC."}</Text>
+            <Text size="lg" fw={500}>{findings ? status.sentence : healthFailed ? "The health check couldn't be read." : "Checking your PC."}</Text>
             {status.detail && <Text size="sm" c="dimmed">{status.detail}</Text>}
             <Group gap="md">
-              <Button onClick={() => go(status.primary.screen, status.primary.focus)}>{status.primary.label}</Button>
+              {(findings || healthFailed) && <Button onClick={() => go(status.primary.screen, status.primary.focus)}>{status.primary.label}</Button>}
               {score && <Anchor size="sm" component="button" onClick={toggleBreakdown}>{breakdown ? "Hide" : "Where points are lost"}</Anchor>}
             </Group>
           </Stack>
@@ -81,10 +82,10 @@ export function Overview() {
         </Collapse>
       </Stack></Reveal>
 
-      {findings && (
+      {(findings || healthFailed) && (
         <Reveal index={2}><Stack gap="sm">
           <Title order={2}>Needs a look</Title>
-          <NeedsLook items={items} onOpen={(i) => go(i.screen, i.focus)} onAll={() => go("health")} />
+          <NeedsLook items={items} unchecked={findings === null} onOpen={(i) => go(i.screen, i.focus)} onAll={() => go("health")} />
         </Stack></Reveal>
       )}
 

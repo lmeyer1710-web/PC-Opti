@@ -36,7 +36,9 @@ export interface Status {
 }
 
 /** One sentence about the PC and the one best next action. Never promises frames: points are the app's own score. */
-export function homeStatus(items: LookItem[], score: SystemScore | null): Status {
+export function homeStatus(items: LookItem[], score: SystemScore | null, checked = true): Status {
+  // Nothing was read, so nothing can be called fine: the only honest next step is to check.
+  if (!checked) return { sentence: "Nothing has been checked yet.", detail: null, primary: { label: "Run health check", screen: "health" } }
   const things = items.filter((i) => i.id !== "update").length
   const sentence = things === 0 ? "Nothing needs fixing right now." : `${things <= 10 ? WORDS[things] : things} ${things === 1 ? "thing is" : "things are"} worth a look.`
   const worst = score?.factors.filter((f) => f.points < f.max).sort((a, b) => b.max - b.points - (a.max - a.points))[0]

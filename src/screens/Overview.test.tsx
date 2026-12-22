@@ -1,5 +1,6 @@
 import { fireEvent, screen } from "@testing-library/react"
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
+import { api } from "@/lib/api"
 import { render } from "@/test/render"
 import { Overview } from "./Overview"
 
@@ -13,6 +14,17 @@ describe("Home", () => {
     const primary = [...container.querySelectorAll(".mantine-Button-root:not([data-variant])")]
     expect(primary).toHaveLength(1)
     expect(primary[0].textContent).toMatch(/Fix in Health check|Open Optimizations|Run health check/)
+  })
+  it("does not call the PC fine when the health check could not be read", async () => {
+    vi.spyOn(api, "getHealth").mockRejectedValue(new Error("no"))
+    const { container } = render(<Overview />)
+    expect(await screen.findByText("The health check couldn't be read.")).toBeTruthy()
+    expect(await screen.findByText("Nothing has been checked yet.")).toBeTruthy()
+    expect(screen.queryByText("Nothing needs you.")).toBeNull()
+    expect(screen.queryByText("Nothing needs fixing right now.")).toBeNull()
+    const primary = [...container.querySelectorAll(".mantine-Button-root:not([data-variant])")]
+    expect(primary.map((b) => b.textContent)).toEqual(["Run health check"])
+    vi.restoreAllMocks()
   })
   it("keeps the graph behind Show graph while the numbers stay visible", async () => {
     render(<Overview />)

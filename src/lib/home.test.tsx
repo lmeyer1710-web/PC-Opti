@@ -31,6 +31,11 @@ describe("homeStatus", () => {
     expect(homeStatus([], null).sentence).toBe("Nothing needs fixing right now.")
     expect(homeStatus(needsLook([], upd()), null).sentence).toBe("Nothing needs fixing right now.")
   })
+  it("never says fine when nothing was checked, and offers a check", () => {
+    const s = homeStatus([], score([{ label: "Drivers", points: 15, max: 15 }]), false)
+    expect(s.sentence).toBe("Nothing has been checked yet.")
+    expect(s.primary).toMatchObject({ label: "Run health check", screen: "health" })
+  })
   it("picks the one best action from the score", () => {
     const withFinding = score([{ label: "Refresh rate", points: 0, max: 20, findingId: "refresh" }, { label: "Memory speed", points: 10, max: 20 }])
     expect(homeStatus([], withFinding)).toMatchObject({ detail: "Biggest gain: refresh rate (+20)", primary: { label: "Fix in Health check", screen: "health", focus: "refresh" } })
