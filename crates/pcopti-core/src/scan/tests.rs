@@ -169,3 +169,12 @@ fn starts_outside_the_window_and_unreadable_times_are_ignored() {
     assert!(r.findings.is_empty());
     assert!(r.not_checked.contains(&"boot.time".to_string()));
 }
+
+#[test]
+fn startup_records_in_any_order_give_the_same_answer() {
+    let newest_first = [(1, 90_000), (3, 95_000), (5, 88_000), (8, 40_000), (12, 42_000), (16, 39_000)];
+    let mut oldest_first = newest_first;
+    oldest_first.reverse();
+    assert_eq!(rules(&run(&file(json!([boots(&newest_first)])))), ["boot.slower"]);
+    assert_eq!(rules(&run(&file(json!([boots(&oldest_first)])))), ["boot.slower"], "oldest first must not compare the wrong starts");
+}

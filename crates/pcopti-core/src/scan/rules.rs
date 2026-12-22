@@ -284,7 +284,10 @@ fn median(mut v: Vec<i64>) -> i64 {
 /// It says it got slower, never why.
 fn boot_slower(f: &Facts) -> Option<Finding> {
     // Newest first. A record with no readable BootTime (milliseconds) is left out.
-    let times: Vec<i64> = f.records("boot.time", WINDOW_DAYS).iter().filter_map(|r| code(r, "BootTime")?.parse::<i64>().ok()).filter(|t| *t > 0).collect();
+    // Sorted here by time: the order of records in a file is whatever the collector got from Windows.
+    let mut starts: Vec<(Time, i64)> = f.records("boot.time", WINDOW_DAYS).iter().filter_map(|r| Some((r.at, code(r, "BootTime")?.parse::<i64>().ok()?))).filter(|(_, t)| *t > 0).collect();
+    starts.sort_by(|a, b| b.0.cmp(&a.0));
+    let times: Vec<i64> = starts.into_iter().map(|(_, t)| t).collect();
     if times.len() < 6 {
         return None;
     }
