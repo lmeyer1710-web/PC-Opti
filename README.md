@@ -2,7 +2,7 @@
 
 _Formerly PC-Opti. The installer file, the install folder and this repository keep the old name for now, so existing installs keep working._
 
-Lathe is a Windows desktop app that finds what is holding a gaming PC back and lets you fix it, one visible change at a time. It is built for an NVIDIA GPU with an AMD CPU, but the scan and most checks work on any Windows 10 or 11 PC.
+Lathe is a Windows desktop app that finds what is holding a gaming PC back and lets you fix it, one visible change at a time. It is growing into a **command center** for one PC: its status, its games, its fans and tools, and a history of what changed, all in one place, with no account and nothing sent anywhere. It is built for single-player gaming on an NVIDIA GPU with an AMD CPU, but the scan and most checks work on any Windows 10 or 11 PC.
 
 > **Preview.** Lathe is pre-release software. Releases are published as pre-releases, and most of it has run only on test machines, not on a wide range of real PCs. Read "What is preview" below before you trust it with a PC you can't afford to restore.
 
@@ -44,6 +44,21 @@ The installer isn't code-signed, so protect the GitHub account that publishes re
 - **WiFi radar** reads signal strength only on your PC, never reads or sends network names off it, and needs no admin rights. Windows may ask for the location permission, because that is how Windows gates Wi-Fi scanning.
 - **Updates** send plain requests to `api.github.com`; the only thing identifying is the `PC-Opti-updater/<version>` user agent.
 - There is no account, no analytics and no tracking.
+
+## Where it is heading
+
+Lathe is moving from a list of tweaks to a place you run your PC from. What that looks like, and how far along each part is:
+
+| Part | State |
+|---|---|
+| **Home:** one sentence about the PC, what needs a look, quick actions, recent changes, your games | Built, next release |
+| **Games:** one page per game with its profile, upscaler files and last crash | In review |
+| **Game upgrades:** newer DLSS, FSR and XeSS files, verified, backed up and reversible | Screens built; applying files in review |
+| **Timeline:** what changed since the PC was fine | Core built; screen in review |
+| **Special projects:** WiFi radar, Desk sonar, Block City load test and more | Radar built; others in review or planned. [Details](docs/guide/special-projects.md) |
+| **Startup manager, support report, save backup, tool launcher** | Planned |
+
+What stays fixed as it grows: nothing changes without showing you first, everything has an undo, nothing leaves the PC without your say-so. [What Lathe never does](docs/guide/what-lathe-never-does.md).
 
 ## What is preview
 
