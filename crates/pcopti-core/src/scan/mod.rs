@@ -12,6 +12,7 @@ mod ai_input;
 mod crashes;
 mod diagnosis;
 mod fact;
+pub mod known_issues;
 mod rules;
 mod support;
 mod view;
