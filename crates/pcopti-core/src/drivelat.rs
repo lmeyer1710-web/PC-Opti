@@ -39,12 +39,12 @@ pub struct Log {
 }
 
 impl Log {
-    /// Adds a sample; a sample from before the newest one (the clock went back) is ignored.
+    /// Adds a sample in time order. Nothing is thrown away because the clock moved: a sample stamped
+    /// in the future (a wrong date at boot) stays where it sorts, and `view` ignores anything later
+    /// than now, so readings taken after the clock was corrected are kept.
     pub fn push(&mut self, s: Sample) {
-        if self.samples.last().is_some_and(|l| s.t < l.t) {
-            return;
-        }
-        self.samples.push(s);
+        let at = self.samples.partition_point(|x| x.t <= s.t);
+        self.samples.insert(at, s);
         if self.samples.len() > MAX_SAMPLES {
             let extra = self.samples.len() - MAX_SAMPLES;
             self.samples.drain(..extra);
@@ -201,7 +201,8 @@ pub struct DriveView {
 /// Everything for the samples from `since` on. Buckets are an hour wide for a day or more, ten
 /// minutes below that.
 pub fn view(log: &Log, since: u64, now: u64) -> Vec<DriveView> {
-    let part: Vec<Sample> = log.samples.iter().filter(|s| s.t >= since).cloned().collect();
+    // Anything stamped after `now` came from a wrong clock; it is kept in the file but not shown.
+    let part: Vec<Sample> = log.samples.iter().filter(|s| s.t >= since && s.t <= now).cloned().collect();
     let bucket = if now.saturating_sub(since) >= 24 * 3600 { 3600 } else { 600 };
     drives(&part)
         .into_iter()
@@ -218,6 +219,24 @@ mod tests {
     }
     fn s(t: u64, drives: Vec<DriveSample>) -> Sample {
         Sample { t, drives }
+    }
+
+    #[test]
+    fn a_clock_that_jumped_forward_and_was_corrected_does_not_swallow_later_samples() {
+        let mut l = Log::default();
+        l.push(s(1000, vec![]));
+        l.push(s(9_000_000, vec![]));
+        l.push(s(1030, vec![]));
+        l.push(s(1060, vec![]));
+        let times: Vec<u64> = l.samples.iter().map(|x| x.t).collect();
+        assert_eq!(times, [1000, 1030, 1060, 9_000_000], "kept, in order");
+        // The screen never shows the one from the wrong clock.
+        let mut with = Log::default();
+        with.push(s(1000, vec![d("0 C:", Some(1000), None)]));
+        with.push(s(9_000_000, vec![d("0 C:", Some(5_000_000), None)]));
+        with.push(s(1030, vec![d("0 C:", Some(2000), None)]));
+        let v = view(&with, 0, 1100);
+        assert_eq!(v[0].read.intervals, 2);
     }
 
     #[test]
@@ -293,8 +312,10 @@ mod tests {
             log.push(s(t, vec![]));
         }
         assert_eq!((log.samples.len(), log.samples[0].t), (MAX_SAMPLES, 3));
-        log.push(s(1, vec![]));
+        // A late-arriving older stamp is placed in order, and the bound still holds.
+        log.push(s(5, vec![]));
         assert_eq!(log.samples.len(), MAX_SAMPLES);
+        assert!(log.samples.windows(2).all(|w| w[0].t <= w[1].t));
         let dir = std::env::temp_dir().join(format!("pcopti-drivelat-{}", std::process::id()));
         let path = dir.join("d.json");
         let mut small = Log::default();

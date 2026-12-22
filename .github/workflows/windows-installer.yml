@@ -5,19 +5,30 @@ name: Windows installer
 # are kept as workflow artifacts, so a build can be checked before a release is published.
 on:
   push:
+    paths-ignore: &docs ['**.md', 'docs/**', 'packaging/**', 'LICENSE', 'screenshots/**']
   pull_request:
+    paths-ignore: *docs
+
+permissions:
+  contents: read
+
+concurrency:
+  group: installer-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build-and-smoke-test:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
           cache: npm
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: swatinem/rust-cache@v2
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
+      - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: src-tauri -> target
       - run: npm ci
@@ -35,9 +46,25 @@ jobs:
           if (-not $app) { throw "Installed app .exe not found" }
           Write-Host "Installed: $($app.FullName)"
           $p = Start-Process $app.FullName -PassThru
-          Start-Sleep -Seconds 20
+          # Startup: how long until the window exists and until the web view has started. Reported, not enforced:
+          # the first runs set the baseline.
+          $clock = [Diagnostics.Stopwatch]::StartNew()
+          $windowMs = $null; $viewMs = $null
+          while ($clock.Elapsed.TotalSeconds -lt 20) {
+            $p.Refresh()
+            if ($null -eq $windowMs -and $p.MainWindowHandle -ne 0) { $windowMs = [int]$clock.ElapsedMilliseconds }
+            if ($null -eq $viewMs -and (Get-CimInstance Win32_Process -Filter "ParentProcessId=$($p.Id)" | Where-Object { $_.Name -eq 'msedgewebview2.exe' })) { $viewMs = [int]$clock.ElapsedMilliseconds }
+            if ($null -ne $windowMs -and $null -ne $viewMs) { break }
+            Start-Sleep -Milliseconds 250
+          }
+          $startup = "Startup: window after $(if ($null -ne $windowMs) { "$windowMs ms" } else { 'not seen in 20 s' }), web view process after $(if ($null -ne $viewMs) { "$viewMs ms" } else { 'not seen in 20 s' })"
+          Write-Host $startup
+          Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value "### Lathe startup`n$startup"
+          if ($clock.Elapsed.TotalSeconds -lt 20) { Start-Sleep -Seconds (20 - [int]$clock.Elapsed.TotalSeconds) }
           if ($p.HasExited) { throw "App exited early with code $($p.ExitCode)" }
           Write-Host "App still running after 20 seconds (pid $($p.Id))"
+          # Idle cost: the app and its web view, measured while it sits on the Overview screen.
+          & "$env:GITHUB_WORKSPACE\scripts\idle-cost.ps1" -RootPid $p.Id
           Stop-Process -Id $p.Id -Force
       - name: Uninstall leaves nothing behind
         shell: pwsh
@@ -87,7 +114,7 @@ jobs:
           $u = Start-Process msiexec.exe -ArgumentList '/x', "`"$($msi.FullName)`"", '/qn', '/norestart', '/l*v', "$env:RUNNER_TEMP\msi-uninstall.log" -Wait -PassThru
           if ($u.ExitCode -notin 0, 3010) { Get-Content "$env:RUNNER_TEMP\msi-uninstall.log" -Tail 40; throw "msi uninstall exit $($u.ExitCode)" }
           Write-Host "MSI install and uninstall OK"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: PC-Opti-installers
           path: |

@@ -43,8 +43,9 @@ async function reach(name) {
   await page.getByRole("button", { name: "Scan again" }).waitFor({ timeout: 15000 })
   await page.waitForTimeout(400)
 }
-for (const s of [...screens, ...scanStates]) {
-  if (s.startsWith("scan:")) await reach(s); else { await page.goto(`${base}/#/${s}`); await page.waitForTimeout(900) }
+for (const s of [...screens, ...scanStates, "restore: timeline"]) {
+  if (s === "restore: timeline") { await page.goto(`${base}/#/restore`); await page.waitForTimeout(600); await page.getByRole("tab", { name: "Timeline" }).click(); await page.waitForTimeout(900) }
+  else if (s.startsWith("scan:")) await reach(s); else { await page.goto(`${base}/#/${s}`); await page.waitForTimeout(900) }
   const r = await page.evaluate(() => {
     const els = [...document.querySelectorAll("body *")].filter((e) => e.getClientRects().length)
     const cs = (e) => getComputedStyle(e)
@@ -71,10 +72,11 @@ for (const s of [...screens, ...scanStates]) {
   check(r.digits === 0, `${s}: tabular figures on every number`)
 }
 // The game upgrade preview drawer: one primary button.
-await page.goto(`${base}/#/upgrades`)
+await page.goto(`${base}/#/profiles`)
 await page.waitForTimeout(600)
 await page.getByRole("button", { name: "Preview" }).click()
-await page.getByText("Close the game first").waitFor({ state: "hidden", timeout: 500 }).catch(() => {})
+await page.locator("[role=dialog]").first().waitFor()
+await page.waitForTimeout(400)
 check((await page.locator("[role=dialog] .mantine-Button-root:not([data-variant])").count()) === 1, "upgrade preview: one primary button")
 await page.keyboard.press("Escape")
 await page.goto(`${base}/#/optimizations`)
