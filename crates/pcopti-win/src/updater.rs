@@ -132,6 +132,12 @@ pub fn download(plan: &InstallPlan) -> Result<PathBuf, String> {
         drop(out);
         let (size, sum) = sha256_file(&part)?;
         updates::verify_download(plan, size, &sum)?;
+        // Signed update: fetch the detached signature and check it against the built-in key(s) before keeping the file.
+        let sig = fetch_signature(plan)?;
+        updates::verify_signature(plan, &sum, sig.as_deref())?;
+        if let Some(sig) = &sig {
+            std::fs::write(sig_path(&dest), sig).map_err(|e| e.to_string())?;
+        }
         std::fs::rename(&part, &dest).map_err(|e| e.to_string())
     })();
     if let Err(e) = result {
@@ -139,6 +145,23 @@ pub fn download(plan: &InstallPlan) -> Result<PathBuf, String> {
         return Err(e);
     }
     Ok(dest)
+}
+
+fn sig_path(installer: &Path) -> PathBuf {
+    let mut s = installer.as_os_str().to_owned();
+    s.push(".sig");
+    PathBuf::from(s)
+}
+
+/// The detached signature for `plan`, a few bytes. None when the release has none (allowed only while no key is built in).
+fn fetch_signature(plan: &InstallPlan) -> Result<Option<Vec<u8>>, String> {
+    let Some(url) = &plan.sig_url else { return Ok(None) };
+    if !updates::is_release_download_url(url, &plan.tag) {
+        return Err("Refusing to download a signature from an unofficial address".into());
+    }
+    let mut resp = agent().get(url).header("Accept", "application/octet-stream").call().map_err(|e| format!("Could not download the signature: {e}"))?;
+    let bytes = resp.body_mut().with_config().limit(updates::MAX_SIGNATURE_BYTES as u64).read_to_vec().map_err(|e| format!("Could not read the signature: {e}"))?;
+    Ok(Some(bytes))
 }
 
 /// Runs the NSIS installer silently and detached, then starts PC-Opti again if the installer
@@ -154,6 +177,8 @@ pub fn run_installer(installer: &Path, plan: &InstallPlan, relaunch: &Path) -> R
     // Re-check the file right before running it.
     let (size, sum) = sha256_file(installer)?;
     updates::verify_download(plan, size, &sum)?;
+    // The signature is checked again on the bytes about to run, not trusted from the download step.
+    updates::verify_signature(plan, &sum, std::fs::read(sig_path(installer)).ok().as_deref())?;
     let q = crate::powershell::quote;
     let name = relaunch.file_stem().and_then(|s| s.to_str()).unwrap_or("pc-opti");
     let script = format!(
@@ -207,13 +232,13 @@ mod tests {
 
     #[test]
     fn local_name_ignores_the_asset_name() {
-        let plan = InstallPlan { version: "0.7.0-beta.1".into(), tag: "v0.7.0-beta.1".into(), name: "..\\evil.exe".into(), url: String::new(), size: 0, sha256: None };
+        let plan = InstallPlan { version: "0.7.0-beta.1".into(), tag: "v0.7.0-beta.1".into(), name: "..\\evil.exe".into(), url: String::new(), size: 0, sha256: None, sig_url: None };
         assert_eq!(local_name(&plan), "PC-Opti-0.7.0-beta.1-setup.exe");
     }
 
     #[test]
     fn refuses_an_unofficial_download_address() {
-        let plan = InstallPlan { version: "0.7.0".into(), tag: "v0.7.0".into(), name: "a".into(), url: "https://example.com/a.exe".into(), size: 5_000_000, sha256: None };
+        let plan = InstallPlan { version: "0.7.0".into(), tag: "v0.7.0".into(), name: "a".into(), url: "https://example.com/a.exe".into(), size: 5_000_000, sha256: None, sig_url: None };
         assert!(download(&plan).is_err());
     }
 }

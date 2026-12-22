@@ -196,6 +196,8 @@ pub struct InstallPlan {
     /// Lower-case SHA-256 from GitHub's `digest` field. When None the install relies on the
     /// official URL and the exact size alone.
     pub sha256: Option<String>,
+    /// Where the detached signature (`<installer>.sig`) is, when the release has one.
+    pub sig_url: Option<String>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -230,7 +232,18 @@ pub fn decide(current: &str, releases: &[Release]) -> Decision {
     if asset.digest.as_deref().is_some_and(|d| !d.trim().is_empty()) && sha256.is_none() {
         return Decision::Refused(format!("The checksum for {version} is in a format PC-Opti does not understand"));
     }
-    Decision::Install(InstallPlan { version, tag: latest.tag_name.clone(), name: asset.name.clone(), url: asset.browser_download_url.clone(), size: asset.size, sha256 })
+    // A signed release carries `<installer>.sig`. Once a public key is built in, no signature means no install.
+    let sig_name = format!("{}.sig", asset.name);
+    let sig_url = latest
+        .assets
+        .iter()
+        .find(|a| a.name == sig_name && a.size > 0 && a.size <= MAX_SIGNATURE_BYTES as u64)
+        .map(|a| a.browser_download_url.clone())
+        .filter(|u| is_release_download_url(u, &latest.tag_name));
+    if sig_url.is_none() && signature_required() {
+        return Decision::Refused(format!("Version {version} is not signed, so it was not installed"));
+    }
+    Decision::Install(InstallPlan { version, tag: latest.tag_name.clone(), name: asset.name.clone(), url: asset.browser_download_url.clone(), size: asset.size, sha256, sig_url })
 }
 
 /// "0.7.0" or "0.7.0-beta.1", without any v prefix or build part.
@@ -254,6 +267,61 @@ pub fn verify_download(plan: &InstallPlan, actual_size: u64, actual_sha256: &str
         }
     }
     Ok(())
+}
+
+// ---------------------------------------------------------------- signatures
+
+/// Ed25519 public keys whose signature makes an installer trusted. The private key is kept off GitHub
+/// (see docs/signed-updates.md). While this list is empty the app does not require a signature, so
+/// releases made before the first key keep installing. Several keys may be listed so a key can be
+/// replaced without stranding installs: ship the new key in a release signed with the old one.
+pub const UPDATE_PUBLIC_KEYS: &[[u8; 32]] = &[];
+
+/// A signature file is 64 bytes; anything much larger is not one.
+pub const MAX_SIGNATURE_BYTES: usize = 4096;
+
+/// True once at least one public key is built in; from then on only signed installers install.
+pub fn signature_required() -> bool {
+    !UPDATE_PUBLIC_KEYS.is_empty()
+}
+
+/// The exact bytes that are signed. Binding the tag and file name means a valid signature cannot be moved
+/// onto another release or another file, which would otherwise allow a rollback to an old, signed installer.
+pub fn signed_message(tag: &str, name: &str, sha256_hex: &str) -> Vec<u8> {
+    format!("lathe-update-v1\n{tag}\n{name}\n{}\n", sha256_hex.to_ascii_lowercase()).into_bytes()
+}
+
+/// Checks `sig` (raw 64 bytes, or its hex text) over the installer's tag, name and SHA-256 against `keys`.
+pub fn verify_signature_with(keys: &[[u8; 32]], tag: &str, name: &str, sha256_hex: &str, sig: &[u8]) -> Result<(), String> {
+    use ed25519_dalek::{Signature, VerifyingKey};
+    let raw: Vec<u8> = if sig.len() == 64 {
+        sig.to_vec()
+    } else {
+        let t = std::str::from_utf8(sig).map_err(|_| "The signature file is not valid")?.trim();
+        if t.len() != 128 || !t.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err("The signature file is not valid".into());
+        }
+        (0..64).map(|i| u8::from_str_radix(&t[2 * i..2 * i + 2], 16).unwrap_or(0)).collect()
+    };
+    let sig = Signature::from_slice(&raw).map_err(|_| "The signature file is not valid".to_string())?;
+    let msg = signed_message(tag, name, sha256_hex);
+    for k in keys {
+        if let Ok(vk) = VerifyingKey::from_bytes(k) {
+            if vk.verify_strict(&msg, &sig).is_ok() {
+                return Ok(());
+            }
+        }
+    }
+    Err("The installer's signature does not match, so it was not installed".into())
+}
+
+/// The check the app uses: the built-in keys. With no keys built in it passes (see `UPDATE_PUBLIC_KEYS`).
+pub fn verify_signature(plan: &InstallPlan, actual_sha256: &str, sig: Option<&[u8]>) -> Result<(), String> {
+    if !signature_required() {
+        return Ok(());
+    }
+    let sig = sig.ok_or("The installer has no signature, so it was not installed")?;
+    verify_signature_with(UPDATE_PUBLIC_KEYS, &plan.tag, &plan.name, actual_sha256, sig)
 }
 
 // ---------------------------------------------------------------- saved state and timing
@@ -411,6 +479,21 @@ mod tests {
     }
 
     #[test]
+    fn finds_the_signature_next_to_the_installer() {
+        let r = release("v0.9.0", false, vec![asset("Lathe_0.9.0_x64-setup.exe", 5_000_000, None, "v0.9.0"), asset("Lathe_0.9.0_x64-setup.exe.sig", 64, None, "v0.9.0"), asset("Other_0.9.0_x64-setup.exe.sig", 64, None, "v0.9.0")]);
+        match decide("0.8.0", std::slice::from_ref(&r)) {
+            Decision::Install(p) => assert!(p.sig_url.unwrap().ends_with("/Lathe_0.9.0_x64-setup.exe.sig")),
+            other => panic!("{other:?}"),
+        }
+        let unsigned = release("v0.9.0", false, vec![asset("Lathe_0.9.0_x64-setup.exe", 5_000_000, None, "v0.9.0")]);
+        match decide("0.8.0", std::slice::from_ref(&unsigned)) {
+            Decision::Install(p) => assert!(p.sig_url.is_none()),
+            Decision::Refused(_) => assert!(signature_required()),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
     fn selects_the_nsis_installer() {
         let r = release("v0.7.0", false, vec![asset("PC-Opti_0.7.0_x64_en-US.msi", 5_000_000, None, "v0.7.0"), asset("PC-Opti_0.7.0_x64-setup.exe", 5_000_000, None, "v0.7.0")]);
         assert_eq!(select_installer(&r).unwrap().name, "PC-Opti_0.7.0_x64-setup.exe");
@@ -503,7 +586,7 @@ mod tests {
 
     #[test]
     fn verifies_downloads() {
-        let plan = InstallPlan { version: "0.7.0".into(), tag: "v0.7.0".into(), name: "x".into(), url: "u".into(), size: 100, sha256: Some(HEX.into()) };
+        let plan = InstallPlan { version: "0.7.0".into(), tag: "v0.7.0".into(), name: "x".into(), url: "u".into(), size: 100, sha256: Some(HEX.into()), sig_url: None };
         assert!(verify_download(&plan, 100, HEX).is_ok());
         assert!(verify_download(&plan, 100, &HEX.to_uppercase()).is_ok());
         assert!(verify_download(&plan, 99, HEX).is_err());
@@ -587,5 +670,55 @@ mod tests {
         let st: UpdateState = serde_json::from_str(r#"{"autoInstall":true,"lastSeenVersion":"0.6.1"}"#).unwrap();
         assert!(st.auto_install);
         assert_eq!(st.last_seen_version.as_deref(), Some("0.6.1"));
+    }
+
+    #[cfg(test)]
+    mod signing {
+        use super::*;
+        use ed25519_dalek::{Signer, SigningKey};
+
+        fn key() -> SigningKey {
+            let mut seed = [0u8; 32];
+            getrandom::fill(&mut seed).unwrap();
+            SigningKey::from_bytes(&seed)
+        }
+        const H: &str = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+
+        #[test]
+        fn accepts_a_good_signature_raw_or_hex() {
+            let k = key();
+            let sig = k.sign(&signed_message("v1.0.0", "Lathe_1.0.0_x64-setup.exe", H)).to_bytes();
+            let keys = [k.verifying_key().to_bytes()];
+            assert!(verify_signature_with(&keys, "v1.0.0", "Lathe_1.0.0_x64-setup.exe", H, &sig).is_ok());
+            let hex: String = sig.iter().map(|b| format!("{b:02x}")).collect();
+            assert!(verify_signature_with(&keys, "v1.0.0", "Lathe_1.0.0_x64-setup.exe", &H.to_uppercase(), format!("{hex}\n").as_bytes()).is_ok());
+        }
+
+        #[test]
+        fn refuses_anything_that_differs() {
+            let k = key();
+            let keys = [k.verifying_key().to_bytes()];
+            let sig = k.sign(&signed_message("v1.0.0", "a-setup.exe", H)).to_bytes();
+            assert!(verify_signature_with(&keys, "v1.0.1", "a-setup.exe", H, &sig).is_err(), "moved to another tag");
+            assert!(verify_signature_with(&keys, "v1.0.0", "b-setup.exe", H, &sig).is_err(), "moved to another file");
+            assert!(verify_signature_with(&keys, "v1.0.0", "a-setup.exe", &"0".repeat(64), &sig).is_err(), "different bytes");
+            assert!(verify_signature_with(&[key().verifying_key().to_bytes()], "v1.0.0", "a-setup.exe", H, &sig).is_err(), "other key");
+            assert!(verify_signature_with(&[], "v1.0.0", "a-setup.exe", H, &sig).is_err(), "no keys never passes here");
+            assert!(verify_signature_with(&keys, "v1.0.0", "a-setup.exe", H, b"junk").is_err());
+            assert!(verify_signature_with(&keys, "v1.0.0", "a-setup.exe", H, &[0u8; 64]).is_err());
+        }
+
+        #[test]
+        fn a_second_key_allows_rotation() {
+            let (old, new) = (key(), key());
+            let sig = new.sign(&signed_message("v2", "a-setup.exe", H)).to_bytes();
+            let keys = [old.verifying_key().to_bytes(), new.verifying_key().to_bytes()];
+            assert!(verify_signature_with(&keys, "v2", "a-setup.exe", H, &sig).is_ok());
+        }
+
+        #[test]
+        fn no_built_in_key_means_not_required_yet() {
+            assert_eq!(signature_required(), !UPDATE_PUBLIC_KEYS.is_empty());
+        }
     }
 }
