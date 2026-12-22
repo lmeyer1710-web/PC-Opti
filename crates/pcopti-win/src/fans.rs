@@ -123,6 +123,7 @@ mod tests {
     }
 
     #[test]
+<<<<<<< Updated upstream
     fn the_hash_is_of_the_bytes_that_are_written_including_the_byte_order_mark() {
         let h = script_sha256();
         assert_eq!(h.len(), 64);
@@ -153,5 +154,18 @@ mod tests {
     fn removing_the_service_also_removes_its_folder() {
         let remove = SCRIPT.split("function Uninstall-PCOptiFanService").nth(1).unwrap().split("# ----").next().unwrap();
         assert!(remove.contains("Unregister-ScheduledTask") && remove.contains("Get-PCOptiServiceDir"));
+=======
+    fn the_uninstaller_removes_the_task_and_folders_the_script_creates() {
+        let hook = include_str!("../../../src-tauri/windows/hooks.nsh");
+        let conf = include_str!("../../../src-tauri/tauri.conf.json");
+        assert!(conf.contains("\"installerHooks\": \"windows/hooks.nsh\""), "the NSIS installer must use the hook");
+        assert!(hook.contains("NSIS_HOOK_PREUNINSTALL"));
+        // The names in the hook must be the ones the script installs.
+        assert!(SCRIPT.contains("$script:FanTaskName = 'PCOpti Fan Control'") && hook.contains("PCOpti Fan Control"));
+        assert!(SCRIPT.contains("'PC-Opti\\fan-service'") && hook.contains("PC-Opti\\fan-service"));
+        assert!(hook.contains("/delete /tn") && hook.contains("Remove-Item"));
+        assert!(hook.contains("runas"), "removing a SYSTEM task needs administrator rights");
+        assert!(!hook.contains("PawnIO_setup") && !hook.to_lowercase().contains("uninstall pawnio"), "the shared driver is left alone");
+>>>>>>> Stashed changes
     }
 }
