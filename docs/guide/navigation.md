@@ -1,3 +1,5 @@
+> **Not released yet.** This describes the new navigation and Games hub (PR #62), which hasn't landed. The Home screen has merged; the sidebar layout below hasn't.
+
 <!-- Needs PR #62 (command center and Games hub) and PR #63 (Home) merged. -->
 # Finding your way around
 

@@ -1,3 +1,5 @@
+> **Partly released.** The GPU slowdown check is on main. **Drive health** (PR #52) and **Slower startups** (PR #64) have not landed yet: those two sections describe checks that don't exist in the app today.
+
 <!-- Drive health needs PR #52; slower-startup check needs PR #64. GPU slowdown is on main (#56). -->
 # Checks the scan makes
 

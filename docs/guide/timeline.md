@@ -1,4 +1,3 @@
-<!-- Needs PR #43 (Timeline tab) merged; the backend is already on main (#39, #44). -->
 # What changed since it was fine?
 
 When something breaks, the useful question is "what is different since it worked?". **Restore & log > Timeline** answers it from the history Lathe keeps of your PC.
