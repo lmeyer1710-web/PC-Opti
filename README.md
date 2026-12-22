@@ -77,3 +77,7 @@ src-tauri/           Tauri 2 shell
 - **Activity line:** the top bar confirms every action, with a link to the log.
 
 See `docs/review.md` for the review that drove these changes.
+
+## License
+
+MIT, see [LICENSE](LICENSE). The app changes Windows settings on your PC: read what it will change before you apply anything, and use the restore point and undo it offers.
