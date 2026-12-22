@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react"
-import { Alert, Button, Group, NumberInput, SegmentedControl, Stack, Table, Text, Tooltip } from "@mantine/core"
+import { Alert, Button, DataList, Group, NumberInput, SegmentedControl, Stack, Table, Text, Title, Tooltip } from "@mantine/core"
 import { notifications } from "@mantine/notifications"
 import { ChangeDialog } from "@/components/ChangeDialog"
 import { Metric } from "@/components/Metric"
@@ -77,10 +77,20 @@ export function Fans() {
       {!st.admin && <Alert color="orange" title="Administrator needed">Start Lathe as administrator. Windows only lets administrators control fans.</Alert>}
       {st.error && !st.testRunning && <Alert color="red" title="The last test didn't finish">{st.error}</Alert>}
       {!ready && !st.testRunning && (
-        <Text size="sm" c="dimmed">
-          Fan control needs two free components: the LibreHardwareMonitor sensor library and the signed PawnIO driver. Setup downloads and installs both.
-          {" "}{!st.library && "Sensor library: missing. "}{!st.pawnIO && "Driver: missing."}
-        </Text>
+        <Stack gap="sm" maw={620}>
+          <Title order={2}>What setup installs</Title>
+          <DataList withDivider labelWidth={160}>
+            <DataList.Item>
+              <DataList.ItemLabel>Sensor library</DataList.ItemLabel>
+              <DataList.ItemValue>LibreHardwareMonitor, from NuGet. Reads temperatures and fan speeds. {st.library ? "Installed." : "Not installed yet."}</DataList.ItemValue>
+            </DataList.Item>
+            <DataList.Item>
+              <DataList.ItemLabel>Driver</DataList.ItemLabel>
+              <DataList.ItemValue>PawnIO, installed through winget or from its GitHub release, with its signature checked. Lets Lathe read and set motherboard fan speeds. {st.pawnIO ? "Installed." : "Not installed yet."}</DataList.ItemValue>
+            </DataList.Item>
+          </DataList>
+          <Text size="sm" c="dimmed">Setup needs administrator rights. Nothing about your fans changes until you start a test and then choose to turn on automatic control, which you can remove here later to hand the fans back to the BIOS.</Text>
+        </Stack>
       )}
 
       {st.testRunning && <Text size="sm" aria-live="polite">{st.progress || "Starting"}</Text>}

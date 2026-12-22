@@ -116,14 +116,14 @@ export function Profiles() {
               {groups.map(({ key, label, live }) => (
                 <Stack key={key} gap="sm" opacity={active ? 1 : 0.45}>
                   <Title order={3}>{label}</Title>
-                  {!live && <Text size="sm" c="dimmed">Saved with the profile; applied in a later version.</Text>}
+                  {!live && <Text size="sm" c="dimmed">Not available yet. Nothing here is applied while you play.</Text>}
                   {Object.entries(draft[key]).map(([name, on]) => (
                     <Switch
                       key={name}
                       label={key === "registry" ? SESSION_TWEAKS[name] ?? name : name}
                       description={notHere[name]}
-                      checked={on && !notHere[name]}
-                      disabled={!active || !!notHere[name]}
+                      checked={live && on && !notHere[name]}
+                      disabled={!active || !live || !!notHere[name]}
                       onChange={(e) => set(key, name, e.currentTarget.checked)}
                     />
                   ))}

@@ -25,3 +25,10 @@ describe("Settings automatic-fix controls", () => {
     expect(screen.queryByText("Settings Lathe leaves alone")).toBeNull()
   })
 })
+
+describe("Settings sections", () => {
+  it("groups the rows under Scanning, Updates and This PC", async () => {
+    render(<SettingsScreen />)
+    for (const t of ["Scanning", "Updates", "This PC"]) expect(await screen.findByText(t)).toBeTruthy()
+  })
+})

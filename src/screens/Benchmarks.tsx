@@ -9,6 +9,8 @@ import { api, type BenchmarkRun } from "@/lib/api"
 const SECONDS = 60
 const pct = (now: number, base?: number) => (base ? ((now - base) / base) * 100 : undefined)
 
+const named = (label: string) => label.charAt(0).toUpperCase() + label.slice(1)
+
 export function Benchmarks() {
   const [runs, setRuns] = useState<BenchmarkRun[]>([])
   const [names, setNames] = useState<Record<string, string>>({})
@@ -54,15 +56,15 @@ export function Benchmarks() {
         <Stack gap="md">
           <Group gap={56}>
             <Metric value={current.avgFps} decimals={1} label="Average FPS" diff={vsBase ? pct(current.avgFps, baseline.avgFps) : undefined} />
-            <Metric value={current.low1Fps} decimals={1} label="1% low FPS" diff={vsBase ? pct(current.low1Fps, baseline.low1Fps) : undefined} />
+            <Metric value={current.low1Fps} decimals={1} label={<Tooltip label="The frame rate of your slowest 1% of frames. It shows stutter better than the average does."><Text span>1% low FPS</Text></Tooltip>} diff={vsBase ? pct(current.low1Fps, baseline.low1Fps) : undefined} />
             <Metric value={current.stutters} label="Stutters" diff={vsBase ? pct(current.stutters, baseline.stutters) : undefined} lowerIsBetter />
           </Group>
           <TrendChart
-            label={`Frame times for ${current.label}${vsBase ? " and the baseline" : ""}`}
+            label={`Frame times for ${named(current.label)}${vsBase ? " and the baseline" : ""}`}
             height={200}
             unit=" ms"
-            data={current.frameTimes.filter((_, i) => i % 2 === 0).map((v, i) => ({ i, [current.label]: +v.toFixed(1), ...(vsBase ? { Baseline: +baseline.frameTimes[i * 2].toFixed(1) } : {}) }))}
-            series={[{ name: current.label, color: "lathe.5" }, ...(vsBase ? [{ name: "Baseline", color: "dark.2", strokeDasharray: "4 4" }] : [])]}
+            data={current.frameTimes.filter((_, i) => i % 2 === 0).map((v, i) => ({ i, [named(current.label)]: +v.toFixed(1), ...(vsBase ? { Baseline: +baseline.frameTimes[i * 2].toFixed(1) } : {}) }))}
+            series={[{ name: named(current.label), color: "lathe.5" }, ...(vsBase ? [{ name: "Baseline", color: "dark.2", strokeDasharray: "4 4" }] : [])]}
           />
         </Stack>
       )}
@@ -73,7 +75,7 @@ export function Benchmarks() {
             <Table.Th w="22%">When</Table.Th>
             <Table.Th>Run</Table.Th>
             <Table.Th w="14%" ta="right">Average</Table.Th>
-            <Table.Th w="14%" ta="right">1% low</Table.Th>
+            <Table.Th w="14%" ta="right"><Tooltip label="The frame rate of your slowest 1% of frames"><Text span fw="inherit">1% low</Text></Tooltip></Table.Th>
             <Table.Th w="16%" ta="right">1% low vs baseline</Table.Th>
           </Table.Tr>
         </Table.Thead>
@@ -85,7 +87,7 @@ export function Benchmarks() {
                 <Table.Td c="dimmed">{when(r.when)}</Table.Td>
                 <Table.Td>
                   <Tooltip label={r.tweaks.length ? r.tweaks.map((id) => names[id] ?? id).join(", ") : "No tweaks applied"}>
-                    <Text size="sm" span>{r.label === "baseline" ? "Baseline" : r.label}</Text>
+                    <Text size="sm" span>{named(r.label)}</Text>
                   </Tooltip>
                 </Table.Td>
                 <Table.Td ta="right">{r.avgFps.toFixed(1)}</Table.Td>

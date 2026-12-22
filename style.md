@@ -32,6 +32,7 @@ The UI is built from **stock Mantine components**. This file sets the rules for 
 - Navigation is grouped by job with a divider between groups: check, tune, measure, then the app itself. No group labels.
 - A screen with a long list that needs selecting shows its primary action in a bar fixed to the bottom once something is selected, so it is never scrolled away. That bar then holds the screen's one primary button.
 - Dates are written one way: `18 Dec` or `18 Dec, 02:10` (`src/lib/format.ts`).
+- Settings are grouped under plain headings (Scanning, Updates, This PC). A control that does nothing yet is shown off and disabled with a line saying so, never on.
 - Content is capped at 1100px wide (720px for Settings).
 
 ## 4. Writing
