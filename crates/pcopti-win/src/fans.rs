@@ -8,14 +8,42 @@ use std::path::PathBuf;
 
 const SCRIPT: &str = include_str!("../assets/fans.ps1");
 
-/// Writes the script next to its data (overwriting any older copy) and returns its path.
-pub fn write_script() -> Result<PathBuf, String> {
-    let dir = fans_dir();
-    std::fs::create_dir_all(&dir).map_err(|e| format!("Could not create {}: {e}", dir.display()))?;
-    let path = dir.join("fans.ps1");
+/// SHA-256 (lowercase hex) of the script exactly as `write_script` writes it. The installer of the SYSTEM startup
+/// task compares the copy it makes with this, so a script swapped in the data folder is never run as SYSTEM.
+pub fn script_sha256() -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(script_bytes()).iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn script_bytes() -> Vec<u8> {
     // PowerShell 5.1 reads a script as ANSI unless it starts with a UTF-8 byte order mark.
     let mut bytes = vec![0xEF, 0xBB, 0xBF];
     bytes.extend_from_slice(SCRIPT.as_bytes());
+    bytes
+}
+
+/// Where the script runs from when this process is an administrator: a folder under Program Files, which only
+/// administrators can write, so a script they run elevated cannot have been swapped by an ordinary user. A process
+/// that is not an administrator cannot create it; it falls back to the data folder, where nothing runs with more
+/// rights than the user already has.
+#[cfg(windows)]
+fn protected_script_dir() -> Option<PathBuf> {
+    std::env::var_os("ProgramFiles").map(|p| PathBuf::from(p).join("PC-Opti").join("fan-run"))
+}
+
+/// Writes the script and returns its path (overwriting any older copy).
+pub fn write_script() -> Result<PathBuf, String> {
+    let bytes = script_bytes();
+    #[cfg(windows)]
+    if let Some(dir) = protected_script_dir() {
+        let path = dir.join("fans.ps1");
+        if std::fs::create_dir_all(&dir).is_ok() && std::fs::write(&path, &bytes).is_ok() {
+            return Ok(path);
+        }
+    }
+    let dir = fans_dir();
+    std::fs::create_dir_all(&dir).map_err(|e| format!("Could not create {}: {e}", dir.display()))?;
+    let path = dir.join("fans.ps1");
     std::fs::write(&path, bytes).map_err(|e| format!("Could not write the fan script: {e}"))?;
     Ok(path)
 }
@@ -66,7 +94,7 @@ pub fn load_arg(load: &str) -> Result<&'static str, String> {
 
 pub fn start_test(load: &str, cpu_target: u32, gpu_target: u32) -> Result<(), String> {
     let load = load_arg(load)?;
-    spawn_fans(&["-Action", "Test", "-DataDir", &data_arg(), "-Load", load, "-CpuTarget", &cpu_target.to_string(), "-GpuTarget", &gpu_target.to_string()])
+    spawn_fans(&["-Action", "Test", "-DataDir", &data_arg(), "-Load", load, "-CpuTarget", &cpu_target.to_string(), "-GpuTarget", &gpu_target.to_string(), "-ExpectedSha256", &script_sha256()])
 }
 
 pub fn stop_test() -> Result<(), String> {
@@ -75,7 +103,7 @@ pub fn stop_test() -> Result<(), String> {
 
 /// Starts automatic fan control now and at every boot.
 pub fn apply() -> Result<(), String> {
-    run_fans(&["-Action", "Apply", "-DataDir", &data_arg()]).map(|_| ())
+    run_fans(&["-Action", "Apply", "-DataDir", &data_arg(), "-ExpectedSha256", &script_sha256()]).map(|_| ())
 }
 
 /// Removes automatic fan control and hands the fans back to the BIOS.
@@ -109,5 +137,53 @@ mod tests {
         }
         assert!(SCRIPT.contains("Safety stop"));
         assert!(SCRIPT.contains("Reset-PCOptiFans"));
+    }
+
+    #[test]
+    fn the_hash_is_of_the_bytes_that_are_written_including_the_byte_order_mark() {
+        let h = script_sha256();
+        assert_eq!(h.len(), 64);
+        assert!(h.chars().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()));
+        assert_eq!(&script_bytes()[..3], &[0xEF, 0xBB, 0xBF]);
+        assert_eq!(h, script_sha256(), "the same every time");
+        let mut other = script_bytes();
+        other.push(b' ');
+        use sha2::{Digest, Sha256};
+        let changed: String = Sha256::digest(&other).iter().map(|b| format!("{b:02x}")).collect();
+        assert_ne!(h, changed, "one extra byte changes it");
+    }
+
+    #[test]
+    fn the_system_task_runs_a_checked_copy_from_a_locked_folder_not_the_data_folder() {
+        let install = SCRIPT.split("function Install-PCOptiFanService").nth(1).unwrap().split("function Stop-PCOptiFanService").next().unwrap();
+        assert!(install.contains("Protect-PCOptiServiceDir"), "locks the folder first");
+        assert!(install.contains("Test-PCOptiServiceDirLocked"), "checks the lock held");
+        assert!(install.contains("Get-PCOptiFileHash $script") && install.contains("ExpectedSha256"), "checks the copy's hash");
+        assert!(install.contains("-File `\"$script`\"") && install.contains("-DataDir `\"$dir`\""), "the task runs the copy with the locked folder as its data");
+        assert!(!install.contains("-File `\"$EntryScript`\""), "never the script in the user's folder");
+        assert!(SCRIPT.contains("Join-Path $env:ProgramFiles 'PC-Opti\\fan-service'"));
+        assert!(SCRIPT.contains("*S-1-5-32-545:(OI)(CI)RX"), "ordinary users may read and run only");
+        assert!(!SCRIPT.contains("(OI)(CI)M") && !SCRIPT.contains("S-1-5-32-545:(OI)(CI)F"));
+    }
+
+    #[test]
+    fn removing_the_service_also_removes_its_folder() {
+        let remove = SCRIPT.split("function Uninstall-PCOptiFanService").nth(1).unwrap().split("# ----").next().unwrap();
+        assert!(remove.contains("Unregister-ScheduledTask") && remove.contains("Get-PCOptiServiceDir"));
+    }
+
+    #[test]
+    fn the_sensor_library_is_pinned_and_downloaded_into_the_locked_folder() {
+        let n = SCRIPT.matches("@('").count();
+        assert!(n >= 14);
+        let pinned = SCRIPT.split("$script:LhmPackages = @(").nth(1).unwrap().split("\n)\n").next().unwrap();
+        for line in pinned.lines().filter(|l| l.contains("@('")) {
+            let hash = line.rsplit('\'').nth(1).unwrap();
+            assert!(hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)), "{line}");
+        }
+        assert!(SCRIPT.contains("does not match its pinned checksum"));
+        let install = SCRIPT.split("function Install-PCOptiFanService").nth(1).unwrap().split("function Stop-PCOptiFanService").next().unwrap();
+        assert!(install.contains("Install-PCOptiHardwareLib -Dest"), "downloaded straight into the locked folder");
+        assert!(!install.contains("Copy-Item -Path (Join-Path $lib"), "nothing is copied from the user's folder");
     }
 }

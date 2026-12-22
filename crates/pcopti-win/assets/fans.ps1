@@ -6,7 +6,8 @@ param(
     [string]$DataDir,
     [ValidateSet('Cpu', 'Gpu', 'Game')][string]$Load = 'Cpu',
     [double]$CpuTarget = 80,
-    [double]$GpuTarget = 75
+    [double]$GpuTarget = 75,
+    [string]$ExpectedSha256
 )
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -80,11 +81,22 @@ $script:Lhm = $null
 # The sensor library and everything it needs, from nuget.org, pinned so the set always matches.
 # Windows PowerShell 5.1 runs on .NET Framework 4.x, so each package contributes its net4x build.
 $script:LhmVersion = '0.9.6'
+# Each package is pinned by the SHA-256 of its .nupkg; a download that does not match is thrown away.
 $script:LhmPackages = @(
-    @('LibreHardwareMonitorLib', '0.9.6'), @('DiskInfoToolkit', '1.1.2'), @('BlackSharp.Core', '1.0.7'), @('HidSharp', '2.6.4'),
-    @('RAMSPDToolkit-NDD', '1.4.2'), @('System.Management', '10.0.2'), @('System.CodeDom', '10.0.2'), @('System.Memory', '4.6.3'),
-    @('System.Buffers', '4.6.1'), @('System.Numerics.Vectors', '4.6.1'), @('System.Runtime.CompilerServices.Unsafe', '6.1.2'),
-    @('System.Threading.AccessControl', '10.0.3'), @('System.Security.AccessControl', '6.0.0'), @('System.Security.Principal.Windows', '5.0.0')
+    @('LibreHardwareMonitorLib', '0.9.6', '60db5e0d9135f4658b385cae139d3b9eaeac0a8e867d322d20b5dbe4c4039197'),
+    @('DiskInfoToolkit', '1.1.2', 'a997f0b3701e20b2ab9296e07ee4f74f877e75015277fb6bd314ade1e2c4db13'),
+    @('BlackSharp.Core', '1.0.7', '4f713fe18ee7c85a7c49f28309adaa815714333326aa81fd4d4a81619ecaa0ab'),
+    @('HidSharp', '2.6.4', 'cf55d4b4d7b42dc1d8496b7b592ba00d1ecd48a70bc07bd8dabd3e9976d108e7'),
+    @('RAMSPDToolkit-NDD', '1.4.2', '57c893824a68c71538055f242586616d4205a671c300897c21b2a6f88270ce64'),
+    @('System.Management', '10.0.2', 'bb40e7e33254bd2a5fb66b6f476e1e9ea28f0f1c403172696afdbfb1f8b06221'),
+    @('System.CodeDom', '10.0.2', '30028b346c7b99ccdc484ea7edbdc7bd038b3c2f007e4e4cbfa3d45768651c2d'),
+    @('System.Memory', '4.6.3', '26078aeb758c9ae985e8bf851f973026061da6a5eb4837204d0c2d2204c72955'),
+    @('System.Buffers', '4.6.1', 'b00451e91d016fbec091ad1e361f3a7015e1d91d4047f7e48a74455b2a673d79'),
+    @('System.Numerics.Vectors', '4.6.1', '2bc500a86dcb02f2032d6d877f9e2d6e9e4a79080e57239b4198679d4031f2c7'),
+    @('System.Runtime.CompilerServices.Unsafe', '6.1.2', '5f6a7f53af3465f92beb6da873ebe0e496206c313313b98badee4355a6b25937'),
+    @('System.Threading.AccessControl', '10.0.3', '9f4f28238e13c6cc47b789a4a1d5647997747594dfcfd45c1526f9b671cde073'),
+    @('System.Security.AccessControl', '6.0.0', 'a8ec961016cdaf7123c92f9eb451bcff331bb8f8c0f8ef9d8bbd7b24ff42c728'),
+    @('System.Security.Principal.Windows', '5.0.0', '081390c25f6f78592b28ada853c24514488a221fe9f9a24efaaf5373643ff3d6')
 )
 
 function Get-PCOptiHardwareLibDir { Join-Path (Get-PCOptiPath 'tools') "lhm-nuget-$($script:LhmVersion)" }
@@ -98,10 +110,10 @@ function Find-PCOptiHardwareLib {
 
 function Install-PCOptiHardwareLib {
     [CmdletBinding()]
-    param()
+    param([string]$Dest = (Get-PCOptiHardwareLibDir))
     [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
     Add-Type -AssemblyName System.IO.Compression.FileSystem
-    $dest = Get-PCOptiHardwareLibDir
+    $dest = $Dest
     $work = Join-Path $dest '_download'
     New-Item -ItemType Directory -Path $work -Force | Out-Null
     # Best build first; the first folder a package has wins.
@@ -111,6 +123,10 @@ function Install-PCOptiHardwareLib {
         $file = Join-Path $work "$id.$ver.nupkg"
         $url = "https://api.nuget.org/v3-flatcontainer/$($id.ToLower())/$ver/$($id.ToLower()).$ver.nupkg"
         Invoke-WebRequest -Uri $url -OutFile $file -UseBasicParsing -Headers @{ 'User-Agent' = 'PCOpti' }
+        if ((Get-PCOptiFileHash $file) -ne $pkg[2]) {
+            Remove-Item $work -Recurse -Force -ErrorAction SilentlyContinue
+            throw "$id $ver does not match its pinned checksum, so it was not used."
+        }
         $zip = [IO.Compression.ZipFile]::OpenRead($file)
         try {
             $names = @($zip.Entries | Where-Object { $_.FullName -like '*.dll' })
@@ -124,8 +140,8 @@ function Install-PCOptiHardwareLib {
     }
     Remove-Item $work -Recurse -Force -ErrorAction SilentlyContinue
     Get-ChildItem $dest -File | Unblock-File -ErrorAction SilentlyContinue
-    $dll = Find-PCOptiHardwareLib
-    if (-not $dll) { throw 'The sensor library download had no LibreHardwareMonitorLib.dll.' }
+    $dll = Join-Path $dest 'LibreHardwareMonitorLib.dll'
+    if (-not (Test-Path -LiteralPath $dll)) { throw 'The sensor library download had no LibreHardwareMonitorLib.dll.' }
     Write-PCOptiLog "installed LibreHardwareMonitorLib $($script:LhmVersion) with $($script:LhmPackages.Count) packages"
     return $dll
 }
@@ -661,7 +677,7 @@ function Start-PCOptiFanService {
 
 function Get-PCOptiFanServiceStatus {
     $task = Get-ScheduledTask -TaskName $script:FanTaskName -ErrorAction SilentlyContinue
-    $st = Read-PCOptiJson -Path (Get-PCOptiPath 'fan-service.json') -Default $null
+    $st = Read-PCOptiJson -Path (Get-PCOptiServicePath 'fan-service.json') -Default $null
     $running = $false
     if ($st -and $st.Updated) { $running = ((Get-Date) - [datetime]$st.Updated).TotalSeconds -lt 30 }
     [pscustomobject]@{
@@ -671,19 +687,75 @@ function Get-PCOptiFanServiceStatus {
     }
 }
 
-# Starts automatic fan control now and at every boot.
+# The startup task runs as SYSTEM, so everything it runs or loads must be writable only by administrators.
+# The user's data folder (ProgramData or LocalAppData) is not: whoever created it first may own it. So the task
+# runs a copy of the script, the plan and the sensor library from a folder under Program Files, which Windows
+# only lets administrators write to. Nothing the task runs comes from a user-writable place.
+function Get-PCOptiServiceDir { Join-Path $env:ProgramFiles 'PC-Opti\fan-service' }
+function Get-PCOptiServicePath { param([Parameter(Mandatory)][string]$Name) Join-Path (Get-PCOptiServiceDir) $Name }
+
+# Makes the folder owned by Administrators, with SYSTEM and Administrators able to write and everyone else
+# only read. Inherited rules are removed, so a folder that was pre-created with other rights is reset.
+function Protect-PCOptiServiceDir {
+    param([Parameter(Mandatory)][string]$Dir)
+    if (-not (Test-Path -LiteralPath $Dir)) { New-Item -ItemType Directory -Path $Dir -Force | Out-Null }
+    $item = Get-Item -LiteralPath $Dir -Force
+    if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "$Dir is a link, so it was not used." }
+    & icacls.exe $Dir /setowner '*S-1-5-32-544' /Q | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "Could not set the owner of $Dir." }
+    & icacls.exe $Dir /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-32-545:(OI)(CI)RX' /Q | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "Could not lock $Dir to administrators." }
+    # Start empty: nothing that was in it before is trusted.
+    Get-ChildItem -LiteralPath $Dir -Force | Remove-Item -Recurse -Force
+}
+
+# True when only SYSTEM, Administrators and TrustedInstaller can write to the folder (used to check the result).
+function Test-PCOptiServiceDirLocked {
+    param([Parameter(Mandatory)][string]$Dir)
+    $trusted = 'NT AUTHORITY\SYSTEM', 'BUILTIN\Administrators', 'NT SERVICE\TrustedInstaller', 'CREATOR OWNER'
+    $write = [Security.AccessControl.FileSystemRights]::WriteData -bor [Security.AccessControl.FileSystemRights]::AppendData -bor
+        [Security.AccessControl.FileSystemRights]::Delete -bor [Security.AccessControl.FileSystemRights]::ChangePermissions -bor
+        [Security.AccessControl.FileSystemRights]::TakeOwnership -bor [Security.AccessControl.FileSystemRights]::CreateFiles -bor
+        [Security.AccessControl.FileSystemRights]::DeleteSubdirectoriesAndFiles
+    $acl = Get-Acl -LiteralPath $Dir
+    if ($acl.Owner -notin 'BUILTIN\Administrators', 'NT AUTHORITY\SYSTEM', 'NT SERVICE\TrustedInstaller') { return $false }
+    foreach ($r in $acl.Access) {
+        if ($r.AccessControlType -ne 'Allow') { continue }
+        if (($r.FileSystemRights -band $write) -and ($r.IdentityReference.Value -notin $trusted)) { return $false }
+    }
+    return $true
+}
+
+function Get-PCOptiFileHash { param([Parameter(Mandatory)][string]$Path) (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant() }
+
+# Starts automatic fan control now and at every boot. -ExpectedSha256 is the hash of the script the app wrote;
+# the copy the task will run must match it, or nothing is installed.
 function Install-PCOptiFanService {
-    param([string]$EntryScript = $script:PCOptiEntryScript)
+    param([string]$EntryScript = $script:PCOptiEntryScript, [string]$ExpectedSha256 = $script:ExpectedSha256)
     if (-not (Get-PCOptiFanPlanReport)) { throw 'Run the fan optimizer first.' }
     if (-not (Test-PCOptiAdmin)) { throw 'Automatic fan control needs admin rights to set up.' }
-    $data = Get-PCOptiDataDir
-    $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$EntryScript`" -Action Service -DataDir `"$data`""
+    $dir = Get-PCOptiServiceDir
+    $null = Stop-PCOptiFanService -Disable
+    Protect-PCOptiServiceDir -Dir $dir
+    if (-not (Test-PCOptiServiceDirLocked -Dir $dir)) { throw "$dir could not be locked to administrators, so automatic fan control was not installed." }
+    # Copy first (into the locked folder), then check the copy, so the file that is checked is the file that runs.
+    $script = Join-Path $dir 'fans.ps1'
+    Copy-Item -LiteralPath $EntryScript -Destination $script -Force
+    if (-not $ExpectedSha256 -or (Get-PCOptiFileHash $script) -ne $ExpectedSha256.ToLowerInvariant()) {
+        Remove-Item -LiteralPath $script -Force -ErrorAction SilentlyContinue
+        throw 'The fan script does not match what the app wrote, so automatic fan control was not installed.'
+    }
+    Copy-Item -LiteralPath (Get-PCOptiPath 'fan-plan.json') -Destination (Join-Path $dir 'fan-plan.json') -Force
+    # The sensor library is downloaded again straight into the locked folder and each package is checked against
+    # its pinned checksum; nothing is copied from the user's data folder.
+    $null = Install-PCOptiHardwareLib -Dest (Join-Path $dir ('tools\lhm-nuget-' + $script:LhmVersion))
+    $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$script`" -Action Service -DataDir `"$dir`""
     $trigger = New-ScheduledTaskTrigger -AtStartup
     $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) `
         -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -MultipleInstances IgnoreNew -StartWhenAvailable
     $principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
     Register-ScheduledTask -TaskName $script:FanTaskName -Action $action -Trigger $trigger -Settings $settings -Principal $principal -Force | Out-Null
-    Remove-Item (Get-PCOptiPath 'fan-service-stop'), (Get-PCOptiPath 'fan-auto-off') -ErrorAction SilentlyContinue
+    Remove-Item (Get-PCOptiPath 'fan-auto-off') -ErrorAction SilentlyContinue
     Start-ScheduledTask -TaskName $script:FanTaskName
     Write-PCOptiLog 'automatic fan control installed' -File 'fans.log'
 }
@@ -695,10 +767,10 @@ function Stop-PCOptiFanService {
     $task = Get-ScheduledTask -TaskName $script:FanTaskName -ErrorAction SilentlyContinue
     if (-not $task) { return $false }
     if ($Disable) { Disable-ScheduledTask -TaskName $script:FanTaskName -ErrorAction SilentlyContinue | Out-Null }
-    Set-Content -Path (Get-PCOptiPath 'fan-service-stop') -Value 'stop'
+    if (Test-Path -LiteralPath (Get-PCOptiServiceDir)) { Set-Content -Path (Get-PCOptiServicePath 'fan-service-stop') -Value 'stop' }
     for ($i = 0; $i -lt 15 -and (Get-ScheduledTask -TaskName $script:FanTaskName -ErrorAction SilentlyContinue).State -eq 'Running'; $i++) { Start-Sleep -Seconds 1 }
     Stop-ScheduledTask -TaskName $script:FanTaskName -ErrorAction SilentlyContinue
-    Remove-Item (Get-PCOptiPath 'fan-service-stop') -ErrorAction SilentlyContinue
+    Remove-Item (Get-PCOptiServicePath 'fan-service-stop') -ErrorAction SilentlyContinue
     return $true
 }
 
@@ -707,7 +779,8 @@ function Uninstall-PCOptiFanService {
     Unregister-ScheduledTask -TaskName $script:FanTaskName -Confirm:$false -ErrorAction SilentlyContinue
     Set-Content -Path (Get-PCOptiPath 'fan-auto-off') -Value 'turned off by user'
     try { $ctx = Get-PCOptiFanContext; Reset-PCOptiFans -Ctx $ctx } catch { Write-Verbose 'reset skipped' } finally { Close-PCOptiHardware }
-    Remove-Item (Get-PCOptiPath 'fan-service-stop') -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath (Get-PCOptiServiceDir) -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath (Join-Path $env:ProgramFiles 'PC-Opti\fan-run') -Recurse -Force -ErrorAction SilentlyContinue
     Write-PCOptiLog 'automatic fan control removed; fans on BIOS control' -File 'fans.log'
 }
 

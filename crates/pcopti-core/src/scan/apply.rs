@@ -202,7 +202,7 @@ pub fn decide(fix_id: &str, env: &Environment, journal: &Journal, reg: &dyn Regi
         return Decision::Skip("You undid this earlier, so PC-Opti leaves it alone.");
     }
     if !past.is_empty() {
-        return Decision::Ask("PC-Opti fixed this before and it came back. Something else may keep changing it.");
+        return Decision::Ask("PC-Opti fixed this before and it came back. Something else may keep changing it, so pressing Fix again changes nothing: it only asks you the same question.");
     }
     // Condition 6 and 8: the PC must be calm and known to be.
     match env.restore_point_ready {
@@ -233,7 +233,8 @@ pub enum Outcome {
 }
 
 /// The state the screen shows for a finding, from the outcomes of its fixes: fixed if any was applied, else
-/// waiting, else "came back" (it was fixed before and something changed it again), else still open.
+/// waiting, else still open (left alone, came back after an earlier fix, failed: the notes say which). The
+/// screen's "put back" state is not used here: it means a change that was made and then restored.
 /// `automatic` says whether Lathe did it by itself or the person pressed the button.
 pub fn finding_state(outcomes: &[&Outcome], automatic: bool) -> &'static str {
     let any = |p: fn(&Outcome) -> bool| outcomes.iter().any(|o| p(o));
@@ -241,8 +242,6 @@ pub fn finding_state(outcomes: &[&Outcome], automatic: bool) -> &'static str {
         if automatic { "fixed-auto" } else { "fixed" }
     } else if any(|o| matches!(o, Outcome::Waiting(_))) {
         "waiting"
-    } else if any(|o| matches!(o, Outcome::Asked(_))) {
-        "put-back"
     } else {
         "open"
     }
@@ -487,13 +486,13 @@ mod tests {
     }
 
     #[test]
-    fn a_finding_shows_fixed_waiting_came_back_or_open() {
+    fn a_finding_shows_fixed_waiting_or_open() {
         let applied = Outcome::Applied { restart: true };
         let (wait, asked, skipped, failed) = (Outcome::Waiting("w"), Outcome::Asked("a"), Outcome::Skipped("s"), Outcome::Failed("f".into()));
         assert_eq!(finding_state(&[&applied, &wait], true), "fixed-auto");
         assert_eq!(finding_state(&[&applied], false), "fixed");
         assert_eq!(finding_state(&[&wait, &skipped], true), "waiting");
-        assert_eq!(finding_state(&[&asked, &skipped], true), "put-back");
+        assert_eq!(finding_state(&[&asked, &skipped], true), "open", "a fix that came back is a question, not a success");
         assert_eq!(finding_state(&[&skipped], true), "open");
         assert_eq!(finding_state(&[&failed], true), "open");
     }

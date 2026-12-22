@@ -180,7 +180,7 @@ pub fn scan_set_level(level: String) -> Result<(), String> {
 #[derive(Serialize)]
 pub struct FindingResult {
     id: String,
-    /// fixed | fixed-auto | waiting | put-back | open (as in `FixState` on the screen)
+    /// fixed | fixed-auto | waiting | open (as in `FixState` on the screen)
     state: &'static str,
     notes: Vec<String>,
 }
