@@ -305,6 +305,24 @@ async fn get_game_upgrades() -> Result<Vec<pcopti_core::upscaler_view::GameUpgra
     .await
 }
 
+/// Known fan, lighting, tuning, monitor and mod-manager programs that are running right now. Read-only.
+#[tauri::command]
+async fn get_running_tools() -> Result<Vec<pcopti_core::conflicts::RunningTool>, String> {
+    blocking(|| Ok(pcopti_core::conflicts::running_tools(&pcopti_win::procs::running_exes()?))).await
+}
+
+/// The warning to show before Lathe touches fans (`"fans"`) or game files (`"gameFiles"`), or nothing.
+#[tauri::command]
+async fn get_conflict_warning(action: String) -> Result<Option<String>, String> {
+    use pcopti_core::conflicts::{warning, Action};
+    let action = match action.as_str() {
+        "fans" => Action::Fans,
+        "gameFiles" => Action::GameFiles,
+        _ => return Err("Unknown action.".into()),
+    };
+    blocking(move || Ok(warning(action, &pcopti_win::procs::running_exes()?))).await
+}
+
 /// Only one swap or restore at a time.
 fn upgrade_lock() -> &'static Mutex<()> {
     static LOCK: Mutex<()> = Mutex::new(());
@@ -396,6 +414,12 @@ async fn get_shader_cache() -> Result<pcopti_core::shader_cache::ShaderCacheRepo
 #[tauri::command]
 async fn launch_game(id: String) -> Result<(), String> {
     blocking(move || pcopti_win::launch::launch(&scanned_game(&id)?)).await
+}
+
+/// Per game: is a Windows graphics preference set, on a PC with two graphics cards. Read-only.
+#[tauri::command]
+async fn get_gpu_preferences() -> Result<pcopti_core::gpu_pref::GpuPrefReport, String> {
+    blocking(|| pcopti_win::gpu_pref::report(&games_scanned()?)).await
 }
 
 /// The installed graphics driver and BIOS, with the maker's page for each. Read-only; Lathe installs nothing.
@@ -593,6 +617,7 @@ pub fn run() {
             bench::bench_run, bench::bench_list, bench::bench_abort,
             history::get_timeline, history::get_since_fine, history::get_reset_tweaks, history::get_history_snapshots, history::mark_fine, history::clear_fine,
             app_version,
+            get_gpu_preferences,
             tray::get_tray_enabled, tray::set_tray_enabled, tray::set_tray_status,
             is_elevated,
             get_system_info,
@@ -630,6 +655,8 @@ pub fn run() {
             get_power_plan,
             get_upgrade_backups,
             apply_upgrade,
+            get_running_tools,
+            get_conflict_warning,
             restore_upgrade,
             launch_game,
             get_driver_info,
