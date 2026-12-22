@@ -55,7 +55,28 @@ pub fn launch(game: &FoundGame) -> Result<(), String> {
     }
 }
 
-<<<<<<< HEAD
+/// Opens the game's own folder in File Explorer. Only the folder the scanner found is opened, and only if it exists.
+pub fn open_folder(game: &FoundGame) -> Result<(), String> {
+    #[cfg(not(windows))]
+    {
+        let _ = game;
+        Err(crate::NOT_WINDOWS.into())
+    }
+    #[cfg(windows)]
+    {
+        if !std::path::Path::new(&game.install_dir).is_dir() {
+            return Err(format!("The folder for {} is not there any more. Rescan your games.", game.name));
+        }
+        let f = sys::wide(&game.install_dir);
+        let r = unsafe { sys::ShellExecuteW(0, sys::wide("open").as_ptr(), f.as_ptr(), std::ptr::null(), std::ptr::null(), 1) };
+        if r > 32 {
+            Ok(())
+        } else {
+            Err(format!("Windows could not open the folder (code {r})."))
+        }
+    }
+}
+
 /// Opens one of the Windows Settings pages on the fixed list in `pcopti_core::settings_links`.
 /// Open-only: nothing on the page is changed. The id is looked up, never used as an address.
 pub fn open_settings_page(id: &str) -> Result<(), String> {
@@ -63,34 +84,16 @@ pub fn open_settings_page(id: &str) -> Result<(), String> {
     #[cfg(not(windows))]
     {
         let _ = page;
-=======
-/// Opens the game's own folder in File Explorer. Only the folder the scanner found is opened, and only if it exists.
-pub fn open_folder(game: &FoundGame) -> Result<(), String> {
-    #[cfg(not(windows))]
-    {
-        let _ = game;
->>>>>>> origin/main
         Err(crate::NOT_WINDOWS.into())
     }
     #[cfg(windows)]
     {
-<<<<<<< HEAD
         let f = sys::wide(page.uri);
-=======
-        if !std::path::Path::new(&game.install_dir).is_dir() {
-            return Err(format!("The folder for {} is not there any more. Rescan your games.", game.name));
-        }
-        let f = sys::wide(&game.install_dir);
->>>>>>> origin/main
         let r = unsafe { sys::ShellExecuteW(0, sys::wide("open").as_ptr(), f.as_ptr(), std::ptr::null(), std::ptr::null(), 1) };
         if r > 32 {
             Ok(())
         } else {
-<<<<<<< HEAD
             Err(format!("Windows could not open {} (code {r}). Open Settings and search for it.", page.title))
-=======
-            Err(format!("Windows could not open the folder (code {r})."))
->>>>>>> origin/main
         }
     }
 }
