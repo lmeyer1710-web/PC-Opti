@@ -11,6 +11,7 @@ pub mod apply;
 mod ai_input;
 mod diagnosis;
 mod fact;
+pub mod known_issues;
 mod rules;
 mod view;
 

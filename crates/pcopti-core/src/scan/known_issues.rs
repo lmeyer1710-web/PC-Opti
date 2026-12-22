@@ -1,0 +1,462 @@
+//! Known-issue matcher: a small list shipped with the app of problems other people have reported for a specific
+//! Windows build, driver or setting, matched against the facts of a scan. Format and rules: `known-issues-format.md`.
+//!
+//! Local only: this module parses text it is given and reads the scan's facts. It makes no network call and offers
+//! no change. An entry that is out of date never fires as current, an entry that needs a fact that was not read is
+//! "not checked", and a list with a bad entry is refused as a whole so a typo cannot silently drop checks.
+
+use super::fact::{parse_time, Facts, Time};
+use serde::Deserialize;
+use serde_json::Value;
+use std::cmp::Ordering;
+
+const MAX_DEPTH: usize = 3;
+const MAX_CONDITIONS: usize = 12;
+/// How far back an event group is counted for `count_ge`.
+const EVENT_DAYS: i64 = 30;
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct IssueFile {
+    pub format: String,
+    pub version: u32,
+    /// Date the list was last checked, "YYYY-MM-DD".
+    pub checked_on: String,
+    pub issues: Vec<Issue>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct Issue {
+    pub id: String,
+    pub title: String,
+    pub summary: String,
+    pub when: Cond,
+    pub severity: String,
+    pub advice: Vec<String>,
+    pub source: Source,
+    /// "YYYY-MM-DD". Required: an entry with none is refused.
+    pub expires: String,
+    /// A version at or below which this PC no longer has the problem, compared as a dotted version against `fixed_fact`.
+    #[serde(default)]
+    pub fixed_in: Option<String>,
+    #[serde(default)]
+    pub fixed_fact: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Source {
+    pub title: String,
+    pub url: String,
+    pub date: String,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(untagged)]
+pub enum Cond {
+    All { all: Vec<Cond> },
+    Any { any: Vec<Cond> },
+    Leaf(Leaf),
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Leaf {
+    pub fact: String,
+    pub op: String,
+    #[serde(default)]
+    pub value: Option<Value>,
+}
+
+/// Result of one condition or one entry.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Match {
+    Yes,
+    No,
+    /// A fact it needs was not read, so nothing can be said either way.
+    NotChecked,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Status {
+    /// Matched and not out of date.
+    Reported,
+    /// Matched, but past its expiry: shown as possibly out of date, never ranked as current.
+    MaybeOutOfDate,
+    NotMatched,
+    NotChecked,
+    /// The PC already has the version that fixes it.
+    Fixed,
+}
+
+#[derive(Clone, Debug)]
+pub struct Result<'a> {
+    pub issue: &'a Issue,
+    pub status: Status,
+}
+
+const OPS: &[&str] = &["eq", "ne", "lt", "ge", "contains", "in", "count_ge", "present", "absent"];
+
+fn is_date(s: &str) -> bool {
+    parse_time(&format!("{s}T00:00:00Z")).is_some()
+}
+
+fn depth_and_count(c: &Cond, depth: usize, count: &mut usize) -> Result2 {
+    if depth > MAX_DEPTH {
+        return Err("a condition is nested more than 3 levels deep".into());
+    }
+    match c {
+        Cond::All { all: v } | Cond::Any { any: v } => {
+            if v.is_empty() {
+                return Err("an all/any has no conditions".into());
+            }
+            for x in v {
+                depth_and_count(x, depth + 1, count)?;
+            }
+            Ok(())
+        }
+        Cond::Leaf(l) => {
+            *count += 1;
+            if !OPS.contains(&l.op.as_str()) {
+                return Err(format!("unknown operator \"{}\"", l.op));
+            }
+            let needs_value = !matches!(l.op.as_str(), "present" | "absent");
+            if needs_value && l.value.is_none() {
+                return Err(format!("operator {} needs a value", l.op));
+            }
+            if l.op == "in" && !l.value.as_ref().is_some_and(|v| v.is_array()) {
+                return Err("operator in needs a list".into());
+            }
+            if l.op == "count_ge" && l.value.as_ref().and_then(|v| v.as_u64()).is_none() {
+                return Err("operator count_ge needs a whole number".into());
+            }
+            Ok(())
+        }
+    }
+}
+
+type Result2 = std::result::Result<(), String>;
+
+/// Parses and checks a list. Any problem refuses the whole file, naming the entry.
+pub fn parse(text: &str) -> std::result::Result<IssueFile, String> {
+    let file: IssueFile = serde_json::from_str(text).map_err(|e| format!("The known-issue list could not be read: {e}"))?;
+    if file.format != "pcopti.known-issues" || file.version != 1 {
+        return Err("The known-issue list is not in a layout this version understands".into());
+    }
+    if !is_date(&file.checked_on) {
+        return Err("checkedOn is not a date".into());
+    }
+    let mut ids = std::collections::HashSet::new();
+    for i in &file.issues {
+        let bad = |why: String| Err(format!("Known issue \"{}\": {why}", i.id));
+        if i.id.trim().is_empty() || !ids.insert(i.id.clone()) {
+            return bad("its id is empty or used twice".into());
+        }
+        if !is_date(&i.expires) {
+            return bad("expires is missing or not a date".into());
+        }
+        if !is_date(&i.source.date) || i.source.title.trim().is_empty() || !i.source.url.starts_with("https://") {
+            return bad("it needs a source with a title, an https link and a date".into());
+        }
+        if i.advice.is_empty() || i.title.trim().is_empty() || i.summary.trim().is_empty() {
+            return bad("it needs a title, a summary and advice".into());
+        }
+        if !["info", "warn"].contains(&i.severity.as_str()) {
+            return bad("severity must be info or warn".into());
+        }
+        if i.fixed_in.is_some() != i.fixed_fact.is_some() {
+            return bad("fixedIn and fixedFact go together".into());
+        }
+        let mut n = 0;
+        if let Err(e) = depth_and_count(&i.when, 1, &mut n) {
+            return bad(e);
+        }
+        if n > MAX_CONDITIONS {
+            return bad(format!("it has {n} conditions, more than {MAX_CONDITIONS}"));
+        }
+    }
+    Ok(file)
+}
+
+/// Dotted versions compared part by part as numbers. None if either is not a dotted number.
+pub fn compare_versions(a: &str, b: &str) -> Option<Ordering> {
+    let parse = |s: &str| s.trim().split('.').map(|p| p.parse::<u64>().ok()).collect::<Option<Vec<u64>>>();
+    let (a, b) = (parse(a)?, parse(b)?);
+    let n = a.len().max(b.len());
+    for i in 0..n {
+        match a.get(i).unwrap_or(&0).cmp(b.get(i).unwrap_or(&0)) {
+            Ordering::Equal => continue,
+            o => return Some(o),
+        }
+    }
+    Some(Ordering::Equal)
+}
+
+fn fact_ids<'a>(f: &Facts<'a>, pattern: &str) -> Vec<&'a str> {
+    match pattern.strip_suffix('*') {
+        Some(prefix) if prefix.ends_with('#') => {
+            let mut v: Vec<&str> = f.ids().copied().filter(|id| id.starts_with(prefix)).collect();
+            v.sort_unstable();
+            v
+        }
+        _ => f.ids().copied().filter(|id| *id == pattern).collect(),
+    }
+}
+
+fn text_of(v: &Value) -> Option<String> {
+    match v {
+        Value::String(s) => Some(s.clone()),
+        Value::Number(n) => Some(n.to_string()),
+        Value::Bool(b) => Some(b.to_string()),
+        _ => None,
+    }
+}
+
+fn leaf_one(f: &Facts, id: &str, l: &Leaf) -> Match {
+    let Some(fact) = f.get(id) else { return Match::NotChecked };
+    if !fact.state.is_read() {
+        return Match::NotChecked;
+    }
+    let yes = |b: bool| if b { Match::Yes } else { Match::No };
+    match l.op.as_str() {
+        "present" => return yes(f.value(id).is_some()),
+        "absent" => return yes(fact.state == super::fact::FactState::NotSet),
+        "count_ge" => {
+            let need = l.value.as_ref().and_then(|v| v.as_u64()).unwrap_or(u64::MAX) as usize;
+            return yes(f.records(id, EVENT_DAYS).len() >= need);
+        }
+        _ => {}
+    }
+    // The remaining operators compare a value, which a fact that is "not set" does not have.
+    let Some(actual) = f.value(id).and_then(text_of) else { return Match::NotChecked };
+    let want = l.value.as_ref().expect("checked when the list was parsed");
+    match l.op.as_str() {
+        "eq" => yes(text_of(want).is_some_and(|w| same(&actual, &w))),
+        "ne" => yes(text_of(want).is_some_and(|w| !same(&actual, &w))),
+        "contains" => yes(text_of(want).is_some_and(|w| actual.to_lowercase().contains(&w.to_lowercase()))),
+        "in" => yes(want.as_array().is_some_and(|a| a.iter().filter_map(text_of).any(|w| same(&actual, &w)))),
+        "lt" | "ge" => {
+            let Some(w) = text_of(want) else { return Match::NotChecked };
+            let ord = match (actual.parse::<f64>(), w.parse::<f64>()) {
+                (Ok(a), Ok(b)) if !actual.contains('.') || !w.contains('.') || actual.matches('.').count() < 2 => a.partial_cmp(&b),
+                _ => compare_versions(&actual, &w),
+            };
+            match ord {
+                None => Match::NotChecked,
+                Some(o) => yes(if l.op == "lt" { o == Ordering::Less } else { o != Ordering::Less }),
+            }
+        }
+        _ => Match::NotChecked,
+    }
+}
+
+fn same(a: &str, b: &str) -> bool {
+    a.trim().eq_ignore_ascii_case(b.trim())
+}
+
+fn leaf(f: &Facts, l: &Leaf) -> Match {
+    let ids = fact_ids(f, &l.fact);
+    if ids.is_empty() {
+        return Match::NotChecked;
+    }
+    // With a wildcard, any one device matching is a match; a miss only counts if every device was checked.
+    let results: Vec<Match> = ids.iter().map(|id| leaf_one(f, id, l)).collect();
+    if results.contains(&Match::Yes) {
+        Match::Yes
+    } else if results.contains(&Match::NotChecked) {
+        Match::NotChecked
+    } else {
+        Match::No
+    }
+}
+
+fn eval(f: &Facts, c: &Cond) -> Match {
+    match c {
+        Cond::Leaf(l) => leaf(f, l),
+        // A "no" anywhere in an all is a no even if something else was not checked; otherwise any gap is a gap.
+        Cond::All { all } => {
+            let r: Vec<Match> = all.iter().map(|x| eval(f, x)).collect();
+            if r.contains(&Match::No) { Match::No } else if r.contains(&Match::NotChecked) { Match::NotChecked } else { Match::Yes }
+        }
+        Cond::Any { any } => {
+            let r: Vec<Match> = any.iter().map(|x| eval(f, x)).collect();
+            if r.contains(&Match::Yes) { Match::Yes } else if r.contains(&Match::NotChecked) { Match::NotChecked } else { Match::No }
+        }
+    }
+}
+
+fn day(s: &str) -> Option<Time> {
+    parse_time(&format!("{s}T00:00:00Z"))
+}
+
+/// Judges each entry against the scan. An entry is out of date from the day after its `expires` date.
+pub fn evaluate<'a>(list: &'a IssueFile, f: &Facts) -> Vec<Result<'a>> {
+    list.issues
+        .iter()
+        .map(|issue| {
+            let status = match eval(f, &issue.when) {
+                Match::No => Status::NotMatched,
+                Match::NotChecked => Status::NotChecked,
+                Match::Yes => {
+                    let fixed = match (&issue.fixed_in, &issue.fixed_fact) {
+                        (Some(v), Some(id)) => f.text(id).and_then(|have| compare_versions(have, v)).is_some_and(|o| o != Ordering::Less),
+                        _ => false,
+                    };
+                    let expired = day(&issue.expires).is_none_or(|e| f.now >= e + 86_400);
+                    if fixed { Status::Fixed } else if expired { Status::MaybeOutOfDate } else { Status::Reported }
+                }
+            };
+            Result { issue, status }
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::scan::FactFile;
+
+    fn list(issue_json: &str) -> String {
+        format!(r#"{{"format":"pcopti.known-issues","version":1,"checkedOn":"2026-12-22","issues":[{issue_json}]}}"#)
+    }
+
+    fn issue(id: &str, when: &str, extra: &str) -> String {
+        format!(
+            r#"{{"id":"{id}","title":"T","summary":"S","when":{when},"severity":"info","advice":["Do a thing."],
+              "source":{{"title":"Notes","url":"https://example.invalid/n","date":"2026-12-01"}},"expires":"2027-03-01"{extra}}}"#
+        )
+    }
+
+    fn facts(json: &str) -> FactFile {
+        serde_json::from_str(&format!(r#"{{"format":"pcopti.facts","version":1,"facts":[{json}]}}"#)).unwrap()
+    }
+
+    fn now() -> Time {
+        parse_time("2026-12-22T12:00:00Z").unwrap()
+    }
+
+    fn run(list_json: &str, file: &FactFile, now: Time) -> Vec<Status> {
+        let l = parse(list_json).unwrap();
+        evaluate(&l, &Facts::new(file, now)).into_iter().map(|r| r.status).collect()
+    }
+
+    const DRIVER: &str = r#"{"id":"wifi.adapter.driver_version#adapter-1","value":"1.2.3","state":"ok"}"#;
+
+    #[test]
+    fn a_matching_entry_is_reported_and_a_non_matching_one_is_not() {
+        let m = list(&issue("a", r#"{"fact":"wifi.adapter.driver_version#*","op":"eq","value":"1.2.3"}"#, ""));
+        let n = list(&issue("a", r#"{"fact":"wifi.adapter.driver_version#*","op":"eq","value":"9.9"}"#, ""));
+        let f = facts(DRIVER);
+        assert_eq!(run(&m, &f, now()), [Status::Reported]);
+        assert_eq!(run(&n, &f, now()), [Status::NotMatched]);
+    }
+
+    #[test]
+    fn an_expired_entry_never_fires_as_current() {
+        let m = list(&issue("a", r#"{"fact":"wifi.adapter.driver_version#*","op":"eq","value":"1.2.3"}"#, ""));
+        let f = facts(DRIVER);
+        let on_last_day = parse_time("2027-03-01T23:59:59Z").unwrap();
+        let after = parse_time("2027-03-02T00:00:00Z").unwrap();
+        assert_eq!(run(&m, &f, on_last_day), [Status::Reported]);
+        assert_eq!(run(&m, &f, after), [Status::MaybeOutOfDate]);
+        // An expired entry that does not match stays unmatched; it does not appear at all.
+        let n = list(&issue("a", r#"{"fact":"wifi.adapter.driver_version#*","op":"eq","value":"0.0"}"#, ""));
+        assert_eq!(run(&n, &f, after), [Status::NotMatched]);
+    }
+
+    #[test]
+    fn a_list_with_a_bad_entry_is_refused_whole() {
+        let ok = issue("ok", r#"{"fact":"x","op":"present"}"#, "");
+        let cases = [
+            ("no expiry", ok.replace(r#","expires":"2027-03-01""#, "")),
+            ("bad expiry", ok.replace("2027-03-01", "soon")),
+            ("no source", ok.replace(r#""source":{"title":"Notes","url":"https://example.invalid/n","date":"2026-12-01"},"#, "")),
+            ("http source", ok.replace("https://example", "http://example")),
+            ("unknown op", ok.replace(r#""op":"present""#, r#""op":"like""#)),
+            ("no advice", ok.replace(r#""advice":["Do a thing."]"#, r#""advice":[]"#)),
+            ("severity", ok.replace(r#""severity":"info""#, r#""severity":"critical""#)),
+            ("fixedIn alone", issue("ok", r#"{"fact":"x","op":"present"}"#, r#","fixedIn":"1.0""#)),
+            ("unknown field", ok.replace(r#""id":"ok""#, r#""id":"ok","fixItAutomatically":true"#)),
+            ("empty id", ok.replace(r#""id":"ok""#, r#""id":" ""#)),
+        ];
+        for (name, bad) in cases {
+            // Each bad entry alone, so only its own fault can be the reason.
+            assert!(parse(&list(&bad)).is_err(), "{name} should be refused");
+        }
+        // And the unmodified entry is fine, so the cases above fail for the reason they name.
+        let dup = list(&format!("{ok},{ok}"));
+        assert!(parse(&dup).is_err(), "a repeated id");
+        assert!(parse(&list(&ok)).is_ok());
+        assert!(parse(&list("")).is_ok(), "an empty list is valid");
+    }
+
+    #[test]
+    fn nesting_and_size_limits_are_enforced() {
+        let leaf = r#"{"fact":"x","op":"present"}"#;
+        let deep = format!(r#"{{"all":[{{"any":[{{"all":[{{"any":[{leaf}]}}]}}]}}]}}"#);
+        assert!(parse(&list(&issue("d", &deep, ""))).is_err());
+        let many = vec![leaf; 13].join(",");
+        assert!(parse(&list(&issue("m", &format!(r#"{{"all":[{many}]}}"#), ""))).is_err());
+        let twelve = vec![leaf; 12].join(",");
+        assert!(parse(&list(&issue("m", &format!(r#"{{"all":[{twelve}]}}"#), ""))).is_ok());
+        assert!(parse(&list(&issue("e", r#"{"all":[]}"#, ""))).is_err());
+    }
+
+    #[test]
+    fn a_fact_that_was_not_read_is_not_checked_never_matched_or_cleared() {
+        let m = list(&issue("a", r#"{"fact":"sys.windows.build","op":"ge","value":"26100"}"#, ""));
+        assert_eq!(run(&m, &facts(r#"{"id":"sys.windows.build","value":null,"state":"denied"}"#), now()), [Status::NotChecked]);
+        assert_eq!(run(&m, &facts(""), now()), [Status::NotChecked], "a missing fact");
+        // One failed condition makes an all a no even when another could not be read; a gap alone is a gap.
+        let both = list(&issue("b", r#"{"all":[{"fact":"sys.windows.build","op":"ge","value":"26100"},{"fact":"nope","op":"present"}]}"#, ""));
+        assert_eq!(run(&both, &facts(r#"{"id":"sys.windows.build","value":"26200.1","state":"ok"}"#), now()), [Status::NotChecked]);
+        assert_eq!(run(&both, &facts(r#"{"id":"sys.windows.build","value":"22000.1","state":"ok"}"#), now()), [Status::NotMatched]);
+    }
+
+    #[test]
+    fn versions_compare_part_by_part_and_text_numbers_compare_as_numbers() {
+        assert_eq!(compare_versions("10.0.26200.7309", "10.0.9"), Some(Ordering::Greater));
+        assert_eq!(compare_versions("1.2", "1.2.0"), Some(Ordering::Equal));
+        assert_eq!(compare_versions("1.10", "1.9"), Some(Ordering::Greater));
+        assert_eq!(compare_versions("abc", "1"), None);
+        let ge = list(&issue("a", r#"{"fact":"sys.windows.build","op":"ge","value":"26200.7000"}"#, ""));
+        assert_eq!(run(&ge, &facts(r#"{"id":"sys.windows.build","value":"26200.7309","state":"ok"}"#), now()), [Status::Reported]);
+        assert_eq!(run(&ge, &facts(r#"{"id":"sys.windows.build","value":"26200.6000","state":"ok"}"#), now()), [Status::NotMatched]);
+        let lt = list(&issue("a", r#"{"fact":"sys.ram.total_gb","op":"lt","value":16}"#, ""));
+        assert_eq!(run(&lt, &facts(r#"{"id":"sys.ram.total_gb","value":8,"state":"ok"}"#), now()), [Status::Reported]);
+    }
+
+    #[test]
+    fn wildcards_match_any_device_and_all_must_be_read_to_say_no() {
+        let m = list(&issue("a", r#"{"fact":"wifi.adapter.driver_version#*","op":"eq","value":"2.0"}"#, ""));
+        let two = facts(&format!(r#"{DRIVER},{{"id":"wifi.adapter.driver_version#adapter-2","value":"2.0","state":"ok"}}"#));
+        assert_eq!(run(&m, &two, now()), [Status::Reported]);
+        let one_unread = facts(&format!(r#"{DRIVER},{{"id":"wifi.adapter.driver_version#adapter-2","value":null,"state":"error"}}"#));
+        assert_eq!(run(&m, &one_unread, now()), [Status::NotChecked]);
+    }
+
+    #[test]
+    fn event_counts_contains_in_any_and_absent_work() {
+        let events = r#"{"id":"wifi.disconnected","value":{"count":3,"truncated":false,"records":[
+            {"at":"2026-12-21T10:00:00Z","eventId":1,"data":{}},{"at":"2026-12-20T10:00:00Z","eventId":1,"data":{}},{"at":"2026-12-19T10:00:00Z","eventId":1,"data":{}}]},"state":"ok"}"#;
+        let f = facts(&format!("{DRIVER},{events},{}", r#"{"id":"gpu.config.tdr_level","value":null,"state":"not_set"}"#));
+        let c = |cond: &str| run(&list(&issue("a", cond, "")), &f, now())[0].clone();
+        assert_eq!(c(r#"{"fact":"wifi.disconnected","op":"count_ge","value":3}"#), Status::Reported);
+        assert_eq!(c(r#"{"fact":"wifi.disconnected","op":"count_ge","value":4}"#), Status::NotMatched);
+        assert_eq!(c(r#"{"fact":"wifi.adapter.driver_version#*","op":"contains","value":"1.2"}"#), Status::Reported);
+        assert_eq!(c(r#"{"fact":"wifi.adapter.driver_version#*","op":"in","value":["0.1","1.2.3"]}"#), Status::Reported);
+        assert_eq!(c(r#"{"fact":"gpu.config.tdr_level","op":"absent"}"#), Status::Reported);
+        assert_eq!(c(r#"{"fact":"gpu.config.tdr_level","op":"present"}"#), Status::NotMatched);
+        assert_eq!(c(r#"{"any":[{"fact":"nope","op":"present"},{"fact":"wifi.disconnected","op":"count_ge","value":1}]}"#), Status::Reported);
+    }
+
+    #[test]
+    fn an_entry_whose_fix_is_already_installed_is_not_shown() {
+        let m = list(&issue("a", r#"{"fact":"wifi.adapter.driver_version#*","op":"eq","value":"1.2.3"}"#, r#","fixedIn":"1.2.0","fixedFact":"sys.windows.build""#));
+        let f = facts(&format!(r#"{DRIVER},{{"id":"sys.windows.build","value":"1.3","state":"ok"}}"#));
+        assert_eq!(run(&m, &f, now()), [Status::Fixed]);
+        let g = facts(&format!(r#"{DRIVER},{{"id":"sys.windows.build","value":"1.1","state":"ok"}}"#));
+        assert_eq!(run(&m, &g, now()), [Status::Reported]);
+    }
+}
