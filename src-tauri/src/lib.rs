@@ -373,6 +373,18 @@ async fn launch_game(id: String) -> Result<(), String> {
     blocking(move || pcopti_win::launch::launch(&scanned_game(&id)?)).await
 }
 
+/// The Windows Settings pages Lathe can open. A fixed list, no changes are made on them.
+#[tauri::command]
+fn get_settings_shortcuts() -> &'static [pcopti_core::settings_links::SettingsPage] {
+    pcopti_core::settings_links::PAGES
+}
+
+/// Opens one page from that list by id.
+#[tauri::command]
+async fn open_settings_page(id: String) -> Result<(), String> {
+    blocking(move || pcopti_win::launch::open_settings_page(&id)).await
+}
+
 fn icon_cache_file(g: &FoundGame) -> PathBuf {
     // The exe's size and time are part of the key, so a game update with a new icon is re-read.
     let stamp = std::fs::metadata(std::path::Path::new(&g.install_dir).join(&g.exe))
@@ -520,6 +532,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             history::get_timeline, history::get_since_fine, history::get_reset_tweaks, history::get_history_snapshots, history::mark_fine, history::clear_fine,
             app_version,
+            get_settings_shortcuts, open_settings_page,
             is_elevated,
             get_system_info,
             get_health,

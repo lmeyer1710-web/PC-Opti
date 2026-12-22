@@ -13,6 +13,7 @@ pub mod parse;
 pub mod registry;
 pub mod restore_frequency;
 pub mod scan;
+pub mod settings_links;
 pub mod shader_cache;
 pub mod tweaks;
 pub mod updates;

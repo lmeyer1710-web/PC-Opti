@@ -55,6 +55,27 @@ pub fn launch(game: &FoundGame) -> Result<(), String> {
     }
 }
 
+/// Opens one of the Windows Settings pages on the fixed list in `pcopti_core::settings_links`.
+/// Open-only: nothing on the page is changed. The id is looked up, never used as an address.
+pub fn open_settings_page(id: &str) -> Result<(), String> {
+    let page = pcopti_core::settings_links::page(id).ok_or("That is not a Windows page Lathe knows.")?;
+    #[cfg(not(windows))]
+    {
+        let _ = page;
+        Err(crate::NOT_WINDOWS.into())
+    }
+    #[cfg(windows)]
+    {
+        let f = sys::wide(page.uri);
+        let r = unsafe { sys::ShellExecuteW(0, sys::wide("open").as_ptr(), f.as_ptr(), std::ptr::null(), std::ptr::null(), 1) };
+        if r > 32 {
+            Ok(())
+        } else {
+            Err(format!("Windows could not open {} (code {r}). Open Settings and search for it.", page.title))
+        }
+    }
+}
+
 /// The game's icon as a "data:image/png;base64,..." URL, taken from its .exe.
 pub fn icon_data_url(game: &FoundGame) -> Result<String, String> {
     #[cfg(not(windows))]
