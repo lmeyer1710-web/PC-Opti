@@ -115,6 +115,7 @@ pub async fn scan_collect(options: Options) -> Result<Collect, String> {
     }
     // Recorded only now that the scan completed. A failure to save it just means the next scan counts as the first.
     crate::history::remember_scan(&file);
+    crate::alerts::sync_from_scan(&view.findings);
     let _ = fixes::mark_scanned(&record_path());
     *SESSION.lock().unwrap() = Some(Session { file, report, input, now });
     Ok(Collect { report: view, sent_text: sent, claude_status, fix_notes })

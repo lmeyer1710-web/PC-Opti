@@ -18,7 +18,7 @@ mod view;
 pub use fact::{parse_time, Fact, FactFile, FactState, Facts, Privacy, Record, Time};
 pub use ai_input::{build_input, fmt_time, AiInput, Catalog, CatalogItem};
 pub use diagnosis::{check, Checked, Confidence, Diagnosis, NextCheck, Problem};
-pub use view::{catalog, finding_title, manual_steps, opinions, view, CatalogItemFull, OpinionView, ScanReportView};
+pub use view::{FindingView, catalog, finding_title, manual_steps, opinions, view, CatalogItemFull, OpinionView, ScanReportView};
 pub use crashes::{app_crash_groups, CrashGroup};
 pub use rules::{evaluate, Finding, Report};
 

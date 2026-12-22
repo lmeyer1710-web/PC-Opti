@@ -2,6 +2,7 @@
 // change journal and revert; tested everywhere) and pcopti-win (the real registry, PowerShell
 // queries, restore points and health checks). This file only exposes them to the UI.
 
+mod alerts;
 mod history;
 mod scan;
 use pcopti_core::games::{self, FoundGame};
@@ -520,6 +521,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             history::get_timeline, history::get_since_fine, history::get_reset_tweaks, history::get_history_snapshots, history::mark_fine, history::clear_fine,
             app_version,
+            alerts::get_alerts, alerts::dismiss_alert, alerts::snooze_alert,
             is_elevated,
             get_system_info,
             get_health,
