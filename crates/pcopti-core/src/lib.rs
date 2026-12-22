@@ -49,4 +49,8 @@ mod repair_tests_extra;
 mod repair_tests_crash;
 
 #[cfg(test)]
+mod path_audit;
+
+#[cfg(test)]
+mod no_admin;
 mod undo_complete;

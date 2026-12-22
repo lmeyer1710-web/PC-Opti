@@ -225,12 +225,23 @@ pub fn is_safe_launch_uri(uri: &str) -> bool {
 
 /// An exe name that stays inside the game folder: relative, no "..", ends in .exe.
 pub fn is_safe_exe_rel(exe: &str) -> bool {
-    let e = exe.trim();
+    // Not trimmed: the value that is checked is the value that is used.
+    let e = exe;
     !e.is_empty()
+        && e.len() <= 240
         && e.to_ascii_lowercase().ends_with(".exe")
         && !e.contains(':')
         && !e.starts_with(['/', '\\'])
-        && !e.split(['/', '\\']).any(|part| part.is_empty() || part == "." || part == "..")
+        && !e.chars().any(|c| c.is_control() || matches!(c, '<' | '>' | '"' | '|' | '?' | '*'))
+        && !e.split(['/', '\\']).any(plain_name_is_odd)
+}
+
+/// A path part Windows reads differently from how it looks: empty, `.`, `..`, a trailing dot or space (Windows
+/// drops them), or a device name such as CON or NUL (with or without an extension).
+pub fn plain_name_is_odd(part: &str) -> bool {
+    const DEVICES: [&str; 22] = ["con", "prn", "aux", "nul", "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8", "com9", "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9"];
+    let stem = part.split('.').next().unwrap_or("").trim_end().to_ascii_lowercase();
+    part.is_empty() || part == "." || part == ".." || part.ends_with('.') || part.ends_with(' ') || DEVICES.contains(&stem.as_str())
 }
 
 /// How to start `game`: its launcher URI when it has a valid one, else its exe from its own folder.
