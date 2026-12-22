@@ -258,6 +258,10 @@ async function runRealScan(o: ScanOptions, hooks: ScanHooks): Promise<ScanReport
   let res: { report: ScanReport; sentText: string | null; claudeStatus: ScanReport["claude"] }
   try {
     res = await invokeText("scan_collect", { options: o })
+  } catch (e) {
+    // Cancel kills the collector, which makes scan_collect fail on purpose: that is not an error to show.
+    if (hooks.signal?.aborted) throw abortError()
+    throw e
   } finally { clearInterval(timer); hooks.signal?.removeEventListener("abort", stop) }
   if (hooks.signal?.aborted) throw abortError()
   const report = res.report
