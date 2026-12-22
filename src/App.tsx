@@ -5,6 +5,7 @@ import { Fragment } from "react"
 import { api, onActivity, startUpdateEvents, startWatcherEvents, usingMockData } from "@/lib/api"
 import { Reveal } from "@/components/Reveal"
 import { ChangelogModal } from "@/components/ChangelogModal"
+import { WelcomeDialog } from "@/components/WelcomeDialog"
 import { go, type ScreenId } from "@/lib/nav"
 import { Overview } from "@/screens/Overview"
 import { Health } from "@/screens/Health"
@@ -70,6 +71,7 @@ export function App() {
   return (
     <>
     <ChangelogModal />
+    <WelcomeDialog />
     <AppShell navbar={{ width: 216, breakpoint: 0 }} padding="xl">
       <AppShell.Navbar p="sm">
         <AppShell.Section>
