@@ -89,6 +89,7 @@ fn finding_text(rule: &str) -> (&'static str, &'static str) {
         "hw.whea-corrected" => ("notice", "Windows corrected hardware errors three or more times in a week, after the first minute of startup."),
         "gpu.hang" => ("warning", "The graphics driver stopped responding three or more times in a week."),
         "gpu.tdr-override" => ("notice", "The graphics timeout setting (TDR) has been changed from Windows' default."),
+        "gpu.throttle" => ("notice", "At the moment of the scan the NVIDIA graphics card reported a thermal slowdown or power brake."),
         "wifi.driver-drops" => ("warning", "Most Wi-Fi disconnects were reported by the adapter driver, and the adapter reset itself or the drops rose after a driver change."),
         "wifi.after-sleep" => ("warning", "Most Wi-Fi disconnects happened within two minutes after the PC woke up."),
         "wifi.power-saving" => ("notice", "Wi-Fi adapter power saving is on, and most disconnects happened right after waking."),
@@ -98,6 +99,7 @@ fn finding_text(rule: &str) -> (&'static str, &'static str) {
         "boot.nondefault" => ("notice", "A boot option that Windows does not use by default (test signing) is on."),
         "driver.verifier-on" => ("notice", "Driver Verifier is checking one or more drivers."),
         "disk.errors" => ("warning", "The drive reported three or more retries in a week."),
+        "boot.slower" => ("notice", "The last three Windows starts took at least half as long again, and 20 seconds more, than the earlier starts in the last 30 days."),
         "self.tweak-suspect" => ("notice", "The first failure came within 72 hours after a change PC-Opti made."),
         _ => ("notice", "A rule found something."),
     }
