@@ -72,7 +72,7 @@ for (const s of [...screens, ...scanStates, "restore: timeline"]) {
   check(r.digits === 0, `${s}: tabular figures on every number`)
 }
 // The game upgrade preview drawer: one primary button.
-await page.goto(`${base}/#/upgrades`)
+await page.goto(`${base}/#/profiles`)
 await page.waitForTimeout(600)
 await page.getByRole("button", { name: "Preview" }).click()
 await page.locator("[role=dialog]").first().waitFor()

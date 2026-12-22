@@ -2,6 +2,7 @@
 // returns realistic mock data; the Tauri build will route the same calls to Rust
 // commands (registry, services, power plans, NVAPI) later.
 
+import { sampleCrashes, type CrashGroup } from "@/lib/crashes"
 import { sampleReset, sampleScans, sampleSinceFine, sampleTimeline, type ResetTweak, type ScanPoint, type SinceFine, type TimelineEvent } from "@/lib/history"
 import { getAutoFixLevel, sampleReport, setAutoFixLevel, stepNames, type AutoFixLevel, type ScanFinding, type ScanOptions, type ScanReport, type Scenario } from "@/lib/scan"
 import { sampleBackups, sampleUpgrades, type GameUpgrade, type UpgradeBackup } from "@/lib/upgrades"
@@ -942,6 +943,12 @@ export const api = {
     await wait(250)
     backupState = backupState.filter((b) => b.id !== id)
     emit("Game file restored")
+  },
+
+  /** Crashes grouped by program for the last scan. The browser shows labelled samples. */
+  async getCrashGroups(): Promise<CrashGroup[]> {
+    if (isTauri()) return call<CrashGroup[]>("scan_crash_groups")
+    return sampleCrashes.map((c) => ({ ...c }))
   },
 
   async revert(id: string): Promise<void> {
