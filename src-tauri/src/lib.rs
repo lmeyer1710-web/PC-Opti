@@ -620,6 +620,15 @@ async fn get_telemetry() -> Result<Option<serde_json::Value>, String> {
     blocking(pcopti_win::telemetry::latest).await
 }
 
+/// Startup measurement for CI: when the environment variable LATHE_STARTUP_REPORT names a file, the first
+/// paint writes the page's own timing there. Without the variable (every real run) it does nothing at all.
+#[tauri::command]
+fn startup_mark(ms: f64) {
+    if let Some(path) = std::env::var_os("LATHE_STARTUP_REPORT") {
+        let _ = std::fs::write(path, format!("{:.0}", ms));
+    }
+}
+
 /// What Lathe itself costs right now: its own process and the web view processes it started. The
 /// CPU figure is the share of one core since the previous call, so Settings asks every few seconds.
 #[tauri::command]
@@ -732,6 +741,7 @@ pub fn run() {
             get_telemetry,
             radar_sample,
             get_self_cost,
+            startup_mark,
             radar_calibrate,
             radar_sensitivity
         ])
