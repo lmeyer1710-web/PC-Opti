@@ -3,6 +3,7 @@
 // queries, restore points and health checks). This file only exposes them to the UI.
 
 mod history;
+mod netlog;
 mod scan;
 use pcopti_core::games::{self, FoundGame};
 use pcopti_core::journal::{self, Journal};
@@ -447,9 +448,11 @@ pub fn run() {
             // An earlier restore point call may have been killed before it put its setting back.
             std::thread::spawn(|| { let _ = restore::repair(); });
             watcher::start(app.handle().clone());
+            netlog::start();
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            netlog::netlog_status, netlog::netlog_set_enabled, netlog::netlog_summary, netlog::netlog_clear,
             history::get_timeline, history::get_since_fine, history::get_reset_tweaks, history::get_history_snapshots, history::mark_fine, history::clear_fine,
             app_version,
             is_elevated,
