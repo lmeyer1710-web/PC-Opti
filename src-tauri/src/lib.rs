@@ -61,6 +61,30 @@ async fn get_startup_items() -> Result<pcopti_core::startup::StartupList, String
     blocking(|| Ok(pcopti_win::startup::list())).await
 }
 
+/// Switches one startup program on or off, the way Task Manager does, and records it in the change log.
+/// The list is read again here, so only an entry that exists right now, and is not protected, can change.
+#[tauri::command]
+async fn set_startup_item(id: String, enabled: bool) -> Result<bool, String> {
+    blocking(move || {
+        let _guard = WRITE_LOCK.lock().map_err(|_| "Another change is running".to_string())?;
+        let item = pcopti_win::startup::list().items.into_iter().find(|i| i.id == id).ok_or("That program is no longer in the startup list.")?;
+        let path = journal_path();
+        let mut j = Journal::try_load(&path)?;
+        let mut reg = WinRegistry;
+        if j.settle(&reg)? {
+            j.save(&path)?;
+        }
+        // Windows FILETIME: 100 ns ticks since 1601.
+        let filetime = (std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs()) + 11_644_473_600) * 10_000_000;
+        let result = pcopti_core::startup::switch(&mut reg, &mut j, &item, enabled, winreg_impl::is_elevated(), &pcopti_win::now_local(), filetime, &mut |j| j.save(&path));
+        let saved = j.save(&path);
+        let changed = result?;
+        saved?;
+        Ok(changed)
+    })
+    .await
+}
+
 #[derive(Serialize)]
 struct TweakState {
     id: &'static str,
@@ -177,7 +201,10 @@ async fn get_log() -> Result<Vec<LogRow>, String> {
             .iter()
             // A change still being written has not happened yet.
             .filter(|e| !e.pending)
-            .map(|e| LogRow { id: e.id.clone(), time: e.time.clone(), area: "registry", target: e.target(), from: e.before_text(), to: e.after.to_string(), reverted: e.reverted })
+            .map(|e| match pcopti_core::startup::describe(e) {
+                Some((target, from, to)) => LogRow { id: e.id.clone(), time: e.time.clone(), area: "startup", target, from, to, reverted: e.reverted },
+                None => LogRow { id: e.id.clone(), time: e.time.clone(), area: "registry", target: e.target(), from: e.before_text(), to: e.after.to_string(), reverted: e.reverted },
+            })
             .collect())
     })
     .await
@@ -693,6 +720,7 @@ pub fn run() {
             get_system_info,
             get_health,
             get_startup_items,
+            set_startup_item,
             get_registry_tweaks,
             apply_registry_tweaks,
             revert_registry_tweak,
