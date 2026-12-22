@@ -25,7 +25,7 @@ The list of upscaler DLLs Lathe may put into a game. It ships inside the app at
 
 The app reads the whole list or none of it: one entry that breaks a rule (a source outside the vendor
 prefixes, a bad date, a repeated hash, a repeated kind and version) makes it refuse the list, and then
-nothing is swapped. `known_list_ships_and_parses` fails the build for the same reasons.
+nothing is swapped. The test `the_list_that_ships_in_the_app_follows_the_schema` fails the build for the same reasons.
 
 ## How a file is allowed
 
