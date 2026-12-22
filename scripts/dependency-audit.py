@@ -74,7 +74,10 @@ def main(argv):
     if npm:
         advisories += npm_advisories(json.load(open(npm)))
     if cargo:
-        advisories += cargo_advisories(open(cargo).read())
+        text = open(cargo).read()
+        if not text.strip():
+            print("::warning::cargo-deny wrote no output, so Rust advisories were not checked (is the JSON layout or the install broken?)")
+        advisories += cargo_advisories(text)
     for adv_id, pkg, sev in advisories:
         print(f"::warning::{adv_id} in {pkg} ({sev or 'severity unknown'})")
     if not advisories:
