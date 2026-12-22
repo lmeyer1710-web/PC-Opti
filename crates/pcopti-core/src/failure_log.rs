@@ -36,15 +36,18 @@ fn is_frame(l: &str) -> bool {
     l.starts_with("at ") || l.starts_with("--- End of") || l.contains("stack backtrace") || l.starts_with("0x") || l.contains(".rs:")
 }
 
-/// "C:\Users\louis\Desktop" becomes "C:\Users\<you>\Desktop". Case-insensitive on "users".
+/// "C:\Users\louis\Desktop" becomes "C:\Users\<you>\Desktop". Case-insensitive on "users", both slash kinds.
+/// The name ends at the next slash, so a folder name with a space is hidden whole.
 fn hide_user(s: &str) -> String {
     let lower = s.to_lowercase();
     let mut out = String::new();
     let mut i = 0;
-    while let Some(p) = lower[i..].find("\\users\\") {
-        let start = i + p + "\\users\\".len();
+    loop {
+        let hit = ["\\users\\", "/users/"].iter().filter_map(|m| lower[i..].find(m).map(|p| (p, m.len()))).min();
+        let Some((p, len)) = hit else { break };
+        let start = i + p + len;
         out.push_str(&s[i..start]);
-        let end = s[start..].find(['\\', '/', ' ', '"', '\'']).map_or(s.len(), |e| start + e);
+        let end = s[start..].find(['\\', '/', '"', '\'']).map_or(s.len(), |e| start + e);
         out.push_str("<you>");
         i = end;
     }
@@ -134,7 +137,8 @@ mod tests {
     #[test]
     fn the_users_name_never_reaches_the_log() {
         assert_eq!(clean(r"Cannot read C:\Users\louis\AppData\x.json now"), r"Cannot read C:\Users\<you>\AppData\x.json now");
-        assert_eq!(clean(r"C:\USERS\Jo Smith"), r"C:\USERS\<you> Smith");
+        assert_eq!(clean(r"C:\USERS\Jo Smith\x"), r"C:\USERS\<you>\x");
+        assert_eq!(clean("C:/Users/louis/x and /users/amy/y"), "C:/Users/<you>/x and /users/<you>/y");
     }
 
     #[test]
