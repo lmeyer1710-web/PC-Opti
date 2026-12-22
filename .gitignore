@@ -4,3 +4,6 @@ src-tauri/target
 src-tauri/gen
 storybook-static/
 crates/*/target
+
+__pycache__/
+*.pyc

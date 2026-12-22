@@ -13,6 +13,72 @@ use std::collections::HashSet;
 
 const WINDOW_DAYS: i64 = 30;
 
+/// What may leave the PC from an event fact, by fact kind (the part of the id before `#`). The collector already
+/// keeps only its own list of fields; this is a second, separate list, so a field added to the collector later
+/// (or one a hostile file carries) is dropped here until someone adds it on purpose. Names of networks, adapters'
+/// GUIDs, device names, file names and process names are deliberately not here: no diagnosis needs them.
+pub const EVENT_FIELDS: &[(&str, &[&str])] = &[
+    ("crash.unclean_restart", &["BugcheckCode", "BugcheckParameter1", "BugcheckParameter2", "BugcheckParameter3", "BugcheckParameter4", "PowerButtonTimestamp", "SleepInProgress"]),
+    ("crash.bugcheck", &["StopCode", "Parameters"]),
+    ("crash.planned_shutdown", &["ReasonCode"]),
+    ("crash.suspected_driver", &["SuspectedDriver"]),
+    ("hw.whea", &["ErrorSource", "ErrorType", "ApicId", "MCABank", "MciStat"]),
+    ("gpu.timeout", &["Driver"]),
+    ("app.crash", &["App", "Module", "ExceptionCode"]),
+    ("app.hang", &["App"]),
+    ("wifi.connected", &["PHYType"]),
+    ("wifi.connect_failed", &["ReasonCode", "RSSI"]),
+    ("wifi.disconnected", &["ReasonCode"]),
+    ("wifi.security_event", &["ReasonCode", "Dot11StatusCode"]),
+    ("wifi.driver_installed", &["DriverVersion"]),
+    ("dev.driver_installed", &[]),
+    ("journal.change", &["TweakId"]),
+    ("boot.performance", &["BootTime", "MainPathBootTime", "BootPostBootTime"]),
+    ("power.resume", &["SleepTime", "WakeTime"]),
+];
+const GROUP_KEYS: &[&str] = &["count", "read", "truncated", "first", "last", "records"];
+const RECORD_KEYS: &[&str] = &["eventId", "at", "data"];
+const MAX_TEXT: usize = 200;
+
+/// The value of one fact as it may be sent: event groups keep only the structural keys and the allowed data
+/// fields of their kind; any other object keeps nothing (so a new shape is not sent until it is listed);
+/// strings are cut to a sensible length.
+pub fn allowed_value(id: &str, v: &Value) -> Value {
+    fn cut(s: &str) -> Value {
+        Value::String(s.chars().take(MAX_TEXT).collect())
+    }
+    match v {
+        Value::String(s) => cut(s),
+        Value::Array(a) => Value::Array(a.iter().map(|x| match x { Value::String(s) => cut(s), Value::Number(_) | Value::Bool(_) => x.clone(), _ => Value::Null }).collect()),
+        Value::Object(o) => {
+            let kind = id.split('#').next().unwrap_or(id);
+            let fields: &[&str] = EVENT_FIELDS.iter().find(|(k, _)| *k == kind).map_or(&[], |(_, f)| f);
+            let mut out = serde_json::Map::new();
+            for (k, x) in o.iter().filter(|(k, _)| GROUP_KEYS.contains(&k.as_str())) {
+                if k == "records" {
+                    let recs = x.as_array().map(|r| r.iter().filter_map(|r| r.as_object()).map(|r| {
+                        let mut rec = serde_json::Map::new();
+                        for (rk, rv) in r.iter().filter(|(rk, _)| RECORD_KEYS.contains(&rk.as_str())) {
+                            if rk == "data" {
+                                let data: serde_json::Map<String, Value> = rv.as_object().map(|d| d.iter().filter(|(dk, _)| fields.contains(&dk.as_str())).map(|(dk, dv)| (dk.clone(), dv.as_str().map_or(Value::Null, cut))).collect()).unwrap_or_default();
+                                rec.insert(rk.clone(), Value::Object(data));
+                            } else {
+                                rec.insert(rk.clone(), rv.clone());
+                            }
+                        }
+                        Value::Object(rec)
+                    }).collect()).unwrap_or_default();
+                    out.insert(k.clone(), Value::Array(recs));
+                } else {
+                    out.insert(k.clone(), x.clone());
+                }
+            }
+            Value::Object(out)
+        }
+        other => other.clone(),
+    }
+}
+
 /// A fix or a manual step the model may point at. The wording is ours; the model only picks the id.
 #[derive(Clone, Debug, Serialize)]
 pub struct CatalogItem {
@@ -176,7 +242,7 @@ pub fn build_input(file: &FactFile, report: &Report, now: Time, catalog: &Catalo
         .facts
         .iter()
         .filter(|x| x.state.is_read() && x.privacy != Privacy::LocalOnly)
-        .map(|x| FactOut { id: x.id.clone(), value: x.value.clone().unwrap_or(Value::Null), observed_at: x.observed_at.clone() })
+        .map(|x| FactOut { id: x.id.clone(), value: x.value.as_ref().map_or(Value::Null, |v| allowed_value(&x.id, v)), observed_at: x.observed_at.clone() })
         .collect();
     facts.sort_by(|a, b| a.id.cmp(&b.id));
     let mut log_oldest: Vec<(String, String)> = file
@@ -246,5 +312,51 @@ impl AiInput {
 
     pub fn step_ids(&self) -> HashSet<&str> {
         self.manual_steps.iter().map(|x| x.id.as_str()).collect()
+    }
+}
+
+#[cfg(test)]
+mod allowlist_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_field_that_is_not_on_the_list_never_reaches_the_input() {
+        let v = json!({"count": 1, "truncated": false, "secret": "x", "records": [{"at": "2026-12-22T10:00:00Z", "eventId": 8003, "extra": "y",
+            "data": {"ReasonCode": "3", "SSID": "HomeNet-Louis", "InterfaceGuid": "{abc}", "UserName": "louis", "Unlisted": "z"}}]});
+        let out = allowed_value("wifi.disconnected", &v);
+        let text = out.to_string();
+        for gone in ["secret", "extra", "SSID", "HomeNet-Louis", "InterfaceGuid", "UserName", "louis", "Unlisted"] {
+            assert!(!text.contains(gone), "{gone} must be dropped: {text}");
+        }
+        assert_eq!(out["records"][0]["data"]["ReasonCode"], "3");
+        assert_eq!(out["records"][0]["eventId"], 8003);
+        assert_eq!(out["count"], 1);
+    }
+
+    #[test]
+    fn a_kind_that_is_not_on_the_list_sends_its_structure_but_no_data() {
+        let v = json!({"count": 1, "records": [{"at": "t", "eventId": 1, "data": {"Anything": "a", "Else": "b"}}]});
+        assert_eq!(allowed_value("some.new.kind", &v)["records"][0]["data"], json!({}));
+        // An object with no known keys sends nothing at all.
+        assert_eq!(allowed_value("some.new.kind", &json!({"user": "x"})), json!({}));
+    }
+
+    #[test]
+    fn long_text_is_cut_and_plain_values_pass() {
+        let long = "a".repeat(500);
+        assert_eq!(allowed_value("x", &json!(long)).as_str().unwrap().len(), MAX_TEXT);
+        assert_eq!(allowed_value("x", &json!(5)), json!(5));
+        assert_eq!(allowed_value("x", &json!(["a", 1, true, {"n": 1}])), json!(["a", 1, true, null]));
+    }
+
+    #[test]
+    fn the_list_names_no_network_device_file_or_process_field() {
+        let banned = ["SSID", "InterfaceGuid", "PrimaryDeviceName", "DumpFile", "Process", "Device", "Adapter", "UserName", "Computer"];
+        for (kind, fields) in EVENT_FIELDS {
+            for f in *fields {
+                assert!(!banned.contains(f), "{kind} lists {f}");
+            }
+        }
     }
 }
