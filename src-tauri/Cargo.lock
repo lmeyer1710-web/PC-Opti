@@ -2327,7 +2327,7 @@ dependencies = [
 
 [[package]]
 name = "pc-opti"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "pcopti-ai",
  "pcopti-core",
@@ -2340,7 +2340,7 @@ dependencies = [
 
 [[package]]
 name = "pcopti-ai"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "anthropic",
  "pcopti-core",
@@ -2353,7 +2353,7 @@ dependencies = [
 
 [[package]]
 name = "pcopti-core"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "ed25519-dalek",
  "schemars 1.2.3",
@@ -2363,7 +2363,7 @@ dependencies = [
 
 [[package]]
 name = "pcopti-win"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "chrono",
  "pcopti-core",
