@@ -81,11 +81,22 @@ $script:Lhm = $null
 # The sensor library and everything it needs, from nuget.org, pinned so the set always matches.
 # Windows PowerShell 5.1 runs on .NET Framework 4.x, so each package contributes its net4x build.
 $script:LhmVersion = '0.9.6'
+# Each package is pinned by the SHA-256 of its .nupkg; a download that does not match is thrown away.
 $script:LhmPackages = @(
-    @('LibreHardwareMonitorLib', '0.9.6'), @('DiskInfoToolkit', '1.1.2'), @('BlackSharp.Core', '1.0.7'), @('HidSharp', '2.6.4'),
-    @('RAMSPDToolkit-NDD', '1.4.2'), @('System.Management', '10.0.2'), @('System.CodeDom', '10.0.2'), @('System.Memory', '4.6.3'),
-    @('System.Buffers', '4.6.1'), @('System.Numerics.Vectors', '4.6.1'), @('System.Runtime.CompilerServices.Unsafe', '6.1.2'),
-    @('System.Threading.AccessControl', '10.0.3'), @('System.Security.AccessControl', '6.0.0'), @('System.Security.Principal.Windows', '5.0.0')
+    @('LibreHardwareMonitorLib', '0.9.6', '60db5e0d9135f4658b385cae139d3b9eaeac0a8e867d322d20b5dbe4c4039197'),
+    @('DiskInfoToolkit', '1.1.2', 'a997f0b3701e20b2ab9296e07ee4f74f877e75015277fb6bd314ade1e2c4db13'),
+    @('BlackSharp.Core', '1.0.7', '4f713fe18ee7c85a7c49f28309adaa815714333326aa81fd4d4a81619ecaa0ab'),
+    @('HidSharp', '2.6.4', 'cf55d4b4d7b42dc1d8496b7b592ba00d1ecd48a70bc07bd8dabd3e9976d108e7'),
+    @('RAMSPDToolkit-NDD', '1.4.2', '57c893824a68c71538055f242586616d4205a671c300897c21b2a6f88270ce64'),
+    @('System.Management', '10.0.2', 'bb40e7e33254bd2a5fb66b6f476e1e9ea28f0f1c403172696afdbfb1f8b06221'),
+    @('System.CodeDom', '10.0.2', '30028b346c7b99ccdc484ea7edbdc7bd038b3c2f007e4e4cbfa3d45768651c2d'),
+    @('System.Memory', '4.6.3', '26078aeb758c9ae985e8bf851f973026061da6a5eb4837204d0c2d2204c72955'),
+    @('System.Buffers', '4.6.1', 'b00451e91d016fbec091ad1e361f3a7015e1d91d4047f7e48a74455b2a673d79'),
+    @('System.Numerics.Vectors', '4.6.1', '2bc500a86dcb02f2032d6d877f9e2d6e9e4a79080e57239b4198679d4031f2c7'),
+    @('System.Runtime.CompilerServices.Unsafe', '6.1.2', '5f6a7f53af3465f92beb6da873ebe0e496206c313313b98badee4355a6b25937'),
+    @('System.Threading.AccessControl', '10.0.3', '9f4f28238e13c6cc47b789a4a1d5647997747594dfcfd45c1526f9b671cde073'),
+    @('System.Security.AccessControl', '6.0.0', 'a8ec961016cdaf7123c92f9eb451bcff331bb8f8c0f8ef9d8bbd7b24ff42c728'),
+    @('System.Security.Principal.Windows', '5.0.0', '081390c25f6f78592b28ada853c24514488a221fe9f9a24efaaf5373643ff3d6')
 )
 
 function Get-PCOptiHardwareLibDir { Join-Path (Get-PCOptiPath 'tools') "lhm-nuget-$($script:LhmVersion)" }
@@ -99,10 +110,10 @@ function Find-PCOptiHardwareLib {
 
 function Install-PCOptiHardwareLib {
     [CmdletBinding()]
-    param()
+    param([string]$Dest = (Get-PCOptiHardwareLibDir))
     [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
     Add-Type -AssemblyName System.IO.Compression.FileSystem
-    $dest = Get-PCOptiHardwareLibDir
+    $dest = $Dest
     $work = Join-Path $dest '_download'
     New-Item -ItemType Directory -Path $work -Force | Out-Null
     # Best build first; the first folder a package has wins.
@@ -112,6 +123,10 @@ function Install-PCOptiHardwareLib {
         $file = Join-Path $work "$id.$ver.nupkg"
         $url = "https://api.nuget.org/v3-flatcontainer/$($id.ToLower())/$ver/$($id.ToLower()).$ver.nupkg"
         Invoke-WebRequest -Uri $url -OutFile $file -UseBasicParsing -Headers @{ 'User-Agent' = 'PCOpti' }
+        if ((Get-PCOptiFileHash $file) -ne $pkg[2]) {
+            Remove-Item $work -Recurse -Force -ErrorAction SilentlyContinue
+            throw "$id $ver does not match its pinned checksum, so it was not used."
+        }
         $zip = [IO.Compression.ZipFile]::OpenRead($file)
         try {
             $names = @($zip.Entries | Where-Object { $_.FullName -like '*.dll' })
@@ -125,8 +140,8 @@ function Install-PCOptiHardwareLib {
     }
     Remove-Item $work -Recurse -Force -ErrorAction SilentlyContinue
     Get-ChildItem $dest -File | Unblock-File -ErrorAction SilentlyContinue
-    $dll = Find-PCOptiHardwareLib
-    if (-not $dll) { throw 'The sensor library download had no LibreHardwareMonitorLib.dll.' }
+    $dll = Join-Path $dest 'LibreHardwareMonitorLib.dll'
+    if (-not (Test-Path -LiteralPath $dll)) { throw 'The sensor library download had no LibreHardwareMonitorLib.dll.' }
     Write-PCOptiLog "installed LibreHardwareMonitorLib $($script:LhmVersion) with $($script:LhmPackages.Count) packages"
     return $dll
 }
@@ -731,11 +746,9 @@ function Install-PCOptiFanService {
         throw 'The fan script does not match what the app wrote, so automatic fan control was not installed.'
     }
     Copy-Item -LiteralPath (Get-PCOptiPath 'fan-plan.json') -Destination (Join-Path $dir 'fan-plan.json') -Force
-    $lib = Get-PCOptiHardwareLibDir
-    if (-not (Test-Path -LiteralPath $lib)) { throw 'The sensor library is missing. Run the fan setup first.' }
-    $libDest = Join-Path $dir ('tools\' + (Split-Path $lib -Leaf))
-    New-Item -ItemType Directory -Path $libDest -Force | Out-Null
-    Copy-Item -Path (Join-Path $lib '*') -Destination $libDest -Recurse -Force
+    # The sensor library is downloaded again straight into the locked folder and each package is checked against
+    # its pinned checksum; nothing is copied from the user's data folder.
+    $null = Install-PCOptiHardwareLib -Dest (Join-Path $dir ('tools\lhm-nuget-' + $script:LhmVersion))
     $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$script`" -Action Service -DataDir `"$dir`""
     $trigger = New-ScheduledTaskTrigger -AtStartup
     $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) `
@@ -767,6 +780,7 @@ function Uninstall-PCOptiFanService {
     Set-Content -Path (Get-PCOptiPath 'fan-auto-off') -Value 'turned off by user'
     try { $ctx = Get-PCOptiFanContext; Reset-PCOptiFans -Ctx $ctx } catch { Write-Verbose 'reset skipped' } finally { Close-PCOptiHardware }
     Remove-Item -LiteralPath (Get-PCOptiServiceDir) -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath (Join-Path $env:ProgramFiles 'PC-Opti\fan-run') -Recurse -Force -ErrorAction SilentlyContinue
     Write-PCOptiLog 'automatic fan control removed; fans on BIOS control' -File 'fans.log'
 }
 
