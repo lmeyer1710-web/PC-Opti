@@ -5,6 +5,7 @@
 //! trait; the app implements it with the real registry and the tests with memory.
 
 pub mod driver_view;
+pub mod edid;
 pub mod disk_report;
 pub mod games;
 pub mod gpu_pref;
