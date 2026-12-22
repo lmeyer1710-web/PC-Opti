@@ -32,7 +32,7 @@ fn document(history: &History, timeline: &[Event], view: Option<&ScanReportView>
         "note": "Made on this PC because you asked. Lathe did not send it anywhere. Names, addresses and user names are removed; read it before you share it.",
         "lastScan": view.map(|v| v.scanned_at.clone()),
         "findings": findings,
-        "snapshots": history.snapshots.iter().map(|s| json!({"takenAt": s.taken_at, "fine": s.fine, "facts": s.facts})).collect::<Vec<_>>(),
+        "snapshots": history.snapshots.iter().map(|s| json!({"takenAt": s.taken_at, "fine": s.fine, "facts": s.facts, "findings": if s.findings_saved { json!(s.findings) } else { Value::Null }})).collect::<Vec<_>>(),
         "timeline": timeline.iter().map(|e| json!({"at": e.at, "kind": e.kind, "title": e.title, "detail": e.detail, "approximate": e.approximate})).collect::<Vec<_>>(),
     })
 }
@@ -128,7 +128,7 @@ mod tests {
         let mut facts = BTreeMap::new();
         facts.insert("sys.windows.build".to_string(), "26200.7309".to_string());
         facts.insert("sys.gpu.name#gpu-1".to_string(), "=cmd|' /c calc'!A1".to_string());
-        let h = History { snapshots: vec![Snapshot { taken_at: "2026-12-22 10:00:00".into(), facts, fine: true }] };
+        let h = History { snapshots: vec![Snapshot { taken_at: "2026-12-22 10:00:00".into(), facts, fine: true, findings: BTreeMap::new(), findings_saved: false }] };
         let t = vec![Event { at: "2026-12-22 10:00:00".into(), kind: Kind::Windows, title: "Windows build".into(), detail: r#"from 1, to 2 at C:\Users\Louis\x, ip 10.1.2.3, "quoted", more"#.into(), tweak_id: None, approximate: true }];
         let v = ScanReportView {
             scanned_at: "2026-12-22 10:05:00".into(),
