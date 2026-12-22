@@ -9,7 +9,7 @@ from datetime import datetime, timedelta
 ROOT = pathlib.Path(__file__).resolve().parent
 NOW = datetime(2026, 12, 22, 12, 0, 0)
 # Names the collector does not write yet; follow fact-format.md once they are added.
-PROVISIONAL = ("gpu.config.tdr_", "boot.option", "driver.verifier.drivers", "disk.event", "journal.change", "wifi.adapter_reset", "hw.whea#20", "hw.whea#46")
+PROVISIONAL = ("disk.health", "disk.wear", "disk.media_errors", "gpu.config.tdr_", "boot.option", "driver.verifier.drivers", "disk.event", "journal.change", "wifi.adapter_reset", "hw.whea#20", "hw.whea#46")
 STATES = {"ok", "not_set", "denied", "unsupported", "timeout", "error"}
 
 def ts(**ago): return (NOW - timedelta(**ago)).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -104,6 +104,11 @@ def main():
     rule("svc.disabled", [fact("svc.start#Dhcp", 4)], [fact("svc.start#Dhcp", 3)], ["svc.start#Dhcp"], "DHCP is disabled", "DHCP is on demand", auto=["svc.start#Dhcp"])
     rule("boot.nondefault", [fact("boot.option#testsigning", True)], [fact("boot.option#testsigning", False)], ["boot.option#testsigning"], "Test signing on", "Present but off")
     rule("driver.verifier-on", [fact("driver.verifier.drivers", ["example.sys"])], [], ["driver.verifier.drivers"], "Verifier watches a driver", "Not configured")
+    dh = lambda n, h, w=10, e=0: [fact(f"disk.health#disk-{n}", h, "cim:MSFT_PhysicalDisk"), fact(f"disk.wear#disk-{n}", w, "cim:MSFT_StorageReliabilityCounter"), fact(f"disk.media_errors#disk-{n}", e, "cim:MSFT_StorageReliabilityCounter")]
+    rule("disk.health", dh(1, "Warning"), dh(1, "Healthy"), ["disk.health#disk-1"], "The drive says Warning", "Healthy, 10% worn, no errors")
+    scan("rules/disk.health/media-errors", dh(1, "Healthy", 10, 4), [("disk.health", ["disk.media_errors#disk-1"])], "Healthy status but 4 uncorrected errors")
+    scan("rules/disk.health/worn", dh(1, "Healthy", 93) + dh(2, "Healthy"), [("disk.health", ["disk.wear#disk-1"])], "One of two drives 93% worn; the other is quiet")
+    scan("rules/disk.health/denied", [fact("disk.health#disk-1", None, state="denied"), fact("disk.wear#disk-1", None, state="denied")], [], "Reliability counters denied without admin: not checked, never passed")
     rule("disk.errors", [disk([2 * i + 1 for i in range(41)])], [disk([5])], ["disk.event#153"], "41 retries on one drive", "One retry in 30 days")
     rule("self.tweak-suspect", [journal([(210, "hags")]), kp41([(50, 0, 0), (200, 0, 0)])], [journal([(273, "hags")]), kp41([(50, 0, 0), (200, 0, 0)])],
          ["journal.change@0", "crash.unclean_restart@1"], "First failure 10 hours after a PC-Opti change", "First failure 73 hours after",
@@ -205,6 +210,7 @@ def check():
             "wifi.power-saving": val("wifi.adapter.power_off_allowed#adapter-1") == "Enabled" and most(slept), "wifi.new-driver": rose(),
             "svc.disabled": any(v["value"] == 4 for k, v in F.items() if k.startswith("svc.start#")), "boot.nondefault": val("boot.option#testsigning"),
             "driver.verifier-on": val("driver.verifier.drivers"), "disk.errors": len(recs("disk.event#153", 7)) >= 3,
+            "disk.health": any((k.startswith("disk.health#") and v["value"] in ("Warning", "Unhealthy")) or (k.startswith("disk.media_errors#") and (v["value"] or 0) > 0) or (k.startswith("disk.wear#") and (v["value"] or 0) >= 90) for k, v in F.items()),
             "self.tweak-suspect": fails and any(timedelta(0) < j - max(fails) <= 72 * H for j, _ in recs("journal.change")),
         }.items() if on}
         want = {x["rule"] for x in e["findings"]}
