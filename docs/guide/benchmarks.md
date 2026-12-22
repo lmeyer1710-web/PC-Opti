@@ -1,6 +1,8 @@
 # Benchmarks and "Did it help?"
 
-**Benchmarks** records short frame-time runs of a game and compares them with a baseline: average FPS, 1% and 0.1% lows, stutters and latency, with a frame-time graph. Lathe makes no promise of more frames. It shows what your runs measured.
+**Benchmarks** is meant to record short frame-time runs of a game and compare them with a baseline: average FPS, 1% and 0.1% lows, stutters and latency, with a frame-time graph. Lathe makes no promise of more frames.
+
+> **Today the runs on this screen are simulated sample data, not measured on your PC.** The desktop app shows its orange "Mock data" badge for this reason. Recording real runs (planned with PresentMon) isn't built yet. Until it is, treat everything below as how the screen will work, and measure with your own tool.
 
 ## Did it help? (next release, not in 0.8.5)
 
@@ -19,4 +21,4 @@ A few percent is normal between runs of the same game. Use the same spot, the sa
 
 ## What is preview
 
-The comparison is tested on invented numbers. It has not been run on a range of real PCs. In the browser preview the runs are samples, and the screen labels them "Sample runs, not measured on this PC".
+The comparison is tested on invented numbers and currently runs only on simulated runs. The "Did it help?" block is labelled "Sample runs, not measured on this PC".

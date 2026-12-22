@@ -113,7 +113,7 @@ export function Profiles() {
               </Group>
               {launchError && <Text size="sm" c="red">{launchError}</Text>}
               <Switch label="Use a profile for this game" checked={active} onChange={(e) => setActive(e.currentTarget.checked)} />
-              {groups.map(({ key, label, live }) => (
+              {groups.filter(({ key }) => key !== "registry" || Object.keys(draft.registry).length > 0).map(({ key, label, live }) => (
                 <Stack key={key} gap="sm" opacity={active ? 1 : 0.45}>
                   <Title order={3}>{label}</Title>
                   {!live && <Text size="sm" c="dimmed">Not available yet. Nothing here is applied while you play.</Text>}
