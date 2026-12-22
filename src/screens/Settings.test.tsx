@@ -67,7 +67,13 @@ describe("Settings: what Lathe uses", () => {
     vi.spyOn(api, "getSelfCost").mockResolvedValue({ processes: 5, memoryMb: 230, cpuPercent: 0.6, memoryBudgetMb: 400, cpuBudgetPercent: 2, overBudget: false })
     render(<SettingsScreen />)
     expect(await screen.findByText("230 MB · 0.6% CPU")).toBeTruthy()
-    expect(screen.getByText(/5 processes. Budget while idle: 400 MB and 2% of one core/)).toBeTruthy()
+    expect(screen.getByText(/5 processes. Memory is an upper estimate.*Budget while idle: 400 MB and 2% of one core/)).toBeTruthy()
+    expect(screen.queryByText(/Sample, not measured/)).toBeNull()
+  })
+
+  it("labels the browser sample as not measured", async () => {
+    render(<SettingsScreen />)
+    expect(await screen.findByText(/Sample, not measured/)).toBeTruthy()
   })
 
   it("says measuring until there are two readings", async () => {

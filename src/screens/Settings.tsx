@@ -130,7 +130,7 @@ export function SettingsScreen() {
           <NumberInput id="refresh" w={120} suffix=" ms" min={250} max={5000} step={250} value={s.refreshMs} onChange={(v) => up({ refreshMs: Number(v) || 1000 })} />
         </SettingRow>
         <Divider />
-        <SettingRow label="What Lathe uses" hint={cost ? `Lathe and its web view, ${cost.processes} processes. Budget while idle: ${cost.memoryBudgetMb} MB and ${cost.cpuBudgetPercent}% of one core.` : "Not available"}>
+        <SettingRow label="What Lathe uses" hint={cost ? `${cost.sample ? "Sample, not measured. " : ""}Lathe and its web view, ${cost.processes} processes. Memory is an upper estimate, because the web view's processes share some of it. Budget while idle: ${cost.memoryBudgetMb} MB and ${cost.cpuBudgetPercent}% of one core.` : "Not available"}>
           {cost && (
             <Text size="sm" ff="monospace" c={cost.overBudget ? "red" : undefined}>
               {cost.memoryMb} MB · {cost.cpuPercent === null ? "measuring" : `${cost.cpuPercent.toFixed(1)}% CPU`}
