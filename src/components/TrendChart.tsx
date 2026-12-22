@@ -1,35 +1,15 @@
-import { LineChart, type LineChartSeries } from "@mantine/charts"
+import { lazy, Suspense } from "react"
+import { Box } from "@mantine/core"
+import type { TrendChartProps } from "./TrendChartImpl"
 
-interface Props {
-  data: Record<string, number | null>[]
-  series: LineChartSeries[]
-  unit: string
-  height?: number
-  yDomain?: [number, number]
-  label: string
-}
+// The chart library is the heaviest part of the app. Loading it on demand keeps it out of the
+// first bundle; the placeholder holds the chart's height so nothing jumps when it arrives.
+const Impl = lazy(() => import("./TrendChartImpl").then((m) => ({ default: m.TrendChartImpl })))
 
-/** A quiet line chart: thin lines, horizontal grid only, no dots, no animation. */
-export function TrendChart({ data, series, unit, height = 220, yDomain, label }: Props) {
+export function TrendChart(props: TrendChartProps) {
   return (
-    <LineChart
-      aria-label={label}
-      h={height}
-      data={data}
-      dataKey="i"
-      series={series}
-      unit={unit}
-      withDots={false}
-      withXAxis={false}
-      withLegend
-      legendProps={{ verticalAlign: "top", height: 32 }}
-      gridAxis="x"
-      strokeDasharray="0"
-      curveType="linear"
-      strokeWidth={1.5}
-      yAxisProps={yDomain ? { domain: yDomain } : undefined}
-      lineProps={{ isAnimationActive: false }}
-      tooltipAnimationDuration={0}
-    />
+    <Suspense fallback={<Box role="img" aria-label={props.label} h={props.height ?? 220} />}>
+      <Impl {...props} />
+    </Suspense>
   )
 }

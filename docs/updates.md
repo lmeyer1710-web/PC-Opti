@@ -1,6 +1,6 @@
 # Updates
 
-PC-Opti updates itself. At every start it looks for a newer release on GitHub and, if it finds one, installs it with no prompts and restarts. After the update, the first launch shows that version's release notes.
+At every start Lathe (PC-Opti) looks for a newer release on GitHub and says in Settings when there is one. **Installing automatically is off by default.** With **Install updates automatically** on, it installs the newer version with no prompts and restarts; with it off, **Install now** in Settings does the same when you press it. After an update, the first launch shows that version's release notes.
 
 ## What happens
 
@@ -35,6 +35,8 @@ A fresh install shows nothing. Someone who already had PC-Opti's data folder but
 - **Size.** Between 1 MB and 500 MB, and the download is cut off if it exceeds the listed size.
 - **Transport.** HTTPS with rustls and the bundled Mozilla root certificates (no OpenSSL, no Windows certificate store). Plain HTTP is never used.
 - **Privacy.** Plain GET requests. The only thing sent that identifies anything is the `User-Agent` `PC-Opti-updater/<version>`, which GitHub requires. No machine or user data.
+
+- **Signature.** Once a public key is built in, the installer must have a valid `<installer>.sig` (Ed25519, key kept off GitHub), or it is refused. See `docs/signed-updates.md`. No key is built in yet, so this is not enforced today.
 
 Limits to know:
 

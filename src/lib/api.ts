@@ -2,7 +2,8 @@
 // returns realistic mock data; the Tauri build will route the same calls to Rust
 // commands (registry, services, power plans, NVAPI) later.
 
-import { sampleReport, stepNames, type ScanOptions, type ScanReport, type Scenario } from "@/lib/scan"
+import { getAutoFixLevel, sampleReport, setAutoFixLevel, stepNames, type AutoFixLevel, type ScanFinding, type ScanOptions, type ScanReport, type Scenario } from "@/lib/scan"
+import { sampleBackups, sampleUpgrades, type GameUpgrade, type UpgradeBackup } from "@/lib/upgrades"
 import { scenarioParam } from "@/lib/nav"
 
 export type Risk = "low" | "medium" | "high"
@@ -230,20 +231,26 @@ export const isTauri = () => typeof window !== "undefined" && "__TAURI_INTERNALS
  * live sensors are still samples. In the browser everything is a sample.
  */
 export const usingMockData = true
+let upgradeState: GameUpgrade[] = structuredClone(sampleUpgrades)
+let backupState: UpgradeBackup[] = structuredClone(sampleBackups)
 
 async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
   const { invoke } = await import("@tauri-apps/api/core")
   return invoke<T>(cmd, args)
 }
 
-const PREVIEW_ONLY = "The full scan only reports for now; it doesn't change anything yet."
 const abortError = () => new DOMException("Scan cancelled", "AbortError")
 
 async function invokeText<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
   try { return await call<T>(cmd, args) } catch (e) { throw e instanceof Error ? e : new Error(String(e)) }
 }
 
-/** Desktop app: the read-only collector, then (if allowed) Claude's opinions. Applies nothing. */
+/** The report the desktop app is showing, kept so applying, undoing and resuming can update its fixes in place. */
+let realReport: ScanReport | null = null
+interface FixResult { id: string; state: ScanFinding["state"]; notes: string[] }
+interface ApplyDone { results: FixResult[]; gameRunning: boolean }
+
+/** Desktop app: the collector, then fixes that the saved setting allows, then (if allowed) Claude's opinions. */
 async function runRealScan(o: ScanOptions, hooks: ScanHooks): Promise<ScanReport> {
   const names = stepNames(o)
   const claudeIdx = names.indexOf("Claude")
@@ -255,7 +262,7 @@ async function runRealScan(o: ScanOptions, hooks: ScanHooks): Promise<ScanReport
   }, 4000)
   const stop = () => { void call("scan_cancel").catch(() => undefined) }
   hooks.signal?.addEventListener("abort", stop, { once: true })
-  let res: { report: ScanReport; sentText: string | null; claudeStatus: ScanReport["claude"] }
+  let res: { report: ScanReport; sentText: string | null; claudeStatus: ScanReport["claude"]; fixNotes?: string[] }
   try {
     res = await invokeText("scan_collect", { options: o })
   } catch (e) {
@@ -265,6 +272,7 @@ async function runRealScan(o: ScanOptions, hooks: ScanHooks): Promise<ScanReport
   } finally { clearInterval(timer); hooks.signal?.removeEventListener("abort", stop) }
   if (hooks.signal?.aborted) throw abortError()
   const report = res.report
+  report.fixNotes = res.fixNotes ?? []
   report.claude = "off"
   if (o.ai && res.claudeStatus === "nokey") report.claude = "nokey"
   else if (o.ai && res.sentText != null) {
@@ -278,7 +286,21 @@ async function runRealScan(o: ScanOptions, hooks: ScanHooks): Promise<ScanReport
       report.claude = r.claude
     }
   }
+  realReport = structuredClone(report)
   return report
+}
+
+/** Folds what the desktop app did into the report on screen. */
+function mergeFixResults(done: ApplyDone): ScanReport {
+  if (!realReport) throw new Error("No scan.")
+  const r = realReport
+  for (const x of done.results) {
+    const f = r.findings.find((y) => y.id === x.id)
+    if (f) f.state = x.state
+  }
+  r.gameRunning = done.gameRunning
+  r.fixNotes = done.results.flatMap((x) => x.notes)
+  return structuredClone(r)
 }
 
 interface RealTweak { id: string; status: "applied" | "not-applied"; changes: Change[] }
@@ -484,7 +506,9 @@ function frameSeries(avgMs: number, spikes: number, n = 600): number[] {
 
 const benchmarks: BenchmarkRun[] = [
   { id: "b1", game: "Cyberpunk 2077", label: "baseline", when: "2026-12-16 18:30", avgFps: 92.4, low1Fps: 61.8, low01Fps: 44.0, stutters: 23, latencyMs: 38.2, frameTimes: frameSeries(10.8, 23), tweaks: [] },
+  { id: "b6", game: "Cyberpunk 2077", label: "baseline", when: "2026-12-16 18:41", avgFps: 91.7, low1Fps: 61.2, low01Fps: 43.5, stutters: 24, latencyMs: 38.5, frameTimes: frameSeries(10.9, 24), tweaks: [] },
   { id: "b2", game: "Cyberpunk 2077", label: "165 Hz + HAGS", when: "2026-12-16 18:52", avgFps: 94.1, low1Fps: 66.5, low01Fps: 50.3, stutters: 15, latencyMs: 35.9, frameTimes: frameSeries(10.6, 15), tweaks: ["hags", "power-plan"] },
+  { id: "b7", game: "Cyberpunk 2077", label: "165 Hz + HAGS", when: "2026-12-16 19:03", avgFps: 93.6, low1Fps: 65.9, low01Fps: 49.8, stutters: 16, latencyMs: 36.2, frameTimes: frameSeries(10.7, 16), tweaks: ["hags", "power-plan"] },
   { id: "b3", game: "Cyberpunk 2077", label: "profile on", when: "2026-12-17 22:10", avgFps: 97.8, low1Fps: 72.9, low01Fps: 58.7, stutters: 6, latencyMs: 31.4, frameTimes: frameSeries(10.2, 6), tweaks: ["hags", "power-plan", "nv-latency", "dvr"] },
   { id: "b4", game: "Helldivers 2", label: "baseline", when: "2026-12-09 23:20", avgFps: 118.3, low1Fps: 74.0, low01Fps: 51.2, stutters: 31, latencyMs: 29.8, frameTimes: frameSeries(8.5, 31), tweaks: [] },
   { id: "b5", game: "Helldivers 2", label: "profile on", when: "2026-12-10 00:05", avgFps: 121.0, low1Fps: 83.6, low01Fps: 63.9, stutters: 12, latencyMs: 27.2, frameTimes: frameSeries(8.3, 12), tweaks: ["hags", "power-plan", "nv-latency"] },
@@ -617,10 +641,19 @@ export const api = {
     f.fix = ""
     if (!opts.quiet) emit(`Fixed: ${f.check}`, "restore")
   },
+  /** The saved "Automatic fixes" choice. In the desktop app it lives in the backend, which applies fixes by it. */
+  async getScanLevel(): Promise<AutoFixLevel> {
+    if (isTauri()) return call<AutoFixLevel>("scan_get_level")
+    return getAutoFixLevel()
+  },
+  async setScanLevel(l: AutoFixLevel): Promise<void> {
+    if (isTauri()) return call("scan_set_level", { level: l })
+    setAutoFixLevel(l)
+  },
   /** The full scan is a sample in the browser; in the desktop app it is a real, read-only preview. */
   scanAvailable(): boolean { return true },
   async runScan(o: ScanOptions, hooks: ScanHooks): Promise<ScanReport> {
-    if (isTauri()) return runRealScan({ ...o, level: "off" }, hooks)
+    if (isTauri()) return runRealScan(o, hooks)
     const scenario = scenarioParam() as Scenario
     const names = stepNames(o)
     let claude = o.ai ? (scenario === "nokey" ? "nokey" : scenario === "failed" ? "failed" : "ok") : "off"
@@ -646,7 +679,13 @@ export const api = {
     return structuredClone(scanState)
   },
   async applyScanFixes(ids: string[], opts: ApplyOptions): Promise<ScanReport> {
-    if (isTauri()) throw new Error(PREVIEW_ONLY)
+    if (isTauri()) {
+      // The restore point is always made by the app; the option only matters in the browser sample.
+      const done = await invokeText<ApplyDone>("scan_apply_fixes", { ids })
+      const n = done.results.filter((x) => x.state === "fixed").length
+      if (n > 0) emit(`Applied ${n} ${n === 1 ? "fix" : "fixes"}`, "restore")
+      return mergeFixResults(done)
+    }
     if (!scanState) throw new Error("No scan to apply.")
     const list = scanState.findings.filter((f) => ids.includes(f.id) && f.state !== "fixed" && f.state !== "fixed-auto")
     const total = list.length + (opts.createRestorePoint ? 1 : 0)
@@ -662,7 +701,18 @@ export const api = {
   },
   /** Undo one fix. Undoing an automatic one also puts it on the list Lathe leaves alone. */
   async undoScanFix(id: string): Promise<ScanReport> {
-    if (isTauri()) throw new Error(PREVIEW_ONLY)
+    if (isTauri()) {
+      await invokeText<number>("scan_undo_fix", { id })
+      if (!realReport) throw new Error("No scan to undo.")
+      const f = realReport.findings.find((x) => x.id === id)
+      if (f) {
+        const wasAuto = f.state === "fixed-auto"
+        f.state = "open"
+        f.handling = "ask"
+        emit(wasAuto ? "Undone. Lathe won't fix this by itself again." : "Undone", "restore")
+      }
+      return structuredClone(realReport)
+    }
     if (!scanState) throw new Error("No scan to undo.")
     const f = scanState.findings.find((x) => x.id === id)
     if (f && (f.state === "fixed" || f.state === "fixed-auto")) {
@@ -677,13 +727,18 @@ export const api = {
   },
   /** Mock only: the game closed, so the waiting fixes apply. */
   async resumeScanFixes(): Promise<ScanReport> {
-    if (isTauri()) throw new Error(PREVIEW_ONLY)
+    if (isTauri()) {
+      // The game closed: apply what was waiting.
+      const ids = (realReport?.findings ?? []).filter((f) => f.state === "waiting").map((f) => f.id)
+      return mergeFixResults(await invokeText<ApplyDone>("scan_apply_fixes", { ids }))
+    }
     if (!scanState) throw new Error("No scan.")
     scanState.gameRunning = false
     for (const f of scanState.findings) if (f.state === "waiting") { f.state = "fixed-auto"; for (const c of f.changes) logChange(c.kind, c.target, c.from, c.to) }
     return structuredClone(scanState)
   },
   async getLeftAlone(): Promise<{ id: string; title: string }[]> {
+    if (isTauri()) return call<{ id: string; title: string }[]>("scan_left_alone")
     return leftAlone.map((id) => ({ id, title: sampleReport({ symptoms: [], since: "", note: "", deep: false, ai: false, level: "off" }).findings.find((f) => f.id === id)?.title ?? id }))
   },
   async getBenchmarks(): Promise<BenchmarkRun[]> { return benchmarks.map((b) => ({ ...b })) },
@@ -829,6 +884,29 @@ export const api = {
   async getLog(): Promise<LogEntry[]> {
     if (isTauri()) return call<LogEntry[]>("get_log")
     return log.map((l) => ({ ...l })) },
+  // Game upgrades: the browser shows labelled samples; the desktop app shows only what its commands return.
+  async getGameUpgrades(): Promise<GameUpgrade[]> { return isTauri() ? call<GameUpgrade[]>("get_game_upgrades") : structuredClone(upgradeState) },
+  async applyUpgrade(gameId: string, file: string): Promise<void> {
+    if (isTauri()) { await call("apply_upgrade", { gameId, file }); emit("Game file replaced"); return }
+    await wait(300)
+    const g = upgradeState.find((x) => x.gameId === gameId)
+    const f = g?.files.find((x) => x.file === file)
+    if (!g || !f?.offer) return
+    backupState = [{ id: `b${Date.now()}`, gameName: g.name, file, time: new Date().toISOString(), backedUpVersion: f.version, canRestore: true, note: null }, ...backupState]
+    f.version = f.offer.newVersion
+    f.sha256 = f.offer.newSha256
+    f.offer = null
+    f.refusal = "This is already the newest copy Lathe can verify."
+    emit("Game file replaced")
+  },
+  async getUpgradeBackups(): Promise<UpgradeBackup[]> { return isTauri() ? call<UpgradeBackup[]>("get_upgrade_backups") : structuredClone(backupState) },
+  async restoreUpgrade(id: string): Promise<void> {
+    if (isTauri()) { await call("restore_upgrade", { id }); emit("Game file restored"); return }
+    await wait(250)
+    backupState = backupState.filter((b) => b.id !== id)
+    emit("Game file restored")
+  },
+
   async revert(id: string): Promise<void> {
     if (isTauri()) { await call("revert_log_entry", { id }); emit("Change reverted", "restore"); return }
     await wait(250)
