@@ -4,7 +4,10 @@ import { Button, Group, Modal, Progress, Select, Stack, Table, Text, TextInput, 
 import { Metric } from "@/components/Metric"
 import { PageHeader } from "@/components/PageHeader"
 import { TrendChart } from "@/components/TrendChart"
+import { TweakCheck } from "@/components/TweakCheck"
 import { api, type BenchmarkRun } from "@/lib/api"
+import { go } from "@/lib/nav"
+import { steps } from "@/lib/verdict"
 
 const SECONDS = 60
 const pct = (now: number, base?: number) => (base ? ((now - base) / base) * 100 : undefined)
@@ -31,6 +34,7 @@ export function Benchmarks() {
   const baseline = list.find((r) => r.label === "baseline") ?? list[0]
   const current = list.find((r) => r.id === sel) ?? list[list.length - 1]
   const vsBase = current && baseline && current.id !== baseline.id
+  const checked = useMemo(() => steps(runs, game), [runs, game])
 
   const record = async () => {
     setElapsed(0)
@@ -68,6 +72,14 @@ export function Benchmarks() {
           />
         </Stack>
       )}
+
+      <TweakCheck
+        steps={checked}
+        names={names}
+        sample
+        onRepeat={() => { setLabel("Repeat run"); setRecording(true) }}
+        onUndo={() => go("restore")}
+      />
 
       <Table layout="fixed">
         <Table.Thead>
