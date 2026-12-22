@@ -22,6 +22,8 @@ Plain words for terms Lathe uses.
 
 **DPC/ISR.** How long drivers hold the CPU. A planned report lists which drivers used the most time.
 
+**ETW (Event Tracing for Windows).** Windows' built-in way to record what programs and drivers are doing, including when each frame is shown. Planned frame-rate capture would use it, with a one-time prompt to join the "Performance Log Users" group. Never silent, and opt-in.
+
 **EDID.** The data a monitor tells the PC about its own capabilities.
 
 **Evidence (scan).** The readings behind a finding, which you can open to check.
@@ -55,6 +57,8 @@ Plain words for terms Lathe uses.
 **SmartScreen.** Windows' reputation check. It warns on installers that aren't code-signed yet, including Lathe's.
 
 **System Protection.** The Windows setting that allows restore points. If it's off, Lathe can't make one and won't apply automatic fixes.
+
+**Shader cache.** Compiled graphics code a GPU driver saves so a game doesn't recompile it each time. A too-small or cleared cache can cause stutter the first time you see a scene. A planned check will advise only; Lathe never deletes it by default.
 
 **Tweak.** One change in Optimizations, such as a registry value or a service setting. Each shows its exact change and risk.
 
