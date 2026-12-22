@@ -422,12 +422,6 @@ async fn launch_game_tool(game_id: String, id: String) -> Result<(), String> {
     blocking(move || game_tools::launch(&id, &scanned_game(&game_id)?)).await
 }
 
-/// Starts a scanned game through its store, or its exe from its own folder.
-#[tauri::command]
-async fn launch_game(id: String) -> Result<(), String> {
-    blocking(move || pcopti_win::launch::launch(&scanned_game(&id)?)).await
-}
-
 /// Opens a scanned game's folder in File Explorer. It only opens: nothing is moved or deleted.
 #[tauri::command]
 async fn open_game_folder(id: String) -> Result<(), String> {
