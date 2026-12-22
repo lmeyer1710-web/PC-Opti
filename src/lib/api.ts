@@ -2,6 +2,7 @@
 // returns realistic mock data; the Tauri build will route the same calls to Rust
 // commands (registry, services, power plans, NVAPI) later.
 
+import { sampleReset, sampleScans, sampleSinceFine, sampleTimeline, type ResetTweak, type ScanPoint, type SinceFine, type TimelineEvent } from "@/lib/history"
 import { getAutoFixLevel, sampleReport, setAutoFixLevel, stepNames, type AutoFixLevel, type ScanFinding, type ScanOptions, type ScanReport, type Scenario } from "@/lib/scan"
 import { sampleBackups, sampleUpgrades, type GameUpgrade, type UpgradeBackup } from "@/lib/upgrades"
 import { scenarioParam } from "@/lib/nav"
@@ -226,11 +227,10 @@ export interface ScanHooks {
 export const isTauri = () => typeof window !== "undefined" && "__TAURI_INTERNALS__" in window
 
 /**
- * True when some screens still show sample data. In the desktop app the system info, health checks,
- * eleven registry tweaks, change log and restore points are real; benchmarks, game profiles and the
- * live sensors are still samples. In the browser everything is a sample.
+ * Sample data exists only for the browser preview, where every screen says so. The desktop app shows
+ * what the PC really reports, or an honest "not available". Nothing in the desktop app may be made up:
+ * `src/lib/noMock.test.tsx` fails if an api call returns browser sample data there.
  */
-export const usingMockData = true
 let upgradeState: GameUpgrade[] = structuredClone(sampleUpgrades)
 let backupState: UpgradeBackup[] = structuredClone(sampleBackups)
 
@@ -239,6 +239,7 @@ async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> 
   return invoke<T>(cmd, args)
 }
 
+let fineAt: string | null = sampleScans[0].takenAt
 const abortError = () => new DOMException("Scan cancelled", "AbortError")
 
 async function invokeText<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
@@ -577,6 +578,8 @@ export function getTelemetryHistory(seconds = 60): Telemetry[] {
 export function subscribeTelemetry(cb: (s: Telemetry) => void, intervalMs = settings.refreshMs): () => void {
   if (isTauri()) {
     const id = setInterval(async () => {
+      // A hidden window asks for nothing, which lets the sensor reader sleep until it is shown again.
+      if (document.hidden) return
       try {
         const s = await call<Omit<Telemetry, "t"> | null>("get_telemetry")
         if (s) cb({ ...s, t: Date.now() })
@@ -741,8 +744,12 @@ export const api = {
     if (isTauri()) return call<{ id: string; title: string }[]>("scan_left_alone")
     return leftAlone.map((id) => ({ id, title: sampleReport({ symptoms: [], since: "", note: "", deep: false, ai: false, level: "off" }).findings.find((f) => f.id === id)?.title ?? id }))
   },
-  async getBenchmarks(): Promise<BenchmarkRun[]> { return benchmarks.map((b) => ({ ...b })) },
+  /** Benchmark runs. The desktop app has no capture yet, so it has no runs; it never shows the browser's samples. */
+  async getBenchmarks(): Promise<BenchmarkRun[]> { return isTauri() ? [] : benchmarks.map((b) => ({ ...b })) },
+  /** Whether runs can really be recorded. False in the desktop app until frame capture exists. */
+  canRecordBenchmark(): boolean { return !isTauri() },
   async recordBenchmark(game: string, label: string, seconds: number, onProgress?: (s: number) => void): Promise<BenchmarkRun> {
+    if (isTauri()) throw new Error("Recording runs is not available yet: Lathe does not capture frames in this version.")
     for (let i = 1; i <= seconds; i++) { await wait(60); onProgress?.(i) }
     const base = benchmarks.filter((b) => b.game === game).slice(-1)[0]
     const avg = (base?.avgFps ?? 100) * (1 + (Math.random() - 0.3) * 0.04)
@@ -884,6 +891,25 @@ export const api = {
   async getLog(): Promise<LogEntry[]> {
     if (isTauri()) return call<LogEntry[]>("get_log")
     return log.map((l) => ({ ...l })) },
+  // "What changed since it was fine?" The browser shows labelled samples; the desktop app only shows what the scan history holds.
+  async getTimeline(): Promise<TimelineEvent[]> { return isTauri() ? call<TimelineEvent[]>("get_timeline") : sampleTimeline.map((e) => ({ ...e })) },
+  async getSinceFine(): Promise<SinceFine | null> {
+    if (isTauri()) return call<SinceFine | null>("get_since_fine")
+    return fineAt ? { since: fineAt, changes: sampleSinceFine.changes } : null
+  },
+  async getResetTweaks(): Promise<ResetTweak[]> { return isTauri() ? call<ResetTweak[]>("get_reset_tweaks") : sampleReset.map((r) => ({ ...r })) },
+  async getHistorySnapshots(): Promise<ScanPoint[]> {
+    if (isTauri()) return call<ScanPoint[]>("get_history_snapshots")
+    return sampleScans.map((s) => ({ ...s, fine: s.takenAt === fineAt }))
+  },
+  async markFine(takenAt: string): Promise<void> {
+    if (isTauri()) { await call("mark_fine", { takenAt }); return }
+    fineAt = takenAt
+  },
+  async clearFine(): Promise<void> {
+    if (isTauri()) { await call("clear_fine"); return }
+    fineAt = null
+  },
   // Game upgrades: the browser shows labelled samples; the desktop app shows only what its commands return.
   async getGameUpgrades(): Promise<GameUpgrade[]> { return isTauri() ? call<GameUpgrade[]>("get_game_upgrades") : structuredClone(upgradeState) },
   async applyUpgrade(gameId: string, file: string): Promise<void> {
