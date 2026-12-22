@@ -1,0 +1,27 @@
+import { useEffect, useState, type ReactNode } from "react"
+import { Box, Transition, type MantineTransition } from "@mantine/core"
+import { useMotion } from "@/lib/motion"
+
+interface Props {
+  children: ReactNode
+  transition?: MantineTransition
+  /** Position in a list. Later items start a little after earlier ones, up to a quarter of a second in all. */
+  index?: number
+  duration?: number
+}
+
+/**
+ * Fades its content in. With animations off it renders the content at once, so a result is never held back.
+ * Only opacity and position change, so the page never reflows.
+ */
+export function Reveal({ children, transition = "fade-up", index = 0, duration = 220 }: Props) {
+  const motion = useMotion()
+  const [shown, setShown] = useState(!motion)
+  useEffect(() => {
+    if (!motion) { setShown(true); return }
+    const t = window.setTimeout(() => setShown(true), Math.min(index * 30, 250))
+    return () => window.clearTimeout(t)
+  }, [motion, index])
+  if (!motion) return <>{children}</>
+  return <Transition mounted={shown} transition={transition} duration={duration} timingFunction="ease-out">{(styles) => <Box style={styles}>{children}</Box>}</Transition>
+}

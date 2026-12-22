@@ -3,6 +3,8 @@ window.matchMedia ||= ((query: string) => ({ matches: false, media: query, oncha
 globalThis.ResizeObserver ||= class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver
 Element.prototype.scrollIntoView ||= () => {}
 
-import { afterEach } from "vitest"
+import { afterEach, beforeEach } from "vitest"
 import { cleanup } from "@testing-library/react"
+// Animations are off in tests, so no test depends on timing.
+beforeEach(() => window.localStorage.setItem("pcopti.motion", "off"))
 afterEach(() => cleanup())
