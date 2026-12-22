@@ -11,28 +11,61 @@
 
 use super::view::ScanReportView;
 
-/// Replaces what looks like personal data. Recognised: the user-name part of a profile path (`C:\Users\<name>\`;
-/// the name may hold spaces, so it runs to the next separator, quote or line end and can swallow a word that follows),
-/// email addresses, IPv4 addresses (every part 0 to 255), and MAC addresses (six hex pairs). A version number
-/// whose four parts all happen to be 255 or lower, such as `1.2.3.4`, is also replaced: losing a version is
-/// better than leaking an address.
+/// Replaces what looks like personal data. Recognised: the user-name part of a profile path (`C:\Users\<name>\`,
+/// `C:\Documents and Settings\<name>\`, also written with doubled backslashes as JSON does; the name may hold spaces
+/// and commas, so it runs to the next separator, quote or line end and can swallow a word that follows), the host
+/// name of a `\\host\share` path, email addresses, IPv4 addresses (every part 0 to 255; a port, `/24` prefix or
+/// `key=` in front does not hide it), IPv6 addresses, and MAC addresses (six hex pairs with `:` or `-`, three dotted
+/// groups of four, or twelve bare hex digits that mix letters and digits). A version number whose four parts all
+/// happen to be 255 or lower, such as `1.2.3.4`, is also replaced: losing a version is better than leaking an address.
+///
+/// Not recognised: a `DOMAIN\user` sign-in name and any other personal name. The report says so.
 pub fn redact(text: &str) -> String {
-    let text = redact_profile_paths(text);
-    text.split_inclusive(|c: char| c.is_whitespace()).map(redact_token).collect()
+    redact_tokens(&redact_unc_hosts(&redact_profile_paths(text)))
 }
 
+/// `C:\Users\<name>`, `C:\Documents and Settings\<name>` and `/Users/<name>`, any case, with one or more
+/// separator characters between the parts (JSON writes a backslash twice).
 fn redact_profile_paths(text: &str) -> String {
+    const PARENTS: [&str; 2] = ["users", "documents and settings"];
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     loop {
-        // Find the next "\Users\" or "/Users/", ignoring case.
         let lower = rest.to_ascii_lowercase();
-        let hit = ["\\users\\", "/users/"].iter().filter_map(|p| lower.find(p).map(|i| (i, p.len()))).min();
-        let Some((i, plen)) = hit else { break };
-        let after = i + plen;
-        out.push_str(&rest[..after]);
-        let tail = &rest[after..];
-        let end = tail.find(|c: char| matches!(c, '\\' | '/' | '\n' | '\r' | '"' | '\'' | ',' | ';')).unwrap_or(tail.len());
+        let b = lower.as_bytes();
+        let sep = |c: u8| c == b'\\' || c == b'/';
+        // The earliest `<sep>+<parent><sep>+` in the text.
+        let mut best: Option<usize> = None; // where the name starts
+        let mut i = 0;
+        while i < b.len() {
+            if sep(b[i]) {
+                for parent in &PARENTS {
+                    let start = i + 1;
+                    let mut k = start;
+                    while k < b.len() && sep(b[k]) {
+                        k += 1;
+                    }
+                    if lower[k..].starts_with(parent) {
+                        let mut m = k + parent.len();
+                        if m < b.len() && sep(b[m]) {
+                            while m < b.len() && sep(b[m]) {
+                                m += 1;
+                            }
+                            best = Some(m);
+                            break;
+                        }
+                    }
+                }
+                if best.is_some() {
+                    break;
+                }
+            }
+            i += 1;
+        }
+        let Some(name_start) = best else { break };
+        out.push_str(&rest[..name_start]);
+        let tail = &rest[name_start..];
+        let end = tail.find(|c: char| matches!(c, '\\' | '/' | '\n' | '\r' | '"' | '\'' | ';')).unwrap_or(tail.len());
         // Public, Default and All Users are not a person's name.
         let name = &tail[..end];
         let keep = ["public", "default", "default user", "all users"].contains(&name.to_ascii_lowercase().as_str());
@@ -43,24 +76,106 @@ fn redact_profile_paths(text: &str) -> String {
     out
 }
 
-fn redact_token(token: &str) -> String {
-    let core = token.trim_matches(|c: char| c.is_whitespace() || matches!(c, ',' | ';' | '(' | ')' | '[' | ']' | '"' | '\'' | '<' | '>' | '.'));
-    if core.is_empty() {
-        return token.to_string();
+/// `\\host\share` (or JSON's `\\\\host\\share`): the host is a computer name. A path like `C:\\Users` has a
+/// colon in front of its double backslash and is not touched.
+fn redact_unc_hosts(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut prev: Option<char> = None;
+    let mut it = text.char_indices().peekable();
+    while let Some((i, c)) = it.next() {
+        let starts_unc = c == '\\' && prev.is_none_or(|p| p.is_whitespace() || matches!(p, '"' | '\'' | '(' | '[' | '=' | ',' | ';' | '<'));
+        if starts_unc {
+            let slashes = text[i..].bytes().take_while(|&b| b == b'\\').count();
+            if slashes == 2 || slashes == 4 {
+                let host_start = i + slashes;
+                let host_len = text[host_start..].find(|ch: char| matches!(ch, '\\' | '/' | '"' | '\'') || ch.is_whitespace()).unwrap_or(text.len() - host_start);
+                if host_len > 0 {
+                    out.push_str(&text[i..host_start]);
+                    out.push_str("<host>");
+                    let skip_to = host_start + host_len;
+                    while it.peek().is_some_and(|&(j, _)| j < skip_to) {
+                        it.next();
+                    }
+                    prev = Some('>');
+                    continue;
+                }
+            }
+        }
+        out.push(c);
+        prev = Some(c);
     }
-    let replacement = if is_email(core) {
-        Some("<email>")
-    } else if is_ipv4(core) {
-        Some("<ip>")
-    } else if is_mac(core) {
-        Some("<mac>")
-    } else {
-        None
+    out
+}
+
+/// Finds addresses inside runs of `[0-9A-Fa-f.:-]` and emails inside whitespace-separated tokens, so a port,
+/// `/24`, `key=`, backslashes or brackets next to an address do not hide it.
+fn redact_tokens(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while !rest.is_empty() {
+        // Whitespace passes through; a word is everything up to the next whitespace.
+        let ws = rest.find(|c: char| !c.is_whitespace()).unwrap_or(rest.len());
+        out.push_str(&rest[..ws]);
+        rest = &rest[ws..];
+        if rest.is_empty() {
+            break;
+        }
+        let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
+        out.push_str(&redact_word(&rest[..end]));
+        rest = &rest[end..];
+    }
+    out
+}
+
+fn redact_word(word: &str) -> String {
+    let core = word.trim_matches(|c: char| matches!(c, ',' | ';' | '(' | ')' | '[' | ']' | '"' | '\'' | '<' | '>' | '.'));
+    if !core.is_empty() && is_email(core) {
+        return word.replacen(core, "<email>", 1);
+    }
+    // Address runs: split the word wherever a character is not part of an address.
+    let mut out = String::with_capacity(word.len());
+    let mut run = String::new();
+    let flush = |run: &mut String, out: &mut String| {
+        if !run.is_empty() {
+            out.push_str(&redact_run(run));
+            run.clear();
+        }
     };
-    match replacement {
-        Some(r) => token.replacen(core, r, 1),
-        None => token.to_string(),
+    for c in word.chars() {
+        if c.is_ascii_hexdigit() || matches!(c, '.' | ':' | '-') {
+            run.push(c);
+        } else {
+            flush(&mut run, &mut out);
+            out.push(c);
+        }
     }
+    flush(&mut run, &mut out);
+    out
+}
+
+/// One run of address characters. Leading and trailing `.`, `:` and `-` stay (they are punctuation around it).
+fn redact_run(run: &str) -> String {
+    let core = run.trim_matches(|c: char| matches!(c, '.' | ':' | '-'));
+    if core.is_empty() {
+        return run.to_string();
+    }
+    let lead = &run[..run.find(core).unwrap_or(0)];
+    let trail = &run[lead.len() + core.len()..];
+    // A `:port` after an IPv4 address.
+    let (addr, port) = match core.rsplit_once(':') {
+        Some((a, p)) if is_ipv4(a) && !p.is_empty() && p.len() <= 5 && p.bytes().all(|b| b.is_ascii_digit()) => (a, &core[a.len()..]),
+        _ => (core, ""),
+    };
+    let tag = if is_ipv4(addr) {
+        "<ip>"
+    } else if is_ipv6(addr) {
+        "<ip>"
+    } else if is_mac(addr) {
+        "<mac>"
+    } else {
+        return run.to_string();
+    };
+    format!("{lead}{tag}{port}{trail}")
 }
 
 fn is_email(s: &str) -> bool {
@@ -73,44 +188,80 @@ fn is_ipv4(s: &str) -> bool {
     parts.len() == 4 && parts.iter().all(|p| !p.is_empty() && p.len() <= 3 && p.bytes().all(|b| b.is_ascii_digit()) && p.parse::<u16>().is_ok_and(|n| n <= 255))
 }
 
+/// Eight groups of one to four hex digits, or fewer with one `::`. Needs a `::` or all eight groups, so a clock time
+/// such as `12:34:56` is not one.
+fn is_ipv6(s: &str) -> bool {
+    if !s.contains(':') || s.matches("::").count() > 1 || s.contains(":::") {
+        return false;
+    }
+    let groups: Vec<&str> = s.split(':').collect();
+    let ok = |g: &&str| g.is_empty() || (g.len() <= 4 && g.bytes().all(|b| b.is_ascii_hexdigit()));
+    if !groups.iter().all(ok) {
+        return false;
+    }
+    let filled = groups.iter().filter(|g| !g.is_empty()).count();
+    if s.contains("::") {
+        filled <= 7 && s.len() >= 3
+    } else {
+        groups.len() == 8 && filled == 8
+    }
+}
+
 fn is_mac(s: &str) -> bool {
+    let hex = |p: &str, n: usize| p.len() == n && p.bytes().all(|b| b.is_ascii_hexdigit());
     for sep in [':', '-'] {
         let parts: Vec<&str> = s.split(sep).collect();
-        if parts.len() == 6 && parts.iter().all(|p| p.len() == 2 && p.bytes().all(|b| b.is_ascii_hexdigit())) {
+        if parts.len() == 6 && parts.iter().all(|p| hex(p, 2)) {
             return true;
         }
     }
-    false
+    let dotted: Vec<&str> = s.split('.').collect();
+    if dotted.len() == 3 && dotted.iter().all(|p| hex(p, 4)) {
+        return true;
+    }
+    // Twelve bare hex digits that mix letters and digits (an all-digit run is far more likely a date or a number).
+    hex(s, 12) && s.bytes().any(|b| b.is_ascii_digit()) && s.bytes().any(|b| b.is_ascii_alphabetic())
 }
 
 /// Replaces each of `private` (a user name, the computer name, a serial number, a network name the caller knows)
-/// wherever it appears, ignoring case. Words shorter than 3 characters are skipped: replacing "a" would wreck
-/// the text and hide nothing.
+/// wherever it appears, ignoring case, letter by letter (so an unusual letter such as `İ` or `ẞ` earlier in the text
+/// cannot switch the removal off). A word of 4 or more characters is replaced anywhere; a word of 2 or 3 characters
+/// only as a whole word, so `Win` does not cut into `Windows`; a single character is skipped, since replacing
+/// it would wreck the text and hide nothing.
 fn redact_known(text: &str, private: &[String]) -> String {
+    let fold = |c: char| {
+        let mut l = c.to_lowercase();
+        match (l.next(), l.next()) {
+            (Some(x), None) => x,
+            _ => c,
+        }
+    };
     let mut out = text.to_string();
-    for word in private.iter().map(|w| w.trim()).filter(|w| w.chars().count() >= 3) {
-        let lower_word = word.to_lowercase();
+    // Longest first, so `LOUIS-PC` goes whole and does not leave `-PC` behind when `Louis` is also private.
+    let mut words: Vec<&str> = private.iter().map(|w| w.trim()).filter(|w| w.chars().count() >= 2).collect();
+    words.sort_by_key(|w| std::cmp::Reverse(w.chars().count()));
+    for word in words {
+        let w: Vec<char> = word.chars().map(fold).collect();
+        let anywhere = w.len() >= 4;
+        let chars: Vec<(usize, char)> = out.char_indices().collect();
         let mut result = String::with_capacity(out.len());
-        let mut rest = out.as_str();
-        loop {
-            let lower = rest.to_lowercase();
-            // Lowercasing can change byte lengths for some letters; only trust a hit when both strings are the same length.
-            if lower.len() != rest.len() {
-                result.push_str(rest);
-                break;
-            }
-            match lower.find(&lower_word) {
-                Some(i) => {
-                    result.push_str(&rest[..i]);
-                    result.push_str("<private>");
-                    rest = &rest[i + word.len()..];
-                }
-                None => {
-                    result.push_str(rest);
-                    break;
-                }
+        let mut i = 0;
+        let mut last = 0; // byte index copied so far
+        while i + w.len() <= chars.len() {
+            let hit = chars[i..i + w.len()].iter().zip(&w).all(|((_, c), x)| fold(*c) == *x);
+            let bounded = anywhere
+                || ((i == 0 || !chars[i - 1].1.is_alphanumeric()) && (i + w.len() == chars.len() || !chars[i + w.len()].1.is_alphanumeric()));
+            if hit && bounded {
+                result.push_str(&out[last..chars[i].0]);
+                result.push_str("<private>");
+                let next = i + w.len();
+                last = if next < chars.len() { chars[next].0 } else { out.len() };
+                i = next;
+            } else {
+                i += 1;
             }
         }
+        result.push_str(&out[last..]);
         out = result;
     }
     out
@@ -122,7 +273,7 @@ pub fn support_report(view: &ScanReportView, app_version: &str, private: &[Strin
     let mut t = String::new();
     t.push_str(&format!("Lathe support report\nMade by Lathe {app_version} for the scan of {}.\n", view.scanned_at));
     t.push_str("Lathe did not send this anywhere; it exists because you chose to copy or save it.\n");
-    t.push_str("Left out: network names (shown as network-N), your Windows user name, e-mail, IP and MAC addresses, the raw scan, and anything Claude wrote.\n");
+    t.push_str("Left out: network names (shown as network-N), your Windows user name, e-mail, IP and MAC addresses, the raw scan, and anything Claude wrote. Names of two letters or more that you or Windows told Lathe are private are removed too, but a short one only when it stands alone. A sign-in name such as DOMAIN\\user is not recognised, so read this before you share it.\n");
     t.push_str("A finding is a reason to look, not proof of a cause.\n\n");
     t.push_str(&format!("Findings: {}\n", view.findings.len()));
     for (i, f) in view.findings.iter().enumerate() {
@@ -177,6 +328,76 @@ mod tests {
         assert_eq!(redact("gateway 192.168.1.1 answered"), "gateway <ip> answered");
         assert_eq!(redact("(10.0.0.255)"), "(<ip>)");
         assert_eq!(redact("adapter AA:BB:cc:01:02:03 and aa-bb-cc-01-02-03"), "adapter <mac> and <mac>");
+    }
+
+    #[test]
+    fn every_leak_the_tester_found_is_closed() {
+        // IPv4 with a port, after = or :, with a prefix, inside a UNC path.
+        assert_eq!(redact("up 192.168.1.77:8080 ok"), "up <ip>:8080 ok");
+        assert_eq!(redact("ip=192.168.1.78 gateway:192.168.1.82 net 192.168.1.79/24"), "ip=<ip> gateway:<ip> net <ip>/24");
+        assert_eq!(redact(r"\\192.168.1.80\share"), r"\\<host>\share");
+        assert_eq!(redact("[192.168.1.81]"), "[<ip>]");
+        // IPv6, with and without `::`.
+        assert_eq!(redact("fe80::1c2b:3d4e:5f60:7182 and 2001:db8:85a3::8a2e:370:7334"), "<ip> and <ip>");
+        assert_eq!(redact("2001:0db8:85a3:0000:0000:8a2e:0370:7334"), "<ip>");
+        // MACs: dotted, bare, after =.
+        assert_eq!(redact("aabb.cc01.0203"), "<mac>");
+        assert_eq!(redact("aabbcc010203"), "<mac>");
+        assert_eq!(redact("mac=aa:bb:cc:01:02:04"), "mac=<mac>");
+        // JSON-escaped and legacy profile paths, a comma in the name, a UNC computer name.
+        assert_eq!(redact(r"C:\\Users\\Louis\\x"), r"C:\\Users\\<user>\\x");
+        assert_eq!(redact(r"C:\Documents and Settings\Louis\x"), r"C:\Documents and Settings\<user>\x");
+        assert_eq!(redact(r"C:\Users\Louis,Meyer\x"), r"C:\Users\<user>\x");
+        assert_eq!(redact(r"\\LOUIS-PC\share and \\\\LOUIS-PC\\share"), r"\\<host>\share and \\\\<host>\\share");
+        // Not over-eager: times, dates, hashes and ordinary words survive; `C:\\Users` is not a UNC host.
+        for keep in ["at 12:34:56 on 2026-12-22", "build 26200.7309", "id 202612221200", "sha deadbeefcafe0123456789ab", r"C:\\Windows\\System32", "a-b-c", "fixed in 1.2.3"] {
+            assert_eq!(redact(keep), keep, "{keep}");
+        }
+    }
+
+    #[test]
+    fn private_words_match_letter_by_letter_and_whole_word_when_short() {
+        // The tester's probes: an unusual letter earlier in the text no longer turns the removal off.
+        assert_eq!(redact_known("ß and ẞ then LOUIS", &["Louis".into()]), "ß and ẞ then <private>");
+        assert_eq!(redact_known("hostile İ first then Louis and LOUIS-PC", &["Louis".into(), "LOUIS-PC".into()]), "hostile İ first then <private> and <private>");
+        // A short word only on its own: `Win` stays inside `Windows`; `Jo` and `Al` are removed as words.
+        assert_eq!(redact_known("Windows and Win", &["Win".into()]), "Windows and <private>");
+        assert_eq!(redact_known("Jo said hi to Joan", &["Jo".into()]), "<private> said hi to Joan");
+        assert_eq!(redact_known("Al, then Alaska", &["Al".into()]), "<private>, then Alaska");
+        // A long word goes everywhere, even inside another word, so a folder like LouisMeyer cannot keep it.
+        assert_eq!(redact_known("LouisMeyer", &["Louis".into(), "Meyer".into()]), "LouisMeyer".replace("Louis", "<private>").replace("Meyer", "<private>"));
+        assert_eq!(redact_known("SERIAL-123456 here", &["serial-123456".into()]), "<private> here");
+    }
+
+    #[test]
+    fn the_apps_own_finding_text_never_has_the_shape_of_an_address_or_a_profile_path() {
+        // A new evidence or rule string that looks like personal data would be changed by `redact`, which means it was
+        // written to carry something it should not. Four-part driver versions are the one known exception.
+        use super::super::{evaluate, parse_time, FactFile};
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/pcs");
+        let mut checked = 0;
+        for e in std::fs::read_dir(root).unwrap() {
+            let p = e.unwrap().path();
+            let name = p.file_name().unwrap().to_string_lossy().to_string();
+            if !name.ends_with(".json") || name.ends_with(".expect.json") || name.ends_with(".ai.json") {
+                continue;
+            }
+            let file: FactFile = serde_json::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap();
+            let exp: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(p.with_extension("expect.json")).unwrap()).unwrap();
+            let now = parse_time(exp["now"].as_str().unwrap()).unwrap();
+            let r = evaluate(&file, now);
+            let v = super::super::view::view(&file, &r, None, now, String::new());
+            for f in &v.findings {
+                for s in [f.title, f.line, f.why].into_iter().chain(f.evidence.iter().map(|x| x.as_str())) {
+                    let version_only = s.split_whitespace().any(|w| w.matches('.').count() == 3 && w.split('.').all(|p| p.chars().all(|c| c.is_ascii_digit())));
+                    if !version_only {
+                        assert_eq!(redact(s), s, "{name}: {s:?} looks like personal data");
+                    }
+                    checked += 1;
+                }
+            }
+        }
+        assert!(checked > 20, "the check looked at something");
     }
 
     #[test]
