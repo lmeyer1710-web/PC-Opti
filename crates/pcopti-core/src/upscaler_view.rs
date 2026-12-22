@@ -103,6 +103,12 @@ fn plan_one(g: &GameFiles, f: &FoundFile, candidates: &[(String, Candidate)], kn
     if g.exe.is_empty() {
         return Err("Lathe could not tell which program starts this game, so it cannot check that the game is closed.".into());
     }
+    // A mod manager may present a virtual folder to the game or track its files: not while it runs.
+    if !online {
+        if let Some(w) = crate::conflicts::warning(crate::conflicts::Action::GameFiles, running_exes) {
+            return Err(w);
+        }
+    }
     let others: Vec<Candidate> = candidates.iter().filter(|(id, c)| id != &g.game_id && !g.files.iter().any(|x| x.abs_path == c.source_path)).map(|(_, c)| c.clone()).collect();
     let inst = Installed { game_id: g.game_id.clone(), rel_path: f.rel_path.clone(), kind, version, sha256: f.sha256.clone() };
     match plan_swap(&inst, online, running, &others, known) {
@@ -239,6 +245,16 @@ mod tests {
         g.files.push(FoundFile { rel_path: "alt\\nvngx_dlss.dll".into(), abs_path: "D:\\old\\alt\\nvngx_dlss.dll".into(), sha256: NEW.into(), info: info("310.2.1.0", "Valid", "NVIDIA Corporation") });
         let v = build_upgrades(&[g], &known(), &none(), "C:\\b");
         assert!(v[0].files[0].offer.is_none());
+    }
+
+    #[test]
+    fn a_running_mod_manager_blocks_a_swap_with_a_plain_reason() {
+        let g = [game("old", "old.exe", &[], "3.7.0.0", OLD, "Valid"), game("new", "new.exe", &[], "310.2.1.0", NEW, "Valid")];
+        let run: HashSet<String> = ["vortex.exe".to_string()].into();
+        let f = &build_upgrades(&g, &known(), &run, "C:\\b")[0].files[0];
+        assert!(f.offer.is_none());
+        assert!(f.refusal.as_deref().unwrap().starts_with("Vortex is running"));
+        assert!(plan_for(&g, &known(), &run, "old", "nvngx_dlss.dll").is_err());
     }
 
     #[test]
