@@ -502,8 +502,9 @@ $Collectors['storage'] = {
         $src = 'cim:MSFT_StorageReliabilityCounter'
         if ($null -ne $r.Temperature) { Add-Fact "disk.temp#$id" ([long]$r.Temperature) 'ok' $src 'send' } else { Add-Fact "disk.temp#$id" $null 'not_set' $src 'send' }
         if ($null -ne $r.PowerOnHours) { Add-Fact "disk.power_on_hours#$id" ([long]$r.PowerOnHours) 'ok' $src 'send' } else { Add-Fact "disk.power_on_hours#$id" $null 'not_set' $src 'send' }
-        if ($null -ne $r.ReadErrorsCorrected -or $null -ne $r.WriteErrorsCorrected) {
-          Add-Fact "disk.errors_corrected#$id" ([long]$r.ReadErrorsCorrected + [long]$r.WriteErrorsCorrected) 'ok' $src 'send'
+        $cor = @($r.ReadErrorsCorrected, $r.WriteErrorsCorrected) | Where-Object { $null -ne $_ }   # sum only what the drive reported
+        if (@($cor).Count -gt 0) {
+          Add-Fact "disk.errors_corrected#$id" ([long](($cor | Measure-Object -Sum).Sum)) 'ok' $src 'send'
         } else { Add-Fact "disk.errors_corrected#$id" $null 'not_set' $src 'send' }
         $lat = @($r.ReadLatencyMax, $r.WriteLatencyMax) | Where-Object { $null -ne $_ } | ForEach-Object { [long]$_ } | Sort-Object -Descending | Select-Object -First 1
         if ($null -ne $lat) { Add-Fact "disk.latency_max_ms#$id" $lat 'ok' $src 'send' } else { Add-Fact "disk.latency_max_ms#$id" $null 'not_set' $src 'send' }
