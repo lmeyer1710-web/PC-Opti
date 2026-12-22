@@ -5,8 +5,9 @@ use pcopti_core::quick_fixes;
 
 fn script(id: &str) -> Option<&'static str> {
     Some(match id {
-        // Windows restarts the shell by itself after it is stopped; start it only if it did not.
-        "restart-explorer" => "Get-Process explorer -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep -Seconds 3; if (-not (Get-Process explorer -ErrorAction SilentlyContinue)) { Start-Process explorer.exe }; 'done'",
+        // Only this sign-in session's Explorer is stopped, never another signed-in user's. Windows restarts the shell
+        // by itself after it is stopped; start it only if it did not.
+        "restart-explorer" => "$sid = (Get-Process -Id $PID).SessionId; $mine = { Get-Process explorer -ErrorAction SilentlyContinue | Where-Object { $_.SessionId -eq $sid } }; & $mine | Stop-Process -Force; Start-Sleep -Seconds 3; if (-not (& $mine)) { Start-Process explorer.exe }; 'done'",
         "flush-dns" => "Clear-DnsClientCache; 'done'",
         "disk-cleanup" => "Start-Process cleanmgr.exe; 'done'",
         "open-storage" => "Start-Process 'ms-settings:storagesense'; 'done'",
@@ -38,6 +39,13 @@ mod tests {
             assert!(script(f.id).is_some(), "{}", f.id);
         }
         assert!(script("calc").is_none());
+    }
+
+    #[test]
+    fn explorer_is_restarted_only_in_this_sign_in_session() {
+        let s = script("restart-explorer").unwrap();
+        assert!(s.contains("SessionId -eq $sid"), "limited to this session");
+        assert!(!s.contains("Stop-Process -Force; Start-Sleep") || s.contains("& $mine | Stop-Process"), "never an unfiltered stop");
     }
 
     #[test]

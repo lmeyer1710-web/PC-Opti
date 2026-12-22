@@ -25,7 +25,7 @@ pub const FIXES: &[QuickFix] = &[
         title: "Restart Windows Explorer",
         does: "Closes and reopens the taskbar, desktop and open folder windows.",
         undo: "Nothing to undo. Folder windows that were open close and can be opened again.",
-        confirm: "Your taskbar and any open folder windows will close and reopen. Unsaved work in other programs is not affected.",
+        confirm: "Your taskbar and any open folder windows will close and reopen. File copies running in an Explorer window will stop. Unsaved work in other programs is not affected.",
         needs_admin: false,
     },
     QuickFix {
@@ -80,6 +80,11 @@ mod tests {
                 assert!(!t.contains(w), "{}: {w}", f.id);
             }
         }
+    }
+
+    #[test]
+    fn the_explorer_warning_names_what_people_lose() {
+        assert!(find("restart-explorer").unwrap().confirm.contains("File copies running in an Explorer window will stop"));
     }
 
     #[test]
