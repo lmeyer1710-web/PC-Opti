@@ -274,6 +274,12 @@ async fn scan_games() -> Result<Vec<FoundGame>, String> {
     .await
 }
 
+/// The power plans on this PC, the active one, and its processor limits. Read-only: Lathe never switches a plan.
+#[tauri::command]
+async fn get_power_plan() -> Result<pcopti_core::power_plan::PowerPlanView, String> {
+    blocking(pcopti_win::power_plan::read).await
+}
+
 /// The upscaler files in each installed game and any upgrade Lathe can verify. Read-only.
 #[tauri::command]
 async fn get_game_upgrades() -> Result<Vec<pcopti_core::upscaler_view::GameUpgrade>, String> {
@@ -484,6 +490,7 @@ pub fn run() {
             fan_remove,
             scan_games,
             get_game_upgrades,
+            get_power_plan,
             get_upgrade_backups,
             launch_game,
             game_icon,

@@ -7,6 +7,7 @@ pub mod fans;
 pub mod games;
 pub mod health;
 pub mod launch;
+pub mod power_plan;
 pub mod powershell;
 pub mod procs;
 pub mod restore;
