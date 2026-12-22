@@ -14,7 +14,7 @@ const autoFixed = (r: ScanReport) => { for (const f of r.findings) if (f.handlin
 
 const meta: Meta<typeof ScanResults> = {
   component: ScanResults,
-  title: "PC-Opti/ScanResults",
+  title: "Lathe/ScanResults",
   args: { level: "auto", report: make("default", autoFixed), onReview: fn(), onRescan: fn(), onUndo: fn(), onUndoAll: fn(), onSteps: fn(), onRetryClaude: fn(), onOpenSettings: fn(), onResume: fn(), onSaveGood: fn(), onCopyReport: fn() },
 }
 export default meta

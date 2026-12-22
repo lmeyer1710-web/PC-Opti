@@ -54,7 +54,7 @@ export function SettingsScreen() {
           <Switch id="watcher" checked={s.gameWatcher} onChange={(e) => up({ gameWatcher: e.currentTarget.checked })} />
         </SettingRow>
         <Divider />
-        <SettingRow label="Install updates automatically" hint="Checks at each start and restarts PC-Opti to update" labelFor="autoupdate">
+        <SettingRow label="Install updates automatically" hint="Checks at each start and restarts Lathe to update" labelFor="autoupdate">
           <Switch id="autoupdate" checked={s.autoUpdate} onChange={(e) => up({ autoUpdate: e.currentTarget.checked })} />
         </SettingRow>
         <Divider />
@@ -73,7 +73,7 @@ export function SettingsScreen() {
                 data={[{ value: "auto", label: "Fix automatically" }, { value: "tell", label: "Fix and tell me after" }, { value: "ask", label: "Ask first" }, { value: "off", label: "Off" }]} />
             </SettingRow>
             <Divider />
-            <SettingRow label="Settings PC-Opti leaves alone" hint="Fixes you undid, or chose to leave as they are">
+            <SettingRow label="Settings Lathe leaves alone" hint="Fixes you undid, or chose to leave as they are">
               <Button variant="default" onClick={async () => setLeft(await api.getLeftAlone())}>Show list</Button>
             </SettingRow>
             <Divider />
@@ -105,8 +105,8 @@ export function SettingsScreen() {
           )}
         </SettingRow>
       </Stack>
-      <Modal opened={!!left} onClose={() => setLeft(null)} title={<Text fw={600}>Settings PC-Opti leaves alone</Text>}>
-        {left?.length ? <List size="sm" spacing="xs">{left.map((l) => <List.Item key={l.id}>{l.title}</List.Item>)}</List> : <Text size="sm" c="dimmed">Nothing yet. A fix you undo is added here, and PC-Opti will not apply it by itself again.</Text>}
+      <Modal opened={!!left} onClose={() => setLeft(null)} title={<Text fw={600}>Settings Lathe leaves alone</Text>}>
+        {left?.length ? <List size="sm" spacing="xs">{left.map((l) => <List.Item key={l.id}>{l.title}</List.Item>)}</List> : <Text size="sm" c="dimmed">Nothing yet. A fix you undo is added here, and Lathe will not apply it by itself again.</Text>}
       </Modal>
     </Stack>
   )

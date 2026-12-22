@@ -16,6 +16,7 @@
   },
   "dependencies": {
     "@fontsource/ibm-plex-sans": "^5.3.1",
+    "@fontsource/jetbrains-mono": "^5.3.1",
     "@mantine/charts": "^9.9.1",
     "@mantine/core": "^9.9.1",
     "@mantine/hooks": "^9.9.1",

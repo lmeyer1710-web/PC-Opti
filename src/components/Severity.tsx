@@ -3,7 +3,7 @@ import type { Risk, Severity as Sev } from "@/lib/api"
 
 const sev: Record<Sev, { color: string; label: string }> = {
   problem: { color: "red", label: "Problem" },
-  warn: { color: "yellow", label: "Worth fixing" },
+  warn: { color: "orange", label: "Worth fixing" },
   info: { color: "gray", label: "Optional" },
   ok: { color: "green", label: "OK" },
 }
@@ -16,5 +16,5 @@ export function SeverityBadge({ severity }: { severity: Sev }) {
 /** Low risk is the norm and stays silent; only medium and high get a mark. */
 export function RiskBadge({ risk }: { risk: Risk }) {
   if (risk === "low") return null
-  return <Badge variant="light" color={risk === "high" ? "red" : "yellow"}>{risk === "high" ? "High risk" : "Medium risk"}</Badge>
+  return <Badge variant="light" color={risk === "high" ? "red" : "orange"}>{risk === "high" ? "High risk" : "Medium risk"}</Badge>
 }

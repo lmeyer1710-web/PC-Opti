@@ -41,7 +41,7 @@ export const notChecked = (s: FactState) => s === "denied" || s === "unsupported
 export type AutoFixLevel = "auto" | "tell" | "ask" | "off"
 export type ClaudeStatus = "ok" | "off" | "nokey" | "failed"
 export type ScanArea = "Network" | "Stability" | "Settings"
-/** auto: may apply by itself. ask: needs a review. steps: guided, PC-Opti changes nothing. none: nothing to apply. */
+/** auto: may apply by itself. ask: needs a review. steps: guided, Lathe changes nothing. none: nothing to apply. */
 export type FixHandling = "auto" | "ask" | "steps" | "none"
 export type FixState = "open" | "fixed" | "fixed-auto" | "put-back" | "waiting"
 
@@ -187,7 +187,7 @@ const FINDINGS: ScanFinding[] = [
     evidence: ["Logged at the next start on 2, 11 and 19 December. Each crash came some time before that.", "Kernel-Power 41, stop codes 0x1A, 0x50 and 0x1A"], changes: [] },
   { id: "tdr", area: "Stability", severity: "warn", handling: "ask", state: "open", restart: true,
     title: "A graphics timeout override is set", line: "Microsoft says not to change TdrDelay outside driver work.",
-    why: "This value changes how long Windows waits before restarting a stuck graphics driver. Tweak guides often suggest it. It may be deliberate, so PC-Opti asks first.",
+    why: "This value changes how long Windows waits before restarting a stuck graphics driver. Tweak guides often suggest it. It may be deliberate, so Lathe asks first.",
     evidence: ["TdrDelay is 10. The Windows default is 2, used when the value is missing."],
     changes: [ch("registry", "GraphicsDrivers\\TdrDelay", "10", "(not set)")] },
   { id: "hz", area: "Settings", severity: "problem", handling: "ask", state: "open", restart: false,
@@ -197,7 +197,7 @@ const FINDINGS: ScanFinding[] = [
     changes: [ch("setting", "Display 1 refresh rate", "60 Hz", "165 Hz")] },
   { id: "proxy", area: "Settings", severity: "warn", handling: "ask", state: "open", restart: false,
     title: "Windows sends web traffic through a proxy", line: "Leave it if you or your work set this up.",
-    why: "A proxy can be deliberate, so PC-Opti asks first. If you do not recognise it, turn it off and run a malware scan.",
+    why: "A proxy can be deliberate, so Lathe asks first. If you do not recognise it, turn it off and run a malware scan.",
     evidence: ["A manual proxy server is on. The Windows default is off."],
     changes: [ch("registry", "Internet Settings\\ProxyEnable", "1", "0")] },
 ]
@@ -222,7 +222,7 @@ const OPINIONS: Opinion[] = [
 const CHANGES: ScanChange[] = [
   { when: "9 December, 14:10", what: "Wi-Fi driver changed from 9.1.4 to 9.2.0. First drop 5 hours later." },
   { when: "8 December, 21:32", what: "A Windows update was installed." },
-  { when: "1 December, 18:05", what: "PC-Opti changed the power plan. First blue screen the next day." },
+  { when: "1 December, 18:05", what: "Lathe changed the power plan. First blue screen the next day." },
 ]
 
 /** An invented scan. Real scans will come from the Rust collector through the same shape. */
@@ -234,7 +234,7 @@ export function sampleReport(o: ScanOptions, scenario: Scenario = "default"): Sc
   const unchecked: ScanNote[] = healthy ? [] : [
     { what: "Wi-Fi signal", reason: "Location access is off. Windows needs it to share Wi-Fi details." },
     ...(unread ? [
-      { what: "Crash log", reason: "Windows denied access. Run PC-Opti as administrator and scan again." },
+      { what: "Crash log", reason: "Windows denied access. Run Lathe as administrator and scan again." },
       { what: "Drive health", reason: "The drive took too long to answer." },
       { what: "Older Wi-Fi history", reason: "The log only goes back 12 days, so earlier drops would not show." },
     ] : []),
@@ -252,7 +252,7 @@ export function sampleReport(o: ScanOptions, scenario: Scenario = "default"): Sc
     outcomes: follow ? [
       { id: "c1", title: "Wi-Fi power saving turned off, 22 December", line: "14 drops in the 7 days before, 13 in the 7 days after.", verdict: "nochange", undoable: true, why: "The drops carried on at the same rate, so power saving was not the cause. Undoing it is safe." },
       { id: "c2", title: "Wi-Fi driver rolled back, 29 December", line: "13 drops in the 7 days before, none in the 7 days after.", verdict: "fixed", undoable: false, why: "The PC dropped about twice a day before, so 7 quiet days is a clear result." },
-      { id: "c3", title: "Memory speed profile turned off, 29 December", line: "No crashes in 7 days, but they came about 10 days apart before.", verdict: "early", undoable: false, why: "A quiet week could be luck. PC-Opti checks again on 28 January, after 30 days." },
+      { id: "c3", title: "Memory speed profile turned off, 29 December", line: "No crashes in 7 days, but they came about 10 days apart before.", verdict: "early", undoable: false, why: "A quiet week could be luck. Lathe checks again on 28 January, after 30 days." },
     ] : [],
     sentText: SENT_TEXT,
     gameRunning: scenario === "waiting",

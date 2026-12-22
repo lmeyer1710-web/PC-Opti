@@ -61,7 +61,7 @@ export function Benchmarks() {
             height={200}
             unit=" ms"
             data={current.frameTimes.filter((_, i) => i % 2 === 0).map((v, i) => ({ i, [current.label]: +v.toFixed(1), ...(vsBase ? { Baseline: +baseline.frameTimes[i * 2].toFixed(1) } : {}) }))}
-            series={[{ name: current.label, color: "cyan.5" }, ...(vsBase ? [{ name: "Baseline", color: "dark.2", strokeDasharray: "4 4" }] : [])]}
+            series={[{ name: current.label, color: "lathe.5" }, ...(vsBase ? [{ name: "Baseline", color: "dark.2", strokeDasharray: "4 4" }] : [])]}
           />
         </Stack>
       )}

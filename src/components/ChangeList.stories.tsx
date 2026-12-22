@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from "@storybook/react-vite"
 import { ChangeList } from "./ChangeList"
 
-const meta: Meta<typeof ChangeList> = { component: ChangeList, title: "PC-Opti/ChangeList" }
+const meta: Meta<typeof ChangeList> = { component: ChangeList, title: "Lathe/ChangeList" }
 export default meta
 type Story = StoryObj<typeof ChangeList>
 

@@ -7,7 +7,7 @@ export function FindingBadge({ finding }: { finding: Pick<ScanFinding, "state" |
   switch (finding.state) {
     case "fixed-auto": return <Badge variant="dot" color="green">Fixed for you</Badge>
     case "fixed": return <Badge variant="dot" color="green">Fixed</Badge>
-    case "put-back": return <Badge variant="dot" color="yellow">Put back</Badge>
+    case "put-back": return <Badge variant="dot" color="orange">Put back</Badge>
     case "waiting": return <Badge variant="dot" color="gray">Waiting</Badge>
     default: return <SeverityBadge severity={finding.severity} />
   }
@@ -21,7 +21,7 @@ export function OpinionBadge({ confidence }: { confidence: Opinion["confidence"]
 const verdicts: Record<Verdict, { color: string; label: string }> = {
   fixed: { color: "green", label: "Fixed" },
   nochange: { color: "gray", label: "No change" },
-  early: { color: "yellow", label: "Too early to tell" },
+  early: { color: "orange", label: "Too early to tell" },
 }
 export function VerdictBadge({ verdict }: { verdict: Verdict }) {
   return <Badge variant="dot" color={verdicts[verdict].color}>{verdicts[verdict].label}</Badge>

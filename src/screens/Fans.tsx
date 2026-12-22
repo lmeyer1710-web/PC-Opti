@@ -74,7 +74,7 @@ export function Fans() {
         }
       />
 
-      {!st.admin && <Alert color="yellow" title="Administrator needed">Start PC-Opti as administrator. Windows only lets administrators control fans.</Alert>}
+      {!st.admin && <Alert color="orange" title="Administrator needed">Start Lathe as administrator. Windows only lets administrators control fans.</Alert>}
       {st.error && !st.testRunning && <Alert color="red" title="The last test didn't finish">{st.error}</Alert>}
       {!ready && !st.testRunning && (
         <Text size="sm" c="dimmed">

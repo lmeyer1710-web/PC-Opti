@@ -52,7 +52,8 @@ for (const s of [...screens, ...scanStates]) {
     const digits = text.filter((e) => /\d/.test(e.textContent) && !cs(e).fontVariantNumeric.includes("tabular-nums")).length
     return { fonts: [...fonts], upper, spaced, gradients, shadows, rounded, primaries, digits }
   })
-  check(r.fonts.length === 1 && r.fonts[0] === "IBM Plex Sans", `${s}: one typeface (${r.fonts.join(", ")})`)
+  // IBM Plex Sans for text; JetBrains Mono only for the wordmark and large numbers.
+  check(r.fonts.includes("IBM Plex Sans") && r.fonts.every((f) => f === "IBM Plex Sans" || f === "JetBrains Mono"), `${s}: only the two Lathe typefaces (${r.fonts.join(", ")})`)
   check(r.upper.length === 0, `${s}: no all-caps eyebrows${r.upper.length ? ": " + r.upper.join(" | ") : ""}`)
   check(r.spaced.length === 0, `${s}: no letter-spaced labels${r.spaced.length ? ": " + r.spaced.join(" | ") : ""}`)
   check(r.gradients === 0, `${s}: no gradients`)

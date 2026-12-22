@@ -13,7 +13,7 @@ export function ChangelogModal() {
       {info && (
         <>
           <ScrollArea.Autosize mah="60vh" type="auto" offsetScrollbars>
-            {info.body ? <ReleaseNotes markdown={info.body} /> : <Text size="sm" c="dimmed">PC-Opti updated to {info.version}. The release notes could not be loaded right now.</Text>}
+            {info.body ? <ReleaseNotes markdown={info.body} /> : <Text size="sm" c="dimmed">Lathe updated to {info.version}. The release notes could not be loaded right now.</Text>}
           </ScrollArea.Autosize>
           <Group justify="space-between" mt="md">
             <Anchor size="sm" onClick={() => api.openReleasePage(info.tag).catch(() => {})}>View on GitHub</Anchor>

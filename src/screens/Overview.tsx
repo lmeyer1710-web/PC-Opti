@@ -33,7 +33,7 @@ export function Overview() {
 
       <Stack gap="sm">
         <Group gap="xl" align="flex-end">
-          <Metric value={score?.score ?? "–"} label="System score out of 100" size="xl" color="cyan" />
+          <Metric value={score?.score ?? "–"} label="System score out of 100" size="xl" color="lathe" />
           {worst && (
             <Stack gap={6} pb={4}>
               <Text size="sm">Biggest gain: <Text span fw={500}>{worst.label.toLowerCase()}</Text> <Text span c="dimmed">(+{worst.max - worst.points})</Text></Text>
@@ -52,7 +52,7 @@ export function Overview() {
               <DataList.Item key={f.label}>
                 <DataList.ItemLabel>{f.label}</DataList.ItemLabel>
                 <DataList.ItemValue>
-                  <Text size="sm" span c="yellow">{f.points}</Text>
+                  <Text size="sm" span c="orange">{f.points}</Text>
                   <Text size="sm" span c="dimmed"> / {f.max}</Text>
                 </DataList.ItemValue>
               </DataList.Item>
@@ -72,7 +72,7 @@ export function Overview() {
         <TrendChart
           label="CPU and GPU temperature over the last minute"
           data={history.map((h, i) => ({ i, CPU: r1(h.cpuTemp), GPU: r1(h.gpuTemp) }))}
-          series={[{ name: "CPU", color: "cyan.5" }, { name: "GPU", color: "dark.2", strokeDasharray: "4 4" }]}
+          series={[{ name: "CPU", color: "lathe.5" }, { name: "GPU", color: "dark.2", strokeDasharray: "4 4" }]}
           unit="°"
           yDomain={[30, 90]}
         />
