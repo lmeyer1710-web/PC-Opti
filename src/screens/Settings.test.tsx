@@ -1,4 +1,4 @@
-import { screen, waitFor } from "@testing-library/react"
+import { fireEvent, screen, waitFor } from "@testing-library/react"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { render } from "@/test/render"
 import { api } from "@/lib/api"
@@ -13,16 +13,20 @@ describe("Settings automatic-fix controls", () => {
     expect(screen.getByText("Settings Lathe leaves alone")).toBeTruthy()
   })
 
-  it("are hidden in the desktop app, where the scan applies nothing", async () => {
+  it("are shown in the desktop app and use the saved choice from the app", async () => {
     const base = await api.getSettings()
     ;(window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {}
     vi.spyOn(api, "getSettings").mockResolvedValue(base)
     vi.spyOn(api, "getUpdateStatus").mockResolvedValue({ current: "0.7.0", canInstall: false, message: "" } as never)
     vi.spyOn(api, "getClaudeKeyStatus").mockResolvedValue(false)
+    vi.spyOn(api, "getScanLevel").mockResolvedValue("ask")
+    const save = vi.spyOn(api, "setScanLevel").mockResolvedValue(undefined)
     render(<SettingsScreen />)
-    await waitFor(() => expect(screen.getByText("Restore point before changes")).toBeTruthy())
-    expect(screen.queryByText("Automatic fixes")).toBeNull()
-    expect(screen.queryByText("Settings Lathe leaves alone")).toBeNull()
+    expect(await screen.findByText("Automatic fixes")).toBeTruthy()
+    expect(screen.getByText("Settings Lathe leaves alone")).toBeTruthy()
+    await waitFor(() => expect((screen.getByLabelText("Automatic fixes") as HTMLSelectElement).value).toBe("ask"))
+    fireEvent.change(screen.getByLabelText("Automatic fixes"), { target: { value: "off" } })
+    expect(save).toHaveBeenCalledWith("off")
   })
 })
 
