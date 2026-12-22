@@ -145,6 +145,13 @@ impl<'a> Facts<'a> {
         (-5 * 60..=max_age).contains(&age)
     }
 
+    /// Whether the fact says when it was observed and that time is inside the last `days` days (a few minutes of
+    /// slack into the future, as for events). A fact with no observation time cannot be dated, so it is not recent.
+    pub fn observed_within(&self, id: &str, days: i64) -> bool {
+        let Some(at) = self.get(id).and_then(|f| f.observed_at.as_deref()).and_then(parse_time) else { return false };
+        (-5 * 60..=days * 86_400).contains(&(self.now - at))
+    }
+
     pub fn is_read(&self, id: &str) -> bool {
         self.get(id).is_some_and(|f| f.state.is_read())
     }

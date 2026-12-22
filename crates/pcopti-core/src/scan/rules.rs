@@ -241,10 +241,15 @@ fn wifi_new_driver(f: &Facts) -> Option<Finding> {
 }
 
 /// Watch mode logs, at the moment of a Wi-Fi drop, whether the router and an outside address answered a probe.
-/// If either did not, the fault is upstream of the adapter and its settings. Needs a probe that was read:
-/// a missing or unreadable `watch.*` fact says nothing.
+/// If either did not, the fault is upstream of the adapter and its settings. A probe counts only if it was read
+/// in this scan (same freshness as the fix gate) and was observed within the 30-day window: a missing,
+/// unreadable, undated or old probe says nothing.
 fn net_upstream_down(f: &Facts) -> Option<Finding> {
-    let down: Vec<String> = ["watch.router_ok", "watch.internet_ok"].into_iter().filter(|id| f.flag(id) == Some(false)).map(|s| s.to_string()).collect();
+    let down: Vec<String> = ["watch.router_ok", "watch.internet_ok"]
+        .into_iter()
+        .filter(|id| f.flag(id) == Some(false) && f.fresh(id, FRESH) && f.observed_within(id, WINDOW_DAYS))
+        .map(|s| s.to_string())
+        .collect();
     if down.is_empty() { None } else { finding("net.upstream-down", down) }
 }
 

@@ -74,7 +74,7 @@ fn dumps_off_without_a_page_file_is_not_fixed_automatically() {
 }
 
 fn probe(id: &str, value: serde_json::Value, state: &str) -> serde_json::Value {
-    json!({"id":id,"state":state,"value":value,"privacy":"send"})
+    json!({"id":id,"state":state,"value":value,"privacy":"send","observedAt":"2026-12-22T11:30:00Z"})
 }
 
 #[test]
@@ -100,4 +100,19 @@ fn answering_probes_or_unread_probes_say_nothing() {
 fn an_upstream_finding_never_allows_an_automatic_fix() {
     let r = run(&file(json!([probe("watch.router_ok", json!(false), "ok")])));
     assert!(r.automatic_fixes.is_empty());
+}
+
+#[test]
+fn old_undated_or_stale_probes_say_nothing() {
+    let with = |extra: serde_json::Value| {
+        let mut p = probe("watch.router_ok", json!(false), "ok");
+        p.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        run(&file(json!([p])))
+    };
+    // observed 12 weeks ago, never dated, dated in the future, or read long before this scan
+    assert!(with(json!({"observedAt":"2026-09-29T12:00:00Z"})).findings.is_empty());
+    assert!(with(json!({"observedAt":null})).findings.is_empty());
+    assert!(with(json!({"observedAt":"2026-12-23T12:00:00Z"})).findings.is_empty());
+    assert!(with(json!({"readAt":"2026-12-22T09:00:00Z"})).findings.is_empty());
+    assert_eq!(with(json!({})).findings.len(), 1);
 }
