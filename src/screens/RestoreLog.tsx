@@ -9,12 +9,16 @@ import { kindLabel, shortTarget } from "@/components/ChangeList"
 import { PageHeader } from "@/components/PageHeader"
 import { api, type LogEntry, type RestorePoint, type Tweak } from "@/lib/api"
 
+const PAGE = 100
+
 export function RestoreLog() {
   const [points, setPoints] = useState<RestorePoint[]>([])
   const [log, setLog] = useState<LogEntry[]>([])
   const [busy, setBusy] = useState(false)
   const [tweaks, setTweaks] = useState<Tweak[]>([])
   const [restoring, setRestoring] = useState<RestorePoint | null>(null)
+  // A long history draws a page at a time, so the screen stays quick however many changes there are.
+  const [shown, setShown] = useState(PAGE)
 
   const load = async () => {
     try { setPoints(await api.getRestorePoints()) } catch (e) { notifications.show({ color: "red", title: "Couldn't list restore points", message: String(e) }) }
@@ -53,7 +57,7 @@ export function RestoreLog() {
               </Table.Tr>
             </Table.Thead>
             <Table.Tbody>
-              {log.map((l, i) => (
+              {log.slice(0, shown).map((l, i) => (
                 <Reveal key={l.id} index={i}>{(st) => (
                 <Table.Tr style={st} opacity={l.reverted ? 0.5 : 1}>
                   <Table.Td c="dimmed">{when(l.time)}</Table.Td>
@@ -69,6 +73,11 @@ export function RestoreLog() {
               ))}
             </Table.Tbody>
           </Table>
+          {log.length > shown && (
+            <Button variant="default" mt="md" onClick={() => setShown((n) => n + PAGE)}>
+              Show {Math.min(PAGE, log.length - shown)} more
+            </Button>
+          )}
         </Tabs.Panel>
 
         <Tabs.Panel value="points">

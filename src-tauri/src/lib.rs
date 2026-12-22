@@ -274,6 +274,31 @@ async fn scan_games() -> Result<Vec<FoundGame>, String> {
     .await
 }
 
+/// The upscaler files in each installed game and any upgrade Lathe can verify. Read-only.
+#[tauri::command]
+async fn get_game_upgrades() -> Result<Vec<pcopti_core::upscaler_view::GameUpgrade>, String> {
+    blocking(|| {
+        // Scan the games first if that has not happened, so the list is the same one the other screens use.
+        if scanned().lock().unwrap_or_else(|e| e.into_inner()).is_none() {
+            let found = pcopti_win::games::scan()?;
+            let mut slot = scanned().lock().unwrap_or_else(|e| e.into_inner());
+            if slot.is_none() {
+                *slot = Some(found);
+            }
+        }
+        let games = scanned().lock().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or_default();
+        let running = pcopti_win::procs::running_exes()?;
+        pcopti_win::upscalers::scan(&games, &running)
+    })
+    .await
+}
+
+/// Backups of replaced files. Nothing is ever replaced yet, so the list is empty.
+#[tauri::command]
+async fn get_upgrade_backups() -> Result<Vec<serde_json::Value>, String> {
+    Ok(vec![])
+}
+
 /// Starts a scanned game through its store, or its exe from its own folder.
 #[tauri::command]
 async fn launch_game(id: String) -> Result<(), String> {
@@ -459,6 +484,8 @@ pub fn run() {
             fan_apply,
             fan_remove,
             scan_games,
+            get_game_upgrades,
+            get_upgrade_backups,
             launch_game,
             game_icon,
             watcher_status,
