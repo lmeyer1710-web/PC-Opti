@@ -89,6 +89,7 @@ fn finding_text(rule: &str) -> (&'static str, &'static str) {
         "hw.whea-corrected" => ("notice", "Windows corrected hardware errors three or more times in a week, after the first minute of startup."),
         "gpu.hang" => ("warning", "The graphics driver stopped responding three or more times in a week."),
         "gpu.tdr-override" => ("notice", "The graphics timeout setting (TDR) has been changed from Windows' default."),
+        "gpu.throttle" => ("notice", "At the moment of the scan the NVIDIA graphics card reported a thermal slowdown or power brake."),
         "wifi.driver-drops" => ("warning", "Most Wi-Fi disconnects were reported by the adapter driver, and the adapter reset itself or the drops rose after a driver change."),
         "wifi.after-sleep" => ("warning", "Most Wi-Fi disconnects happened within two minutes after the PC woke up."),
         "wifi.power-saving" => ("notice", "Wi-Fi adapter power saving is on, and most disconnects happened right after waking."),

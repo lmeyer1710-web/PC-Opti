@@ -46,6 +46,54 @@ jobs:
           if ($p.HasExited) { throw "App exited early with code $($p.ExitCode)" }
           Write-Host "App still running after 20 seconds (pid $($p.Id))"
           Stop-Process -Id $p.Id -Force
+      - name: Uninstall leaves nothing behind
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:LOCALAPPDATA 'PC-Opti'
+          $un = Get-ChildItem $dir -Filter 'uninstall*.exe' -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $un) { throw "uninstaller not found in $dir" }
+          Start-Process $un.FullName -ArgumentList '/S' -Wait
+          Start-Sleep -Seconds 5   # NSIS copies itself to temp and returns early
+          if (Get-ChildItem $dir -Recurse -ErrorAction SilentlyContinue | Where-Object { -not $_.PSIsContainer }) {
+            Get-ChildItem $dir -Recurse | Out-String | Write-Host
+            throw "files left behind in $dir"
+          }
+          Write-Host "Uninstalled cleanly"
+      - name: Upgrade over the previous release keeps working
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          # Install the newest published release, then the freshly built installer over it the way the updater does (/S /UPDATE).
+          $tag = gh release list --repo $env:GITHUB_REPOSITORY --limit 1 --json tagName --jq '.[0].tagName'
+          if (-not $tag) { Write-Host "No published release to upgrade from; skipping"; exit 0 }
+          New-Item -ItemType Directory -Force old | Out-Null
+          gh release download $tag --repo $env:GITHUB_REPOSITORY --pattern '*-setup.exe' --dir old
+          $old = Get-ChildItem old/*-setup.exe | Select-Object -First 1
+          if (-not $old) { Write-Host "Release $tag has no setup .exe; skipping"; exit 0 }
+          Write-Host "Old: $($old.Name)"
+          Start-Process $old.FullName -ArgumentList '/S' -Wait
+          $new = Get-ChildItem src-tauri/target/release/bundle/nsis/*-setup.exe | Select-Object -First 1
+          Start-Process $new.FullName -ArgumentList '/S','/UPDATE' -Wait
+          $app = Get-ChildItem "$env:LOCALAPPDATA\PC-Opti" -Filter *.exe | Where-Object { $_.Name -notmatch 'uninstall' } | Select-Object -First 1
+          if (-not $app) { throw "app missing after upgrade" }
+          $p = Start-Process $app.FullName -PassThru
+          Start-Sleep -Seconds 15
+          if ($p.HasExited) { throw "app exited after upgrade with code $($p.ExitCode)" }
+          Stop-Process -Id $p.Id -Force
+          Write-Host "Upgrade from $tag works"
+          $un = Get-ChildItem "$env:LOCALAPPDATA\PC-Opti" -Filter 'uninstall*.exe' | Select-Object -First 1
+          if ($un) { Start-Process $un.FullName -ArgumentList '/S' -Wait }
+      - name: MSI installs and uninstalls silently
+        shell: pwsh
+        run: |
+          $msi = Get-ChildItem src-tauri/target/release/bundle/msi/*.msi | Select-Object -First 1
+          if (-not $msi) { throw "No .msi was built" }
+          $i = Start-Process msiexec.exe -ArgumentList '/i', "`"$($msi.FullName)`"", '/qn', '/norestart', '/l*v', "$env:RUNNER_TEMP\msi-install.log" -Wait -PassThru
+          if ($i.ExitCode -notin 0, 3010) { Get-Content "$env:RUNNER_TEMP\msi-install.log" -Tail 40; throw "msi install exit $($i.ExitCode)" }
+          $u = Start-Process msiexec.exe -ArgumentList '/x', "`"$($msi.FullName)`"", '/qn', '/norestart', '/l*v', "$env:RUNNER_TEMP\msi-uninstall.log" -Wait -PassThru
+          if ($u.ExitCode -notin 0, 3010) { Get-Content "$env:RUNNER_TEMP\msi-uninstall.log" -Tail 40; throw "msi uninstall exit $($u.ExitCode)" }
+          Write-Host "MSI install and uninstall OK"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: PC-Opti-installers

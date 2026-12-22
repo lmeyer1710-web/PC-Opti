@@ -5,6 +5,7 @@
 //! trait; the app implements it with the real registry and the tests with memory.
 
 pub mod games;
+pub mod history;
 pub mod journal;
 pub mod radar;
 pub mod radar_view;
@@ -14,6 +15,8 @@ pub mod restore_frequency;
 pub mod scan;
 pub mod tweaks;
 pub mod updates;
+pub mod upscaler_view;
+pub mod upscalers;
 pub mod watcher;
 
 pub use journal::{apply, revert, Journal, JournalEntry};
