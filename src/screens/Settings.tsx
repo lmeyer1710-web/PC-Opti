@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react"
 import { Button, Divider, Group, List, Modal, NativeSelect, NumberInput, PasswordInput, SegmentedControl, Stack, Switch, Text, Title } from "@mantine/core"
 import { PageHeader } from "@/components/PageHeader"
 import { SettingRow } from "@/components/SettingRow"
-import { api, type Settings, type UpdateStatus } from "@/lib/api"
+import { api, type SelfCost, type Settings, type UpdateStatus } from "@/lib/api"
 import { getMotionSetting, setMotionSetting } from "@/lib/motion"
 import { notifications } from "@mantine/notifications"
 import { LEVEL_HINT, type AutoFixLevel } from "@/lib/scan"
@@ -19,6 +19,14 @@ export function SettingsScreen() {
   const [keySaved, setKeySaved] = useState<boolean | null>(null)
   const [keyDraft, setKeyDraft] = useState("")
   const [keyError, setKeyError] = useState<string | null>(null)
+  const [cost, setCost] = useState<SelfCost | null>(null)
+  // Lathe's own cost, looked at every 5 s while this screen is open and visible, and not at all otherwise.
+  useEffect(() => {
+    const look = () => { if (!document.hidden) api.getSelfCost().then(setCost, () => setCost(null)) }
+    look()
+    const t = window.setInterval(look, 5000)
+    return () => window.clearInterval(t)
+  }, [])
   useEffect(() => {
     api.getSettings().then(setS); api.getUpdateStatus().then(setU)
     api.getScanLevel().then(setLevel, () => setLevel("ask"))
@@ -120,6 +128,14 @@ export function SettingsScreen() {
         <Divider />
         <SettingRow label="Sensor refresh" labelFor="refresh">
           <NumberInput id="refresh" w={120} suffix=" ms" min={250} max={5000} step={250} value={s.refreshMs} onChange={(v) => up({ refreshMs: Number(v) || 1000 })} />
+        </SettingRow>
+        <Divider />
+        <SettingRow label="What Lathe uses" hint={cost ? `${cost.sample ? "Sample, not measured. " : ""}Lathe and its web view, ${cost.processes} processes. Memory is an upper estimate, because the web view's processes share some of it. Budget while idle: ${cost.memoryBudgetMb} MB and ${cost.cpuBudgetPercent}% of one core.` : "Not available"}>
+          {cost && (
+            <Text size="sm" ff="monospace" c={cost.overBudget ? "red" : undefined}>
+              {cost.memoryMb} MB · {cost.cpuPercent === null ? "measuring" : `${cost.cpuPercent.toFixed(1)}% CPU`}
+            </Text>
+          )}
         </SettingRow>
         </Stack>
       </Stack>
