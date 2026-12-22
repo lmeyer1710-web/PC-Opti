@@ -9,7 +9,7 @@ from datetime import datetime, timedelta
 ROOT = pathlib.Path(__file__).resolve().parent
 NOW = datetime(2026, 12, 22, 12, 0, 0)
 # Names the collector does not write yet; follow fact-format.md once they are added.
-PROVISIONAL = ("gpu.config.tdr_", "boot.option", "driver.verifier.drivers", "disk.event", "journal.change", "wifi.adapter_reset", "hw.whea#20", "hw.whea#46")
+PROVISIONAL = ("disk.health", "disk.wear", "disk.media_errors", "boot.time", "gpu.config.tdr_", "boot.option", "driver.verifier.drivers", "disk.event", "journal.change", "wifi.adapter_reset", "hw.whea#20", "hw.whea#46")
 STATES = {"ok", "not_set", "denied", "unsupported", "timeout", "error"}
 
 def ts(**ago): return (NOW - timedelta(**ago)).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -90,6 +90,9 @@ def main():
     rule("gpu.hang", [gpu([10, 40, 70, 100])], [gpu([10])], ["gpu.timeout"], "Four timeouts in 7 days", "One timeout")
     rule("gpu.tdr-override", [fact("gpu.config.tdr_delay", 10)], [], ["gpu.config.tdr_delay"], "TdrDelay is 10",
          "Value absent, so Windows uses its default")
+    rule("gpu.throttle", [fact("gpu.throttle#nvidia-1", ["power_cap", "thermal_hw"])], [fact("gpu.throttle#nvidia-1", ["power_cap"])], ["gpu.throttle#nvidia-1"],
+         "Card reports a hardware thermal slowdown", "Only a power cap, which is normal under load")
+    scan("rules/gpu.throttle/near-miss-2", [fact("gpu.throttle#nvidia-1", None, state="unsupported")], [], "No NVIDIA tool: not checked, never passed")
     rule("wifi.driver-drops", [drops(drv_drops), reset([5, 17, 29])], [drops(drv_drops)], ["wifi.disconnected", "wifi.adapter_reset"],
          "12 of 14 reported by the driver, and the adapter reset itself", "Same drops with no second sign")
     scan("rules/wifi.driver-drops/near-miss-2", [drops([(12 * i + 5, USER) for i in range(12)] + [(30.5, DRIVER), (60.5, DRIVER)]), reset([5, 17, 29])], [],
@@ -104,6 +107,16 @@ def main():
     rule("svc.disabled", [fact("svc.start#Dhcp", 4)], [fact("svc.start#Dhcp", 3)], ["svc.start#Dhcp"], "DHCP is disabled", "DHCP is on demand", auto=["svc.start#Dhcp"])
     rule("boot.nondefault", [fact("boot.option#testsigning", True)], [fact("boot.option#testsigning", False)], ["boot.option#testsigning"], "Test signing on", "Present but off")
     rule("driver.verifier-on", [fact("driver.verifier.drivers", ["example.sys"])], [], ["driver.verifier.drivers"], "Verifier watches a driver", "Not configured")
+    dh = lambda n, h, w=10, e=0: [fact(f"disk.health#disk-{n}", h, "cim:MSFT_PhysicalDisk"), fact(f"disk.wear#disk-{n}", w, "cim:MSFT_StorageReliabilityCounter"), fact(f"disk.media_errors#disk-{n}", e, "cim:MSFT_StorageReliabilityCounter")]
+    rule("disk.health", dh(1, "Warning"), dh(1, "Healthy"), ["disk.health#disk-1"], "The drive says Warning", "Healthy, 10% worn, no errors")
+    scan("rules/disk.health/media-errors", dh(1, "Healthy", 10, 4), [("disk.health", ["disk.media_errors#disk-1"])], "Healthy status but 4 uncorrected errors")
+    scan("rules/disk.health/worn", dh(1, "Healthy", 93) + dh(2, "Healthy"), [("disk.health", ["disk.wear#disk-1"])], "One of two drives 93% worn; the other is quiet")
+    scan("rules/disk.health/denied", [fact("disk.health#disk-1", None, state="denied"), fact("disk.wear#disk-1", None, state="denied")], [], "Reliability counters denied without admin: not checked, never passed")
+    bt = lambda recs: group("boot.time", "Microsoft-Windows-Diagnostics-Performance", 100, [(d * 24, dict(BootTime=str(ms))) for d, ms in recs])
+    rule("boot.slower", [bt([(1, 90000), (3, 95000), (5, 88000), (8, 40000), (12, 42000), (16, 39000), (20, 41000)])], [bt([(1, 56000), (3, 57000), (5, 55000), (8, 40000), (12, 41000), (16, 39000)])],
+         ["boot.time"], "Newest three starts about 90 s after steady 40 s starts", "Newest three 56 s: 1.4 times slower and 16 s more, under both limits")
+    scan("rules/boot.slower/one-odd-start", [bt([(1, 120000), (3, 40000), (5, 41000), (8, 40000), (12, 42000), (16, 39000)])], [], "One slow start among steady ones")
+    scan("rules/boot.slower/too-few", [bt([(1, 90000), (3, 95000), (5, 88000), (8, 40000), (12, 42000)])], [], "Only five starts: not enough to compare")
     rule("disk.errors", [disk([2 * i + 1 for i in range(41)])], [disk([5])], ["disk.event#153"], "41 retries on one drive", "One retry in 30 days")
     rule("self.tweak-suspect", [journal([(210, "hags")]), kp41([(50, 0, 0), (200, 0, 0)])], [journal([(273, "hags")]), kp41([(50, 0, 0), (200, 0, 0)])],
          ["journal.change@0", "crash.unclean_restart@1"], "First failure 10 hours after a PC-Opti change", "First failure 73 hours after",
@@ -196,15 +209,23 @@ def check():
             if not inst: return False
             t = inst[0]; b = len([a for a, _ in dr if a > t]) / max((30 * 24 * H - t) / (24 * H), 1); c = [a for a, _ in dr if a <= t]
             return len(c) >= 5 and len(c) / (t / (24 * H)) >= 2 * b
+        def slower(rs):
+            t = [int(x["BootTime"]) for _, x in sorted(rs, key=lambda r: r[0]) if x.get("BootTime", "").isdigit() and int(x["BootTime"]) > 0]
+            if len(t) < 6: return False
+            med = lambda v: sorted(v)[len(v) // 2]
+            a, b = med(t[:3]), med(t[3:])
+            return a * 2 >= b * 3 and a - b >= 20000
         got = {r for r, on in {
             "crash.bugcheck": recs("crash.bugcheck") or [1 for _, x in k41 if x.get("BugcheckCode", "0") != "0"], "crash.power-loss": len(loss) >= 2, "crash.freeze": len(froze) >= 2,
+            "disk.health": any((k.startswith("disk.health#") and v["value"] in ("Warning", "Unhealthy")) or (k.startswith("disk.media_errors#") and (v["value"] or 0) > 0) or (k.startswith("disk.wear#") and (v["value"] or 0) >= 90) for k, v in F.items()),
             "crash.no-evidence": val("crash.config.dump_type") == 0, "hw.whea-fatal": any(recs(f"hw.whea#{n}") for n in (18, 20, 46)),
             "hw.whea-corrected": len([a for a, _ in recs("hw.whea#17", 7) if not timedelta(0) <= (NOW - a) - boot <= H / 60]) >= 3,
-            "gpu.hang": len(recs("gpu.timeout", 7)) >= 3, "gpu.tdr-override": val("gpu.config.tdr_delay") is not None,
+            "gpu.hang": len(recs("gpu.timeout", 7)) >= 3, "gpu.throttle": any(k.startswith("gpu.throttle#") and v["state"] == "ok" and set(v["value"]) & {"thermal_hw", "thermal_sw", "power_brake"} for k, v in F.items()), "gpu.tdr-override": val("gpu.config.tdr_delay") is not None,
             "wifi.driver-drops": most([1 for _, x in dr if x["ReasonCode"] in ("229378", "229387", "229388", "229391")]) and bool(rose() or recs("wifi.adapter_reset")), "wifi.after-sleep": most(slept),
             "wifi.power-saving": val("wifi.adapter.power_off_allowed#adapter-1") == "Enabled" and most(slept), "wifi.new-driver": rose(),
             "svc.disabled": any(v["value"] == 4 for k, v in F.items() if k.startswith("svc.start#")), "boot.nondefault": val("boot.option#testsigning"),
             "driver.verifier-on": val("driver.verifier.drivers"), "disk.errors": len(recs("disk.event#153", 7)) >= 3,
+            "boot.slower": slower(recs("boot.time")),
             "self.tweak-suspect": fails and any(timedelta(0) < j - max(fails) <= 72 * H for j, _ in recs("journal.change")),
         }.items() if on}
         want = {x["rule"] for x in e["findings"]}

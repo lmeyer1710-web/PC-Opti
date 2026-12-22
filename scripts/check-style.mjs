@@ -4,7 +4,7 @@ import { readFileSync, readdirSync, statSync } from "node:fs"
 import { join } from "node:path"
 
 const base = process.env.BASE_URL ?? "http://localhost:1420"
-const screens = ["overview", "health", "optimizations", "benchmarks", "fans", "radar", "profiles", "restore", "settings"]
+const screens = ["overview", "health", "optimizations", "benchmarks", "fans", "radar", "profiles", "upgrades", "restore", "settings"]
 let failed = 0
 const check = (ok, msg) => { console.log(`${ok ? "PASS" : "FAIL"}  ${msg}`); if (!ok) failed++ }
 
@@ -43,8 +43,9 @@ async function reach(name) {
   await page.getByRole("button", { name: "Scan again" }).waitFor({ timeout: 15000 })
   await page.waitForTimeout(400)
 }
-for (const s of [...screens, ...scanStates]) {
-  if (s.startsWith("scan:")) await reach(s); else { await page.goto(`${base}/#/${s}`); await page.waitForTimeout(900) }
+for (const s of [...screens, ...scanStates, "restore: timeline"]) {
+  if (s === "restore: timeline") { await page.goto(`${base}/#/restore`); await page.waitForTimeout(600); await page.getByRole("tab", { name: "Timeline" }).click(); await page.waitForTimeout(900) }
+  else if (s.startsWith("scan:")) await reach(s); else { await page.goto(`${base}/#/${s}`); await page.waitForTimeout(900) }
   const r = await page.evaluate(() => {
     const els = [...document.querySelectorAll("body *")].filter((e) => e.getClientRects().length)
     const cs = (e) => getComputedStyle(e)
@@ -70,6 +71,14 @@ for (const s of [...screens, ...scanStates]) {
   check(r.primaries <= 1, `${s}: ${r.primaries} primary button(s)`)
   check(r.digits === 0, `${s}: tabular figures on every number`)
 }
+// The game upgrade preview drawer: one primary button.
+await page.goto(`${base}/#/upgrades`)
+await page.waitForTimeout(600)
+await page.getByRole("button", { name: "Preview" }).click()
+await page.locator("[role=dialog]").first().waitFor()
+await page.waitForTimeout(400)
+check((await page.locator("[role=dialog] .mantine-Button-root:not([data-variant])").count()) === 1, "upgrade preview: one primary button")
+await page.keyboard.press("Escape")
 await page.goto(`${base}/#/optimizations`)
 await page.waitForTimeout(600)
 await page.getByRole("button", { name: /Select the \d+ recommended/ }).click()

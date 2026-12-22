@@ -1,82 +1,124 @@
 # Lathe
 
-_Formerly PC-Opti. The installer file, install folder and repository keep the old name for now so existing installs keep updating._
+_Formerly PC-Opti. The installer file, the install folder and this repository keep the old name for now, so existing installs keep working._
 
-A Windows gaming PC optimizer for an NVIDIA GPU + AMD CPU rig. Desktop app built with **Tauri 2 + React + TypeScript + Vite + [Mantine](https://mantine.dev)**, themed in `src/theme.ts` and governed by [`style.md`](style.md).
+Lathe is a Windows desktop app that finds what is holding a gaming PC back and lets you fix it, one visible change at a time. It is growing into a **command center** for one PC: its status, its games, its fans and tools, and a history of what changed, all in one place, with no account and nothing sent anywhere. It is built for single-player gaming on an NVIDIA GPU with an AMD CPU, but the scan and most checks work on any Windows 10 or 11 PC.
 
-> Status: preview. v0.7.0 adds a read-only full PC scan (Health check) with an optional Claude explanation; it reports problems and applies no fixes yet. Everything else below still describes the app.
->
-> UI preview. Every system call goes through a typed mock API (`src/lib/api.ts`) with realistic data, so the whole app runs in a browser. Rust wiring (registry, services, power plans, NVAPI, sensors) comes next, behind the same API.
+> **Preview.** Lathe is pre-release software. Releases are published as pre-releases, and most of it has run only on test machines, not on a wide range of real PCs. Read "What is preview" below before you trust it with a PC you can't afford to restore.
 
-## Screens
+Project site: <https://lmeyer1710-web.github.io/PC-Opti/> (once GitHub Pages is switched on for `/docs`).
 
-| | |
+## What it does
+
+- **Health check.** A quick check of the usual suspects (refresh rate, Resizable BAR, drivers, RAM speed, game drive, startup load, Memory Integrity), each with a plain explanation and what to do about it.
+- **Full scan.** A deeper look at crashes, Wi-Fi drops, disk and driver trouble. The scan itself is **read-only**: it reports and explains. After it, Lathe can fix up to four wrong settings (next release), never on the first scan of a PC, with a restore point first and an Undo for each. [How the scan works](docs/guide/scan.md).
+- **Optimizations.** A table of tweaks (power, NVIDIA, AMD, network, services, visual effects). Eleven can be applied today; the rest are marked "Coming in a later version". Each shows exactly what it changes, how risky it is and whether it is applied. Nothing is applied until you press **Apply selected** and read the list of exact changes. [Optimizations](docs/guide/undo-and-restore.md#applying-tweaks).
+- **Restore & log.** Windows restore points, plus a log of every change Lathe made, each with a **Revert**. [Undo and restore points](docs/guide/undo-and-restore.md).
+- **Game profiles.** Tweaks that apply only while a given game runs, and are put back when it closes.
+- **Fans and live sensors.** A real fan test and control, and live CPU and GPU load, clocks, temperature (NVIDIA GPU) and memory.
+- **Benchmarks (not real yet).** The screen compares frame-time runs against a baseline and, in the next release, says whether a change moved the numbers more than run-to-run noise ("Did it help?"). **The runs it shows are simulated sample data, not measured on your PC.** Recording real runs comes later. [Benchmarks](docs/guide/benchmarks.md).
+- **WiFi radar (preview).** Watches how the signal of the networks your PC already sees changes, and shows when something moves near the PC. [WiFi radar](docs/guide/radar.md).
+
+## Install
+
+1. Open the [Releases page](https://github.com/lmeyer1710-web/PC-Opti/releases) and download the newest `PC-Opti_<version>_x64-setup.exe` (the installer keeps the old name for now). An `.msi` may be attached as well; the setup `.exe` is the one to use.
+2. Run it. It installs for your user only, to `%LOCALAPPDATA%\PC-Opti`, with no administrator prompt.
+3. **Windows SmartScreen will say "Windows protected your PC".** The installer is not code-signed yet, so Windows doesn't know the publisher. Click **More info**, then **Run anyway**. If you'd rather check first, GitHub shows a SHA-256 next to each file on the release page; compare it with `Get-FileHash <file>` in PowerShell.
+4. Start Lathe from the Start menu. The first time, a short welcome says that Lathe checks the PC, makes a restore point before changing anything, and lets you revert changes. **Run a health check** or **Not now**.
+
+Some features need administrator rights (restore points, services, fan control). Lathe tells you when it does.
+
+Copies of 0.6.x to 0.8.0 can't update themselves. Install a newer version by hand over them; your settings and log are kept.
+
+## Updates
+
+Lathe **checks** GitHub for a newer release each time it starts and tells you in Settings when there is one. **Installing updates automatically is off by default.** With it off, **Install now** in Settings installs it when you choose. With it on, Lathe downloads the installer, checks it against the SHA-256 GitHub reports, installs it silently and restarts.
+
+The installer isn't code-signed, so protect the GitHub account that publishes releases: whoever can publish a release can ship code to every install. The details and the limits of that check are in [`docs/updates.md`](docs/updates.md). The silent install and restart have not yet been proven on a real PC.
+
+## Privacy
+
+- **The scan runs on your PC.** The collector only reads. It changes no setting, service, driver, log or registry value. Fixes are a separate, logged step.
+- **Claude is optional and opt-in.** If you save a Claude API key and tick "Ask Claude", Lathe first shows you the **exact text** it would send and lets you press **Skip Claude**. Your name, the PC's name, Wi-Fi names, addresses and serial numbers are left out or replaced (a network becomes `network-1`). Nothing is sent without your press of **Send**.
+- **The API key** is stored in Windows Credential Manager for your account. It is never shown again and never given to the app's web view.
+- **No uploads of crash dumps or logs.** Claude's answers are shown as opinions and never run anything: Lathe doesn't run commands an AI wrote.
+- **WiFi radar** reads signal strength only on your PC, never reads or sends network names off it, and needs no admin rights. Windows may ask for the location permission, because that is how Windows gates Wi-Fi scanning.
+- **Updates** send plain requests to `api.github.com`; the only thing identifying is the `PC-Opti-updater/<version>` user agent.
+- There is no account, no analytics and no tracking.
+
+## Where it is heading
+
+Lathe is moving from a list of tweaks to a place you run your PC from. What that looks like, and how far along each part is:
+
+| Part | State |
 |---|---|
-| **Overview** | Live CPU/GPU temperature, load and clocks, a 60-second 1px temperature graph, memory, power plan, drivers and a system score, in one seamed telemetry panel. |
-| **Optimizations** | Ruled table of tweaks grouped by Power, GPU / NVIDIA, CPU / AMD, Network, Windows services and Visual effects, with what each changes, risk, status and a switch. One primary action: **Apply selected**. Anything that edits the registry or a service opens a dialog listing the exact changes, with **Create restore point first** checked. |
-| **Game profiles** | Detected games, each with the tweaks applied only while that game runs (session, NVIDIA, CPU). |
-| **Restore & log** | Restore points, and a timestamped log of every registry/setting change with a revert action. |
-| **Settings** | Start with Windows, restore-point default, telemetry refresh, temperature unit, game watcher, automatic updates and the update check, Claude API key. |
+| **Home:** one sentence about the PC, what needs a look, quick actions, recent changes, your games | Built, next release |
+| **Games:** one page per game with its profile, upscaler files and last crash | In review |
+| **Game upgrades:** newer DLSS, FSR and XeSS files, verified, backed up and reversible | Built, next release |
+| **Timeline:** what changed since the PC was fine | Built, next release |
+| **Special projects:** WiFi radar, Desk sonar, Block City load test and more | Radar and the Block City load test built; Desk sonar in review; others planned. [Details](docs/guide/special-projects.md) |
+| **Startup manager, support report, save backup, tool launcher** | Planned |
 
-Screenshots of every screen at 1440x900 and 1280x720 are in [`screenshots/`](screenshots).
+What stays fixed as it grows: nothing changes without showing you first, everything has an undo, nothing leaves the PC without your say-so. [What Lathe never does](docs/guide/what-lathe-never-does.md).
 
-## Run it
+## What is preview
+
+Said plainly, so nothing here surprises you:
+
+- **Automatic fixes are new** (next release) and have not run on a real PC yet. The scan itself only reads.
+- **Little has been run on real Windows PCs so far.** The scan, the radar and the automatic update install were built and tested mostly on test machines and by reading the code. Compare what the scan reports with what you see in Windows (Event Viewer, Device Manager) before you act on it.
+- **The radar is a preview.** It senses movement near the PC from how the signal wobbles. It doesn't know who or what moved, and it can false-alarm on a noisy link.
+- **Not code-signed.** SmartScreen will warn, and antivirus may too.
+- **Some screens still show sample data, in the desktop app too.** The sidebar shows an orange **Mock data** badge while any of it is on screen. Real today: system info, health checks, the scan, restore points, the change log, fans, live sensors, game detection and profiles, the WiFi radar, and 11 registry tweaks (power throttling, hardware GPU scheduling, MMCSS, timer resolution, network throttling, Xbox Game Bar recording, visual effects, Game Mode, windowed-game optimizations, multiplane overlay, transparency). Still sample data: Benchmarks. The other tweaks in Optimizations are listed but marked unavailable ("Coming in a later version") and can't be applied.
+- **Windows only.** In a normal browser the whole app shows made-up sample data, labelled as such.
+- **No promise of more FPS.** Lathe doesn't promise numbers. Real benchmark recording isn't built yet, so measure with your own tool (for example PresentMon) before and after a change.
+
+## Run it from source
 
 ```bash
 npm install
-npm run dev          # browser preview at http://localhost:1420
+npm run dev          # browser preview at http://localhost:1420 (sample data)
 npm run tauri dev    # desktop window (needs Rust and the Tauri prerequisites)
 ```
 
-## Design rules
-
-[`style.md`](style.md) is the source of truth: stock Mantine components, one theme file, the few most important numbers per screen with details on click, no eyebrows or boxes, short copy, one primary button per screen. The layout is specified in [`docs/layout-spec.md`](docs/layout-spec.md).
-
-Checks:
+Checks, all run in CI on every push:
 
 ```bash
-npm run screenshots     # Playwright (system Chrome): every screen at both sizes into screenshots/
-npm run check:style     # source + computed-style audit: library-only, CSS budget, eyebrows,
-                        # shadows, gradients, radius, primaries, tabular numbers
-npm test                # component tests (each renders its Storybook story)
+npm run build           # type-check and build
+npm test                # component tests
+npm run check:style     # source and computed-style audit against style.md
+npm run screenshots     # Playwright: every screen at 1440x900 and 1280x720
 npm run storybook       # component catalogue at http://localhost:6006
 ```
-
-CI runs the type-check, build, tests and style audit on every push.
 
 ## Project layout
 
 ```
 src/theme.ts         every visual token (the only place the look changes)
-src/components/      PageHeader, Metric, TrendChart, ChangeList, ChangeDialog, SettingRow, Severity
-                     (each with a .stories.tsx and a .test.tsx)
-src/screens/         the seven screens
-src/lib/api.ts       typed mock API (swap for Tauri commands)
-.storybook/          Storybook with the app theme
+src/screens/         the screens
+src/components/      shared components, each with a story and a test
+src/lib/api.ts       the typed API: real Tauri commands in the app, sample data in a browser
+crates/pcopti-core   pure logic: tweaks, scan rules, radar, updates (tested on any OS)
+crates/pcopti-win    Windows-only code: registry, restore points, Wi-Fi, updater
+crates/pcopti-ai     the optional Claude step
 src-tauri/           Tauri 2 shell
+docs/                guides, the project site and design notes
 ```
 
-## What's new (next release)
+The look is governed by [`style.md`](style.md): stock Mantine components, one theme file, yellow `#facc15` on near-black, one primary button per screen, short copy.
 
-- **Automatic updates.** Lathe checks GitHub for a newer release at every start, downloads the installer, checks it, installs it silently and restarts itself, with no prompts. Turn it off with **Settings > Install updates automatically**; **Check now** is there too. How it works and what it trusts: [`docs/updates.md`](docs/updates.md).
-- **Release notes after an update.** The first time you open a new version, a window shows that release's notes from GitHub.
+## Documentation
 
-## What's new in 0.5
-
-- **Rebuilt on Mantine.** Every screen uses stock Mantine components (with `@mantine/charts` and `@mantine/notifications`). The look is set in one theme file, `src/theme.ts`. The hand-styled shadcn/Tailwind layer is gone.
-- **Less on screen.** Each screen shows its few most important numbers; details open on click. No eyebrows, no boxes, short copy.
-- **Standards.** `style.md` sets the rules. Shared components have Storybook stories (`npm run storybook`) and tests (`npm test`). `npm run check:style` checks the running app for slop tells.
-- Health check fixes several findings in one step; settings save automatically.
-
-## What's new in 0.4
-
-- **Health check:** finds what's actually holding the PC back (refresh rate, Resizable BAR, drivers, RAM speed, game drive, startup load) and fixes it, after showing the exact changes. BIOS-only fixes get the steps and a "Restart into BIOS" option.
-- **Benchmarks:** record 60 s PresentMon runs per game and compare average FPS, 1% and 0.1% lows, stutters and latency against a baseline, with a frame-time graph.
-- **Score breakdown:** the Overview score is split into factors; any factor short of full marks opens the finding behind it.
-- **Optimizations:** search (names and registry keys), "Select recommended", an inline list of exact changes per row, and Revert on applied rows.
-- **Activity line:** the top bar confirms every action, with a link to the log.
-
-See `docs/review.md` for the review that drove these changes.
+- [Full scan](docs/guide/scan.md)
+- [Benchmarks and "Did it help?"](docs/guide/benchmarks.md)
+- [WiFi radar](docs/guide/radar.md)
+- [Undo and restore points](docs/guide/undo-and-restore.md)
+- [What Lathe never does](docs/guide/what-lathe-never-does.md)
+- [Special projects](docs/guide/special-projects.md)
+- [Glossary](docs/guide/glossary.md)
+- [FAQ](docs/guide/faq.md)
+- [How updates work](docs/updates.md)
+- [Layout spec](docs/layout-spec.md)
 
 ## License
 
