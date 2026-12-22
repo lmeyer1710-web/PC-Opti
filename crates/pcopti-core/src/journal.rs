@@ -224,6 +224,9 @@ pub fn revert(reg: &mut dyn Registry, journal: &mut Journal, entry_id: &str) -> 
                 };
                 if rest.is_empty() && e.before.is_none() {
                     reg.delete(e.hive, &e.path, &e.name)?;
+                } else if let (true, Some(b)) = (rest.is_empty(), e.before.as_ref().filter(|b| !matches!(b, RegValue::Str(_)))) {
+                    // The value was not a plain string before (odd, but possible): put back exactly what was there.
+                    reg.set(e.hive, &e.path, &e.name, b)?;
                 } else {
                     reg.set(e.hive, &e.path, &e.name, &RegValue::Str(rest))?;
                 }
