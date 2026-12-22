@@ -281,6 +281,12 @@ async fn get_power_plan() -> Result<pcopti_core::power_plan::PowerPlanView, Stri
     blocking(pcopti_win::power_plan::read).await
 }
 
+/// How full the graphics card's memory is across the whole PC. Read-only; never one program's counter.
+#[tauri::command]
+async fn get_vram() -> Result<pcopti_core::vram::VramView, String> {
+    blocking(pcopti_win::vram::read).await
+}
+
 /// The scanned games, scanning once if that has not happened yet.
 fn games_scanned() -> Result<Vec<FoundGame>, String> {
     if scanned().lock().unwrap_or_else(|e| e.into_inner()).is_none() {
@@ -450,6 +456,28 @@ async fn open_game_folder(id: String) -> Result<(), String> {
     blocking(move || pcopti_win::launch::open_folder(&scanned_game(&id)?)).await
 }
 
+/// What Lathe's own data files take on disk.
+#[tauri::command]
+async fn get_data_sizes() -> Result<Vec<pcopti_core::retention::Row>, String> {
+    blocking(|| Ok(pcopti_win::retention::report(&journal_path().parent().map(PathBuf::from).unwrap_or_default()))).await
+}
+
+/// How many old log lines and scan snapshots "older than N days" (30, 90, 180 or 365) would remove. Writes nothing.
+#[tauri::command]
+async fn preview_trim(days: u32) -> Result<pcopti_core::retention::Preview, String> {
+    blocking(move || pcopti_win::retention::preview(&journal_path().parent().map(PathBuf::from).unwrap_or_default(), days)).await
+}
+
+/// Removes them, after the screen showed the numbers. Undoable changes and "PC was fine here" snapshots stay.
+#[tauri::command]
+async fn trim_old_data(days: u32) -> Result<pcopti_core::retention::Preview, String> {
+    blocking(move || {
+        let _g = WRITE_LOCK.lock().map_err(|_| "Lathe is busy. Try again.".to_string())?;
+        pcopti_win::retention::trim(&journal_path().parent().map(PathBuf::from).unwrap_or_default(), days)
+    })
+    .await
+}
+
 fn icon_cache_file(g: &FoundGame) -> PathBuf {
     // The exe's size and time are part of the key, so a game update with a new icon is re-read.
     let stamp = std::fs::metadata(std::path::Path::new(&g.install_dir).join(&g.exe))
@@ -613,8 +641,9 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            history::get_timeline, history::get_since_fine, history::get_reset_tweaks, history::get_history_snapshots, history::mark_fine, history::clear_fine,
+            history::get_timeline, history::get_whats_new, history::get_since_fine, history::get_reset_tweaks, history::get_history_snapshots, history::mark_fine, history::clear_fine,
             app_version,
+            get_data_sizes, preview_trim, trim_old_data,
             get_gpu_preferences,
             tray::get_tray_enabled, tray::set_tray_enabled, tray::set_tray_status,
             is_elevated,
@@ -651,6 +680,7 @@ pub fn run() {
             get_shader_cache,
             get_game_upgrades,
             get_power_plan,
+            get_vram,
             get_upgrade_backups,
             apply_upgrade,
             get_running_tools,
