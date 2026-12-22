@@ -227,11 +227,10 @@ export interface ScanHooks {
 export const isTauri = () => typeof window !== "undefined" && "__TAURI_INTERNALS__" in window
 
 /**
- * True when some screens still show sample data. In the desktop app the system info, health checks,
- * eleven registry tweaks, change log and restore points are real; benchmarks, game profiles and the
- * live sensors are still samples. In the browser everything is a sample.
+ * Sample data exists only for the browser preview, where every screen says so. The desktop app shows
+ * what the PC really reports, or an honest "not available". Nothing in the desktop app may be made up:
+ * `src/lib/noMock.test.tsx` fails if an api call returns browser sample data there.
  */
-export const usingMockData = true
 let upgradeState: GameUpgrade[] = structuredClone(sampleUpgrades)
 let backupState: UpgradeBackup[] = structuredClone(sampleBackups)
 
@@ -579,6 +578,8 @@ export function getTelemetryHistory(seconds = 60): Telemetry[] {
 export function subscribeTelemetry(cb: (s: Telemetry) => void, intervalMs = settings.refreshMs): () => void {
   if (isTauri()) {
     const id = setInterval(async () => {
+      // A hidden window asks for nothing, which lets the sensor reader sleep until it is shown again.
+      if (document.hidden) return
       try {
         const s = await call<Omit<Telemetry, "t"> | null>("get_telemetry")
         if (s) cb({ ...s, t: Date.now() })
@@ -743,8 +744,12 @@ export const api = {
     if (isTauri()) return call<{ id: string; title: string }[]>("scan_left_alone")
     return leftAlone.map((id) => ({ id, title: sampleReport({ symptoms: [], since: "", note: "", deep: false, ai: false, level: "off" }).findings.find((f) => f.id === id)?.title ?? id }))
   },
-  async getBenchmarks(): Promise<BenchmarkRun[]> { return benchmarks.map((b) => ({ ...b })) },
+  /** Benchmark runs. The desktop app has no capture yet, so it has no runs; it never shows the browser's samples. */
+  async getBenchmarks(): Promise<BenchmarkRun[]> { return isTauri() ? [] : benchmarks.map((b) => ({ ...b })) },
+  /** Whether runs can really be recorded. False in the desktop app until frame capture exists. */
+  canRecordBenchmark(): boolean { return !isTauri() },
   async recordBenchmark(game: string, label: string, seconds: number, onProgress?: (s: number) => void): Promise<BenchmarkRun> {
+    if (isTauri()) throw new Error("Recording runs is not available yet: Lathe does not capture frames in this version.")
     for (let i = 1; i <= seconds; i++) { await wait(60); onProgress?.(i) }
     const base = benchmarks.filter((b) => b.game === game).slice(-1)[0]
     const avg = (base?.avgFps ?? 100) * (1 + (Math.random() - 0.3) * 0.04)

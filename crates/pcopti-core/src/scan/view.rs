@@ -104,6 +104,7 @@ fn rule_text(rule: &str) -> (&'static str, &'static str, &'static str, &'static 
         "boot.nondefault" => ("Settings", "warn", "Test signing is on", "A boot option Windows does not use by default.", "It lets unsigned drivers load. It is a setting, not a proven cause of any problem, and changing it needs a restart."),
         "driver.verifier-on" => ("Settings", "warn", "Driver Verifier is checking drivers", "It is meant for driver testing.", "It can slow the PC and cause crashes on purpose, to catch faulty drivers."),
         "disk.errors" => ("Stability", "problem", "The drive reported retries", "Three or more in a week.", "A drive that retries is struggling. Back up what matters before anything else."),
+        "boot.slower" => ("Stability", "warn", "Windows has become slower to start", "The last three starts took at least half as long again as the ones before.", "Windows timed each start. This says it got slower, not why: new startup programs, a driver or Windows update, or a nearly full drive are common causes. Compare with what changed around then."),
         "self.tweak-suspect" => ("Stability", "warn", "The first failure came after a PC-Opti change", "Within 72 hours.", "This is a flag to look, not a verdict. The timing could be chance; undoing the change is a way to find out."),
         _ => ("Settings", "warn", "A rule found something", "", ""),
     }
@@ -125,6 +126,7 @@ fn label(id: &str) -> String {
         "gpu.config.tdr_level" => "TdrLevel",
         "disk.event#153" => "Drive retries (disk 153)",
         "journal.change" => "PC-Opti changes",
+        "boot.time" => "Startup times (Diagnostics-Performance 100)",
         "boot.option#testsigning" => "Test signing",
         "driver.verifier.drivers" => "Driver Verifier",
         "hw.whea#17" => "Corrected hardware errors (WHEA 17)",
