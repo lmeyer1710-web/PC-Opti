@@ -12,6 +12,7 @@ pub mod power_plan;
 pub mod powershell;
 pub mod procs;
 pub mod restore;
+pub mod retention;
 pub mod secret;
 pub mod shader_cache;
 pub mod system;
