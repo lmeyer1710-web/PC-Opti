@@ -416,15 +416,15 @@ export async function startUpdateEvents(): Promise<void> {
   await listen<UpdateStatus>("update-status", ({ payload: u }) => {
     if (u.state === lastState && u.state !== "available") return
     lastState = u.state
-    if (u.state === "installing" && u.latest) emit(`Updating PC-Opti to version ${u.latest}. It restarts by itself`)
+    if (u.state === "installing" && u.latest) emit(`Updating Lathe to version ${u.latest}. It restarts by itself`)
     else if (u.state === "available" && u.latest) emit(u.message || `Update available: version ${u.latest}`)
   })
 }
 
 const restorePoints: RestorePoint[] = ([
-  { id: "rp4", created: "2026-12-18 02:10:44", description: "PC-Opti: before 3 changes", type: "Before change", sizeMb: 412 },
-  { id: "rp3", created: "2026-12-17 03:17:02", description: "PC-Opti daily", type: "Daily", sizeMb: 388 },
-  { id: "rp2", created: "2026-12-17 21:58:19", description: "PC-Opti: before Optimize everything", type: "Before change", sizeMb: 1204 },
+  { id: "rp4", created: "2026-12-18 02:10:44", description: "Lathe: before 3 changes", type: "Before change", sizeMb: 412 },
+  { id: "rp3", created: "2026-12-17 03:17:02", description: "Lathe daily", type: "Daily", sizeMb: 388 },
+  { id: "rp2", created: "2026-12-17 21:58:19", description: "Lathe: before Optimize everything", type: "Before change", sizeMb: 1204 },
   { id: "rp1", created: "2026-12-16 18:02:51", description: "Manual restore point", type: "Manual", sizeMb: 960 },
 ] as RestorePoint[]).sort((a, b) => b.created.localeCompare(a.created))
 
@@ -660,7 +660,7 @@ export const api = {
     emit(`Applied ${list.length} ${list.length === 1 ? "fix" : "fixes"}`, "restore")
     return structuredClone(scanState)
   },
-  /** Undo one fix. Undoing an automatic one also puts it on the list PC-Opti leaves alone. */
+  /** Undo one fix. Undoing an automatic one also puts it on the list Lathe leaves alone. */
   async undoScanFix(id: string): Promise<ScanReport> {
     if (isTauri()) throw new Error(PREVIEW_ONLY)
     if (!scanState) throw new Error("No scan to undo.")
@@ -672,7 +672,7 @@ export const api = {
       f.handling = "ask"
     }
     await wait(250)
-    emit(f?.handling === "ask" ? "Undone" : "Undone. PC-Opti won't fix this by itself again.", "restore")
+    emit(f?.handling === "ask" ? "Undone" : "Undone. Lathe won't fix this by itself again.", "restore")
     return structuredClone(scanState)
   },
   /** Mock only: the game closed, so the waiting fixes apply. */
@@ -737,6 +737,7 @@ export const api = {
       const total = todo.length + (opts.createRestorePoint ? 1 : 0)
       if (opts.createRestorePoint) {
         opts.onProgress?.(0, total, "Creating restore point")
+        // The Rust side labels a restore point "Before change" by this prefix, so it keeps the old name for now.
         await call("create_restore_point", { description: `PC-Opti: before ${todo.length} changes` })
       }
       opts.onProgress?.(opts.createRestorePoint ? 1 : 0, total, "Applying")
@@ -751,7 +752,7 @@ export const api = {
     if (opts.createRestorePoint) {
       opts.onProgress?.(done, total, "Creating restore point")
       await wait(700)
-      restorePoints.unshift({ id: `rp${Date.now()}`, created: stamp(new Date()), description: `PC-Opti: before ${todo.length} changes`, type: "Before change", sizeMb: 400 })
+      restorePoints.unshift({ id: `rp${Date.now()}`, created: stamp(new Date()), description: `Lathe: before ${todo.length} changes`, type: "Before change", sizeMb: 400 })
       done++
     }
     for (const t of todo) {
@@ -932,9 +933,9 @@ export const api = {
   async checkForUpdates(install = false): Promise<UpdateStatus> {
     if (isTauri()) return call<UpdateStatus>("update_check", { install })
     await wait(600)
-    return { current: "0.6.1", autoInstall: settings.autoUpdate, state: "upToDate", latest: null, message: "PC-Opti is up to date", canInstall: false }
+    return { current: "0.6.1", autoInstall: settings.autoUpdate, state: "upToDate", latest: null, message: "Lathe is up to date", canInstall: false }
   },
-  /** Release notes to show now, or null when PC-Opti was not just updated. */
+  /** Release notes to show now, or null when Lathe was not just updated. */
   async getChangelog(): Promise<ChangelogInfo | null> {
     return isTauri() ? call<ChangelogInfo | null>("update_changelog") : null
   },

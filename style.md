@@ -1,4 +1,4 @@
-# PC-Opti style
+# Lathe style
 
 The UI is built from **stock Mantine components**. This file sets the rules for using them.
 `src/theme.ts` holds every token, and those token values are the only thing that changes the look.
@@ -14,12 +14,12 @@ The UI is built from **stock Mantine components**. This file sets the rules for 
 
 | Token | Value |
 |---|---|
-| Font | IBM Plex Sans, used everywhere; numbers use tabular figures |
+| Font | IBM Plex Sans everywhere. JetBrains Mono bold only for the Lathe wordmark and large numbers (`Metric`); numbers use tabular figures |
 | Text sizes | 12 / 13 / 14 / 16 / 20; headings 22 (h1), 17 (h2), 15 (h3), weight 600 |
 | Page / surface / hover / border | `dark.7` #0E1115 / `dark.6` #161A20 / `dark.5` #1E242B / `dark.4` #2B323B |
 | Text / dimmed | `dark.0` #E6E9ED / `dark.2` #8E97A3 |
-| Accent | `cyan.5` #2DD4E6: data lines and the one primary action |
-| States | green = good, yellow = worth attention, red = problem or destructive |
+| Accent | `lathe.5` #FACC15 (Lathe yellow): data lines, active navigation and the one primary action. Never a warning colour |
+| States | green = good, orange = worth attention, red = problem or destructive |
 | Radius | 2 / 4 / 6 / 8 / 12, default 4. Over 8 only for pills and circles |
 | Spacing | 8 / 12 / 16 / 24 / 40 |
 
@@ -58,7 +58,7 @@ Anything that writes to the registry, a service or the boot opens `ChangeDialog`
 - The Settings row "Automatic fixes" is "Fix automatically" or "Fix and tell me after". The default is "Fix automatically"; the other levels are "Ask first" and "Off".
 - A rule found it against a documented right value. Nothing found only by Claude is ever applied automatically.
 - It meets every condition in section 9 of the scanner plan (`holistic-pc-scanner.md`): facts read in this scan, a level 1 fix, no weakening of security, not managed by policy, not undone by the person before, no game running, no pending restart, a readable undo log, and no drive errors.
-- PC-Opti first creates the restore point and saves the undo record. If either fails, nothing is applied.
+- Lathe first creates the restore point and saves the undo record. If either fails, nothing is applied.
 
 Each automatic fix then appears on Health check under "Fixed automatically" with its old value, new value and **Undo**, and in Restore & log. Undoing one adds that setting to the "leaves alone" list, so it is never fixed automatically again. The wording says the setting was wrong, never that it caused a crash or drop.
 
@@ -75,7 +75,7 @@ Each automatic fix then appears on Health check under "Fixed automatically" with
 | `SeverityBadge`, `RiskBadge` | Plain-word status |
 | `FindingBadge`, `OpinionBadge`, `VerdictBadge` | Scan states. A rule finding has a filled dot; Claude's opinion is outlined with no dot |
 | `ScanOptions`, `ScanProgress`, `ScanResults`, `ScanRow` | The full scan on Health check: before, during and after |
-| `ClaudePreview`, `StepsDialog` | The exact text sent to Claude; manual steps for what PC-Opti won't change itself |
+| `ClaudePreview`, `StepsDialog` | The exact text sent to Claude; manual steps for what Lathe won't change itself |
 
 Each component has a Storybook story (`npm run storybook`) and a test that renders that story (`npm test`).
 

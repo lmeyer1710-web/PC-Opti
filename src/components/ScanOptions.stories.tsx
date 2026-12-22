@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from "@storybook/react-vite"
 import { fn } from "storybook/test"
 import { ScanOptions } from "./ScanOptions"
 
-const meta: Meta<typeof ScanOptions> = { component: ScanOptions, title: "PC-Opti/ScanOptions", args: { level: "auto", onLevelChange: fn(), onStart: fn() } }
+const meta: Meta<typeof ScanOptions> = { component: ScanOptions, title: "Lathe/ScanOptions", args: { level: "auto", onLevelChange: fn(), onStart: fn() } }
 export default meta
 type Story = StoryObj<typeof ScanOptions>
 

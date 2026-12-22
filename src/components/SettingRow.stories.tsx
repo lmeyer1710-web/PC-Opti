@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from "@storybook/react-vite"
 import { Switch } from "@mantine/core"
 import { SettingRow } from "./SettingRow"
 
-const meta: Meta<typeof SettingRow> = { component: SettingRow, title: "PC-Opti/SettingRow" }
+const meta: Meta<typeof SettingRow> = { component: SettingRow, title: "Lathe/SettingRow" }
 export default meta
 type Story = StoryObj<typeof SettingRow>
 

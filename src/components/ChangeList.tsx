@@ -31,7 +31,7 @@ export function ChangeList({ changes }: { changes: Change[] }) {
               </Tooltip>
             </Table.Td>
             <Table.Td c="dimmed">{c.from}</Table.Td>
-            <Table.Td c="cyan">{c.to}</Table.Td>
+            <Table.Td c="lathe">{c.to}</Table.Td>
           </Table.Tr>
         ))}
       </Table.Tbody>

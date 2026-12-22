@@ -10,7 +10,7 @@ describe("Settings automatic-fix controls", () => {
   it("are shown in the browser sample", async () => {
     render(<SettingsScreen />)
     expect(await screen.findByText("Automatic fixes")).toBeTruthy()
-    expect(screen.getByText("Settings PC-Opti leaves alone")).toBeTruthy()
+    expect(screen.getByText("Settings Lathe leaves alone")).toBeTruthy()
   })
 
   it("are hidden in the desktop app, where the scan applies nothing", async () => {
@@ -22,6 +22,6 @@ describe("Settings automatic-fix controls", () => {
     render(<SettingsScreen />)
     await waitFor(() => expect(screen.getByText("Restore point before changes")).toBeTruthy())
     expect(screen.queryByText("Automatic fixes")).toBeNull()
-    expect(screen.queryByText("Settings PC-Opti leaves alone")).toBeNull()
+    expect(screen.queryByText("Settings Lathe leaves alone")).toBeNull()
   })
 })

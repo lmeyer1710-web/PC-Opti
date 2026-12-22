@@ -197,7 +197,7 @@ function QuickCheck({ onFullScan }: { onFullScan?: () => void }) {
         opened={!!bios}
         onClose={() => setBios(null)}
         title={`${bios?.check ?? ""} is set in the BIOS`}
-        description={`${bios?.fix ?? ""} PC-Opti can restart straight into BIOS setup. Save your work first.`}
+        description={`${bios?.fix ?? ""} Lathe can restart straight into BIOS setup. Save your work first.`}
         changes={[]}
         restorePointOption={false}
         confirmLabel="Restart into BIOS"

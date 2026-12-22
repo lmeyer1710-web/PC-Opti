@@ -66,7 +66,7 @@ export function App() {
     <AppShell navbar={{ width: 216, breakpoint: 0 }} padding="xl">
       <AppShell.Navbar p="sm">
         <AppShell.Section>
-          <Text fw={600} px="sm" py="xs" mb="sm">PC-Opti</Text>
+          <Text ff="monospace" fw={700} size="lg" px="sm" py="xs" mb="sm">Lathe</Text>
         </AppShell.Section>
         <AppShell.Section grow>
           <Stack gap={2}>
@@ -80,7 +80,7 @@ export function App() {
             <Text size="xs" c="dimmed">v{version}</Text>
             {usingMockData && (
               <Tooltip label="Real: system info, health checks, 11 registry tweaks, change log, restore points. Fans: real test and control. Live sensors: real CPU and GPU load, clocks, GPU temperature (NVIDIA), memory. Game profiles: your installed games, with a watcher that applies a profile while the game runs. Still sample data: benchmarks, other tweaks.">
-                <Badge size="sm" color="yellow" variant="light">Mock data</Badge>
+                <Badge size="sm" color="orange" variant="light">Mock data</Badge>
               </Tooltip>
             )}
           </Group>

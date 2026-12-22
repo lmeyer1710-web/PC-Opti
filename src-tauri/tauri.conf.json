@@ -11,7 +11,7 @@
   },
   "app": {
     "windows": [
-      { "title": "PC-Opti", "width": 1440, "height": 900, "minWidth": 1280, "minHeight": 720, "backgroundColor": "#0A0C0F" }
+      { "title": "Lathe", "width": 1440, "height": 900, "minWidth": 1280, "minHeight": 720, "backgroundColor": "#0A0C0F" }
     ],
     "security": { "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost; object-src 'none'; base-uri 'none'; frame-ancestors 'none'" }
   },

@@ -1,4 +1,6 @@
-# PC-Opti
+# Lathe
+
+_Formerly PC-Opti. The installer file, install folder and repository keep the old name for now so existing installs keep updating._
 
 A Windows gaming PC optimizer for an NVIDIA GPU + AMD CPU rig. Desktop app built with **Tauri 2 + React + TypeScript + Vite + [Mantine](https://mantine.dev)**, themed in `src/theme.ts` and governed by [`style.md`](style.md).
 
@@ -56,7 +58,7 @@ src-tauri/           Tauri 2 shell
 
 ## What's new (next release)
 
-- **Automatic updates.** PC-Opti checks GitHub for a newer release at every start, downloads the installer, checks it, installs it silently and restarts itself, with no prompts. Turn it off with **Settings > Install updates automatically**; **Check now** is there too. How it works and what it trusts: [`docs/updates.md`](docs/updates.md).
+- **Automatic updates.** Lathe checks GitHub for a newer release at every start, downloads the installer, checks it, installs it silently and restarts itself, with no prompts. Turn it off with **Settings > Install updates automatically**; **Check now** is there too. How it works and what it trusts: [`docs/updates.md`](docs/updates.md).
 - **Release notes after an update.** The first time you open a new version, a window shows that release's notes from GitHub.
 
 ## What's new in 0.5

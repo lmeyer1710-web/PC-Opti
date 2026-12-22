@@ -7,17 +7,18 @@ import { createTheme, type MantineColorsTuple } from "@mantine/core"
 // dark[2] as dimmed text and dark[0] as body text.
 const dark: MantineColorsTuple = ["#E6E9ED", "#C4CAD2", "#8E97A3", "#5F6873", "#2B323B", "#1E242B", "#161A20", "#0E1115", "#0A0C0F", "#060709"]
 
-// One accent, used for data and the single primary action on each screen.
-const cyan: MantineColorsTuple = ["#E3FBFE", "#C6F4FA", "#97EAF4", "#62DEEC", "#3DD6E8", "#2DD4E6", "#1FB8C9", "#1496A4", "#0B7380", "#05515A"]
+// Lathe yellow: the one accent, used for data and the single primary action on each screen.
+// It is never a warning colour: warnings are orange.
+const lathe: MantineColorsTuple = ["#FEFCE8", "#FEF9C3", "#FEF08A", "#FDE68A", "#FDE047", "#FACC15", "#EAB308", "#CA8A04", "#A16207", "#713F12"]
 
 export const theme = createTheme({
-  primaryColor: "cyan",
+  primaryColor: "lathe",
   primaryShade: { light: 6, dark: 5 },
   autoContrast: true,
-  colors: { dark, cyan },
+  colors: { dark, lathe },
 
   fontFamily: "'IBM Plex Sans', system-ui, sans-serif",
-  fontFamilyMonospace: "'IBM Plex Mono', ui-monospace, monospace",
+  fontFamilyMonospace: "'JetBrains Mono', ui-monospace, monospace",
   headings: {
     fontFamily: "'IBM Plex Sans', system-ui, sans-serif",
     fontWeight: "600",
@@ -45,6 +46,6 @@ export const theme = createTheme({
     Modal: { defaultProps: { centered: true, size: "lg", overlayProps: { backgroundOpacity: 0.6 } } },
     Switch: { defaultProps: { size: "sm" } },
     Checkbox: { defaultProps: { size: "sm" } },
-    Stat: { defaultProps: { size: "lg" } },
+    Stat: { defaultProps: { size: "lg" }, styles: { value: { fontFamily: "var(--mantine-font-family-monospace)", fontWeight: 700 } } },
   },
 })

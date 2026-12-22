@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from "@storybook/react-vite"
 import { Group } from "@mantine/core"
 import { FindingBadge, OpinionBadge, VerdictBadge } from "./ScanBadges"
 
-const meta: Meta = { title: "PC-Opti/ScanBadges" }
+const meta: Meta = { title: "Lathe/ScanBadges" }
 export default meta
 
 export const Findings: StoryObj = { render: () => (

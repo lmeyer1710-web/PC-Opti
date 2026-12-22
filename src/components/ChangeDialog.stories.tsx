@@ -4,7 +4,7 @@ import { ChangeDialog } from "./ChangeDialog"
 
 const meta: Meta<typeof ChangeDialog> = {
   component: ChangeDialog,
-  title: "PC-Opti/ChangeDialog",
+  title: "Lathe/ChangeDialog",
   args: { opened: true, onClose: fn(), onConfirm: fn(async () => {}) },
 }
 export default meta
@@ -19,5 +19,5 @@ export const RegistryChange: Story = {
   },
 }
 export const Restart: Story = {
-  args: { title: "Resizable BAR is set in the BIOS", description: "PC-Opti can restart straight into BIOS setup.", confirmLabel: "Restart into BIOS", changes: [], restorePointOption: false },
+  args: { title: "Resizable BAR is set in the BIOS", description: "Lathe can restart straight into BIOS setup.", confirmLabel: "Restart into BIOS", changes: [], restorePointOption: false },
 }
