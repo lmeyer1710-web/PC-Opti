@@ -4,7 +4,7 @@ import { readFileSync, readdirSync, statSync } from "node:fs"
 import { join } from "node:path"
 
 const base = process.env.BASE_URL ?? "http://localhost:1420"
-const screens = ["overview", "health", "optimizations", "benchmarks", "fans", "radar", "profiles", "restore", "settings"]
+const screens = ["overview", "health", "optimizations", "benchmarks", "fans", "radar", "profiles", "upgrades", "restore", "settings"]
 let failed = 0
 const check = (ok, msg) => { console.log(`${ok ? "PASS" : "FAIL"}  ${msg}`); if (!ok) failed++ }
 
@@ -71,6 +71,13 @@ for (const s of [...screens, ...scanStates, "restore: timeline"]) {
   check(r.primaries <= 1, `${s}: ${r.primaries} primary button(s)`)
   check(r.digits === 0, `${s}: tabular figures on every number`)
 }
+// The game upgrade preview drawer: one primary button.
+await page.goto(`${base}/#/upgrades`)
+await page.waitForTimeout(600)
+await page.getByRole("button", { name: "Preview" }).click()
+await page.getByText("Close the game first").waitFor({ state: "hidden", timeout: 500 }).catch(() => {})
+check((await page.locator("[role=dialog] .mantine-Button-root:not([data-variant])").count()) === 1, "upgrade preview: one primary button")
+await page.keyboard.press("Escape")
 await page.goto(`${base}/#/optimizations`)
 await page.waitForTimeout(600)
 await page.getByRole("button", { name: /Select the \d+ recommended/ }).click()

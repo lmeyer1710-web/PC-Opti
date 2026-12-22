@@ -4,6 +4,7 @@
 
 import { sampleReset, sampleScans, sampleSinceFine, sampleTimeline, type ResetTweak, type ScanPoint, type SinceFine, type TimelineEvent } from "@/lib/history"
 import { getAutoFixLevel, sampleReport, setAutoFixLevel, stepNames, type AutoFixLevel, type ScanFinding, type ScanOptions, type ScanReport, type Scenario } from "@/lib/scan"
+import { sampleBackups, sampleUpgrades, type GameUpgrade, type UpgradeBackup } from "@/lib/upgrades"
 import { scenarioParam } from "@/lib/nav"
 
 export type Risk = "low" | "medium" | "high"
@@ -231,6 +232,8 @@ export const isTauri = () => typeof window !== "undefined" && "__TAURI_INTERNALS
  * live sensors are still samples. In the browser everything is a sample.
  */
 export const usingMockData = true
+let upgradeState: GameUpgrade[] = structuredClone(sampleUpgrades)
+let backupState: UpgradeBackup[] = structuredClone(sampleBackups)
 
 async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
   const { invoke } = await import("@tauri-apps/api/core")
@@ -901,6 +904,28 @@ export const api = {
   async clearFine(): Promise<void> {
     if (isTauri()) { await call("clear_fine"); return }
     fineAt = null
+  },
+  // Game upgrades: the browser shows labelled samples; the desktop app shows only what its commands return.
+  async getGameUpgrades(): Promise<GameUpgrade[]> { return isTauri() ? call<GameUpgrade[]>("get_game_upgrades") : structuredClone(upgradeState) },
+  async applyUpgrade(gameId: string, file: string): Promise<void> {
+    if (isTauri()) { await call("apply_upgrade", { gameId, file }); emit("Game file replaced"); return }
+    await wait(300)
+    const g = upgradeState.find((x) => x.gameId === gameId)
+    const f = g?.files.find((x) => x.file === file)
+    if (!g || !f?.offer) return
+    backupState = [{ id: `b${Date.now()}`, gameName: g.name, file, time: new Date().toISOString(), backedUpVersion: f.version, canRestore: true, note: null }, ...backupState]
+    f.version = f.offer.newVersion
+    f.sha256 = f.offer.newSha256
+    f.offer = null
+    f.refusal = "This is already the newest copy Lathe can verify."
+    emit("Game file replaced")
+  },
+  async getUpgradeBackups(): Promise<UpgradeBackup[]> { return isTauri() ? call<UpgradeBackup[]>("get_upgrade_backups") : structuredClone(backupState) },
+  async restoreUpgrade(id: string): Promise<void> {
+    if (isTauri()) { await call("restore_upgrade", { id }); emit("Game file restored"); return }
+    await wait(250)
+    backupState = backupState.filter((b) => b.id !== id)
+    emit("Game file restored")
   },
 
   async revert(id: string): Promise<void> {
