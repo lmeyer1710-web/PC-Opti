@@ -1,0 +1,415 @@
+//! Real, repeatable timings of this PC: CPU, memory and disk. A synthetic test, not game fps.
+//!
+//! One capture is a warm-up pass (run and thrown away, so caches, boost clocks and the file
+//! system are in their usual state) followed by three or more measured passes. Each metric keeps
+//! every pass's value, so the spread is visible and the existing "did it help?" verdict can treat
+//! the passes as repeated runs. Nothing here needs a driver, administrator rights or the network.
+//!
+//! What the numbers are: how fast a fixed amount of work ran. What they are not: frames per
+//! second in any game. A tweak that moves these has moved this PC's raw speed; whether a game
+//! notices is a separate question and the screen must say so.
+
+use serde::{Deserialize, Serialize};
+use std::hint::black_box;
+use std::path::PathBuf;
+use std::time::Instant;
+
+/// Fewest measured passes that make a spread meaningful.
+pub const MIN_PASSES: u32 = 3;
+pub const MAX_PASSES: u32 = 15;
+/// A metric whose passes differ by more than this (standard deviation as a percent of the mean) is flagged as noisy.
+pub const NOISY_PCT: f64 = 5.0;
+
+/// What to measure and how much work each test does.
+#[derive(Clone, Debug)]
+pub struct Options {
+    pub passes: u32,
+    /// Integer operations per CPU test (millions).
+    pub cpu_mops: u32,
+    /// Bytes copied per memory test (the buffer is this big; use more than the CPU cache).
+    pub mem_bytes: usize,
+    /// Bytes written by the disk test.
+    pub disk_bytes: u64,
+    /// Where the disk test writes its one temporary file (deleted afterwards). `None` skips the disk test.
+    pub disk_dir: Option<PathBuf>,
+}
+
+impl Default for Options {
+    fn default() -> Options {
+        Options { passes: 5, cpu_mops: 400, mem_bytes: 192 * 1024 * 1024, disk_bytes: 256 * 1024 * 1024, disk_dir: None }
+    }
+}
+
+/// One thing measured, with every pass's value. Higher is always better.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Metric {
+    pub id: String,
+    pub label: String,
+    pub unit: String,
+    pub values: Vec<f64>,
+    pub mean: f64,
+    /// Standard deviation as a percent of the mean (0 for a single value).
+    pub spread_pct: f64,
+    pub noisy: bool,
+}
+
+/// A finished capture.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Capture {
+    pub passes: u32,
+    /// Logical processors the multi-thread test used.
+    pub threads: u32,
+    pub metrics: Vec<Metric>,
+    /// Plain-words notes: skipped tests, noisy metrics.
+    pub notes: Vec<String>,
+    /// Always says what this is.
+    pub label: String,
+}
+
+pub const LABEL: &str = "Synthetic test of this PC's raw speed. Not game fps.";
+
+/// Where a capture is up to, for a progress bar.
+#[derive(Serialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct Progress {
+    /// 0 for the warm-up, then 1..=passes.
+    pub pass: u32,
+    pub passes: u32,
+    pub stage: &'static str,
+}
+
+fn mean(v: &[f64]) -> f64 {
+    v.iter().sum::<f64>() / v.len() as f64
+}
+
+/// Mean and spread (standard deviation as a percent of the mean).
+pub fn spread(v: &[f64]) -> (f64, f64) {
+    let m = mean(v);
+    if v.len() < 2 || m == 0.0 {
+        return (m, 0.0);
+    }
+    let var = v.iter().map(|x| (x - m).powi(2)).sum::<f64>() / (v.len() - 1) as f64;
+    (m, var.sqrt() / m.abs() * 100.0)
+}
+
+/// Three decimals: plenty for a timing, and it keeps saved results exact through JSON.
+fn r3(x: f64) -> f64 {
+    (x * 1000.0).round() / 1000.0
+}
+
+fn metric(id: &str, label: &str, unit: &str, values: Vec<f64>) -> Metric {
+    let values: Vec<f64> = values.into_iter().map(r3).collect();
+    let (m, s) = spread(&values);
+    let (m, s) = (r3(m), r3(s));
+    Metric { id: id.into(), label: label.into(), unit: unit.into(), noisy: s > NOISY_PCT, values, mean: m, spread_pct: s }
+}
+
+/// A fixed integer workload; the result is returned so the compiler cannot skip the work.
+fn cpu_work(iters: u64, seed: u64) -> u64 {
+    let mut x = seed | 1;
+    let mut acc = 0u64;
+    for i in 0..iters {
+        // xorshift mixed with a multiply and an add: serial, so it measures one core's speed.
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        acc = acc.wrapping_add(x.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ i);
+    }
+    acc
+}
+
+fn cpu_single(mops: u32) -> f64 {
+    let iters = mops as u64 * 1_000_000;
+    let t = Instant::now();
+    black_box(cpu_work(black_box(iters), 0x1234_5678));
+    mops as f64 / t.elapsed().as_secs_f64().max(1e-9)
+}
+
+fn cpu_multi(mops: u32, threads: u32) -> f64 {
+    let iters = mops as u64 * 1_000_000;
+    let t = Instant::now();
+    std::thread::scope(|s| {
+        for n in 0..threads {
+            s.spawn(move || black_box(cpu_work(black_box(iters), 0x1234_5678 + n as u64)));
+        }
+    });
+    (mops as f64 * threads as f64) / t.elapsed().as_secs_f64().max(1e-9)
+}
+
+/// Gigabytes per second copying one big buffer to another a few times.
+fn memory_copy(src: &[u8], dst: &mut [u8]) -> f64 {
+    const ROUNDS: usize = 4;
+    let t = Instant::now();
+    for r in 0..ROUNDS {
+        // The first byte changes each round so the copy cannot be proven redundant.
+        dst.copy_from_slice(black_box(src));
+        dst[0] = r as u8;
+        black_box(&dst[..]);
+    }
+    (src.len() * ROUNDS) as f64 / 1e9 / t.elapsed().as_secs_f64().max(1e-9)
+}
+
+/// Megabytes per second writing and syncing one temporary file, which is removed afterwards.
+fn disk_write(dir: &std::path::Path, bytes: u64) -> Result<f64, String> {
+    use std::io::Write;
+    let path = dir.join(format!("lathe-bench-{}.tmp", std::process::id()));
+    let result = (|| {
+        let mut f = std::fs::File::create(&path).map_err(|e| e.to_string())?;
+        // Pseudo-random chunk so a compressing disk cannot cheat.
+        let mut chunk = vec![0u8; 1024 * 1024];
+        let mut x = 0x2545_F491_4F6C_DD1Du64;
+        for b in chunk.iter_mut() {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            *b = x as u8;
+        }
+        let t = Instant::now();
+        let mut left = bytes;
+        while left > 0 {
+            let n = left.min(chunk.len() as u64) as usize;
+            f.write_all(&chunk[..n]).map_err(|e| e.to_string())?;
+            left -= n as u64;
+        }
+        f.sync_all().map_err(|e| e.to_string())?;
+        Ok(bytes as f64 / 1e6 / t.elapsed().as_secs_f64().max(1e-9))
+    })();
+    let _ = std::fs::remove_file(&path);
+    result
+}
+
+/// Runs a capture. `progress` is called before each stage. A failed disk test is a note, not an error.
+pub fn run(opts: &Options, progress: &mut dyn FnMut(Progress)) -> Result<Capture, String> {
+    if opts.passes < MIN_PASSES || opts.passes > MAX_PASSES {
+        return Err(format!("Run {MIN_PASSES} to {MAX_PASSES} passes: fewer cannot show how much the numbers move by themselves."));
+    }
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get() as u32);
+    let src = vec![0xA5u8; opts.mem_bytes];
+    let mut dst = vec![0u8; opts.mem_bytes];
+    let (mut single, mut multi, mut mem, mut disk) = (vec![], vec![], vec![], vec![]);
+    let mut notes = Vec::new();
+    let mut disk_note_done = false;
+    // Pass 0 is the warm-up: same work, results dropped.
+    for pass in 0..=opts.passes {
+        let keep = pass > 0;
+        progress(Progress { pass, passes: opts.passes, stage: "processor, one core" });
+        let a = cpu_single(opts.cpu_mops);
+        progress(Progress { pass, passes: opts.passes, stage: "processor, all cores" });
+        let b = cpu_multi(opts.cpu_mops, threads);
+        progress(Progress { pass, passes: opts.passes, stage: "memory" });
+        let c = memory_copy(&src, &mut dst);
+        let d = match &opts.disk_dir {
+            Some(dir) => {
+                progress(Progress { pass, passes: opts.passes, stage: "disk" });
+                match disk_write(dir, opts.disk_bytes) {
+                    Ok(v) => Some(v),
+                    Err(e) => {
+                        if !disk_note_done {
+                            notes.push(format!("The disk test was skipped: {e}"));
+                            disk_note_done = true;
+                        }
+                        None
+                    }
+                }
+            }
+            None => None,
+        };
+        if keep {
+            single.push(a);
+            multi.push(b);
+            mem.push(c);
+            disk.extend(d);
+        }
+    }
+    let mut metrics = vec![
+        metric("cpu-single", "Processor, one core", "million steps/s", single),
+        metric("cpu-multi", "Processor, all cores", "million steps/s", multi),
+        metric("memory-copy", "Memory copy", "GB/s", mem),
+    ];
+    if disk.len() == opts.passes as usize {
+        metrics.push(metric("disk-write", "Disk write (synced)", "MB/s", disk));
+    } else if opts.disk_dir.is_none() {
+        notes.push("The disk test was not run.".into());
+    }
+    for m in &metrics {
+        if m.noisy {
+            notes.push(format!("{} moved by {:.1}% between passes. Close other programs and run it again before trusting a small difference.", m.label, m.spread_pct));
+        }
+    }
+    Ok(Capture { passes: opts.passes, threads, metrics, notes, label: LABEL.into() })
+}
+
+/// A capture kept on disk with what the user said about it.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Saved {
+    pub id: String,
+    /// Local time, "YYYY-MM-DD HH:MM:SS".
+    pub when: String,
+    /// The user's name for it ("baseline", "after HAGS").
+    pub label: String,
+    /// Ids of the Lathe tweaks that were applied at the time, as the screen reported them.
+    pub tweaks: Vec<String>,
+    pub capture: Capture,
+}
+
+/// How many captures are kept (oldest dropped first).
+pub const KEEP: usize = 100;
+
+#[derive(Serialize, Deserialize, Default, Debug)]
+pub struct Store {
+    /// Oldest first.
+    pub runs: Vec<Saved>,
+}
+
+impl Store {
+    pub fn add(&mut self, when: &str, label: &str, tweaks: Vec<String>, capture: Capture) -> Saved {
+        let label = label.trim();
+        let label: String = if label.is_empty() { "unnamed".into() } else { label.chars().take(60).collect() };
+        let saved = Saved { id: format!("c{}-{}", when.chars().filter(|c| c.is_ascii_digit()).collect::<String>(), self.runs.len()), when: when.into(), label, tweaks, capture };
+        self.runs.push(saved.clone());
+        if self.runs.len() > KEEP {
+            let extra = self.runs.len() - KEEP;
+            self.runs.drain(..extra);
+        }
+        saved
+    }
+    /// Only a missing file is an empty store; a damaged one is an error so saving never overwrites results.
+    pub fn try_load(path: &std::path::Path) -> Result<Store, String> {
+        match std::fs::read_to_string(path) {
+            Ok(s) => serde_json::from_str(&s).map_err(|e| format!("The saved test results could not be read ({e}); they were left as they are")),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Store::default()),
+            Err(e) => Err(format!("The saved test results could not be read ({e}); they were left as they are")),
+        }
+    }
+    pub fn save(&self, path: &std::path::Path) -> Result<(), String> {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+        }
+        let tmp = path.with_extension("json.tmp");
+        std::fs::write(&tmp, serde_json::to_string_pretty(self).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+        std::fs::rename(&tmp, path).map_err(|e| e.to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tiny(passes: u32) -> Options {
+        Options { passes, cpu_mops: 1, mem_bytes: 1024 * 1024, disk_bytes: 2 * 1024 * 1024, disk_dir: None }
+    }
+
+    #[test]
+    fn too_few_or_too_many_passes_are_refused() {
+        assert!(run(&tiny(2), &mut |_| {}).is_err());
+        assert!(run(&tiny(MAX_PASSES + 1), &mut |_| {}).is_err());
+        assert!(run(&tiny(3), &mut |_| {}).is_ok());
+    }
+
+    #[test]
+    fn the_warmup_runs_but_is_not_kept() {
+        let mut calls = Vec::new();
+        let c = run(&tiny(3), &mut |p| calls.push((p.pass, p.stage))).unwrap();
+        assert!(calls.iter().any(|(p, _)| *p == 0), "a warm-up pass ran");
+        assert_eq!(calls.iter().filter(|(p, s)| *p == 0 && *s == "memory").count(), 1);
+        for m in &c.metrics {
+            assert_eq!(m.values.len(), 3, "{}: three kept values, not four", m.id);
+        }
+    }
+
+    #[test]
+    fn every_value_is_positive_and_the_label_says_it_is_not_fps() {
+        let c = run(&tiny(3), &mut |_| {}).unwrap();
+        assert!(c.metrics.iter().all(|m| m.values.iter().all(|v| *v > 0.0 && v.is_finite())));
+        assert!(c.label.contains("Not game fps"));
+        assert!(c.threads >= 1);
+        let ids: Vec<&str> = c.metrics.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(ids, ["cpu-single", "cpu-multi", "memory-copy"]);
+        assert!(c.notes.iter().any(|n| n.contains("disk test was not run")));
+    }
+
+    #[test]
+    fn the_disk_test_writes_one_temp_file_and_removes_it() {
+        let dir = std::env::temp_dir().join(format!("pcopti-bench-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut o = tiny(3);
+        o.disk_dir = Some(dir.clone());
+        let c = run(&o, &mut |_| {}).unwrap();
+        assert_eq!(c.metrics.last().unwrap().id, "disk-write");
+        assert_eq!(c.metrics.last().unwrap().values.len(), 3);
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0, "the temporary file is gone");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_disk_that_cannot_be_written_is_a_note_not_a_failure() {
+        let mut o = tiny(3);
+        o.disk_dir = Some(std::env::temp_dir().join("pcopti-bench-does-not-exist").join("nope"));
+        let c = run(&o, &mut |_| {}).unwrap();
+        assert!(c.metrics.iter().all(|m| m.id != "disk-write"));
+        assert_eq!(c.notes.iter().filter(|n| n.contains("disk test was skipped")).count(), 1, "said once, not once per pass");
+    }
+
+    #[test]
+    fn spread_is_the_standard_deviation_as_a_percent_of_the_mean() {
+        let (m, s) = spread(&[100.0, 102.0, 98.0, 100.0]);
+        assert_eq!(m, 100.0);
+        assert!((s - 1.633).abs() < 0.01, "{s}");
+        assert_eq!(spread(&[5.0]), (5.0, 0.0));
+        assert_eq!(spread(&[0.0, 0.0]).1, 0.0);
+    }
+
+    #[test]
+    fn a_noisy_metric_is_flagged_and_explained() {
+        let m = metric("x", "X", "u", vec![100.0, 130.0, 80.0]);
+        assert!(m.noisy);
+        let calm = metric("x", "X", "u", vec![100.0, 101.0, 99.0]);
+        assert!(!calm.noisy);
+    }
+
+    #[test]
+    fn the_workload_is_deterministic_so_runs_are_comparable() {
+        assert_eq!(cpu_work(10_000, 7), cpu_work(10_000, 7));
+        assert_ne!(cpu_work(10_000, 7), cpu_work(10_000, 8));
+    }
+
+    #[test]
+    fn a_capture_round_trips_as_json() {
+        let c = run(&tiny(3), &mut |_| {}).unwrap();
+        let back: Capture = serde_json::from_str(&serde_json::to_string(&c).unwrap()).unwrap();
+        assert_eq!(back, c);
+    }
+
+    #[test]
+    fn saved_results_keep_a_label_the_tweaks_and_a_bounded_history() {
+        let c = run(&tiny(3), &mut |_| {}).unwrap();
+        let mut store = Store::default();
+        let a = store.add("2026-12-22 08:00:00", "  baseline  ", vec!["hags".into()], c.clone());
+        assert_eq!((a.label.as_str(), a.tweaks.len()), ("baseline", 1));
+        assert_eq!(store.add("2026-12-22 08:05:00", "   ", vec![], c.clone()).label, "unnamed");
+        for i in 0..KEEP + 5 {
+            store.add(&format!("2026-12-23 00:00:{:02}", i % 60), "x", vec![], c.clone());
+        }
+        assert_eq!(store.runs.len(), KEEP);
+        let ids: std::collections::HashSet<&String> = store.runs.iter().map(|r| &r.id).collect();
+        assert_eq!(ids.len(), KEEP, "ids stay unique");
+        assert_eq!(store.add("t", &"y".repeat(500), vec![], c).label.len(), 60);
+    }
+
+    #[test]
+    fn a_damaged_results_file_is_an_error_never_an_empty_store() {
+        let dir = std::env::temp_dir().join(format!("pcopti-benchstore-{}", std::process::id()));
+        let path = dir.join("b.json");
+        let mut s = Store::default();
+        s.add("2026-12-22 08:00:00", "one", vec![], run(&tiny(3), &mut |_| {}).unwrap());
+        s.save(&path).unwrap();
+        assert_eq!(Store::try_load(&path).unwrap().runs, s.runs);
+        std::fs::write(&path, "[").unwrap();
+        assert!(Store::try_load(&path).is_err());
+        assert!(Store::try_load(&dir.join("none.json")).unwrap().runs.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
