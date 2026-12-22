@@ -78,12 +78,11 @@ async fn apply_registry_tweaks(ids: Vec<String>) -> Result<usize, String> {
     blocking(move || {
         let _guard = WRITE_LOCK.lock().map_err(|_| "Another change is running".to_string())?;
         let path = journal_path();
-        let mut j = Journal::load(&path);
+        // A log that cannot be read is an error, never an empty log: saving over it would lose the undo history.
+        let mut j = Journal::try_load(&path)?;
         let mut reg = WinRegistry;
-        let result = journal::apply(&mut reg, &mut j, &ids, &pcopti_win::now_local());
-        // Save even when a write failed, so the writes that did happen can be reverted.
-        j.save(&path)?;
-        result
+        // The log goes to disk before each value is written, so a crash in between still leaves the undo record.
+        journal::apply_saving(&mut reg, &mut j, &ids, &pcopti_win::now_local(), &mut |j| j.save(&path))
     })
     .await
 }
@@ -93,7 +92,7 @@ async fn revert_registry_tweak(id: String) -> Result<usize, String> {
     blocking(move || {
         let _guard = WRITE_LOCK.lock().map_err(|_| "Another change is running".to_string())?;
         let path = journal_path();
-        let mut j = Journal::load(&path);
+        let mut j = Journal::try_load(&path)?;
         let mut reg = WinRegistry;
         let result = journal::revert_tweak(&mut reg, &mut j, &id);
         j.save(&path)?;
@@ -117,7 +116,7 @@ struct LogRow {
 #[tauri::command]
 async fn get_log() -> Result<Vec<LogRow>, String> {
     blocking(|| {
-        Ok(Journal::load(&journal_path())
+        Ok(Journal::try_load(&journal_path())?
             .entries
             .iter()
             .map(|e| LogRow { id: e.id.clone(), time: e.time.clone(), area: "registry", target: e.target(), from: e.before_text(), to: e.after.to_string(), reverted: e.reverted })
@@ -131,7 +130,7 @@ async fn revert_log_entry(id: String) -> Result<(), String> {
     blocking(move || {
         let _guard = WRITE_LOCK.lock().map_err(|_| "Another change is running".to_string())?;
         let path = journal_path();
-        let mut j = Journal::load(&path);
+        let mut j = Journal::try_load(&path)?;
         let mut reg = WinRegistry;
         let result = journal::revert(&mut reg, &mut j, &id);
         j.save(&path)?;

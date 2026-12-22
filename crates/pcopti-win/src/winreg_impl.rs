@@ -17,6 +17,73 @@ mod imp {
             Hive::Hkcu => HKEY_CURRENT_USER,
         })
     }
+    /// A registry value as the bytes and type number Windows stores.
+    fn to_raw(v: &RegValue) -> winreg::RegValue {
+        fn wide(s: &str, extra_nul: bool) -> Vec<u8> {
+            let mut w: Vec<u16> = s.encode_utf16().collect();
+            w.push(0);
+            if extra_nul {
+                w.push(0);
+            }
+            w.iter().flat_map(|c| c.to_le_bytes()).collect()
+        }
+        match v {
+            RegValue::Dword(n) => winreg::RegValue { bytes: n.to_le_bytes().to_vec(), vtype: REG_DWORD },
+            RegValue::Qword(n) => winreg::RegValue { bytes: n.to_le_bytes().to_vec(), vtype: REG_QWORD },
+            RegValue::Str(s) => winreg::RegValue { bytes: wide(s, false), vtype: REG_SZ },
+            RegValue::ExpandStr(s) => winreg::RegValue { bytes: wide(s, false), vtype: REG_EXPAND_SZ },
+            RegValue::MultiStr(list) => {
+                // Each string ends with a nul and the list ends with one more.
+                let mut w: Vec<u16> = Vec::new();
+                for s in list {
+                    w.extend(s.encode_utf16());
+                    w.push(0);
+                }
+                w.push(0);
+                winreg::RegValue { bytes: w.iter().flat_map(|c| c.to_le_bytes()).collect(), vtype: REG_MULTI_SZ }
+            }
+            RegValue::Other { kind, bytes } => winreg::RegValue { bytes: bytes.clone(), vtype: other_type(*kind) },
+        }
+    }
+
+    fn other_type(kind: u32) -> winreg::enums::RegType {
+        use winreg::enums::*;
+        match kind {
+            0 => REG_NONE,
+            3 => REG_BINARY,
+            6 => REG_LINK,
+            8 => REG_RESOURCE_LIST,
+            9 => REG_FULL_RESOURCE_DESCRIPTOR,
+            10 => REG_RESOURCE_REQUIREMENTS_LIST,
+            _ => REG_BINARY,
+        }
+    }
+
+    fn type_number(t: &winreg::enums::RegType) -> u32 {
+        use winreg::enums::*;
+        match t {
+            REG_NONE => 0,
+            REG_BINARY => 3,
+            REG_LINK => 6,
+            REG_RESOURCE_LIST => 8,
+            REG_FULL_RESOURCE_DESCRIPTOR => 9,
+            REG_RESOURCE_REQUIREMENTS_LIST => 10,
+            _ => 3,
+        }
+    }
+
+    fn from_raw(raw: &winreg::RegValue) -> std::io::Result<RegValue> {
+        use winreg::types::FromRegValue;
+        Ok(match raw.vtype {
+            REG_DWORD => RegValue::Dword(u32::from_reg_value(raw)?),
+            REG_QWORD => RegValue::Qword(u64::from_reg_value(raw)?),
+            REG_SZ => RegValue::Str(String::from_reg_value(raw)?),
+            REG_EXPAND_SZ => RegValue::ExpandStr(String::from_reg_value(raw)?),
+            REG_MULTI_SZ => RegValue::MultiStr(Vec::<String>::from_reg_value(raw)?.into_iter().filter(|s| !s.is_empty()).collect()),
+            ref other => RegValue::Other { kind: type_number(other), bytes: raw.bytes.to_vec() },
+        })
+    }
+
     fn err(h: Hive, path: &str, name: &str, e: std::io::Error) -> String {
         if e.kind() == ErrorKind::PermissionDenied {
             format!("Access denied writing {h}\\{path}\\{name}. Run PC-Opti as administrator.")
@@ -32,25 +99,18 @@ mod imp {
                 Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
                 Err(e) => return Err(err(hive, path, name, e)),
             };
-            match key.get_value::<u32, _>(name) {
-                Ok(n) => Ok(Some(RegValue::Dword(n))),
-                Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
-                // Not a DWORD: read it as text. Other types are not used by any tweak.
-                Err(_) => match key.get_value::<String, _>(name) {
-                    Ok(s) => Ok(Some(RegValue::Str(s))),
-                    Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
-                    Err(e) => Err(err(hive, path, name, e)),
-                },
-            }
+            // Read the value with the type it really has, so putting it back later keeps that type.
+            let raw = match key.get_raw_value(name) {
+                Ok(r) => r,
+                Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
+                Err(e) => return Err(err(hive, path, name, e)),
+            };
+            from_raw(&raw).map(Some).map_err(|e| err(hive, path, name, e))
         }
 
         fn set(&mut self, hive: Hive, path: &str, name: &str, value: &RegValue) -> Result<()> {
             let (key, _) = root(hive).create_subkey_with_flags(path, KEY_WRITE).map_err(|e| err(hive, path, name, e))?;
-            match value {
-                RegValue::Dword(n) => key.set_value(name, n),
-                RegValue::Str(s) => key.set_value(name, s),
-            }
-            .map_err(|e| err(hive, path, name, e))
+            key.set_raw_value(name, &to_raw(value)).map_err(|e| err(hive, path, name, e))
         }
 
         fn delete(&mut self, hive: Hive, path: &str, name: &str) -> Result<()> {

@@ -5,7 +5,7 @@
 
 use crate::{journal_path, WRITE_LOCK};
 use pcopti_core::journal::Journal;
-use pcopti_core::watcher::{apply_session, release_session, Action, Machine, Owned, WatchedGame};
+use pcopti_core::watcher::{apply_session_saving, release_session, Action, Machine, Owned, WatchedGame};
 use pcopti_win::winreg_impl::WinRegistry;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
@@ -126,8 +126,9 @@ fn apply(app: &AppHandle, id: &str, name: &str, tweaks: &[String]) {
         (Err(e), _) | (_, Err(e)) => return event(app, "failed", id, name, format!("nothing was changed: {e}")),
     };
     let mut reg = WinRegistry;
-    let report = apply_session(&mut reg, &mut journal, &mut owned, tweaks, &pcopti_win::now_local());
-    // Save even after a failure so whatever was written can be reverted.
+    // The list of what the watcher owns and the log both go to disk before each value is written.
+    let report = apply_session_saving(&mut reg, &mut journal, &mut owned, tweaks, &pcopti_win::now_local(), &mut |j, o| o.save(&owned_path()).and(j.save(&jpath)));
+    // Save once more at the end, so whatever was written can be reverted even if a write failed.
     let saved = owned.save(&owned_path()).and(journal.save(&jpath));
     if !report.applied.is_empty() || !report.already_on.is_empty() {
         event(app, "applied", id, name, format!("{} changed, {} already on", report.applied.len(), report.already_on.len()));

@@ -21,7 +21,16 @@ impl fmt::Display for Hive {
 #[serde(tag = "type", content = "value")]
 pub enum RegValue {
     Dword(u32),
+    /// REG_SZ.
     Str(String),
+    /// REG_EXPAND_SZ, kept as its own type so putting an old value back keeps the type it had.
+    ExpandStr(String),
+    /// REG_MULTI_SZ.
+    MultiStr(Vec<String>),
+    /// REG_QWORD.
+    Qword(u64),
+    /// Any other type, as raw bytes, with its registry type number.
+    Other { kind: u32, bytes: Vec<u8> },
 }
 
 impl fmt::Display for RegValue {
@@ -29,7 +38,10 @@ impl fmt::Display for RegValue {
         match self {
             RegValue::Dword(0xFFFF_FFFF) => f.write_str("0xFFFFFFFF"),
             RegValue::Dword(n) => write!(f, "{n}"),
-            RegValue::Str(s) => f.write_str(s),
+            RegValue::Str(s) | RegValue::ExpandStr(s) => f.write_str(s),
+            RegValue::MultiStr(v) => f.write_str(&v.join(" | ")),
+            RegValue::Qword(n) => write!(f, "{n}"),
+            RegValue::Other { kind, bytes } => write!(f, "({} bytes, type {kind})", bytes.len()),
         }
     }
 }

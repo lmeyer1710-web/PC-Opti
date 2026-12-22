@@ -60,7 +60,19 @@ impl Journal {
 /// Applies the named tweaks. Each value is recorded in the journal *before* it is
 /// written; values that already hold their target are skipped and not journaled.
 /// Stops at the first failure and leaves earlier writes journaled, so they can be reverted.
+///
+/// This version only changes the journal in memory. The app uses [`apply_saving`], which also puts
+/// the journal on disk before every write.
 pub fn apply(reg: &mut dyn Registry, journal: &mut Journal, ids: &[String], now: &str) -> Result<usize, String> {
+    apply_saving(reg, journal, ids, now, &mut |_| Ok(()))
+}
+
+/// Like [`apply`], and calls `save` with the journal before each registry write, so a crash or power
+/// loss between the write and the end of the run cannot leave a change with no undo record.
+///
+/// If `save` fails, the write is not made. If the write is refused, the entry is taken out of the
+/// journal again (and `save` is called once more), so the log never lists a change that did not happen.
+pub fn apply_saving(reg: &mut dyn Registry, journal: &mut Journal, ids: &[String], now: &str, save: &mut dyn FnMut(&Journal) -> Result<(), String>) -> Result<usize, String> {
     let mut written = 0;
     for tweak_id in ids {
         let def = find(tweak_id).ok_or_else(|| format!("{tweak_id} is not a registry tweak"))?;
@@ -84,7 +96,18 @@ pub fn apply(reg: &mut dyn Registry, journal: &mut Journal, ids: &[String], now:
                     reverted: false,
                 },
             );
-            reg.set(op.hive, op.path, op.name, &after)?;
+            if let Err(e) = save(journal) {
+                journal.entries.remove(0);
+                return Err(format!("The change log could not be saved, so nothing was changed: {e}"));
+            }
+            if let Err(e) = reg.set(op.hive, op.path, op.name, &after) {
+                // Refused or failed: the value was not changed, so it must not be in the log as changed.
+                journal.entries.remove(0);
+                return match save(journal) {
+                    Ok(()) => Err(e),
+                    Err(e2) => Err(format!("{e}; the change log could not be cleaned up afterwards: {e2}")),
+                };
+            }
             written += 1;
         }
     }
@@ -101,6 +124,18 @@ pub fn revert(reg: &mut dyn Registry, journal: &mut Journal, entry_id: &str) -> 
     let known = find(&e.tweak_id).is_some_and(|d| d.ops.iter().any(|op| op.hive == e.hive && op.path.eq_ignore_ascii_case(&e.path) && op.name.eq_ignore_ascii_case(&e.name)));
     if !known {
         return Err(format!("{} is not a registry value PC-Opti changes, so it was not touched", e.target()));
+    }
+    // Only undo what PC-Opti itself left there. If the value is already what it was before (the PC
+    // crashed before the write, or someone put it back), there is nothing to undo. If it is something
+    // else, the user or another program changed it after us, and putting the old value back would
+    // overwrite their choice.
+    let current = reg.get(e.hive, &e.path, &e.name)?;
+    if current == e.before {
+        e.reverted = true;
+        return Ok(());
+    }
+    if current.as_ref() != Some(&e.after) {
+        return Err(format!("{} was changed after PC-Opti set it (it is now {}), so it was left alone", e.target(), show(&current)));
     }
     match &e.before {
         Some(v) => reg.set(e.hive, &e.path, &e.name, v)?,
