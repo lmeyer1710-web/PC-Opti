@@ -105,4 +105,13 @@ describe("ScanResults", () => {
     const row = screen.getByText("Wi-Fi power saving turned off, 22 December").closest("tr")!
     expect(within(row).getByRole("button", { name: /Undo/ })).toBeTruthy()
   })
+  it("shows the notes about fixes, such as the first scan changing nothing", () => {
+    render(<S.FirstScanNothingChanged />)
+    expect(screen.getByText("About the fixes")).toBeTruthy()
+    expect(screen.getByText(/first scan on this PC, so nothing was changed/)).toBeTruthy()
+  })
+  it("has no notes block when there is nothing to say", () => {
+    render(<S.AfterAScan />)
+    expect(screen.queryByText("About the fixes")).toBeNull()
+  })
 })
