@@ -5,9 +5,9 @@ import { go } from "@/lib/nav"
 import { hasWelcomed, markWelcomed } from "@/lib/welcome"
 
 const steps = [
-  ["Lathe checks this PC.", "It reads your settings, drivers, crash history and Wi-Fi history. Only the optional Claude check sends anything, and you see exactly what first."],
-  ["A restore point comes first.", "Before Lathe changes anything, it makes a Windows restore point."],
-  ["Every change can be undone.", "Restore & log lists each change with an Undo button."],
+  ["Lathe checks this PC.", "It reads your settings, drivers, crash history and Wi-Fi history. Only the optional Claude check sends information about your PC, and you see exactly what first."],
+  ["A restore point comes first.", "Lathe makes a Windows restore point before it applies fixes and optimizations (optional for optimizations)."],
+  ["Changes can be reverted.", "Restore & log lists each change with a Revert button."],
 ]
 
 /** Three short steps, shown once on a first run. It waits when release notes are about to show, so two dialogs never stack. */

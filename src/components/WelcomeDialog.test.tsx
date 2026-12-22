@@ -11,7 +11,7 @@ describe("WelcomeDialog", () => {
     expect(await screen.findByText("Welcome to Lathe")).toBeTruthy()
     expect(screen.getByText("Lathe checks this PC.")).toBeTruthy()
     expect(screen.getByText("A restore point comes first.")).toBeTruthy()
-    expect(screen.getByText("Every change can be undone.")).toBeTruthy()
+    expect(screen.getByText("Changes can be reverted.")).toBeTruthy()
   })
   it("has one primary button and remembers it was seen", async () => {
     render(<WelcomeDialog />)
