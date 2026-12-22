@@ -422,6 +422,12 @@ async fn launch_game(id: String) -> Result<(), String> {
     blocking(move || pcopti_win::launch::launch(&scanned_game(&id)?)).await
 }
 
+/// Per game: is a Windows graphics preference set, on a PC with two graphics cards. Read-only.
+#[tauri::command]
+async fn get_gpu_preferences() -> Result<pcopti_core::gpu_pref::GpuPrefReport, String> {
+    blocking(|| pcopti_win::gpu_pref::report(&games_scanned()?)).await
+}
+
 /// The installed graphics driver and BIOS, with the maker's page for each. Read-only; Lathe installs nothing.
 #[tauri::command]
 async fn get_driver_info() -> Result<pcopti_core::driver_view::DriverView, String> {
@@ -616,6 +622,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             history::get_timeline, history::get_since_fine, history::get_reset_tweaks, history::get_history_snapshots, history::mark_fine, history::clear_fine,
             app_version,
+            get_gpu_preferences,
             tray::get_tray_enabled, tray::set_tray_enabled, tray::set_tray_status,
             is_elevated,
             get_system_info,
