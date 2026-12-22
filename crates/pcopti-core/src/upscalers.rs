@@ -208,6 +208,12 @@ pub fn plan_swap(installed: &Installed, online: bool, game_running: bool, candid
     })
 }
 
+/// A game id as a folder name: letters, digits, `-` and `_` only, so an id can never name a path.
+pub fn safe_dir_name(id: &str) -> String {
+    let s: String = id.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' }).collect();
+    if s.is_empty() { "game".into() } else { s }
+}
+
 /// What the Windows side read about one file: its version text and its signature.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -424,6 +430,13 @@ mod tests {
         assert!(parse_file_info("").is_err());
         assert!(parse_file_info("null").unwrap().is_empty());
         assert!(parse_file_info(r#"[{"path":1}]"#).is_err());
+    }
+
+    #[test]
+    fn a_game_id_never_becomes_a_path() {
+        assert_eq!(safe_dir_name("Steam:Half-Life 2"), "Steam_Half-Life_2");
+        assert_eq!(safe_dir_name("..\\..\\Windows"), "______Windows");
+        assert_eq!(safe_dir_name(""), "game");
     }
 
     #[test]
