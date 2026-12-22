@@ -6,6 +6,7 @@
 use pcopti_ai::{analyse, Analysis, AnthropicTransport, Model};
 use pcopti_core::journal::Journal;
 use pcopti_core::scan::apply::{self as fixes, Outcome};
+use std::collections::HashMap;
 use pcopti_core::scan::{self, AiInput, FactFile, Report, ScanReportView};
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -41,6 +42,8 @@ pub struct Collect {
     report: ScanReportView,
     sent_text: Option<String>,
     claude_status: &'static str,
+    /// Messages about fixes that were tried at the end of the scan (failed, left alone, came back), for a notice.
+    fix_notes: Vec<String>,
 }
 
 #[derive(Serialize)]
@@ -86,10 +89,28 @@ pub async fn scan_collect(options: Options) -> Result<Collect, String> {
     let key_saved = if options.ai { crate::blocking(pcopti_win::secret::is_saved).await.unwrap_or(false) } else { false };
     let input = scan::build_input(&file, &report, now, &scan::catalog(&steps), &description(&options));
     let sent = (options.ai && key_saved).then(|| input.as_ref().map(|i| i.to_json())).flatten();
-    let view = scan::view(&file, &report, input.as_ref(), now, sent.clone().unwrap_or_default());
+    let mut view = scan::view(&file, &report, input.as_ref(), now, sent.clone().unwrap_or_default());
     let claude_status = if !options.ai { "off" } else if !key_saved { "nokey" } else { "ok" };
+    // At "fix automatically" and "fix and tell me after", eligible fixes apply now. At "ask first" and "off"
+    // nothing changes until the person presses the button.
+    let mut fix_notes = Vec::new();
+    if matches!(level(), Level::Auto | Level::Tell) && view.findings.iter().any(|f| f.handling == "auto") {
+        let f = file.clone();
+        match crate::blocking(move || apply_now(&f, None, true)).await {
+            Ok(done) => {
+                view.game_running = done.game_running;
+                for r in &done.results {
+                    if let Some(f) = view.findings.iter_mut().find(|f| f.id == r.id) {
+                        f.state = r.state;
+                    }
+                    fix_notes.extend(r.notes.clone());
+                }
+            }
+            Err(e) => fix_notes.push(format!("Fixes were not applied: {e}")),
+        }
+    }
     *SESSION.lock().unwrap() = Some(Session { file, report, input, now });
-    Ok(Collect { report: view, sent_text: sent, claude_status })
+    Ok(Collect { report: view, sent_text: sent, claude_status, fix_notes })
 }
 
 #[tauri::command]
@@ -116,68 +137,201 @@ pub fn scan_cancel() {
     pcopti_win::collector::cancel();
 }
 
-/// Applying fixes is built but not switched on: the screen does not offer it, and this refuses to run unless the
-/// person starting the app sets `PCOPTI_APPLY_FIXES=1`, so it can be tried on a real PC without a new build.
-fn apply_enabled() -> bool {
-    std::env::var("PCOPTI_APPLY_FIXES").is_ok_and(|v| v == "1")
+// ---------------------------------------------------------------- automatic fixes
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Level {
+    Auto,
+    Tell,
+    Ask,
+    Off,
+}
+
+impl Level {
+    fn name(self) -> &'static str {
+        match self {
+            Level::Auto => "auto",
+            Level::Tell => "tell",
+            Level::Ask => "ask",
+            Level::Off => "off",
+        }
+    }
+    fn parse(s: &str) -> Option<Level> {
+        Some(match s {
+            "auto" => Level::Auto,
+            "tell" => Level::Tell,
+            "ask" => Level::Ask,
+            "off" => Level::Off,
+            _ => return None,
+        })
+    }
+}
+
+fn settings_path() -> std::path::PathBuf {
+    crate::journal_path().with_file_name("scan-settings.json")
+}
+
+/// The saved setting. A missing or damaged file means the default Louis chose: fix automatically.
+fn level() -> Level {
+    std::fs::read_to_string(settings_path())
+        .ok()
+        .and_then(|t| serde_json::from_str::<HashMap<String, String>>(&t).ok())
+        .and_then(|m| m.get("level").and_then(|l| Level::parse(l)))
+        .unwrap_or(Level::Auto)
+}
+
+#[tauri::command]
+pub fn scan_get_level() -> &'static str {
+    level().name()
+}
+
+#[tauri::command]
+pub fn scan_set_level(level: String) -> Result<(), String> {
+    let l = Level::parse(&level).ok_or("Not one of the choices.")?;
+    let path = settings_path();
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    }
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, serde_json::json!({ "level": l.name() }).to_string()).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, path).map_err(|e| e.to_string())
 }
 
 #[derive(Serialize)]
-pub struct FixResult {
-    fix: String,
-    /// applied | waiting | asked | skipped | failed
-    result: &'static str,
-    message: String,
+pub struct FindingResult {
+    id: String,
+    /// fixed | fixed-auto | waiting | put-back | open (as in `FixState` on the screen)
+    state: &'static str,
+    notes: Vec<String>,
 }
 
-fn describe(o: Outcome) -> (&'static str, String) {
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ApplyDone {
+    results: Vec<FindingResult>,
+    game_running: bool,
+}
+
+fn describe(o: &Outcome) -> String {
     match o {
-        Outcome::Applied { restart } => ("applied", if restart { "Changed and logged. A restart may be needed for it to take effect.".into() } else { "Changed and logged.".into() }),
-        Outcome::Waiting(why) => ("waiting", why.into()),
-        Outcome::Asked(why) => ("asked", why.into()),
-        Outcome::Skipped(why) => ("skipped", why.into()),
-        Outcome::Failed(why) => ("failed", why),
+        Outcome::Applied { .. } => "Changed and logged.".into(),
+        Outcome::Waiting(w) | Outcome::Asked(w) | Outcome::Skipped(w) => (*w).into(),
+        Outcome::Failed(e) => format!("Could not change it: {e}"),
     }
 }
 
-/// Applies the automatic fixes of the last scan, if the rules still allow them. The rules are run again on the
-/// kept facts, so a scan older than the freshness limit allows nothing. One restore point, every change in the
-/// undo log. Not offered by the screen yet.
-#[tauri::command]
-pub async fn scan_apply_fixes() -> Result<Vec<FixResult>, String> {
-    if !apply_enabled() {
-        return Err("Automatic fixes are not switched on in this version.".into());
+/// Applies the eligible fixes (all of them, or those under the given findings). `automatic` is true when the
+/// scan did it by itself and false when the person pressed the button. The rules run again on the kept facts
+/// from this scan, so a scan past the freshness limit allows nothing, and the live checks, one restore point,
+/// journal-first writing and read-back all happen in `scan::apply::run`.
+fn apply_now(file: &FactFile, only: Option<&[String]>, automatic: bool) -> Result<ApplyDone, String> {
+    let _guard = crate::WRITE_LOCK.lock().map_err(|_| "Another change is running".to_string())?;
+    let report = scan::evaluate(file, now_secs());
+    let fix_ids: Vec<String> = report
+        .automatic_fixes
+        .iter()
+        .filter(|f| only.is_none_or(|ids| fixes::finding_for(f).is_some_and(|fd| ids.iter().any(|i| i == fd))))
+        .cloned()
+        .collect();
+    if fix_ids.is_empty() {
+        return Ok(ApplyDone { results: vec![], game_running: false });
     }
+    let env = pcopti_win::apply_probe::environment(!crate::watcher::status().running.is_empty());
+    let path = crate::journal_path();
+    // A log that cannot be read is an error, never an empty log.
+    let mut journal = Journal::try_load(&path)?;
+    let mut reg = pcopti_win::winreg_impl::WinRegistry;
+    if journal.settle(&reg)? {
+        journal.save(&path)?;
+    }
+    let out = fixes::run(
+        &fix_ids,
+        &env,
+        &mut reg,
+        &mut journal,
+        &pcopti_win::now_local(),
+        &mut |j| j.save(&path),
+        &mut || pcopti_win::restore::create("Lathe: automatic fixes from a scan"),
+    );
+    journal.save(&path)?;
+    let mut by_finding: HashMap<&'static str, Vec<&Outcome>> = HashMap::new();
+    for (fix, o) in &out {
+        if let Some(f) = fixes::finding_for(fix) {
+            by_finding.entry(f).or_default().push(o);
+        }
+    }
+    let mut results: Vec<FindingResult> = by_finding
+        .into_iter()
+        .map(|(id, os)| {
+            let state = fixes::finding_state(&os, automatic);
+            let notes = os.iter().filter(|o| !matches!(o, Outcome::Applied { .. })).map(|o| describe(o)).collect();
+            FindingResult { id: id.to_string(), state, notes }
+        })
+        .collect();
+    results.sort_by(|a, b| a.id.cmp(&b.id));
+    Ok(ApplyDone { results, game_running: env.game_running == Some(true) })
+}
+
+/// The person pressed "Fix": applies the eligible fixes under the findings they chose, whatever the setting.
+#[tauri::command]
+pub async fn scan_apply_fixes(ids: Vec<String>) -> Result<ApplyDone, String> {
     let file = {
         let s = SESSION.lock().unwrap();
         s.as_ref().ok_or("There is no scan. Run a scan first.")?.file.clone()
     };
+    crate::blocking(move || apply_now(&file, Some(&ids), false)).await
+}
+
+/// Undoes every fix under a finding through the undo log. After this, Lathe leaves that setting alone.
+#[tauri::command]
+pub async fn scan_undo_fix(id: String) -> Result<usize, String> {
     crate::blocking(move || {
         let _guard = crate::WRITE_LOCK.lock().map_err(|_| "Another change is running".to_string())?;
-        // The rules decide again now: facts that have aged out of the freshness window allow nothing.
-        let report = scan::evaluate(&file, now_secs());
-        if report.automatic_fixes.is_empty() {
-            return Ok(Vec::new());
-        }
-        let env = pcopti_win::apply_probe::environment(!crate::watcher::status().running.is_empty());
         let path = crate::journal_path();
-        // A log that cannot be read is an error, never an empty log.
         let mut journal = Journal::try_load(&path)?;
         let mut reg = pcopti_win::winreg_impl::WinRegistry;
         if journal.settle(&reg)? {
             journal.save(&path)?;
         }
-        let out = fixes::run(
-            &report.automatic_fixes,
-            &env,
-            &mut reg,
-            &mut journal,
-            &pcopti_win::now_local(),
-            &mut |j| j.save(&path),
-            &mut || pcopti_win::restore::create("PC-Opti: automatic fixes from a scan"),
-        );
+        let mut undone = 0;
+        let mut first_error = None;
+        for fix in fixes::fixes_of(&id) {
+            let Some(tweak) = fixes::tweak_for(fix) else { continue };
+            match pcopti_core::journal::revert_tweak(&mut reg, &mut journal, tweak) {
+                Ok(n) => undone += n,
+                Err(e) => first_error = first_error.or(Some(e)),
+            }
+        }
         journal.save(&path)?;
-        Ok(out.into_iter().map(|(fix, o)| { let (result, message) = describe(o); FixResult { fix, result, message } }).collect())
+        match first_error {
+            Some(e) => Err(e),
+            None => Ok(undone),
+        }
+    })
+    .await
+}
+
+#[derive(Serialize)]
+pub struct LeftAlone {
+    id: String,
+    title: &'static str,
+}
+
+/// Findings whose fix the person undid, so Lathe no longer applies it by itself.
+#[tauri::command]
+pub async fn scan_left_alone() -> Result<Vec<LeftAlone>, String> {
+    crate::blocking(|| {
+        let journal = Journal::try_load(&crate::journal_path())?;
+        let mut out: Vec<LeftAlone> = Vec::new();
+        for entry in journal.entries.iter().filter(|e| e.reverted) {
+            let finding = ["crash.no-evidence", "svc.disabled"].into_iter().find(|f| fixes::fixes_of(f).iter().filter_map(|x| fixes::tweak_for(x)).any(|t| t == entry.tweak_id));
+            if let Some(f) = finding {
+                if !out.iter().any(|o| o.id == f) {
+                    out.push(LeftAlone { id: f.to_string(), title: scan::finding_title(f) });
+                }
+            }
+        }
+        Ok(out)
     })
     .await
 }

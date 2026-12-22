@@ -94,6 +94,8 @@ export interface ScanReport {
   sentText: string
   /** True while a game is running, so automatic fixes wait. */
   gameRunning: boolean
+  /** Plain sentences about fixes that were left alone, came back or failed. Desktop app only. */
+  fixNotes?: string[]
 }
 
 export interface ScanOptions {

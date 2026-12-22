@@ -66,6 +66,39 @@ pub fn tweak_for(fix_id: &str) -> Option<&'static str> {
     })
 }
 
+/// The finding (rule id) a fix belongs to, so the screen can show it under that finding.
+pub fn finding_for(fix_id: &str) -> Option<&'static str> {
+    Some(match fix_id {
+        "crash.dump_type" => "crash.no-evidence",
+        "svc.start#Dhcp" | "svc.start#Dnscache" | "svc.start#EventLog" => "svc.disabled",
+        _ => return None,
+    })
+}
+
+/// Every fix that belongs to a finding.
+pub fn fixes_of(finding: &str) -> Vec<&'static str> {
+    ["crash.dump_type", "svc.start#Dhcp", "svc.start#Dnscache", "svc.start#EventLog"].into_iter().filter(|f| finding_for(f) == Some(finding)).collect()
+}
+
+/// What a fix changes, in the words the screen shows. Fixed text: nothing from the PC.
+pub struct FixText {
+    pub kind: &'static str,
+    pub target: &'static str,
+    pub from: &'static str,
+    pub to: &'static str,
+}
+
+pub fn fix_text(fix_id: &str) -> Option<FixText> {
+    let svc = |target| FixText { kind: "service", target, from: "Disabled", to: "Automatic" };
+    Some(match fix_id {
+        "svc.start#Dhcp" => svc("DHCP Client (Dhcp) startup"),
+        "svc.start#Dnscache" => svc("DNS Client (Dnscache) startup"),
+        "svc.start#EventLog" => svc("Windows Event Log (EventLog) startup"),
+        "crash.dump_type" => FixText { kind: "setting", target: "Crash dump type", from: "Off", to: "Automatic memory dump" },
+        _ => return None,
+    })
+}
+
 /// The value the rule saw and the fix replaces: Disabled (4) for a service, dumps off (0) for crash dumps.
 fn bad_value(fix_id: &str) -> RegValue {
     RegValue::Dword(if fix_id == "crash.dump_type" { 0 } else { 4 })
@@ -119,6 +152,22 @@ pub enum Outcome {
     Asked(&'static str),
     Skipped(&'static str),
     Failed(String),
+}
+
+/// The state the screen shows for a finding, from the outcomes of its fixes: fixed if any was applied, else
+/// waiting, else "came back" (it was fixed before and something changed it again), else still open.
+/// `automatic` says whether Lathe did it by itself or the person pressed the button.
+pub fn finding_state(outcomes: &[&Outcome], automatic: bool) -> &'static str {
+    let any = |p: fn(&Outcome) -> bool| outcomes.iter().any(|o| p(o));
+    if any(|o| matches!(o, Outcome::Applied { .. })) {
+        if automatic { "fixed-auto" } else { "fixed" }
+    } else if any(|o| matches!(o, Outcome::Waiting(_))) {
+        "waiting"
+    } else if any(|o| matches!(o, Outcome::Asked(_))) {
+        "put-back"
+    } else {
+        "open"
+    }
 }
 
 /// Decides each fix, makes one restore point if any will apply, then applies and reads each back. `save` is
@@ -356,5 +405,27 @@ mod tests {
             fn delete(&mut self, _: Hive, _: &str, _: &str) -> Result<(), String> { Ok(()) }
         }
         assert_eq!(Environment::from_registry(&Blind).restart_pending, None);
+    }
+
+    #[test]
+    fn a_finding_shows_fixed_waiting_came_back_or_open() {
+        let applied = Outcome::Applied { restart: true };
+        let (wait, asked, skipped, failed) = (Outcome::Waiting("w"), Outcome::Asked("a"), Outcome::Skipped("s"), Outcome::Failed("f".into()));
+        assert_eq!(finding_state(&[&applied, &wait], true), "fixed-auto");
+        assert_eq!(finding_state(&[&applied], false), "fixed");
+        assert_eq!(finding_state(&[&wait, &skipped], true), "waiting");
+        assert_eq!(finding_state(&[&asked, &skipped], true), "put-back");
+        assert_eq!(finding_state(&[&skipped], true), "open");
+        assert_eq!(finding_state(&[&failed], true), "open");
+    }
+
+    #[test]
+    fn every_fix_has_a_finding_a_text_and_a_tweak_and_findings_list_their_fixes() {
+        for fix in ["crash.dump_type", "svc.start#Dhcp", "svc.start#Dnscache", "svc.start#EventLog"] {
+            assert!(finding_for(fix).is_some() && fix_text(fix).is_some() && tweak_for(fix).is_some(), "{fix}");
+            assert!(fixes_of(finding_for(fix).unwrap()).contains(&fix));
+        }
+        assert_eq!(fixes_of("svc.disabled").len(), 3);
+        assert!(fixes_of("wifi.new-driver").is_empty());
     }
 }
