@@ -8,7 +8,7 @@ The sidebar is grouped by what you are doing:
 | Group | Screens |
 |---|---|
 | This PC | **Home**, **Games** |
-| Check | **Health check**, **Wi-Fi radar**, **Benchmarks** (sample data for now; and **Desk sonar**, if its PR has landed: see [Desk sonar](desk-sonar.md)) |
+| Check | **Health check**, **Wi-Fi radar**, **Benchmarks** (sample data for now), and **Desk sonar** if its PR has landed: see [Desk sonar](desk-sonar.md) |
 | Change | **Optimizations**, **Fans** |
 | Undo | **Restore & log**, **Settings** |
 

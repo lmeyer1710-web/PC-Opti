@@ -54,9 +54,9 @@ Lathe is moving from a list of tweaks to a place you run your PC from. What that
 |---|---|
 | **Home:** one sentence about the PC, what needs a look, quick actions, recent changes, your games | Built, next release |
 | **Games:** one page per game with its profile, upscaler files and last crash | In review |
-| **Game upgrades:** newer DLSS, FSR and XeSS files, verified, backed up and reversible | Screens built; applying files in review |
-| **Timeline:** what changed since the PC was fine | Core built; screen in review |
-| **Special projects:** WiFi radar, Desk sonar, Block City load test and more | Radar built; others in review or planned. [Details](docs/guide/special-projects.md) |
+| **Game upgrades:** newer DLSS, FSR and XeSS files, verified, backed up and reversible | Built, next release |
+| **Timeline:** what changed since the PC was fine | Built, next release |
+| **Special projects:** WiFi radar, Desk sonar, Block City load test and more | Radar and the Block City load test built; Desk sonar in review; others planned. [Details](docs/guide/special-projects.md) |
 | **Startup manager, support report, save backup, tool launcher** | Planned |
 
 What stays fixed as it grows: nothing changes without showing you first, everything has an undo, nothing leaves the PC without your say-so. [What Lathe never does](docs/guide/what-lathe-never-does.md).
