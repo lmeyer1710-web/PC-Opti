@@ -41,7 +41,7 @@ jobs:
           if (-not $setup) { throw "No setup .exe was built" }
           Write-Host "Installer: $($setup.Name) ($([math]::Round($setup.Length / 1MB, 1)) MB)"
           Start-Process $setup.FullName -ArgumentList "/S" -Wait
-          $app = Get-ChildItem "$env:LOCALAPPDATA\PC-Opti", "$env:ProgramFiles\PC-Opti" -Filter *.exe -ErrorAction SilentlyContinue |
+          $app = Get-ChildItem "$env:LOCALAPPDATA\Lathe", "$env:LOCALAPPDATA\PC-Opti", "$env:ProgramFiles\PC-Opti" -Filter *.exe -ErrorAction SilentlyContinue |
             Where-Object { $_.Name -notmatch 'uninstall' } | Select-Object -First 1
           if (-not $app) { throw "Installed app .exe not found" }
           Write-Host "Installed: $($app.FullName)"
@@ -69,7 +69,8 @@ jobs:
       - name: Uninstall leaves nothing behind
         shell: pwsh
         run: |
-          $dir = Join-Path $env:LOCALAPPDATA 'PC-Opti'
+          $dir = @('Lathe', 'PC-Opti') | ForEach-Object { Join-Path $env:LOCALAPPDATA $_ } | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $dir) { throw 'no install folder found' }
           $un = Get-ChildItem $dir -Filter 'uninstall*.exe' -ErrorAction SilentlyContinue | Select-Object -First 1
           if (-not $un) { throw "uninstaller not found in $dir" }
           Start-Process $un.FullName -ArgumentList '/S' -Wait
@@ -95,14 +96,20 @@ jobs:
           Start-Process $old.FullName -ArgumentList '/S' -Wait
           $new = Get-ChildItem src-tauri/target/release/bundle/nsis/*-setup.exe | Select-Object -First 1
           Start-Process $new.FullName -ArgumentList '/S','/UPDATE' -Wait
-          $app = Get-ChildItem "$env:LOCALAPPDATA\PC-Opti" -Filter *.exe | Where-Object { $_.Name -notmatch 'uninstall' } | Select-Object -First 1
+          # The rename: the old PC-Opti copy must be gone and the new Lathe copy installed, never both.
+          $oldDir = Join-Path $env:LOCALAPPDATA 'PC-Opti'
+          if ($old.Name -like 'PC-Opti*' -and (Get-ChildItem $oldDir -Recurse -File -ErrorAction SilentlyContinue)) {
+            Get-ChildItem $oldDir -Recurse | Out-String | Write-Host
+            throw "the previous PC-Opti install was not removed"
+          }
+          $app = Get-ChildItem "$env:LOCALAPPDATA\Lathe" -Filter *.exe -ErrorAction SilentlyContinue | Where-Object { $_.Name -notmatch 'uninstall' } | Select-Object -First 1
           if (-not $app) { throw "app missing after upgrade" }
           $p = Start-Process $app.FullName -PassThru
           Start-Sleep -Seconds 15
           if ($p.HasExited) { throw "app exited after upgrade with code $($p.ExitCode)" }
           Stop-Process -Id $p.Id -Force
           Write-Host "Upgrade from $tag works"
-          $un = Get-ChildItem "$env:LOCALAPPDATA\PC-Opti" -Filter 'uninstall*.exe' | Select-Object -First 1
+          $un = Get-ChildItem "$env:LOCALAPPDATA\Lathe" -Filter 'uninstall*.exe' -ErrorAction SilentlyContinue | Select-Object -First 1
           if ($un) { Start-Process $un.FullName -ArgumentList '/S' -Wait }
       - name: MSI installs and uninstalls silently
         shell: pwsh
