@@ -38,6 +38,8 @@ jobs:
           Start-Sleep -Seconds 20
           if ($p.HasExited) { throw "App exited early with code $($p.ExitCode)" }
           Write-Host "App still running after 20 seconds (pid $($p.Id))"
+          # Idle cost: the app and its web view, measured while it sits on the Overview screen.
+          & "$env:GITHUB_WORKSPACE\scripts\idle-cost.ps1" -RootPid $p.Id
           Stop-Process -Id $p.Id -Force
       - name: Uninstall leaves nothing behind
         shell: pwsh

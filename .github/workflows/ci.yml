@@ -52,9 +52,9 @@ jobs:
       - name: PowerShell scripts parse
         shell: powershell
         run: |
-          foreach ($f in 'fans.ps1', 'telemetry.ps1', 'collect.ps1') {
+          foreach ($f in 'crates\pcopti-win\assets\fans.ps1', 'crates\pcopti-win\assets\telemetry.ps1', 'crates\pcopti-win\assets\collect.ps1', 'scripts\idle-cost.ps1') {
             $errs = $null
-            [void][System.Management.Automation.Language.Parser]::ParseFile("$PWD\crates\pcopti-win\assets\$f", [ref]$null, [ref]$errs)
+            [void][System.Management.Automation.Language.Parser]::ParseFile("$PWD\$f", [ref]$null, [ref]$errs)
             if ($errs) { $errs | ForEach-Object { Write-Error "$f $($_.Extent.StartLineNumber): $($_.Message)" }; exit 1 }
           }
       - name: Sensor library loads on Windows PowerShell 5.1
