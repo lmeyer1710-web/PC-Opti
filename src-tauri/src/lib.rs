@@ -61,6 +61,11 @@ struct TweakState {
     id: &'static str,
     status: TweakStatus,
     changes: Vec<ChangePreview>,
+    /// Whether this PC can have the tweak: available, not measured, not available (and why) or needs admin.
+    availability: pcopti_core::availability::Availability,
+    /// The line to show for `availability`, in the shared wording.
+    #[serde(rename = "availabilityText")]
+    availability_text: String,
 }
 
 /// Current state of every registry tweak, read live from the registry.
@@ -68,9 +73,13 @@ struct TweakState {
 async fn get_registry_tweaks() -> Result<Vec<TweakState>, String> {
     blocking(|| {
         let reg = WinRegistry;
+        let win = pcopti_core::availability::WindowsInfo::read(&reg, winreg_impl::is_elevated());
         tweaks::tweak_defs()
             .iter()
-            .map(|d| Ok(TweakState { id: d.id, status: tweaks::status(&reg, d)?, changes: tweaks::preview(&reg, d)? }))
+            .map(|d| {
+                let availability = pcopti_core::availability::check(d.id, &win);
+                Ok(TweakState { id: d.id, status: tweaks::status(&reg, d)?, changes: tweaks::preview(&reg, d)?, availability_text: availability.text(), availability })
+            })
             .collect()
     })
     .await
