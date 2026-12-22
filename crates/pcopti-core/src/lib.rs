@@ -6,6 +6,7 @@
 
 pub mod driver_view;
 pub mod disk_report;
+pub mod fast_startup;
 pub mod games;
 pub mod history;
 pub mod journal;

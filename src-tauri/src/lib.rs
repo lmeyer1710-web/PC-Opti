@@ -281,6 +281,12 @@ async fn get_power_plan() -> Result<pcopti_core::power_plan::PowerPlanView, Stri
     blocking(pcopti_win::power_plan::read).await
 }
 
+/// Whether Fast Startup is on (so Shut down is not a full restart). Read-only; Lathe never changes it.
+#[tauri::command]
+async fn get_fast_startup() -> Result<pcopti_core::fast_startup::FastStartup, String> {
+    blocking(|| Ok(pcopti_win::fast_startup::read())).await
+}
+
 /// The scanned games, scanning once if that has not happened yet.
 fn games_scanned() -> Result<Vec<FoundGame>, String> {
     if scanned().lock().unwrap_or_else(|e| e.into_inner()).is_none() {
@@ -626,6 +632,7 @@ pub fn run() {
             get_shader_cache,
             get_game_upgrades,
             get_power_plan,
+            get_fast_startup,
             get_upgrade_backups,
             apply_upgrade,
             restore_upgrade,
