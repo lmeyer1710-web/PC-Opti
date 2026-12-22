@@ -116,8 +116,8 @@ export const SYMPTOMS: { value: string; label: string }[] = [
 ]
 
 export const LEVEL_HINT: Record<AutoFixLevel, string> = {
-  auto: "Fixes apply at the end of a scan and are listed under Fixed automatically.",
-  tell: "Fixes apply, then a message after the scan lists each one with Undo.",
+  auto: "Fixes apply at the end of a scan, never the first on a PC, and are listed under Fixed automatically.",
+  tell: "Fixes apply, never on the first scan, then a message lists each one with Undo.",
   ask: "Nothing changes until you review it. Fixes that could apply by themselves get a checkbox.",
   off: "The scan only reports. Every fix is a button you press.",
 }
