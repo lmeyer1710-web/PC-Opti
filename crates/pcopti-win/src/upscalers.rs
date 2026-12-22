@@ -100,9 +100,8 @@ pub fn backup_root() -> String {
     format!("{}\\Lathe\\dll-backups", base.trim_end_matches('\\'))
 }
 
-/// Reads every game's upscaler files and plans the offers. `running_exes` are lower-case names of running programs.
-pub fn scan(games: &[FoundGame], running_exes: &std::collections::HashSet<String>) -> Result<Vec<GameUpgrade>, String> {
-    let known = parse_known(KNOWN)?;
+/// Reads every game's files, versions, signatures and hashes. Games with no upscaler file are left out.
+pub fn gather(games: &[FoundGame]) -> Result<Vec<GameFiles>, String> {
     let walked: Vec<(&FoundGame, Walked)> = games.iter().map(|g| (g, walk(Path::new(&g.install_dir)))).collect();
     let paths: Vec<String> = walked.iter().flat_map(|(_, w)| w.files.iter().map(|(_, p)| p.to_string_lossy().into_owned())).collect();
     let infos = if paths.is_empty() { vec![] } else { file_infos(&paths)? };
@@ -128,7 +127,16 @@ pub fn scan(games: &[FoundGame], running_exes: &std::collections::HashSet<String
         // Games with no upscaler file have nothing to show.
         .filter(|g| !g.files.is_empty())
         .collect();
-    Ok(build_upgrades(&games, &known, running_exes, &backup_root()))
+    Ok(games)
+}
+
+pub fn known_files() -> Result<Vec<pcopti_core::upscalers::KnownFile>, String> {
+    parse_known(KNOWN)
+}
+
+/// Reads every game's upscaler files and plans the offers. `running_exes` are lower-case names of running programs.
+pub fn scan(games: &[FoundGame], running_exes: &std::collections::HashSet<String>) -> Result<Vec<GameUpgrade>, String> {
+    Ok(build_upgrades(&gather(games)?, &known_files()?, running_exes, &backup_root()))
 }
 
 #[cfg(test)]

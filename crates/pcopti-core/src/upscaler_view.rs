@@ -1,7 +1,7 @@
 //! The "Game upgrades" list: what the screen gets for each game. Built from facts the Windows side has already
 //! gathered (files, versions, signatures, hashes), so it is pure and tested everywhere.
 
-use crate::upscalers::{is_online_game, kind_of, plan_swap, Candidate, FileInfo, Installed, KnownFile, Refusal, Version};
+use crate::upscalers::{is_online_game, kind_of, plan_swap, safe_dir_name, Candidate, FileInfo, Installed, KnownFile, Refusal, SwapPlan, Version};
 use serde::Serialize;
 use std::collections::HashSet;
 
@@ -74,10 +74,9 @@ fn file_name(rel: &str) -> &str {
     rel.rsplit(['\\', '/']).next().unwrap_or(rel)
 }
 
-/// Builds the list. Candidates for a swap are the files of every other game on the PC; a file is never its own
-/// candidate. `backup_root` is where backups for any game go; the game's id is added to it.
-pub fn build_upgrades(games: &[GameFiles], known: &[KnownFile], running_exes: &HashSet<String>, backup_root: &str) -> Vec<GameUpgrade> {
-    let candidates: Vec<(String, Candidate)> = games
+/// Every readable upscaler file of every game as a swap candidate, with the id of the game it sits in.
+fn all_candidates(games: &[GameFiles]) -> Vec<(String, Candidate)> {
+    games
         .iter()
         .flat_map(|g| {
             g.files.iter().filter_map(move |f| {
@@ -90,40 +89,62 @@ pub fn build_upgrades(games: &[GameFiles], known: &[KnownFile], running_exes: &H
                 ))
             })
         })
-        .collect();
+        .collect()
+}
+
+/// Why a file has no plan: `Ok(None)` is "nothing newer", not a problem; `Err` is a reason in plain words.
+fn plan_one(g: &GameFiles, f: &FoundFile, candidates: &[(String, Candidate)], known: &[KnownFile], running_exes: &HashSet<String>) -> Result<Option<SwapPlan>, String> {
+    let online = is_online_game(&g.names);
+    let running = !g.exe.is_empty() && running_exes.contains(&g.exe.to_ascii_lowercase());
+    let name = file_name(&f.rel_path);
+    let ver = f.info.as_ref().and_then(|i| i.version.as_deref()).and_then(Version::parse_loose);
+    let (Some(kind), Some(version)) = (kind_of(name), ver) else { return Err("Lathe could not read this file's version.".into()) };
+    // If it is not known which program starts the game, "not running" cannot be shown.
+    if g.exe.is_empty() {
+        return Err("Lathe could not tell which program starts this game, so it cannot check that the game is closed.".into());
+    }
+    // A mod manager may present a virtual folder to the game or track its files: not while it runs.
+    if !online {
+        if let Some(w) = crate::conflicts::warning(crate::conflicts::Action::GameFiles, running_exes) {
+            return Err(w);
+        }
+    }
+    let others: Vec<Candidate> = candidates.iter().filter(|(id, c)| id != &g.game_id && !g.files.iter().any(|x| x.abs_path == c.source_path)).map(|(_, c)| c.clone()).collect();
+    let inst = Installed { game_id: g.game_id.clone(), rel_path: f.rel_path.clone(), kind, version, sha256: f.sha256.clone() };
+    match plan_swap(&inst, online, running, &others, known) {
+        Ok(p) => Ok(Some(p)),
+        Err(Refusal::NoNewerTrustedFile) => Ok(None),
+        Err(r) => Err(r.text().to_string()),
+    }
+}
+
+/// Builds the list. Candidates for a swap are the files of every other game on the PC; a file is never its own
+/// candidate. `backup_root` is where backups for any game go; the game's id is added to it.
+pub fn build_upgrades(games: &[GameFiles], known: &[KnownFile], running_exes: &HashSet<String>, backup_root: &str) -> Vec<GameUpgrade> {
+    let candidates = all_candidates(games);
     games
         .iter()
         .map(|g| {
             let online = is_online_game(&g.names);
             let running = !g.exe.is_empty() && running_exes.contains(&g.exe.to_ascii_lowercase());
-            // If it is not known which program starts the game, "not running" cannot be shown.
-            let exe_unknown = g.exe.is_empty();
-            let others: Vec<Candidate> = candidates.iter().filter(|(id, c)| id != &g.game_id && !g.files.iter().any(|f| f.abs_path == c.source_path)).map(|(_, c)| c.clone()).collect();
             let files = g
                 .files
                 .iter()
                 .map(|f| {
                     let name = file_name(&f.rel_path).to_string();
                     let ver = f.info.as_ref().and_then(|i| i.version.as_deref()).and_then(Version::parse_loose);
-                    let (offer, refusal) = match (kind_of(&name), ver.clone()) {
-                        (Some(kind), Some(version)) if !exe_unknown => {
-                            let inst = Installed { game_id: g.game_id.clone(), rel_path: f.rel_path.clone(), kind, version, sha256: f.sha256.clone() };
-                            match plan_swap(&inst, online, running, &others, known) {
-                                Ok(p) => (
-                                    Some(Offer {
-                                        new_version: String::from(p.to_version),
-                                        new_sha256: p.to_sha256,
-                                        source: "A newer copy from another game on this PC".into(),
-                                        backup_dir: format!("{}\\{}", backup_root.trim_end_matches('\\'), g.game_id),
-                                    }),
-                                    None,
-                                ),
-                                Err(Refusal::NoNewerTrustedFile) => (None, None),
-                                Err(r) => (None, Some(r.text().to_string())),
-                            }
-                        }
-                        (Some(_), Some(_)) => (None, Some("Lathe could not tell which program starts this game, so it cannot check that the game is closed.".to_string())),
-                        _ => (None, Some("Lathe could not read this file's version.".to_string())),
+                    let (offer, refusal) = match plan_one(g, f, &candidates, known, running_exes) {
+                        Ok(Some(p)) => (
+                            Some(Offer {
+                                new_version: String::from(p.to_version),
+                                new_sha256: p.to_sha256,
+                                source: "A newer copy from another game on this PC".into(),
+                                backup_dir: format!("{}\\{}", backup_root.trim_end_matches('\\'), safe_dir_name(&g.game_id)),
+                            }),
+                            None,
+                        ),
+                        Ok(None) => (None, None),
+                        Err(why) => (None, Some(why)),
                     };
                     UpscalerFile { kind: ui_kind(&name), file: name, version: ver.map(String::from).unwrap_or_default(), sha256: f.sha256.clone(), offer, refusal }
                 })
@@ -131,6 +152,18 @@ pub fn build_upgrades(games: &[GameFiles], known: &[KnownFile], running_exes: &H
             GameUpgrade { game_id: g.game_id.clone(), name: g.name.clone(), online, running, files }
         })
         .collect()
+}
+
+/// The plan for one file of one game, found again from fresh facts at the moment the user clicks. If the game
+/// holds two files with that name, it is ambiguous and refused.
+pub fn plan_for(games: &[GameFiles], known: &[KnownFile], running_exes: &HashSet<String>, game_id: &str, file: &str) -> Result<SwapPlan, String> {
+    let g = games.iter().find(|g| g.game_id == game_id).ok_or("That game is not in the scan. Scan again.")?;
+    let mut matches = g.files.iter().filter(|f| file_name(&f.rel_path).eq_ignore_ascii_case(file));
+    let f = matches.next().ok_or("That file is no longer in the game. Scan again.")?;
+    if matches.next().is_some() {
+        return Err("This game has two files with that name, so Lathe leaves them alone.".into());
+    }
+    plan_one(g, f, &all_candidates(games), known, running_exes)?.ok_or_else(|| "There is no newer file on this PC that Lathe can verify.".to_string())
 }
 
 #[cfg(test)]
@@ -212,6 +245,31 @@ mod tests {
         g.files.push(FoundFile { rel_path: "alt\\nvngx_dlss.dll".into(), abs_path: "D:\\old\\alt\\nvngx_dlss.dll".into(), sha256: NEW.into(), info: info("310.2.1.0", "Valid", "NVIDIA Corporation") });
         let v = build_upgrades(&[g], &known(), &none(), "C:\\b");
         assert!(v[0].files[0].offer.is_none());
+    }
+
+    #[test]
+    fn a_running_mod_manager_blocks_a_swap_with_a_plain_reason() {
+        let g = [game("old", "old.exe", &[], "3.7.0.0", OLD, "Valid"), game("new", "new.exe", &[], "310.2.1.0", NEW, "Valid")];
+        let run: HashSet<String> = ["vortex.exe".to_string()].into();
+        let f = &build_upgrades(&g, &known(), &run, "C:\\b")[0].files[0];
+        assert!(f.offer.is_none());
+        assert!(f.refusal.as_deref().unwrap().starts_with("Vortex is running"));
+        assert!(plan_for(&g, &known(), &run, "old", "nvngx_dlss.dll").is_err());
+    }
+
+    #[test]
+    fn plan_for_gives_the_same_plan_the_list_offered_and_refuses_the_rest() {
+        let g = [game("old", "old.exe", &[], "3.7.0.0", OLD, "Valid"), game("new", "new.exe", &[], "310.2.1.0", NEW, "Valid")];
+        let p = plan_for(&g, &known(), &none(), "old", "NVNGX_DLSS.dll").unwrap();
+        assert_eq!((p.to_sha256.as_str(), p.from_sha256.as_str(), p.source_path.as_str()), (NEW, OLD, "D:\\new\\bin\\nvngx_dlss.dll"));
+        assert!(plan_for(&g, &known(), &none(), "new", "nvngx_dlss.dll").is_err(), "nothing newer");
+        assert!(plan_for(&g, &known(), &none(), "nope", "nvngx_dlss.dll").is_err());
+        assert!(plan_for(&g, &known(), &none(), "old", "other.dll").is_err());
+        let run: HashSet<String> = ["old.exe".to_string()].into();
+        assert!(plan_for(&g, &known(), &run, "old", "nvngx_dlss.dll").unwrap_err().contains("Close the game"));
+        let mut twice = game("old", "old.exe", &[], "3.7.0.0", OLD, "Valid");
+        twice.files.push(FoundFile { rel_path: "alt\\nvngx_dlss.dll".into(), abs_path: "D:\\old\\alt\\x.dll".into(), sha256: OLD.into(), info: info("3.7.0.0", "Valid", "NVIDIA Corporation") });
+        assert!(plan_for(&[twice, game("new", "new.exe", &[], "310.2.1.0", NEW, "Valid")], &known(), &none(), "old", "nvngx_dlss.dll").unwrap_err().contains("two files"));
     }
 
     #[test]
