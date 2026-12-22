@@ -1,6 +1,6 @@
 # Updates
 
-PC-Opti updates itself. At every start it looks for a newer release on GitHub and, if it finds one, installs it with no prompts and restarts. After the update, the first launch shows that version's release notes.
+At every start Lathe (PC-Opti) looks for a newer release on GitHub and says in Settings when there is one. **Installing automatically is off by default.** With **Install updates automatically** on, it installs the newer version with no prompts and restarts; with it off, **Install now** in Settings does the same when you press it. After an update, the first launch shows that version's release notes.
 
 ## What happens
 
