@@ -46,7 +46,7 @@ export function MouseTest() {
 
       <Paper
         ref={box} withBorder radius="md" h={260} p="md"
-        style={{ touchAction: "none", cursor: "crosshair", display: "grid", placeItems: "center" }}
+        className="mouse-pad" display="grid"
         aria-label="Move the mouse here"
       >
         <Text c="dimmed">{summary ? "Keep moving" : "Move the mouse here"}</Text>
