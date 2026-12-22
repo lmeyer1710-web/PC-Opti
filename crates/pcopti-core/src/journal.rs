@@ -127,8 +127,9 @@ impl Journal {
     /// Sorts out entries that were still pending when the app last stopped, by looking at the registry:
     /// a value that holds the new value was written, so the entry stands; one that still holds the old
     /// value was never written, so the entry is dropped; anything else is dropped too, since nothing
-    /// PC-Opti wrote is left to undo. Returns whether anything changed, so the caller can save.
-    /// Only call this while no change is running.
+    /// PC-Opti wrote is left to undo. An entry whose value cannot be read right now is left pending
+    /// for a later try, so one unreadable value never blocks every other change. Returns whether
+    /// anything changed, so the caller can save. Only call this while no change is running.
     pub fn settle(&mut self, reg: &dyn Registry) -> Result<bool, String> {
         let mut changed = false;
         let mut out = Vec::with_capacity(self.entries.len());
@@ -137,12 +138,17 @@ impl Journal {
                 out.push(e.clone());
                 continue;
             }
-            changed = true;
-            // If the registry cannot be read nothing is decided, and the log stays as it was.
-            if reg.get(e.hive, &e.path, &e.name)?.as_ref() == Some(&e.after) {
-                let mut done = e.clone();
-                done.pending = false;
-                out.push(done);
+            match reg.get(e.hive, &e.path, &e.name) {
+                // Cannot be read: decide nothing, try again next time.
+                Err(_) => out.push(e.clone()),
+                Ok(current) => {
+                    changed = true;
+                    if current.as_ref() == Some(&e.after) {
+                        let mut done = e.clone();
+                        done.pending = false;
+                        out.push(done);
+                    }
+                }
             }
         }
         self.entries = out;

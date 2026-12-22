@@ -4,7 +4,11 @@
 //! only ask whether a key is saved, save a new one, or remove it. Code that calls Claude reads it with
 //! [`load`] inside the Rust process.
 
+/// The credential's name. Tests use another name, so running them can never touch a real saved key.
+#[cfg(not(test))]
 const TARGET: &str = "PC-Opti/claude-api-key";
+#[cfg(test)]
+const TARGET: &str = "PC-Opti/claude-api-key-TEST-DO-NOT-USE";
 
 /// Cleans up what the user pasted and refuses anything that cannot be an API key.
 pub fn validate_key(raw: &str) -> Result<String, String> {
@@ -138,6 +142,22 @@ mod tests {
         assert!(validate_key("sk-ant abc").is_err(), "a space inside");
         assert!(validate_key("sk-ant-\u{00e9}").is_err(), "not plain text");
         assert!(validate_key(&"a".repeat(513)).is_err(), "too long");
+    }
+
+    /// Saves, reads back, replaces and removes a key through the real Credential Manager, under the test name.
+    #[cfg(windows)]
+    #[test]
+    fn windows_round_trip_save_load_replace_clear() {
+        super::clear().unwrap();
+        assert_eq!(super::load().unwrap(), None);
+        super::save("sk-ant-test-one").unwrap();
+        assert_eq!(super::load().unwrap().as_deref(), Some("sk-ant-test-one"));
+        assert!(super::is_saved().unwrap());
+        super::save("sk-ant-test-two").unwrap();
+        assert_eq!(super::load().unwrap().as_deref(), Some("sk-ant-test-two"));
+        super::clear().unwrap();
+        assert_eq!(super::load().unwrap(), None);
+        super::clear().unwrap(); // removing nothing is not an error
     }
 
     #[cfg(not(windows))]

@@ -15,7 +15,7 @@ export function SettingsScreen() {
   const [keyError, setKeyError] = useState<string | null>(null)
   useEffect(() => {
     api.getSettings().then(setS); api.getUpdateStatus().then(setU)
-    api.getClaudeKeyStatus().then(setKeySaved).catch(() => setKeySaved(false))
+    api.getClaudeKeyStatus().then(setKeySaved).catch((e) => { setKeySaved(false); setKeyError(String(e)) })
   }, [])
   const saveKey = async () => {
     setKeyError(null)

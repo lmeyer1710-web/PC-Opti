@@ -22,3 +22,5 @@ mod tests;
 mod repair_tests;
 #[cfg(test)]
 mod repair_tests_extra;
+#[cfg(test)]
+mod repair_tests_crash;
