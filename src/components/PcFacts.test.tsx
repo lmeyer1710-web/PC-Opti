@@ -22,6 +22,7 @@ describe("PcFacts", () => {
     render(<PcFacts />)
     await screen.findByText("Shut down")
     expect(screen.queryByText("Page file")).toBeNull()
+    expect(await screen.findByText("One detail could not be read on this PC, so it is left out.")).toBeTruthy()
   })
   it("offers to create a restore point only when the check says none is recent, and creating is a normal button", async () => {
     vi.spyOn(api, "getRestoreCheck").mockResolvedValue({ ...sampleRestoreCheck, state: "none", newest: null, newestDescription: null, ageDays: null, message: "No restore point was found. Make one before changing settings so you can go back.", offerCreate: true })

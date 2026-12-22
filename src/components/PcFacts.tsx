@@ -7,7 +7,7 @@ import { gb, modeText, type FastStartupView, type PageFileView, type RestoreChec
 interface Row { id: string; label: string; body: ReactNode }
 
 /** Run a read; a build that does not have the command, or a read that fails, leaves the row out rather than guessing. */
-const load = <T,>(read: () => Promise<T>, set: (v: T) => void) => { read().then(set, () => {}) }
+const load = <T,>(read: () => Promise<T>, set: (v: T) => void, miss?: () => void) => { read().then(set, () => miss?.()) }
 
 const lines = (main: string, ...more: (string | null | undefined)[]) => (
   <Stack gap={2}>
@@ -22,8 +22,10 @@ export function PcFacts() {
   const [page, setPage] = useState<PageFileView | null>(null)
   const [vram, setVram] = useState<VramView | null>(null)
   const [restore, setRestore] = useState<RestoreCheckView | null>(null)
+  const [missed, setMissed] = useState(0)
   useEffect(() => {
-    load(api.getFastStartup, setFast); load(api.getPageFile, setPage); load(api.getVram, setVram); load(api.getRestoreCheck, setRestore)
+    const miss = () => setMissed((n) => n + 1)
+    load(api.getFastStartup, setFast, miss); load(api.getPageFile, setPage, miss); load(api.getVram, setVram, miss); load(api.getRestoreCheck, setRestore, miss)
   }, [])
 
   const makePoint = async () => {
@@ -65,6 +67,7 @@ export function PcFacts() {
           ))}
         </Table.Tbody>
       </Table>
+      {missed > 0 && <Text size="sm" c="dimmed">{missed === 1 ? "One detail" : `${missed} details`} could not be read on this PC, so {missed === 1 ? "it is" : "they are"} left out.</Text>}
     </Stack>
   )
 }
