@@ -39,6 +39,7 @@ The UI is built from **stock Mantine components**. This file sets the rules for 
 - One short line per item at most. Longer explanations go in a tooltip, popover or the expanded detail.
 - Use sentence case everywhere. **No eyebrows**: no small, uppercase or letter-spaced labels above headings or numbers.
 - A number comes first and its plain label goes under it (`Metric`).
+- A list of things to choose shows a one-line description under each name, and applied items show a check mark in place of the checkbox. A log shows the plain name of what changed, with the raw path on hover.
 - Low risk is the norm and gets no label. Only medium and high risk get a badge.
 
 ## 5. Never

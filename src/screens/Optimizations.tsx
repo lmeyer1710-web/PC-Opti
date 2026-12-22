@@ -1,5 +1,6 @@
 import { RowAction } from "@/components/RowAction"
 import { notifications } from "@mantine/notifications"
+import { Check } from "lucide-react"
 import { Fragment, useEffect, useMemo, useState } from "react"
 import { Affix, Anchor, Button, Space, Checkbox, Collapse, Group, SegmentedControl, Stack, Table, Text, TextInput, UnstyledButton } from "@mantine/core"
 import { ChangeDialog, type ConfirmOptions } from "@/components/ChangeDialog"
@@ -81,12 +82,15 @@ export function Optimizations() {
                     <Fragment key={t.id}>
                       <Table.Tr>
                         <Table.Td>
-                          {!done && <Checkbox aria-label={`Select ${t.name}`} checked={selected.has(t.id)} onChange={() => toggle(t.id)} />}
+                          {done
+                            ? <Check size={16} aria-label={`${t.name} is applied`} color="var(--mantine-color-green-5)" />
+                            : <Checkbox aria-label={`Select ${t.name}`} checked={selected.has(t.id)} onChange={() => toggle(t.id)} />}
                         </Table.Td>
                         <Table.Td>
                           <UnstyledButton onClick={() => setOpen(isOpen ? null : t.id)} aria-expanded={isOpen}>
                             <Text size="sm">{t.name}</Text>
                           </UnstyledButton>
+                          {!isOpen && <Text size="xs" c="dimmed" truncate="end">{t.summary}</Text>}
                         </Table.Td>
                         <Table.Td><RiskBadge risk={t.risk} /></Table.Td>
                         <Table.Td ta="right">
