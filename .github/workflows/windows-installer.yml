@@ -5,7 +5,9 @@ name: Windows installer
 # are kept as workflow artifacts, so a build can be checked before a release is published.
 on:
   push:
+    paths-ignore: &docs ['**.md', 'docs/**', 'packaging/**', 'LICENSE', 'screenshots/**']
   pull_request:
+    paths-ignore: *docs
 
 permissions:
   contents: read
