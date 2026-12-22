@@ -17,6 +17,7 @@ mod rules;
 mod ignore;
 mod support;
 mod view;
+pub mod win_support;
 
 pub use fact::{parse_time, Fact, FactFile, FactState, Facts, Privacy, Record, Time};
 pub use ai_input::{build_input, fmt_time, AiInput, Catalog, CatalogItem};

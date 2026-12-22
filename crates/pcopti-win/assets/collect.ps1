@@ -242,6 +242,7 @@ $Collectors['system'] = {
     $build = [string](Read-Hklm $cv 'CurrentBuildNumber'); $ubr = Read-Hklm $cv 'UBR'
     if ($build -and $null -ne $ubr) { $build = "$build.$ubr" }
     Add-Value 'sys.windows.build' $build "reg:HKLM\$cv\CurrentBuildNumber"
+    Add-Value 'sys.windows.edition' (Read-Hklm $cv 'EditionID') "reg:HKLM\$cv\EditionID"
     Add-Value 'sys.windows.display_version' (Read-Hklm $cv 'DisplayVersion') "reg:HKLM\$cv\DisplayVersion"
   } catch { Add-Fact 'sys.windows.build' $null (Get-FailState $_) "reg:HKLM\$cv\CurrentBuildNumber" 'send' }
 

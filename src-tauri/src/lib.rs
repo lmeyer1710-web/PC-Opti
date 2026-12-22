@@ -707,6 +707,7 @@ pub fn run() {
             scan::scan_apply_fixes,
             scan::scan_undo_fix,
             scan::scan_left_alone,
+            scan::scan_windows_support,
             fan_status,
             fan_setup,
             fan_start_test,
