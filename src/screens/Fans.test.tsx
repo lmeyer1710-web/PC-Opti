@@ -8,7 +8,7 @@ describe("Fans", () => {
     render(<Fans />)
     expect(await screen.findByText("What setup installs")).toBeTruthy()
     expect(screen.getByText(/LibreHardwareMonitor, from NuGet/)).toBeTruthy()
-    expect(screen.getByText(/PawnIO, signed, from its GitHub releases/)).toBeTruthy()
+    expect(screen.getByText(/PawnIO, installed through winget or from its GitHub release, with its signature checked/)).toBeTruthy()
     expect(screen.getByRole("button", { name: "Set up fan control" })).toBeTruthy()
   })
 })

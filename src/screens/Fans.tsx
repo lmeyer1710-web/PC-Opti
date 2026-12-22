@@ -86,7 +86,7 @@ export function Fans() {
             </DataList.Item>
             <DataList.Item>
               <DataList.ItemLabel>Driver</DataList.ItemLabel>
-              <DataList.ItemValue>PawnIO, signed, from its GitHub releases. Lets Lathe read and set motherboard fan speeds. {st.pawnIO ? "Installed." : "Not installed yet."}</DataList.ItemValue>
+              <DataList.ItemValue>PawnIO, installed through winget or from its GitHub release, with its signature checked. Lets Lathe read and set motherboard fan speeds. {st.pawnIO ? "Installed." : "Not installed yet."}</DataList.ItemValue>
             </DataList.Item>
           </DataList>
           <Text size="sm" c="dimmed">Setup needs administrator rights. Nothing about your fans changes until you start a test and then choose to turn on automatic control, which you can remove here later to hand the fans back to the BIOS.</Text>
