@@ -21,11 +21,11 @@ mod view;
 pub use fact::{parse_time, Fact, FactFile, FactState, Facts, Privacy, Record, Time};
 pub use ai_input::{build_input, fmt_time, AiInput, Catalog, CatalogItem};
 pub use diagnosis::{check, Checked, Confidence, Diagnosis, NextCheck, Problem};
-pub use view::{catalog, finding_title, manual_steps, opinions, view, CatalogItemFull, OpinionView, ScanReportView};
+pub use view::{catalog, finding_title, manual_steps, opinions, view, CatalogItemFull, ChangeView, FindingView, NoteView, OpinionView, ScanReportView};
 pub use crashes::{app_crash_groups, CrashGroup};
 pub use rules::{evaluate, Finding, Report};
 pub use report_export::{html as report_html, markdown as report_markdown};
-pub use support::{redact, support_report};
+pub use support::{clean as redact_text, redact, support_report};
 
 #[cfg(test)]
 mod tests;

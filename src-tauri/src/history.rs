@@ -98,3 +98,46 @@ pub async fn clear_fine() -> Result<(), String> {
     })
     .await
 }
+
+// ---------------------------------------------------------------- export my data
+
+fn private_names() -> Vec<String> {
+    ["USERNAME", "COMPUTERNAME", "USERDOMAIN"].iter().filter_map(|k| std::env::var(k).ok()).collect()
+}
+
+fn export_text(format: &str) -> Result<String, String> {
+    let (h, j) = (load()?, journal()?);
+    let timeline = history::timeline(&h, &j);
+    let view = crate::scan::last_view();
+    let private = private_names();
+    match format {
+        "json" => Ok(pcopti_core::data_export::json_text(&h, &timeline, view.as_ref(), env!("CARGO_PKG_VERSION"), &private)),
+        "csv" => Ok(pcopti_core::data_export::csv_text(&h, &timeline, view.as_ref(), &private)),
+        _ => Err("Choose JSON or CSV.".into()),
+    }
+}
+
+/// Your history and the last scan's findings as redacted JSON or CSV text, for a preview. Nothing is sent anywhere.
+#[tauri::command]
+pub async fn data_export_text(format: String) -> Result<String, String> {
+    blocking(move || export_text(&format)).await
+}
+
+/// Writes the export to the file the person picked in the save dialog. The text is built again here, not taken from
+/// the screen. The path must be a safe place with the right ending, and an existing file is never replaced.
+#[tauri::command]
+pub async fn data_export_save(format: String, path: String) -> Result<String, String> {
+    blocking(move || {
+        use std::io::Write;
+        let sys: Vec<String> = ["WINDIR", "ProgramFiles", "ProgramFiles(x86)", "ProgramData"].iter().filter_map(|k| std::env::var(k).ok()).collect();
+        let sys_refs: Vec<&str> = sys.iter().map(String::as_str).collect();
+        pcopti_core::data_export::check_save_path(&path, &format, &sys_refs)?;
+        let text = export_text(&format)?;
+        let mut f = std::fs::OpenOptions::new().write(true).create_new(true).open(&path).map_err(|e| {
+            if e.kind() == std::io::ErrorKind::AlreadyExists { "That file already exists. Pick a new name.".to_string() } else { format!("Could not save the file: {e}") }
+        })?;
+        f.write_all(text.as_bytes()).map_err(|e| format!("Could not save the file: {e}"))?;
+        Ok(path)
+    })
+    .await
+}
