@@ -38,3 +38,13 @@ describe("Reveal with a row", () => {
     expect(got).toEqual({})
   })
 })
+
+describe("Reveal with animations on", () => {
+  it("still renders its content in the wrapper", async () => {
+    setMotionSetting(true)
+    try {
+      render(<Default />)
+      expect(await screen.findByText("Content that fades in")).toBeTruthy()
+    } finally { setMotionSetting(false) }
+  })
+})
