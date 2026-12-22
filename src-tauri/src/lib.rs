@@ -206,7 +206,7 @@ async fn fan_start_test(load: String, cpu_target: u32, gpu_target: u32) -> Resul
     blocking(move || pcopti_win::fans::start_test(&load, cpu_target, gpu_target)).await
 }
 
-/// Opens the 3D stress window (public/stress.html). Done here so the UI needs no extra window permission.
+/// Opens the 3D stress window (stress.html, built from src/stress). Done here so the UI needs no extra window permission.
 #[tauri::command]
 async fn open_stress_window(app: tauri::AppHandle) -> Result<(), String> {
     use tauri::Manager;
@@ -214,7 +214,7 @@ async fn open_stress_window(app: tauri::AppHandle) -> Result<(), String> {
         return w.show().map_err(|e| e.to_string());
     }
     tauri::WebviewWindowBuilder::new(&app, "stress", tauri::WebviewUrl::App("stress.html".into()))
-        .title("PC-Opti 3D stress test")
+        .title("Lathe Block City stress test")
         .inner_size(1280.0, 720.0)
         .build()
         .map(|_| ())
@@ -275,11 +275,115 @@ async fn scan_games() -> Result<Vec<FoundGame>, String> {
     .await
 }
 
+/// The power plans on this PC, the active one, and its processor limits. Read-only: Lathe never switches a plan.
+#[tauri::command]
+async fn get_power_plan() -> Result<pcopti_core::power_plan::PowerPlanView, String> {
+    blocking(pcopti_win::power_plan::read).await
+}
+
+/// The scanned games, scanning once if that has not happened yet.
+fn games_scanned() -> Result<Vec<FoundGame>, String> {
+    if scanned().lock().unwrap_or_else(|e| e.into_inner()).is_none() {
+        let found = pcopti_win::games::scan()?;
+        let mut slot = scanned().lock().unwrap_or_else(|e| e.into_inner());
+        if slot.is_none() {
+            *slot = Some(found);
+        }
+    }
+    Ok(scanned().lock().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or_default())
+}
+
 /// The upscaler files in each installed game and any upgrade Lathe can verify. Read-only.
 #[tauri::command]
 async fn get_game_upgrades() -> Result<Vec<pcopti_core::upscaler_view::GameUpgrade>, String> {
     blocking(|| {
-        // Scan the games first if that has not happened, so the list is the same one the other screens use.
+        let games = games_scanned()?;
+        let running = pcopti_win::procs::running_exes()?;
+        pcopti_win::upscalers::scan(&games, &running)
+    })
+    .await
+}
+
+/// Only one swap or restore at a time.
+fn upgrade_lock() -> &'static Mutex<()> {
+    static LOCK: Mutex<()> = Mutex::new(());
+    &LOCK
+}
+
+/// Replaces one game file with the newer, verified copy the list offered, after backing the old one up.
+/// The UI names a game id and a file name; the paths and the checks all happen again here.
+#[tauri::command]
+async fn apply_upgrade(game_id: String, file: String) -> Result<(), String> {
+    blocking(move || {
+        let _one_at_a_time = upgrade_lock().lock().unwrap_or_else(|e| e.into_inner());
+        let games = games_scanned()?;
+        let running = pcopti_win::procs::running_exes()?;
+        pcopti_win::upscale_apply::apply(&games, &game_id, &file, &running).map(|_| ())
+    })
+    .await
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct UpgradeBackup {
+    id: String,
+    game_name: String,
+    file: String,
+    time: String,
+    backed_up_version: String,
+    can_restore: bool,
+    note: Option<String>,
+}
+
+/// Backups of replaced files, newest first, with whether each can be put back right now.
+#[tauri::command]
+async fn get_upgrade_backups() -> Result<Vec<UpgradeBackup>, String> {
+    blocking(|| {
+        let games = games_scanned()?;
+        let root = pcopti_win::upscale_apply::backups_dir();
+        let running = pcopti_win::procs::running_exes().unwrap_or_default();
+        Ok(pcopti_win::upscale_apply::list(&root)
+            .into_iter()
+            .map(|b| {
+                let note = pcopti_win::upscale_apply::restore_blocker(&b, &games, &running, &root);
+                UpgradeBackup { id: b.id, game_name: b.game_name, file: b.file, time: b.time, backed_up_version: b.backed_up_version, can_restore: note.is_none(), note }
+            })
+            .collect())
+    })
+    .await
+}
+
+/// Puts a backed-up file back, if the game has not changed it since.
+#[tauri::command]
+async fn restore_upgrade(id: String) -> Result<(), String> {
+    blocking(move || {
+        let _one_at_a_time = upgrade_lock().lock().unwrap_or_else(|e| e.into_inner());
+        let root = pcopti_win::upscale_apply::backups_dir();
+        // Looked up by id in Lathe's own folder: the UI never supplies a path.
+        let b = pcopti_win::upscale_apply::list(&root).into_iter().find(|b| b.id == id).ok_or("That backup is no longer there.")?;
+        let games = games_scanned()?;
+        let running = pcopti_win::procs::running_exes()?;
+        pcopti_win::upscale_apply::restore(&b, &games, &running, &root)
+    })
+    .await
+}
+
+/// Sizes of the driver shader caches and whether this Windows can get shaders ahead of time. Read-only.
+#[tauri::command]
+async fn get_shader_cache() -> Result<pcopti_core::shader_cache::ShaderCacheReport, String> {
+    blocking(|| Ok(pcopti_win::shader_cache::scan())).await
+}
+
+/// Starts a scanned game through its store, or its exe from its own folder.
+#[tauri::command]
+async fn launch_game(id: String) -> Result<(), String> {
+    blocking(move || pcopti_win::launch::launch(&scanned_game(&id)?)).await
+}
+
+/// How much room each installed game takes, biggest first. Read-only; there is no delete command.
+#[tauri::command]
+async fn get_disk_report() -> Result<pcopti_core::disk_report::DiskReport, String> {
+    blocking(|| {
         if scanned().lock().unwrap_or_else(|e| e.into_inner()).is_none() {
             let found = pcopti_win::games::scan()?;
             let mut slot = scanned().lock().unwrap_or_else(|e| e.into_inner());
@@ -288,22 +392,15 @@ async fn get_game_upgrades() -> Result<Vec<pcopti_core::upscaler_view::GameUpgra
             }
         }
         let games = scanned().lock().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or_default();
-        let running = pcopti_win::procs::running_exes()?;
-        pcopti_win::upscalers::scan(&games, &running)
+        Ok(pcopti_win::disk_report::report(&games))
     })
     .await
 }
 
-/// Backups of replaced files. Nothing is ever replaced yet, so the list is empty.
+/// Opens a scanned game's folder in File Explorer. It only opens: nothing is moved or deleted.
 #[tauri::command]
-async fn get_upgrade_backups() -> Result<Vec<serde_json::Value>, String> {
-    Ok(vec![])
-}
-
-/// Starts a scanned game through its store, or its exe from its own folder.
-#[tauri::command]
-async fn launch_game(id: String) -> Result<(), String> {
-    blocking(move || pcopti_win::launch::launch(&scanned_game(&id)?)).await
+async fn open_game_folder(id: String) -> Result<(), String> {
+    blocking(move || pcopti_win::launch::open_folder(&scanned_game(&id)?)).await
 }
 
 fn icon_cache_file(g: &FoundGame) -> PathBuf {
@@ -486,9 +583,15 @@ pub fn run() {
             fan_apply,
             fan_remove,
             scan_games,
+            get_shader_cache,
             get_game_upgrades,
+            get_power_plan,
             get_upgrade_backups,
+            apply_upgrade,
+            restore_upgrade,
             launch_game,
+            get_disk_report,
+            open_game_folder,
             game_icon,
             watcher_status,
             watcher_set_profiles,
