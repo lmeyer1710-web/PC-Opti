@@ -28,4 +28,13 @@ describe("useCountUp", () => {
     now = 700; await act(async () => frames.shift()?.(now))
     expect(result.current).toBe(100)
   })
+  it("keeps the final number in the accessible name while counting", async () => {
+    setMotionSetting(true)
+    vi.spyOn(performance, "now").mockImplementation(() => 0)
+    vi.spyOn(window, "requestAnimationFrame").mockImplementation(() => 1)
+    const { Metric } = await import("@/components/Metric")
+    const { render: r, screen: sc } = await import("@/test/render").then(async (m) => ({ render: m.render, screen: (await import("@testing-library/react")).screen }))
+    r(<Metric value={52} label="Score" unit="/100" countUp />)
+    expect(sc.getByLabelText("52/100")).toBeTruthy()
+  })
 })

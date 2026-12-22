@@ -48,3 +48,16 @@ describe("Reveal with animations on", () => {
     } finally { setMotionSetting(false) }
   })
 })
+
+describe("Reveal in a long list", () => {
+  it("passes no animation styles to rows past the first dozen, even with animations on", () => {
+    setMotionSetting(true)
+    try {
+      let late: object | null = null
+      render(<Reveal index={40}>{(st) => { late = st; return <span>late row</span> }}</Reveal>)
+      expect(late).toEqual({})
+      expect(screen.getByText("late row")).toBeTruthy()
+    } finally { setMotionSetting(false) }
+  })
+})
+
