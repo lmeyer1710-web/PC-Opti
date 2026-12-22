@@ -4,7 +4,7 @@ import { readFileSync, readdirSync, statSync } from "node:fs"
 import { join } from "node:path"
 
 const base = process.env.BASE_URL ?? "http://localhost:1420"
-const screens = ["overview", "health", "optimizations", "benchmarks", "fans", "profiles", "restore", "settings"]
+const screens = ["overview", "health", "optimizations", "benchmarks", "fans", "radar", "profiles", "restore", "settings"]
 let failed = 0
 const check = (ok, msg) => { console.log(`${ok ? "PASS" : "FAIL"}  ${msg}`); if (!ok) failed++ }
 

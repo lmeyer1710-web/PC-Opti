@@ -85,6 +85,7 @@ Each automatic fix then appears on Health check under "Fixed automatically" with
 | `Metric` | A number, then its label, with an optional diff against a baseline (built on `Stat`) |
 | `TrendChart` | A quiet line chart: thin lines, horizontal grid, no dots, no animation |
 | `Reveal` | Fades its content in (opacity and position only). Renders at once when animations are off |
+| `RadarDisplay` | The WiFi radar dial (SVG). Sweep, glow and ripples use opacity and position only, driven by `useMotion`; with animations off it is a still picture |
 | `ChangeList` | The exact settings an action touches; long registry paths shorten, and the full path shows on hover |
 | `ChangeDialog` | Confirmation for anything that writes |
 | `RowAction` | The one look for an action at the end of a table row: a small bordered button, red-tinted only for restoring the whole system |
