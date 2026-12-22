@@ -120,6 +120,14 @@ pub async fn scan_collect(options: Options) -> Result<Collect, String> {
     Ok(Collect { report: view, sent_text: sent, claude_status, fix_notes })
 }
 
+/// The Windows errors that keep coming back, from the last scan. Counts only; never a verdict or a fix.
+#[tauri::command]
+pub fn get_error_digest() -> Result<scan::ErrorDigest, String> {
+    let s = SESSION.lock().map_err(|_| "The last scan could not be read.".to_string())?;
+    let s = s.as_ref().ok_or_else(|| "Run a scan first.".to_string())?;
+    Ok(scan::error_digest(&scan::Facts::new(&s.file, s.now)))
+}
+
 #[tauri::command]
 pub async fn scan_claude() -> Result<ClaudeAnswer, String> {
     let (file, input, now) = {
