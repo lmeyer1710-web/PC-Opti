@@ -55,6 +55,28 @@ pub fn launch(game: &FoundGame) -> Result<(), String> {
     }
 }
 
+/// Opens the game's own folder in File Explorer. Only the folder the scanner found is opened, and only if it exists.
+pub fn open_folder(game: &FoundGame) -> Result<(), String> {
+    #[cfg(not(windows))]
+    {
+        let _ = game;
+        Err(crate::NOT_WINDOWS.into())
+    }
+    #[cfg(windows)]
+    {
+        if !std::path::Path::new(&game.install_dir).is_dir() {
+            return Err(format!("The folder for {} is not there any more. Rescan your games.", game.name));
+        }
+        let f = sys::wide(&game.install_dir);
+        let r = unsafe { sys::ShellExecuteW(0, sys::wide("open").as_ptr(), f.as_ptr(), std::ptr::null(), std::ptr::null(), 1) };
+        if r > 32 {
+            Ok(())
+        } else {
+            Err(format!("Windows could not open the folder (code {r})."))
+        }
+    }
+}
+
 /// The game's icon as a "data:image/png;base64,..." URL, taken from its .exe.
 pub fn icon_data_url(game: &FoundGame) -> Result<String, String> {
     #[cfg(not(windows))]

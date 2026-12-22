@@ -66,7 +66,7 @@ footer{border-top:1px solid var(--line);padding:32px 0;color:var(--dim);font-siz
   <h2>What it does</h2>
   <div class="grid">
     <div><h3>Health check</h3><p>The usual suspects in one list: refresh rate, Resizable BAR, drivers, RAM speed, game drive, startup load. Each with what it means and what to do.</p></div>
-    <div><h3>Full scan, read-only</h3><p>Looks into crashes, Wi-Fi drops, disk and driver trouble. It reports and explains. It changes nothing.</p></div>
+    <div><h3>Full scan</h3><p>Looks into crashes, Wi-Fi drops, disk and driver trouble. Reading changes nothing. Fixes come after, only for a short list, with a restore point and Undo.</p></div>
     <div><h3>Visible changes</h3><p>Every tweak lists the exact setting, what it is now and what it will be, before you apply it.</p></div>
     <div><h3>Undo and restore points</h3><p>A log with a Revert on every change, plus a Windows restore point made first by default.</p></div>
     <div><h3>Game profiles</h3><p>Tweaks that apply only while a given game runs, and are put back when it closes.</p></div>
@@ -104,10 +104,11 @@ footer{border-top:1px solid var(--line);padding:32px 0;color:var(--dim);font-siz
 <section id="preview"><div class="wrap">
   <h2>What is preview</h2>
   <ul>
-    <li>The full scan only reports. Automatic fixes are being built and aren't in a release yet.</li>
+    <li>Automatic fixes (next release) cover four settings and have not run on a real PC yet. The scan itself only reads.</li>
     <li>Little of it has run on real Windows PCs so far. Compare what the scan says with Event Viewer or Device Manager before you act on it.</li>
     <li>The radar senses movement, not people, and can false-alarm on a noisy link.</li>
-    <li>Lathe makes no promise of more FPS. Use Benchmarks to measure your own PC before and after.</li>
+    <li>Lathe makes no promise of more FPS. Its Benchmarks screen shows sample data for now, so measure with your own tool before and after a change.</li>
+    <li>Eleven tweaks can be applied today; the rest are listed as "Coming in a later version". The app's orange "Mock data" badge shows when a screen is still sample data.</li>
     <li>The installer isn't code-signed, so SmartScreen and some antivirus tools will warn.</li>
   </ul>
 </div></section>
@@ -116,6 +117,7 @@ footer{border-top:1px solid var(--line);padding:32px 0;color:var(--dim);font-siz
   <h2>Docs</h2>
   <ul>
     <li><a href="https://github.com/lmeyer1710-web/PC-Opti/blob/main/docs/guide/scan.md">Full scan</a>: what it reads, how to read the results, using Claude</li>
+    <li><a href="https://github.com/lmeyer1710-web/PC-Opti/blob/main/docs/guide/benchmarks.md">Benchmarks</a>: running them and "Did it help?"</li>
     <li><a href="https://github.com/lmeyer1710-web/PC-Opti/blob/main/docs/guide/radar.md">WiFi radar</a>: learning, sensitivity, the location permission</li>
     <li><a href="https://github.com/lmeyer1710-web/PC-Opti/blob/main/docs/guide/undo-and-restore.md">Undo and restore points</a>: the change log, Revert, System Restore</li>
     <li><a href="https://github.com/lmeyer1710-web/PC-Opti/blob/main/docs/updates.md">How updates work</a> and what they trust</li>
