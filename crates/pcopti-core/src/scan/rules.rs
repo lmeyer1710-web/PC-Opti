@@ -41,7 +41,7 @@ pub fn evaluate(file: &FactFile, now: Time) -> Report {
     let mut findings = Vec::new();
     for rule in [
         crash_bugcheck, crash_power_loss, crash_freeze, crash_no_evidence, hw_whea_fatal, hw_whea_corrected, gpu_hang,
-        gpu_tdr_override, wifi_driver_drops, wifi_after_sleep, wifi_power_saving, wifi_new_driver, net_upstream_down, svc_disabled,
+        gpu_tdr_override, gpu_throttle, wifi_driver_drops, wifi_after_sleep, wifi_power_saving, wifi_new_driver, net_upstream_down, svc_disabled,
         boot_nondefault, driver_verifier_on, disk_errors, disk_health, self_tweak_suspect,
     ] {
         if let Some(x) = rule(&f) {
@@ -158,6 +158,23 @@ fn gpu_tdr_override(f: &Facts) -> Option<Finding> {
         }
     }
     None
+}
+
+/// What the card said at the moment of the scan. A thermal slowdown or a power brake means it was holding itself back
+/// because of heat or a power fault. A power cap alone is normal under load, idle clocks are not a limit, and the
+/// general `hw_slowdown` bit can also appear during a clock change, so none of those count.
+const THROTTLE_REASONS: [&str; 3] = ["thermal_hw", "thermal_sw", "power_brake"];
+
+fn gpu_throttle(f: &Facts) -> Option<Finding> {
+    let mut ids: Vec<&str> = f.ids().copied().filter(|id| id.starts_with("gpu.throttle#")).collect();
+    ids.sort();
+    let hit: Vec<String> = ids
+        .into_iter()
+        .filter(|id| f.fresh(id, FRESH))
+        .filter(|id| f.value(id).and_then(|v| v.as_array()).is_some_and(|a| a.iter().any(|r| r.as_str().is_some_and(|r| THROTTLE_REASONS.contains(&r)))))
+        .map(|s| s.to_string())
+        .collect();
+    if hit.is_empty() { None } else { finding("gpu.throttle", hit) }
 }
 
 // ---- Wi-Fi ----
