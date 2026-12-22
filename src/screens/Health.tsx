@@ -90,7 +90,7 @@ export function Health() {
           opened={support !== null}
           text={support ?? ""}
           onClose={() => setSupport(null)}
-          onSave={async () => { try { await api.saveSupportReport(support ?? "") } catch (e) { notifications.show({ color: "red", title: "Couldn't save the report", message: String(e) }) } }}
+          onSave={async () => { try { const where = await api.saveSupportReport(support ?? ""); notifications.show({ message: `Saved to ${where}.` }) } catch (e) { notifications.show({ color: "red", title: "Couldn't save the report", message: String(e) }) } }}
           onCopy={async () => { try { await navigator.clipboard.writeText(support ?? ""); notifications.show({ message: "Report copied." }) } catch { notifications.show({ color: "red", message: "Couldn't copy. Select the text and copy it by hand." }) } }}
         />
         <ChangeDialog

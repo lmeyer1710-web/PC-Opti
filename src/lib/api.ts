@@ -896,15 +896,16 @@ export const api = {
     return SAMPLE_SUPPORT_REPORT
   },
 
-  /** Saves the report text to a file the person chooses. The desktop app opens a save dialog; the browser downloads it. */
-  async saveSupportReport(text: string): Promise<void> {
-    if (isTauri()) { await call("save_support_report", { text }); return }
+  /** Saves the report text as a file and returns where it went. The desktop app writes it to Downloads; the browser downloads it. */
+  async saveSupportReport(text: string): Promise<string> {
+    if (isTauri()) return call<string>("save_support_report", { text })
     const url = URL.createObjectURL(new Blob([text], { type: "text/plain" }))
     const a = document.createElement("a")
     a.href = url
     a.download = "lathe-support-report.txt"
     a.click()
     URL.revokeObjectURL(url)
+    return "your Downloads folder"
   },
 
   async revert(id: string): Promise<void> {
