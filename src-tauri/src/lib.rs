@@ -529,6 +529,23 @@ async fn get_telemetry() -> Result<Option<serde_json::Value>, String> {
     blocking(pcopti_win::telemetry::latest).await
 }
 
+/// What Lathe itself costs right now: its own process and the web view processes it started. The
+/// CPU figure is the share of one core since the previous call, so Settings asks every few seconds.
+#[tauri::command]
+async fn get_self_cost() -> Result<pcopti_core::selfcost::View, String> {
+    use std::sync::{Mutex, OnceLock};
+    use std::time::Instant;
+    static METER: OnceLock<Mutex<pcopti_core::selfcost::CpuMeter>> = OnceLock::new();
+    static START: OnceLock<Instant> = OnceLock::new();
+    blocking(|| {
+        let procs = pcopti_win::selfcost::processes()?;
+        let now = START.get_or_init(Instant::now).elapsed().as_millis() as u64;
+        let mut meter = METER.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
+        Ok(pcopti_core::selfcost::view(&procs, std::process::id(), now, &mut meter))
+    })
+    .await
+}
+
 /// One look at the Wi-Fi radio for the radar screen. Read-only; the screen asks about once a second.
 #[tauri::command]
 async fn radar_sample() -> Result<pcopti_core::radar_view::Snapshot, String> {
@@ -614,6 +631,7 @@ pub fn run() {
             open_release_page,
             get_telemetry,
             radar_sample,
+            get_self_cost,
             radar_calibrate,
             radar_sensitivity
         ])

@@ -42,7 +42,7 @@ pub fn evaluate(file: &FactFile, now: Time) -> Report {
     for rule in [
         crash_bugcheck, crash_power_loss, crash_freeze, crash_no_evidence, hw_whea_fatal, hw_whea_corrected, gpu_hang,
         gpu_tdr_override, gpu_throttle, wifi_driver_drops, wifi_after_sleep, wifi_power_saving, wifi_new_driver, net_upstream_down, svc_disabled,
-        boot_nondefault, driver_verifier_on, disk_errors, boot_slower, self_tweak_suspect,
+        boot_nondefault, driver_verifier_on, disk_errors, disk_health, boot_slower, self_tweak_suspect,
     ] {
         if let Some(x) = rule(&f) {
             findings.push(x);
@@ -312,6 +312,30 @@ fn boot_slower(f: &Facts) -> Option<Finding> {
     if recent * 2 >= earlier * 3 && recent - earlier >= 20_000 { finding("boot.slower", vec!["boot.time".into()]) } else { None }
 }
 
+/// What the drive says about itself. No prediction: a drive can fail with no warning, and a quiet answer here
+/// is "nothing reported", never "this drive is fine". Per drive (numbered by the collector, no names):
+/// the health status is Warning or Unhealthy, uncorrected read/write errors were counted, or 90% or more of
+/// the rated write endurance is used.
+fn disk_health(f: &Facts) -> Option<Finding> {
+    let mut ev: Vec<String> = Vec::new();
+    for id in f.ids() {
+        let bad = if id.starts_with("disk.health#") {
+            f.text(id).is_some_and(|h| matches!(h, "Warning" | "Unhealthy"))
+        } else if id.starts_with("disk.media_errors#") {
+            f.number(id).is_some_and(|n| n > 0)
+        } else if id.starts_with("disk.wear#") {
+            f.number(id).is_some_and(|n| n >= 90)
+        } else {
+            false
+        };
+        if bad {
+            ev.push(id.to_string());
+        }
+    }
+    ev.sort();
+    if ev.is_empty() { None } else { finding("disk.health", ev) }
+}
+
 /// The first failure came within 72 hours after a change PC-Opti made. This is a flag to look, not a verdict.
 fn self_tweak_suspect(f: &Facts) -> Option<Finding> {
     let mut fails: Vec<(Time, String)> = Vec::new();
@@ -343,7 +367,7 @@ fn automatic_fixes(f: &Facts, findings: &[Finding]) -> Vec<String> {
         return vec![];
     }
     // A drive that reports errors blocks every automatic fix: a restore point means heavy writing (condition 10).
-    if findings.iter().any(|x| x.rule == "disk.errors") {
+    if findings.iter().any(|x| x.rule == "disk.errors" || x.rule == "disk.health") {
         return vec![];
     }
     // The facts must have been read in this scan, not carried over from an earlier one (condition 2).
