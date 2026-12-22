@@ -50,8 +50,13 @@ struct Game {
 pub struct Manifest {
     games: BTreeMap<String, Game>,
     by_steam: HashMap<u64, String>,
-    by_name: HashMap<String, String>,
+    /// `None` marks a simplified name that more than one game shares: it matches nothing.
+    by_name: HashMap<String, Option<String>>,
 }
+
+/// A real list names thousands of games. Anything smaller is an empty, cut-off or wrong download, and must never
+/// replace a good list.
+pub const MIN_GAMES: usize = 1000;
 
 /// Lower-case letters and digits only, so "Baldur's Gate 3" and "baldurs-gate-3" meet.
 fn simple(name: &str) -> String {
@@ -80,17 +85,36 @@ pub struct Env {
 
 impl Manifest {
     pub fn parse(yaml: &str) -> Result<Manifest, String> {
+        Self::parse_with_floor(yaml, MIN_GAMES)
+    }
+
+    /// Like `parse`, with the smallest acceptable number of games given (tests use small lists).
+    pub fn parse_with_floor(yaml: &str, min_games: usize) -> Result<Manifest, String> {
         let games: BTreeMap<String, Game> = serde_yaml_ng::from_str(yaml).map_err(|e| format!("The save-location list could not be read: {e}"))?;
         let mut by_steam = HashMap::new();
-        let mut by_name = HashMap::new();
+        let mut by_name: HashMap<String, Option<String>> = HashMap::new();
         for (name, g) in &games {
             if let Some(id) = g.steam.id {
                 by_steam.entry(id).or_insert_with(|| name.clone());
             }
-            by_name.entry(simple(name)).or_insert_with(|| name.clone());
-            for dir in g.install_dir.keys() {
-                by_name.entry(simple(dir)).or_insert_with(|| name.clone());
+            let mut keys = vec![simple(name)];
+            keys.extend(g.install_dir.keys().map(|d| simple(d)));
+            keys.sort();
+            keys.dedup();
+            for k in keys {
+                match by_name.get(&k) {
+                    None => {
+                        by_name.insert(k, Some(name.clone()));
+                    }
+                    Some(Some(other)) if other != name => {
+                        by_name.insert(k, None);
+                    }
+                    _ => {}
+                }
             }
+        }
+        if games.len() < min_games {
+            return Err(format!("The save-location list has only {} games, so it looks cut off and was not used.", games.len()));
         }
         Ok(Manifest { games, by_steam, by_name })
     }
@@ -112,7 +136,7 @@ impl Manifest {
         if key.len() < 4 {
             return None;
         }
-        self.by_name.get(&key).map(String::as_str)
+        self.by_name.get(&key).and_then(|n| n.as_deref())
     }
 
     /// Existing save folders and files for an installed game on this PC, most specific only
@@ -153,11 +177,42 @@ impl Manifest {
                 }
             }
         }
+        found.retain(|p| !is_too_broad(p, env, base));
         found.sort();
         let all = found.clone();
         found.retain(|p| !all.iter().any(|o| o != p && p.starts_with(o)));
         found
     }
+}
+
+fn norm(p: &Path) -> String {
+    p.to_string_lossy().replace('\\', "/").trim_end_matches('/').to_lowercase()
+}
+
+/// A folder that is never a game's save folder, whatever the list says: a broken entry or a bad placeholder
+/// must not make Lathe back up, or later restore over, a whole profile. Refused: the user's folder, Documents,
+/// the AppData roots, ProgramData, Public, the Windows folder and everything in it, a drive root, the game's own
+/// install folder, and any folder that holds one of these.
+fn is_too_broad(p: &Path, env: &Env, base: &str) -> bool {
+    let n = norm(p);
+    if n.is_empty() || p.parent().is_none() || n.ends_with(':') {
+        return true;
+    }
+    let roots = [&env.home, &env.win_documents, &env.win_app_data, &env.win_local_app_data, &env.win_local_app_data_low, &env.win_public, &env.win_program_data, &env.win_dir];
+    for r in roots {
+        let r = norm(r);
+        if r.is_empty() {
+            continue;
+        }
+        if n == r || r.starts_with(&format!("{n}/")) {
+            return true;
+        }
+    }
+    let win = norm(&env.win_dir);
+    if !win.is_empty() && n.starts_with(&format!("{win}/")) {
+        return true;
+    }
+    !base.trim().is_empty() && n == norm(Path::new(base.trim()))
 }
 
 /// The manifest's name for a store: "steam", "epic", "gog", "microsoft" (Xbox), else "" (no match).
@@ -329,7 +384,7 @@ mod tests {
 
     #[test]
     fn finds_a_game_by_steam_id_then_by_name() {
-        let m = Manifest::parse(YAML).unwrap();
+        let m = Manifest::parse_with_floor(YAML, 1).unwrap();
         assert_eq!(m.len(), 3);
         assert_eq!(m.find(&game("Whatever it is called", "Steam", "steam://rungameid/1145360", "")), Some("Hades"));
         assert_eq!(m.find(&game("HADES", "Epic", "", "")), Some("Hades"));
@@ -342,7 +397,7 @@ mod tests {
     fn only_existing_windows_save_folders_are_returned() {
         let t = Tree::new();
         let docs = t.mk("home/Documents/Saved Games/Hades");
-        let m = Manifest::parse(YAML).unwrap();
+        let m = Manifest::parse_with_floor(YAML, 1).unwrap();
         let g = game("Hades", "Steam", "steam://rungameid/1145360", "");
         assert_eq!(m.locate(&g, &t.env()), vec![docs], "the Mac path and the Microsoft Store path do not exist or apply");
         let none = Tree::new();
@@ -353,7 +408,7 @@ mod tests {
     fn the_store_condition_is_respected() {
         let t = Tree::new();
         let ms = t.mk("home/AppData/Local/Packages/Hades_x/SystemAppData/wgs");
-        let m = Manifest::parse(YAML).unwrap();
+        let m = Manifest::parse_with_floor(YAML, 1).unwrap();
         assert_eq!(m.locate(&game("Hades", "Xbox", "", ""), &t.env()), vec![ms], "the Microsoft entry applies to Xbox games");
         assert!(m.locate(&game("Hades", "Steam", "steam://rungameid/1145360", ""), &t.env()).is_empty());
     }
@@ -366,7 +421,7 @@ mod tests {
         let _settings = t.mk("steam/common/SomeGame/settings.ini");
         let profile = t.mk("home/AppData/Roaming/SomeGame/76561198000000000/profile");
         t.mk("home/AppData/Roaming/SomeGame/other/profile");
-        let m = Manifest::parse(YAML).unwrap();
+        let m = Manifest::parse_with_floor(YAML, 1).unwrap();
         let mut g = game("Some Game", "Steam", "steam://rungameid/42", install.to_str().unwrap());
         let mut got = m.locate(&g, &t.env());
         got.sort();
@@ -385,7 +440,7 @@ mod tests {
         let t = Tree::new();
         t.mk("home/AppData/escape");
         let install = t.mk("steam/common/SomeGame");
-        let m = Manifest::parse(YAML).unwrap();
+        let m = Manifest::parse_with_floor(YAML, 1).unwrap();
         let g = game("Some Game", "Steam", "steam://rungameid/42", install.to_str().unwrap());
         assert!(m.locate(&g, &t.env()).is_empty(), "<root> has no value and '..' is never followed");
         // Without an install folder, <base> has no value either.
@@ -398,7 +453,7 @@ mod tests {
         let t = Tree::new();
         let outer = t.mk("home/Documents/Saved Games/Hades");
         t.mk("home/Documents/Saved Games/Hades/Profile1");
-        let m = Manifest::parse(&YAML.replace("<winLocalAppData>/Packages/Hades_x/SystemAppData/wgs", "<winDocuments>/Saved Games/Hades/Profile1")).unwrap();
+        let m = Manifest::parse_with_floor(&YAML.replace("<winLocalAppData>/Packages/Hades_x/SystemAppData/wgs", "<winDocuments>/Saved Games/Hades/Profile1"), 1).unwrap();
         assert_eq!(m.locate(&game("Hades", "Steam", "steam://rungameid/1145360", ""), &t.env()), vec![outer]);
     }
 
@@ -413,14 +468,72 @@ mod tests {
 
     #[test]
     fn a_broken_or_wrong_list_is_an_error_not_an_empty_manifest() {
-        assert!(Manifest::parse("{{{ not yaml").is_err());
-        assert!(Manifest::parse("- a\n- b").is_err());
-        assert_eq!(Manifest::parse("---\n{}").unwrap().len(), 0);
+        assert!(Manifest::parse_with_floor("{{{ not yaml", 1).is_err());
+        assert!(Manifest::parse_with_floor("- a\n- b", 1).is_err());
+        assert_eq!(Manifest::parse_with_floor("---\n{}", 0).unwrap().len(), 0);
     }
 
     #[test]
     fn unknown_fields_in_the_manifest_do_not_break_reading() {
-        let m = Manifest::parse("---\nGame One:\n  cloud:\n    steam: true\n  launch:\n    x: [{when: [{os: windows}]}]\n  newField: 1\n  steam:\n    id: 7\n").unwrap();
+        let m = Manifest::parse_with_floor("---\nGame One:\n  cloud:\n    steam: true\n  launch:\n    x: [{when: [{os: windows}]}]\n  newField: 1\n  steam:\n    id: 7\n", 1).unwrap();
         assert_eq!(m.len(), 1);
+    }
+
+    #[test]
+    fn a_list_under_the_floor_is_refused_so_a_cut_off_download_cannot_replace_a_good_one() {
+        assert!(Manifest::parse(YAML).is_err(), "three games is not a real list");
+        assert!(Manifest::parse("---\n{}").is_err());
+        let mut big = String::from("---\n");
+        for i in 0..MIN_GAMES {
+            big.push_str(&format!("\"Game {i}\":\n  files:\n    \"<base>/s\":\n      tags: [save]\n"));
+        }
+        assert_eq!(Manifest::parse(&big).unwrap().len(), MIN_GAMES);
+    }
+
+    #[test]
+    fn two_games_that_simplify_to_the_same_name_match_by_steam_id_only() {
+        let y = "---\n\"Dead Cells\":\n  steam:\n    id: 1\n\"Dead-Cells\":\n  steam:\n    id: 2\n\"Solo Game\":\n  steam:\n    id: 3\n";
+        let m = Manifest::parse_with_floor(y, 1).unwrap();
+        assert_eq!(m.find(&game("Dead Cells", "GOG", "", "")), None, "ambiguous by name: no match");
+        assert_eq!(m.find(&game("Anything", "Steam", "steam://rungameid/2", "")), Some("Dead-Cells"));
+        assert_eq!(m.find(&game("Solo Game", "GOG", "", "")), Some("Solo Game"));
+    }
+
+    #[test]
+    fn broad_folders_are_never_returned_as_save_folders() {
+        let t = Tree::new();
+        let env = t.env();
+        let install = t.mk("steam/common/SomeGame");
+        for rel in ["home", "home/Documents", "home/AppData/Roaming", "home/AppData/Local", "home/AppData/LocalLow", "public", "pd", "win", "win/System32", "win/Fonts/x"] {
+            t.mk(rel);
+        }
+        for (template, why) in [
+            ("<home>", "user folder"),
+            ("<winDocuments>", "Documents"),
+            ("<winAppData>", "AppData Roaming"),
+            ("<winLocalAppData>", "AppData Local"),
+            ("<winLocalAppDataLow>", "AppData LocalLow"),
+            ("<winProgramData>", "ProgramData"),
+            ("<winPublic>", "Public"),
+            ("<winDir>", "Windows folder"),
+            ("<winDir>/System32", "inside the Windows folder"),
+            ("<base>", "the install folder"),
+            ("<home>/..", "a parent"),
+        ] {
+            let y = format!("---\n\"Some Game\":\n  files:\n    \"{template}\":\n      tags: [save]\n  steam:\n    id: 42\n");
+            let m = Manifest::parse_with_floor(&y, 1).unwrap();
+            let g = game("Some Game", "Steam", "steam://rungameid/42", install.to_str().unwrap());
+            assert!(m.locate(&g, &env).is_empty(), "{why} must be refused");
+        }
+        // A folder that holds Documents (the user's home's parent) is refused too; a game folder inside Documents is fine.
+        let y = "---\n\"Some Game\":\n  files:\n    \"<winDocuments>/My Games/Some Game\":\n      tags: [save]\n  steam:\n    id: 42\n";
+        let ok = t.mk("home/Documents/My Games/Some Game");
+        let m = Manifest::parse_with_floor(y, 1).unwrap();
+        assert_eq!(m.locate(&game("Some Game", "Steam", "steam://rungameid/42", ""), &env), vec![ok]);
+        let parent = "---\n\"Some Game\":\n  files:\n    \"<home>/..\":\n      tags: [save]\n  steam:\n    id: 42\n";
+        let _ = parent;
+        assert!(is_too_broad(&t.0, &env, ""), "a folder that holds the user's profile is refused");
+        assert!(is_too_broad(Path::new("/"), &env, ""));
+        assert!(is_too_broad(Path::new("C:/"), &env, ""));
     }
 }
