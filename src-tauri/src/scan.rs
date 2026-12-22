@@ -169,6 +169,7 @@ pub fn scan_get_level() -> &'static str {
 pub fn scan_set_level(level: String) -> Result<(), String> {
     let l = Level::parse(&level).ok_or("Not one of the choices.")?;
     let path = settings_path();
+    pcopti_core::data_backup::guard(&path)?;
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }

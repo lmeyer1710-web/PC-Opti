@@ -74,6 +74,7 @@ pub fn scanned_before(record: &std::path::Path) -> bool {
 
 /// Records that a scan finished. Call it after the scan completed, never before.
 pub fn mark_scanned(record: &std::path::Path) -> Result<(), String> {
+    crate::data_backup::guard(record)?;
     if let Some(dir) = record.parent() {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }

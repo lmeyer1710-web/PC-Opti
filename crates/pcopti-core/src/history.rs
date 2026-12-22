@@ -85,6 +85,7 @@ impl History {
     }
 
     pub fn save(&self, path: &std::path::Path) -> Result<(), String> {
+        crate::data_backup::guard(path)?;
         let text = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
         let tmp = path.with_extension("json.tmp");
         std::fs::write(&tmp, text).map_err(|e| e.to_string())?;

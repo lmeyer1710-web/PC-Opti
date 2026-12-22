@@ -127,8 +127,21 @@ pub fn preview(b: &Bundle, current: &BTreeMap<String, String>) -> Vec<PreviewRow
         .collect()
 }
 
+/// A marker file in the data folder. While it exists, Lathe's own saves refuse to write, so the
+/// running app cannot overwrite what a restore just put back with its older copies in memory.
+/// A restore writes it; the app removes it on its next start.
+pub const PENDING_FILE: &str = "restore.pending";
+
+/// Fails if a restore is waiting for the app to restart. Every save into the data folder calls this first.
+pub fn guard(target: &std::path::Path) -> Result<(), String> {
+    match target.parent() {
+        Some(dir) if dir.join(PENDING_FILE).exists() => Err("Lathe restored a backup and is restarting. Changes are paused until it has restarted.".into()),
+        _ => Ok(()),
+    }
+}
+
 /// The one sentence the preview shows before the restore button.
-pub const RESTORE_NOTE: &str = "This puts Lathe's own files back as they were. It does not change any Windows setting. Undo records in the log still describe what was changed then, so check Restore & log before undoing anything from the backup. Your current files are kept next to the new ones with the ending .before-restore. Restart Lathe afterwards.";
+pub const RESTORE_NOTE: &str = "This puts Lathe's own files back as they were. It does not change any Windows setting. Undo records in the log still describe what was changed then, so check Restore & log before undoing anything from the backup. Your current files are kept next to the new ones with the ending .before-restore-<time>. Lathe restarts by itself when the restore is done.";
 
 #[cfg(test)]
 mod tests {
@@ -185,6 +198,19 @@ mod tests {
         assert_eq!(get("watcher.json").change, "same");
         assert_eq!(get("scan-history.json").change, "keeps");
         assert!(rows.iter().all(|r| r.name != "scan-record.json"), "files in neither place are not listed");
+    }
+
+    #[test]
+    fn saves_are_paused_while_a_restore_waits_for_the_restart() {
+        let dir = std::env::temp_dir().join(format!("lathe-guard-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let target = dir.join("journal.json");
+        assert!(guard(&target).is_ok());
+        std::fs::write(dir.join(PENDING_FILE), "").unwrap();
+        assert!(guard(&target).is_err());
+        std::fs::remove_file(dir.join(PENDING_FILE)).unwrap();
+        assert!(guard(&target).is_ok());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

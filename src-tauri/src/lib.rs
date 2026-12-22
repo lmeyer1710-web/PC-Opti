@@ -412,14 +412,21 @@ async fn backup_preview(text: String) -> Result<BackupPreview, String> {
 /// Restores a checked backup after the person confirmed the preview. Returns the screen's saved
 /// choices from the backup (if any) for the screen to apply, and the files written.
 #[tauri::command]
-async fn backup_restore(text: String) -> Result<(Vec<String>, Option<String>), String> {
-    blocking(move || {
+async fn backup_restore(app: tauri::AppHandle, text: String) -> Result<(Vec<String>, Option<String>), String> {
+    let out = blocking(move || {
         let b = pcopti_core::data_backup::parse(&text)?;
         let _lock = WRITE_LOCK.lock().map_err(|_| "Lathe is busy. Try again.".to_string())?;
-        let written = pcopti_win::data_backup::restore(&lathe_data_dir(), &b)?;
+        let written = pcopti_win::data_backup::restore(&lathe_data_dir(), &b, &pcopti_win::now_local())?;
         Ok((written, b.ui))
     })
-    .await
+    .await?;
+    // The running app still holds its older copies in memory. Saves are paused (restore.pending) and
+    // the app restarts so it reads the restored files; it removes the marker on the next start.
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(1500));
+        app.restart();
+    });
+    Ok(out)
 }
 
 fn icon_cache_file(g: &FoundGame) -> PathBuf {
@@ -560,6 +567,8 @@ pub fn run() {
     tauri::Builder::default()
         .setup(|app| {
             // The updater reads its saved state first, before anything else writes to the data folder.
+            // A finished restore left a marker so nothing overwrote it; this start has read the restored files.
+            let _ = std::fs::remove_file(lathe_data_dir().join(pcopti_core::data_backup::PENDING_FILE));
             updater::start(app.handle().clone());
             // An earlier restore point call may have been killed before it put its setting back.
             std::thread::spawn(|| { let _ = restore::repair(); });

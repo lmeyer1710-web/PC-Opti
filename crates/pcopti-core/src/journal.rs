@@ -52,6 +52,7 @@ impl Journal {
     }
     /// Written to a temp file first so a crash cannot leave a half-written journal.
     pub fn save(&self, path: &std::path::Path) -> Result<(), String> {
+        crate::data_backup::guard(path)?;
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
         }

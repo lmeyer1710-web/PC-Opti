@@ -56,6 +56,7 @@ fn running() -> &'static Mutex<Vec<String>> {
 
 fn save_config(c: &Config) -> Result<(), String> {
     let path = config_path();
+    pcopti_core::data_backup::guard(&path)?;
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
