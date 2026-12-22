@@ -21,7 +21,7 @@ export interface ScanResultsProps {
   onOpenSettings: () => void
   onResume: () => void
   onSaveGood: () => void
-  onCopyReport: () => void
+  onShowReport: () => void
 }
 
 interface Section { name: string; note: string; rows: RowModel[] }
@@ -137,7 +137,7 @@ export function ScanResults(p: ScanResultsProps) {
             <Collapse expanded={more.has(d.id)}>{d.body}</Collapse>
           </Stack>
         ))}
-        <Anchor size="sm" component="button" w="fit-content" onClick={p.onCopyReport}>Copy report</Anchor>
+        <Anchor size="sm" component="button" w="fit-content" onClick={p.onShowReport}>Support report</Anchor>
       </Stack>
     </Stack>
   )

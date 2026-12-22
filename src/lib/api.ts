@@ -230,6 +230,15 @@ export const isTauri = () => typeof window !== "undefined" && "__TAURI_INTERNALS
  * live sensors are still samples. In the browser everything is a sample.
  */
 export const usingMockData = true
+const SAMPLE_SUPPORT_REPORT = [
+  "SAMPLE REPORT, not from this PC",
+  "Lathe support report",
+  "",
+  "Refresh rate: Display 1 runs at 60 Hz but supports 165 Hz at 2560x1440. State: fixed by Lathe.",
+  "Wi-Fi: 3 drops in 7 days, all after the driver changed (network-1).",
+  "Could not be checked: GPU temperature limits (no admin rights).",
+  "Changes Lathe made: Hardware-accelerated GPU scheduling, off to on.",
+].join("\n")
 
 async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
   const { invoke } = await import("@tauri-apps/api/core")
@@ -881,6 +890,23 @@ export const api = {
   async getLog(): Promise<LogEntry[]> {
     if (isTauri()) return call<LogEntry[]>("get_log")
     return log.map((l) => ({ ...l })) },
+  /** The redacted support report for the last scan. The browser shows a labelled sample. */
+  async getSupportReport(): Promise<string> {
+    if (isTauri()) return call<string>("scan_support_report")
+    return SAMPLE_SUPPORT_REPORT
+  },
+
+  /** Saves the report text to a file the person chooses. The desktop app opens a save dialog; the browser downloads it. */
+  async saveSupportReport(text: string): Promise<void> {
+    if (isTauri()) { await call("save_support_report", { text }); return }
+    const url = URL.createObjectURL(new Blob([text], { type: "text/plain" }))
+    const a = document.createElement("a")
+    a.href = url
+    a.download = "lathe-support-report.txt"
+    a.click()
+    URL.revokeObjectURL(url)
+  },
+
   async revert(id: string): Promise<void> {
     if (isTauri()) { await call("revert_log_entry", { id }); emit("Change reverted", "restore"); return }
     await wait(250)

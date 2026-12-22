@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react"
 import { Alert, Anchor, Button, Collapse, Group, Popover, Stack, Table, Text } from "@mantine/core"
 import { useDisclosure } from "@mantine/hooks"
 import { notifications } from "@mantine/notifications"
+import { SupportReportDialog } from "@/components/SupportReportDialog"
 import { ChangeDialog } from "@/components/ChangeDialog"
 import { PageHeader } from "@/components/PageHeader"
 import { SeverityBadge } from "@/components/Severity"
@@ -35,6 +36,7 @@ export function Health() {
   const [preview, setPreview] = useState<{ text: string; answer: (send: boolean) => void } | null>(null)
   const [reviewing, setReviewing] = useState<ScanFinding[] | null>(null)
   const [steps, setSteps] = useState<Opinion | null>(null)
+  const [support, setSupport] = useState<string | null>(null)
   const abort = useRef<AbortController | null>(null)
   const lastOptions = useRef<Options | null>(null)
 
@@ -73,7 +75,7 @@ export function Health() {
             onOpenSettings={() => go("settings")}
             onResume={async () => setReport(await api.resumeScanFixes())}
             onSaveGood={() => notifications.show({ message: "Saved. Later scans will compare with today." })}
-            onCopyReport={() => notifications.show({ message: "Report copied, without names or addresses." })}
+            onShowReport={async () => { try { setSupport(await api.getSupportReport()) } catch (e) { notifications.show({ color: "red", title: "Couldn't build the report", message: String(e) }) } }}
           />
         ) : (
           <>
@@ -84,6 +86,13 @@ export function Health() {
         )}
         <ClaudePreview opened={!!preview} text={preview?.text ?? ""} onSend={() => preview?.answer(true)} onSkip={() => preview?.answer(false)} />
         <StepsDialog opinion={steps} onClose={() => setSteps(null)} />
+        <SupportReportDialog
+          opened={support !== null}
+          text={support ?? ""}
+          onClose={() => setSupport(null)}
+          onSave={async () => { try { await api.saveSupportReport(support ?? "") } catch (e) { notifications.show({ color: "red", title: "Couldn't save the report", message: String(e) }) } }}
+          onCopy={async () => { try { await navigator.clipboard.writeText(support ?? ""); notifications.show({ message: "Report copied." }) } catch { notifications.show({ color: "red", message: "Couldn't copy. Select the text and copy it by hand." }) } }}
+        />
         <ChangeDialog
           opened={!!reviewing}
           onClose={() => setReviewing(null)}
