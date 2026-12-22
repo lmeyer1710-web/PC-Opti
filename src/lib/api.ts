@@ -2,7 +2,9 @@
 // returns realistic mock data; the Tauri build will route the same calls to Rust
 // commands (registry, services, power plans, NVAPI) later.
 
+import { sampleReset, sampleScans, sampleSinceFine, sampleTimeline, type ResetTweak, type ScanPoint, type SinceFine, type TimelineEvent } from "@/lib/history"
 import { getAutoFixLevel, sampleReport, setAutoFixLevel, stepNames, type AutoFixLevel, type ScanFinding, type ScanOptions, type ScanReport, type Scenario } from "@/lib/scan"
+import { sampleBackups, sampleUpgrades, type GameUpgrade, type UpgradeBackup } from "@/lib/upgrades"
 import { scenarioParam } from "@/lib/nav"
 
 export type Risk = "low" | "medium" | "high"
@@ -230,12 +232,15 @@ export const isTauri = () => typeof window !== "undefined" && "__TAURI_INTERNALS
  * live sensors are still samples. In the browser everything is a sample.
  */
 export const usingMockData = true
+let upgradeState: GameUpgrade[] = structuredClone(sampleUpgrades)
+let backupState: UpgradeBackup[] = structuredClone(sampleBackups)
 
 async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
   const { invoke } = await import("@tauri-apps/api/core")
   return invoke<T>(cmd, args)
 }
 
+let fineAt: string | null = sampleScans[0].takenAt
 const abortError = () => new DOMException("Scan cancelled", "AbortError")
 
 async function invokeText<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
@@ -881,6 +886,48 @@ export const api = {
   async getLog(): Promise<LogEntry[]> {
     if (isTauri()) return call<LogEntry[]>("get_log")
     return log.map((l) => ({ ...l })) },
+  // "What changed since it was fine?" The browser shows labelled samples; the desktop app only shows what the scan history holds.
+  async getTimeline(): Promise<TimelineEvent[]> { return isTauri() ? call<TimelineEvent[]>("get_timeline") : sampleTimeline.map((e) => ({ ...e })) },
+  async getSinceFine(): Promise<SinceFine | null> {
+    if (isTauri()) return call<SinceFine | null>("get_since_fine")
+    return fineAt ? { since: fineAt, changes: sampleSinceFine.changes } : null
+  },
+  async getResetTweaks(): Promise<ResetTweak[]> { return isTauri() ? call<ResetTweak[]>("get_reset_tweaks") : sampleReset.map((r) => ({ ...r })) },
+  async getHistorySnapshots(): Promise<ScanPoint[]> {
+    if (isTauri()) return call<ScanPoint[]>("get_history_snapshots")
+    return sampleScans.map((s) => ({ ...s, fine: s.takenAt === fineAt }))
+  },
+  async markFine(takenAt: string): Promise<void> {
+    if (isTauri()) { await call("mark_fine", { takenAt }); return }
+    fineAt = takenAt
+  },
+  async clearFine(): Promise<void> {
+    if (isTauri()) { await call("clear_fine"); return }
+    fineAt = null
+  },
+  // Game upgrades: the browser shows labelled samples; the desktop app shows only what its commands return.
+  async getGameUpgrades(): Promise<GameUpgrade[]> { return isTauri() ? call<GameUpgrade[]>("get_game_upgrades") : structuredClone(upgradeState) },
+  async applyUpgrade(gameId: string, file: string): Promise<void> {
+    if (isTauri()) { await call("apply_upgrade", { gameId, file }); emit("Game file replaced"); return }
+    await wait(300)
+    const g = upgradeState.find((x) => x.gameId === gameId)
+    const f = g?.files.find((x) => x.file === file)
+    if (!g || !f?.offer) return
+    backupState = [{ id: `b${Date.now()}`, gameName: g.name, file, time: new Date().toISOString(), backedUpVersion: f.version, canRestore: true, note: null }, ...backupState]
+    f.version = f.offer.newVersion
+    f.sha256 = f.offer.newSha256
+    f.offer = null
+    f.refusal = "This is already the newest copy Lathe can verify."
+    emit("Game file replaced")
+  },
+  async getUpgradeBackups(): Promise<UpgradeBackup[]> { return isTauri() ? call<UpgradeBackup[]>("get_upgrade_backups") : structuredClone(backupState) },
+  async restoreUpgrade(id: string): Promise<void> {
+    if (isTauri()) { await call("restore_upgrade", { id }); emit("Game file restored"); return }
+    await wait(250)
+    backupState = backupState.filter((b) => b.id !== id)
+    emit("Game file restored")
+  },
+
   async revert(id: string): Promise<void> {
     if (isTauri()) { await call("revert_log_entry", { id }); emit("Change reverted", "restore"); return }
     await wait(250)
