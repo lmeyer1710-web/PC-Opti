@@ -2,6 +2,7 @@
 // returns realistic mock data; the Tauri build will route the same calls to Rust
 // commands (registry, services, power plans, NVAPI) later.
 
+import { sampleReset, sampleScans, sampleSinceFine, sampleTimeline, type ResetTweak, type ScanPoint, type SinceFine, type TimelineEvent } from "@/lib/history"
 import { getAutoFixLevel, sampleReport, setAutoFixLevel, stepNames, type AutoFixLevel, type ScanFinding, type ScanOptions, type ScanReport, type Scenario } from "@/lib/scan"
 import { sampleBackups, sampleUpgrades, type GameUpgrade, type UpgradeBackup } from "@/lib/upgrades"
 import { scenarioParam } from "@/lib/nav"
@@ -248,6 +249,7 @@ async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> 
   return invoke<T>(cmd, args)
 }
 
+let fineAt: string | null = sampleScans[0].takenAt
 const abortError = () => new DOMException("Scan cancelled", "AbortError")
 
 async function invokeText<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
@@ -909,6 +911,25 @@ export const api = {
     a.click()
     URL.revokeObjectURL(url)
     return "your Downloads folder"
+  },
+  // "What changed since it was fine?" The browser shows labelled samples; the desktop app only shows what the scan history holds.
+  async getTimeline(): Promise<TimelineEvent[]> { return isTauri() ? call<TimelineEvent[]>("get_timeline") : sampleTimeline.map((e) => ({ ...e })) },
+  async getSinceFine(): Promise<SinceFine | null> {
+    if (isTauri()) return call<SinceFine | null>("get_since_fine")
+    return fineAt ? { since: fineAt, changes: sampleSinceFine.changes } : null
+  },
+  async getResetTweaks(): Promise<ResetTweak[]> { return isTauri() ? call<ResetTweak[]>("get_reset_tweaks") : sampleReset.map((r) => ({ ...r })) },
+  async getHistorySnapshots(): Promise<ScanPoint[]> {
+    if (isTauri()) return call<ScanPoint[]>("get_history_snapshots")
+    return sampleScans.map((s) => ({ ...s, fine: s.takenAt === fineAt }))
+  },
+  async markFine(takenAt: string): Promise<void> {
+    if (isTauri()) { await call("mark_fine", { takenAt }); return }
+    fineAt = takenAt
+  },
+  async clearFine(): Promise<void> {
+    if (isTauri()) { await call("clear_fine"); return }
+    fineAt = null
   },
   // Game upgrades: the browser shows labelled samples; the desktop app shows only what its commands return.
   async getGameUpgrades(): Promise<GameUpgrade[]> { return isTauri() ? call<GameUpgrade[]>("get_game_upgrades") : structuredClone(upgradeState) },
