@@ -113,14 +113,9 @@ export interface GameProfile {
 }
 
 /** Registry tweaks a profile can turn on per game (the id is the tweak id in the backend). */
-export const SESSION_TWEAKS: Record<string, string> = {
-  dvr: "Xbox Game Bar recording off",
-  mmcss: "Game scheduling priority (MMCSS)",
-  "power-throttling": "Power throttling off",
-  "net-throttle": "Network throttling off",
-  "visual-perf": "Visual effects for performance",
-  transparency: "Transparency off",
-}
+export const SESSION_TWEAKS: Record<string, string> = {}
+/** Tweaks a saved profile used to switch while a game ran. They are advice only now, so they are dropped from profiles. */
+const RETIRED_SESSION_TWEAKS = ["dvr", "mmcss", "power-throttling", "net-throttle", "timer-res", "visual-perf", "transparency"]
 
 export interface Game {
   id: string
@@ -390,7 +385,13 @@ const loadProfiles = (): Record<string, { profile: GameProfile; active: boolean 
   try { return JSON.parse(localStorage.getItem(PROFILES_KEY) ?? "{}") } catch { return {} }
 }
 /** Profiles saved before the watcher existed have no registry group; fill it in. */
-const withRegistry = (p: GameProfile): GameProfile => ({ ...p, registry: { ...defaultProfile().registry, ...p.registry } })
+const withRegistry = (p: GameProfile): GameProfile => ({
+  ...p,
+  registry: Object.fromEntries(Object.keys(SESSION_TWEAKS).map((id) => [id, p.registry?.[id] ?? false])),
+})
+/** How many retired tweaks saved profiles had switched on. Nothing is changed in Windows for them. */
+const retiredSwitchedOn = (saved: Record<string, { profile: GameProfile }>): number =>
+  Object.values(saved).reduce((n, s) => n + RETIRED_SESSION_TWEAKS.filter((id) => s.profile?.registry?.[id]).length, 0)
 /**
  * Hands the backend the games whose profile is on, so the game watcher can act without the UI
  * (it keeps them in a file). Unknown ids are dropped; the backend refuses them too.
@@ -819,6 +820,12 @@ export const api = {
     if (isTauri()) {
       const found = await call<ScannedGame[]>("scan_games")
       const saved = loadProfiles()
+      const retired = retiredSwitchedOn(saved)
+      if (retired > 0) {
+        for (const g of Object.values(saved)) for (const id of RETIRED_SESSION_TWEAKS) if (g.profile?.registry) delete g.profile.registry[id]
+        localStorage.setItem(PROFILES_KEY, JSON.stringify(saved))
+        emit(`Removed ${retired} Windows ${retired === 1 ? "setting" : "settings"} from your game profiles: ${retired === 1 ? "it is" : "they are"} advice only now. Nothing was changed in Windows.`)
+      }
       scanned = found.map((f) => ({
         id: f.id,
         name: f.name,

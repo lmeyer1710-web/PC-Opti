@@ -130,7 +130,7 @@ export function Optimizations() {
           <Text size="sm" fw={600}>Advice only, no change</Text>
           <Text size="xs" c="dimmed">Lathe does not change these because the evidence does not show a gain.</Text>
           {adviceOnly.map((t) => (
-            <Text key={t.id} size="sm"><b>{t.name}.</b> <span style={{ color: "var(--mantine-color-dimmed)" }}>{t.advice}</span></Text>
+            <Text key={t.id} size="sm"><Text size="sm" component="span" fw={600}>{t.name}.</Text> <Text size="sm" component="span" c="dimmed">{t.advice}</Text></Text>
           ))}
         </Stack>
       )}
