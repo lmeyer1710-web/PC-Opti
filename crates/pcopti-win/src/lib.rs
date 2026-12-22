@@ -3,9 +3,11 @@
 
 pub mod apply_probe;
 pub mod collector;
+pub mod driver_info;
 pub mod disk_report;
 pub mod fans;
 pub mod games;
+pub mod gpu_pref;
 pub mod health;
 pub mod launch;
 pub mod power_plan;
@@ -18,6 +20,7 @@ pub mod selfcost;
 pub mod shader_cache;
 pub mod system;
 pub mod updater;
+pub mod vram;
 pub mod upscale_apply;
 pub mod upscalers;
 pub mod wifi;

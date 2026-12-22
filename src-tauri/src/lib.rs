@@ -281,6 +281,12 @@ async fn get_power_plan() -> Result<pcopti_core::power_plan::PowerPlanView, Stri
     blocking(pcopti_win::power_plan::read).await
 }
 
+/// How full the graphics card's memory is across the whole PC. Read-only; never one program's counter.
+#[tauri::command]
+async fn get_vram() -> Result<pcopti_core::vram::VramView, String> {
+    blocking(pcopti_win::vram::read).await
+}
+
 /// The scanned games, scanning once if that has not happened yet.
 fn games_scanned() -> Result<Vec<FoundGame>, String> {
     if scanned().lock().unwrap_or_else(|e| e.into_inner()).is_none() {
@@ -302,6 +308,24 @@ async fn get_game_upgrades() -> Result<Vec<pcopti_core::upscaler_view::GameUpgra
         pcopti_win::upscalers::scan(&games, &running)
     })
     .await
+}
+
+/// Known fan, lighting, tuning, monitor and mod-manager programs that are running right now. Read-only.
+#[tauri::command]
+async fn get_running_tools() -> Result<Vec<pcopti_core::conflicts::RunningTool>, String> {
+    blocking(|| Ok(pcopti_core::conflicts::running_tools(&pcopti_win::procs::running_exes()?))).await
+}
+
+/// The warning to show before Lathe touches fans (`"fans"`) or game files (`"gameFiles"`), or nothing.
+#[tauri::command]
+async fn get_conflict_warning(action: String) -> Result<Option<String>, String> {
+    use pcopti_core::conflicts::{warning, Action};
+    let action = match action.as_str() {
+        "fans" => Action::Fans,
+        "gameFiles" => Action::GameFiles,
+        _ => return Err("Unknown action.".into()),
+    };
+    blocking(move || Ok(warning(action, &pcopti_win::procs::running_exes()?))).await
 }
 
 /// Only one swap or restore at a time.
@@ -395,6 +419,18 @@ async fn get_shader_cache() -> Result<pcopti_core::shader_cache::ShaderCacheRepo
 #[tauri::command]
 async fn launch_game(id: String) -> Result<(), String> {
     blocking(move || pcopti_win::launch::launch(&scanned_game(&id)?)).await
+}
+
+/// Per game: is a Windows graphics preference set, on a PC with two graphics cards. Read-only.
+#[tauri::command]
+async fn get_gpu_preferences() -> Result<pcopti_core::gpu_pref::GpuPrefReport, String> {
+    blocking(|| pcopti_win::gpu_pref::report(&games_scanned()?)).await
+}
+
+/// The installed graphics driver and BIOS, with the maker's page for each. Read-only; Lathe installs nothing.
+#[tauri::command]
+async fn get_driver_info() -> Result<pcopti_core::driver_view::DriverView, String> {
+    blocking(pcopti_win::driver_info::read).await
 }
 
 /// How much room each installed game takes, biggest first. Read-only; there is no delete command.
@@ -608,6 +644,7 @@ pub fn run() {
             history::get_timeline, history::get_since_fine, history::get_reset_tweaks, history::get_history_snapshots, history::mark_fine, history::clear_fine,
             app_version,
             get_data_sizes, preview_trim, trim_old_data,
+            get_gpu_preferences,
             tray::get_tray_enabled, tray::set_tray_enabled, tray::set_tray_status,
             is_elevated,
             get_system_info,
@@ -643,10 +680,14 @@ pub fn run() {
             get_shader_cache,
             get_game_upgrades,
             get_power_plan,
+            get_vram,
             get_upgrade_backups,
             apply_upgrade,
+            get_running_tools,
+            get_conflict_warning,
             restore_upgrade,
             launch_game,
+            get_driver_info,
             get_disk_report,
             open_game_folder,
             game_icon,
