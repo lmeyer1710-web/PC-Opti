@@ -99,7 +99,7 @@ impl NotRun {
         match self {
             NotRun::NothingToAnalyse => "Nothing could be read from this PC, so there was nothing to analyse.",
             NotRun::KeyRejected => "The key was rejected. Check it in Settings.",
-            NotRun::NotAvailable => "AI analysis isn't available for this account or setting.",
+            NotRun::NotAvailable => "The service rejected the request. This can be a setting on your account, or a fault in PC-Opti.",
             NotRun::Busy => "The service is busy. Try again later.",
             _ => "The AI part didn't run. The findings above come from fixed rules and are not affected.",
         }
@@ -114,8 +114,9 @@ pub struct Cost {
 
 #[derive(Debug)]
 pub enum Analysis {
-    Done { checked: Checked, cost: Cost },
-    NotRun { why: NotRun, cost: Cost },
+    /// `request_id` is for support and the log; it holds no evidence.
+    Done { checked: Checked, cost: Cost, request_id: Option<String> },
+    NotRun { why: NotRun, cost: Cost, request_id: Option<String> },
 }
 
 const MAX_TOKENS: u32 = 16_000;
@@ -133,7 +134,7 @@ fn add(c: &mut Cost, model: Model, u: Usage) {
 /// says a resend can succeed; it is billed, and the cost shows both.
 pub async fn analyse<T: Transport>(transport: &T, model: Model, input: Option<&AiInput>) -> Analysis {
     let mut cost = Cost::default();
-    let Some(input) = input else { return Analysis::NotRun { why: NotRun::NothingToAnalyse, cost } };
+    let Some(input) = input else { return Analysis::NotRun { why: NotRun::NothingToAnalyse, cost, request_id: None } };
     let request = Request { model, system: SYSTEM_PROMPT, user: input.to_json(), max_tokens: MAX_TOKENS };
     for attempt in 0..2 {
         let reply = match transport.send(&request).await {
@@ -145,24 +146,27 @@ pub async fn analyse<T: Transport>(transport: &T, model: Model, input: Option<&A
                     CallError::Busy => NotRun::Busy,
                     CallError::Timeout | CallError::Other(_) => NotRun::Failed,
                 };
-                return Analysis::NotRun { why, cost };
+                return Analysis::NotRun { why, cost, request_id: None };
             }
         };
         add(&mut cost, model, reply.usage);
         match reply.stop {
             Stop::EndTurn => {
+                let id = reply.request_id.clone();
                 if reply.text.len() > MAX_REPLY_BYTES {
-                    return Analysis::NotRun { why: NotRun::TooLong, cost };
+                    return Analysis::NotRun { why: NotRun::TooLong, cost, request_id: id };
                 }
                 return match serde_json::from_str::<Diagnosis>(reply.text.trim()) {
-                    Ok(d) => Analysis::Done { checked: check(d, input), cost },
-                    Err(_) => Analysis::NotRun { why: NotRun::BadAnswer, cost },
+                    // A reply with no summary is a cut-off or empty one, not "healthy".
+                    Ok(d) if d.summary.trim().is_empty() => Analysis::NotRun { why: NotRun::BadAnswer, cost, request_id: id },
+                    Ok(d) => Analysis::Done { checked: check(d, input), cost, request_id: id },
+                    Err(_) => Analysis::NotRun { why: NotRun::BadAnswer, cost, request_id: id },
                 };
             }
             Stop::SchemaEnforcementFailed if attempt == 0 => continue,
-            Stop::Refusal(_) => return Analysis::NotRun { why: NotRun::Refused, cost },
-            _ => return Analysis::NotRun { why: NotRun::Stopped, cost },
+            Stop::Refusal(_) => return Analysis::NotRun { why: NotRun::Refused, cost, request_id: reply.request_id },
+            _ => return Analysis::NotRun { why: NotRun::Stopped, cost, request_id: reply.request_id },
         }
     }
-    Analysis::NotRun { why: NotRun::Stopped, cost }
+    Analysis::NotRun { why: NotRun::Stopped, cost, request_id: None }
 }

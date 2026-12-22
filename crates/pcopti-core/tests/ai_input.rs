@@ -168,3 +168,25 @@ fn a_local_only_or_unread_log_start_is_not_sent() {
     assert!(names.contains(&"application"));
     assert!(!input.to_json().contains("log.oldest#system"));
 }
+
+#[test]
+fn nothing_about_a_local_only_fact_is_sent_anywhere() {
+    let (mut file, exp) = load("pcs/wifi-driver.json");
+    let now = parse_time(exp["now"].as_str().unwrap()).unwrap();
+    for f in file.facts.iter_mut() {
+        if f.id == "wifi.driver_installed" || f.id == "wifi.adapter_reset" {
+            f.privacy = pcopti_core::scan::Privacy::LocalOnly;
+        }
+    }
+    let input = build_input(&file, &evaluate(&file, now), now, &catalog(), "").unwrap();
+    let text = input.to_json();
+    assert!(!text.contains("wifi.driver_installed") && !text.contains("wifi.adapter_reset"), "{text}");
+    assert!(input.timeline.iter().all(|t| t.what != "Wi-Fi adapter driver installed"));
+    // Every id a finding cites is a fact that is sent.
+    let sent: Vec<&str> = input.facts.iter().map(|f| f.id.as_str()).collect();
+    for f in &input.findings {
+        for e in &f.evidence {
+            assert!(sent.contains(&e.split('@').next().unwrap()), "{e}");
+        }
+    }
+}

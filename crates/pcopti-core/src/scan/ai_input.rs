@@ -113,6 +113,11 @@ fn why_not_checked(state: Option<FactState>) -> &'static str {
     }
 }
 
+/// Whether a fact may be sent: it was read and is not local-only. One rule for facts, timeline and references.
+fn sent(f: &Facts, id: &str) -> bool {
+    f.get(id).is_some_and(|x| x.state.is_read() && x.privacy != Privacy::LocalOnly)
+}
+
 fn timeline(f: &Facts) -> Vec<TimelineOut> {
     // (fact id, kind, fixed text)
     let sources: [(&str, &'static str, &'static str); 5] = [
@@ -123,13 +128,13 @@ fn timeline(f: &Facts) -> Vec<TimelineOut> {
         ("hw.whea#18", "failure", "Fatal hardware error"),
     ];
     let mut rows: Vec<(Time, String, &'static str, &'static str, String)> = Vec::new();
-    for (id, kind, what) in sources {
+    for (id, kind, what) in sources.into_iter().filter(|(id, _, _)| sent(f, id)) {
         for r in f.records(id, WINDOW_DAYS) {
             rows.push((r.at, fmt_time(r.at), kind, what, format!("{id}@{}", r.index)));
         }
     }
     // Older dev.driver_installed#* groups, if the collector writes them: any device's driver change.
-    let mut dev: Vec<&str> = f.ids().filter(|i| i.starts_with("dev.driver_installed#")).copied().collect();
+    let mut dev: Vec<&str> = f.ids().filter(|i| i.starts_with("dev.driver_installed#") && sent(f, i)).copied().collect();
     dev.sort();
     for id in dev {
         for r in f.records(id, WINDOW_DAYS) {
@@ -175,12 +180,19 @@ pub fn build_input(file: &FactFile, report: &Report, now: Time, catalog: &Catalo
         .iter()
         // Same rule as every other fact: read, and not local-only.
         .filter(|x| x.state == FactState::Ok && x.privacy != Privacy::LocalOnly)
-        .filter_map(|x| Some((x.id.strip_prefix("log.oldest#")?.to_string(), x.value.as_ref()?.as_str()?.to_string())))
+        .filter_map(|x| {
+            let v = x.value.as_ref()?.as_str()?;
+            // Only a real timestamp: the field is free text in the file.
+            super::fact::parse_time(v)?;
+            Some((x.id.strip_prefix("log.oldest#")?.to_string(), v.to_string()))
+        })
         .collect();
     log_oldest.sort();
+    // A local-only fact's name is not sent either, whether or not it was read.
     let not_checked = report
         .not_checked
         .iter()
+        .filter(|id| f.get(id).is_none_or(|x| x.privacy != Privacy::LocalOnly))
         .map(|id| NotChecked { id: id.clone(), why: why_not_checked(f.get(id).map(|x| x.state)) })
         .collect();
     let findings = report
@@ -188,7 +200,9 @@ pub fn build_input(file: &FactFile, report: &Report, now: Time, catalog: &Catalo
         .iter()
         .map(|x| {
             let (severity, text) = finding_text(x.rule);
-            FindingOut { id: x.rule.to_string(), severity, text, evidence: x.evidence.clone() }
+            // Evidence that points at a fact that is not sent would name something the model cannot see.
+            let evidence = x.evidence.iter().filter(|e| sent(&f, e.split('@').next().unwrap_or(e))).cloned().collect();
+            FindingOut { id: x.rule.to_string(), severity, text, evidence }
         })
         .collect();
     Some(AiInput {

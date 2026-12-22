@@ -53,7 +53,7 @@ fn not_run(a: &Analysis) -> &NotRun {
 #[tokio::test]
 async fn a_good_answer_is_checked_and_costed() {
     let (a, m) = run(vec![reply(Stop::EndTurn, GOOD)]).await;
-    let Analysis::Done { checked, cost } = a else { panic!() };
+    let Analysis::Done { checked, cost, .. } = a else { panic!() };
     assert_eq!(checked.diagnosis.problems.len(), 1);
     // 1M input at $4 and 0.1M output at $20 on Opus.
     assert!((cost.dollars - 6.0).abs() < 1e-9, "{}", cost.dollars);
@@ -101,6 +101,9 @@ async fn bad_json_and_oversized_replies_do_not_run() {
     let big = format!("{GOOD}{}", " ".repeat(1 << 20));
     let (a, _) = run(vec![reply(Stop::EndTurn, &big)]).await;
     assert_eq!(not_run(&a), &NotRun::TooLong);
+    let empty = r#"{"summary":" ","problems":[],"next_checks":[]}"#;
+    let (a, _) = run(vec![reply(Stop::EndTurn, empty)]).await;
+    assert_eq!(not_run(&a), &NotRun::BadAnswer, "an empty summary is not a healthy answer");
     let extra = GOOD.replace("\"next_checks\":[]", "\"next_checks\":[],\"command\":\"del C:\\\\\"");
     let (a, _) = run(vec![reply(Stop::EndTurn, &extra)]).await;
     assert_eq!(not_run(&a), &NotRun::BadAnswer);
