@@ -149,7 +149,7 @@ function QuickCheck({ onFullScan }: { onFullScan?: () => void }) {
                   {f.fixKind === "bios" && <RowAction onClick={() => setBios(f)}>BIOS steps</RowAction>}
                   {f.fixKind === "manual" && (
                     <Popover width={300} position="bottom-end">
-                      <Popover.Target><Button size="xs" variant="subtle">How to fix</Button></Popover.Target>
+                      <Popover.Target><Button size="xs" variant="default">How to fix</Button></Popover.Target>
                       <Popover.Dropdown><Text size="sm">{f.fix}</Text></Popover.Dropdown>
                     </Popover>
                   )}
