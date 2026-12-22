@@ -5,7 +5,7 @@ import { stressStore } from "../state"
 import { Hud } from "./Hud"
 import { bandOf, BANDS } from "./levels"
 
-const base = { level: 5, auto: true, frameMs: 16.7, mode: "walk" as const, cars: 40, pedestrians: 60 }
+const base = { level: 5, auto: true, frameMs: 16.7, mode: "walk" as const, cars: 40, pedestrians: 60, cpuTemp: null, gpuTemp: null }
 
 describe("Block City HUD", () => {
   it("shows measured numbers, and says Not available for a sensor it cannot read", () => {
