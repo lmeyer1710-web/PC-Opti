@@ -5,6 +5,7 @@ import { render } from "@/test/render"
 import { getMotionSetting, setMotionSetting } from "@/lib/motion"
 import { SettingsScreen } from "@/screens/Settings"
 import * as stories from "./Reveal.stories"
+import { Reveal } from "./Reveal"
 
 const { Default, Staggered } = composeStories(stories)
 
@@ -27,5 +28,13 @@ describe("Animations setting", () => {
     fireEvent.click(sw)
     expect(getMotionSetting()).toBe(true)
     setMotionSetting(false)
+  })
+})
+
+describe("Reveal with a row", () => {
+  it("passes no animation styles when animations are off", () => {
+    let got: object | null = null
+    render(<Reveal>{(st) => { got = st; return <span>row</span> }}</Reveal>)
+    expect(got).toEqual({})
   })
 })

@@ -1,4 +1,5 @@
 import { when } from "@/lib/format"
+import { Reveal } from "@/components/Reveal"
 import { RowAction } from "@/components/RowAction"
 import { notifications } from "@mantine/notifications"
 import { useEffect, useMemo, useState } from "react"
@@ -52,8 +53,9 @@ export function RestoreLog() {
               </Table.Tr>
             </Table.Thead>
             <Table.Tbody>
-              {log.map((l) => (
-                <Table.Tr key={l.id} opacity={l.reverted ? 0.5 : 1}>
+              {log.map((l, i) => (
+                <Reveal key={l.id} index={i}>{(st) => (
+                <Table.Tr style={st} opacity={l.reverted ? 0.5 : 1}>
                   <Table.Td c="dimmed">{when(l.time)}</Table.Td>
                   <Table.Td>
                     <Text size="sm" truncate="end" title={`${kindLabel[l.area]}: ${l.target}`}>{names.get(shortTarget(l.target)) ?? shortTarget(l.target)}</Text>
@@ -63,6 +65,7 @@ export function RestoreLog() {
                     {l.reverted ? <Text size="sm" c="dimmed">Reverted</Text> : <RowAction onClick={() => revert(l.id)}>Revert</RowAction>}
                   </Table.Td>
                 </Table.Tr>
+                )}</Reveal>
               ))}
             </Table.Tbody>
           </Table>

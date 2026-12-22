@@ -1,9 +1,10 @@
-import { useEffect, useState, type ReactNode } from "react"
+import { useEffect, useState, type CSSProperties, type ReactElement, type ReactNode } from "react"
 import { Box, Transition, type MantineTransition } from "@mantine/core"
 import { useMotion } from "@/lib/motion"
 
 interface Props {
-  children: ReactNode
+  /** Content, or a function that puts the animation styles on an element itself, such as a table row. */
+  children: ReactNode | ((styles: CSSProperties) => ReactElement)
   transition?: MantineTransition
   /** Position in a list. Later items start a little after earlier ones, up to a quarter of a second in all. */
   index?: number
@@ -22,6 +23,6 @@ export function Reveal({ children, transition = "fade-up", index = 0, duration =
     const t = window.setTimeout(() => setShown(true), Math.min(index * 30, 250))
     return () => window.clearTimeout(t)
   }, [motion, index])
-  if (!motion) return <>{children}</>
-  return <Transition mounted={shown} transition={transition} duration={duration} timingFunction="ease-out">{(styles) => <Box style={styles}>{children}</Box>}</Transition>
+  if (!motion) return <>{typeof children === "function" ? children({}) : children}</>
+  return <Transition mounted={shown} transition={transition} duration={duration} timingFunction="ease-out">{(styles) => typeof children === "function" ? children(styles) : <Box style={styles}>{children}</Box>}</Transition>
 }
