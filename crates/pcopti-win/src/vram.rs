@@ -2,12 +2,13 @@
 
 use pcopti_core::vram::{parse, VramView};
 
-/// "U <bytes>" per adapter from the adapter-level counter, and "T <bytes>" per adapter from the display
+/// "U <bytes>" per adapter from the adapter-level performance data, and "T <bytes>" per adapter from the display
 /// driver's registry record of installed memory. Nothing is written.
 const SCRIPT: &str = r#"
 try {
-  $s = (Get-Counter '\GPU Adapter Memory(*)\Dedicated Usage' -ErrorAction Stop).CounterSamples
-  foreach ($x in $s) { 'U ' + [uint64]$x.CookedValue }
+  # The WMI class has the same numbers as the "GPU Adapter Memory" counter and works on any Windows language.
+  $s = Get-CimInstance Win32_PerfFormattedData_GPUPerformanceCounters_GPUAdapterMemory -ErrorAction Stop
+  foreach ($x in $s) { 'U ' + [uint64]$x.DedicatedUsage }
 } catch { }
 try {
   $cls = 'HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}'
