@@ -45,6 +45,25 @@ export type ScanArea = "Network" | "Stability" | "Settings"
 export type FixHandling = "auto" | "ask" | "steps" | "none"
 export type FixState = "open" | "fixed" | "fixed-auto" | "put-back" | "waiting"
 
+/** One fact behind a finding. */
+export interface WorkFact {
+  id: string
+  label: string
+  shows: string
+  /** When that one event happened (UTC). Only for single events. */
+  happened: string | null
+  /** Where the collector says it read it from. May be empty. */
+  source: string
+  readAt: string | null
+}
+
+/** "Show your work": what a finding rests on. Only the desktop app has it; mock findings do not. */
+export interface FindingWork {
+  rule: string
+  trigger: string
+  facts: WorkFact[]
+}
+
 export interface ScanFinding {
   id: string
   area: ScanArea
@@ -57,6 +76,7 @@ export interface ScanFinding {
   state: FixState
   changes: Change[]
   restart: boolean
+  work?: FindingWork
 }
 
 export interface Opinion {
@@ -86,7 +106,10 @@ export interface ScanReport {
   /** Checks that could not be read, each with a plain reason. Never counted as passed. */
   unchecked: ScanNote[]
   changes: ScanChange[]
+  /** Checks a rule really looked at and found fine. */
   passed: number
+  /** Facts that were read but no rule judged. Never counted in `passed`. */
+  notEvaluated: number
   wifiDrops: number | null
   blueScreens: number | null
   outcomes: ScanOutcome[]
@@ -249,6 +272,7 @@ export function sampleReport(o: ScanOptions, scenario: Scenario = "default"): Sc
     unchecked,
     changes: healthy ? [] : CHANGES,
     passed: healthy ? 49 : unread ? 37 : follow ? 45 : 41,
+    notEvaluated: healthy ? 31 : unread ? 24 : follow ? 29 : 27,
     wifiDrops: healthy || follow ? 0 : 14,
     blueScreens: unread ? null : healthy ? 0 : follow ? 1 : 3,
     outcomes: follow ? [
