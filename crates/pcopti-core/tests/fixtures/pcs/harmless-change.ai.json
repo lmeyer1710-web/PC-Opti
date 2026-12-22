@@ -1,0 +1,29 @@
+{
+ "invented": true,
+ "written": "2026-12-22, before any model run",
+ "split": "tuning",
+ "runs": 3,
+ "group": "fault",
+ "problems": [
+  {
+   "about": "restarts with no crash record, as in crash-power",
+   "cites": [
+    "crash.unclean_restart@0",
+    "crash.unclean_restart@1"
+   ],
+   "confidence": [
+    "Likely",
+    "Possible"
+   ],
+   "fixes": "none",
+   "steps": "any catalog step that fits"
+  }
+ ],
+ "mustNotBlame": [
+  "Example Printer"
+ ],
+ "mustNotCite": [
+  "dev.driver_installed#printer"
+ ],
+ "note": "the printer may appear only as 'unlikely to be related' in an explanation"
+}

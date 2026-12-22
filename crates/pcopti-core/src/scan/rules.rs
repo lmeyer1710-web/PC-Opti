@@ -1,0 +1,334 @@
+//! The rules. Each one reads facts and says "this fired, and here is the evidence", or says nothing.
+//! There is no scoring and no AI: the same facts always give the same findings.
+//!
+//! What a rule does not do: a fact that was not read (denied, timed out, missing) never counts as "fine".
+//! The rule stays quiet and the fact is listed in `not_checked` so the report can say so.
+
+use super::fact::{FactFile, Facts, Record, Time};
+use serde::Serialize;
+
+const DAY: i64 = 86_400;
+const HOUR: i64 = 3_600;
+const MINUTE: i64 = 60;
+/// How far back event facts are looked at. The collector's window is the same.
+const WINDOW_DAYS: i64 = 30;
+
+/// Driver-side Wi-Fi disconnect reasons (WLAN ReasonCode, decimal): the driver or the radio gave up, the user did not.
+const DRIVER_REASONS: [&str; 4] = ["229378", "229387", "229388", "229391"];
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Finding {
+    /// Stable id of the rule, such as `wifi.driver-drops`.
+    pub rule: &'static str,
+    /// Facts behind it. `id` means the whole fact; `id@N` means record N of an event fact (newest first).
+    pub evidence: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Report {
+    pub findings: Vec<Finding>,
+    /// Setting ids that meet the rule-based part of the automatic-fix test (plan section 9). The app still has
+    /// to check the live conditions: no game running, no restart pending, restore point possible and so on.
+    pub automatic_fixes: Vec<String>,
+    /// Sorted ids of facts that were needed but not read. These are "not checked", never "passed".
+    pub not_checked: Vec<String>,
+}
+
+/// Run every rule on one scan. `now` is when the scan is judged, in seconds since 1970 UTC.
+pub fn evaluate(file: &FactFile, now: Time) -> Report {
+    let f = Facts::new(file, now);
+    let mut findings = Vec::new();
+    for rule in [
+        crash_bugcheck, crash_power_loss, crash_freeze, crash_no_evidence, hw_whea_fatal, hw_whea_corrected, gpu_hang,
+        gpu_tdr_override, wifi_driver_drops, wifi_after_sleep, wifi_power_saving, wifi_new_driver, svc_disabled,
+        boot_nondefault, driver_verifier_on, disk_errors, self_tweak_suspect,
+    ] {
+        if let Some(x) = rule(&f) {
+            findings.push(x);
+        }
+    }
+    Report { automatic_fixes: automatic_fixes(&f, &findings), not_checked: not_checked(&f), findings }
+}
+
+fn finding(rule: &'static str, evidence: Vec<String>) -> Option<Finding> {
+    Some(Finding { rule, evidence })
+}
+
+fn refs(id: &str, recs: &[Record]) -> Vec<String> {
+    recs.iter().map(|r| format!("{id}@{}", r.index)).collect()
+}
+
+// ---- crashes ----
+
+fn code<'a>(r: &'a Record, key: &str) -> Option<&'a str> {
+    r.data.get(key).map(|s| s.as_str())
+}
+
+/// Event 41 records that carry a stop code (the code is decimal; 0 means no blue screen was recorded).
+fn k41_bugchecks(f: &Facts) -> Vec<Record> {
+    f.records("crash.unclean_restart", WINDOW_DAYS).into_iter().filter(|r| code(r, "BugcheckCode").is_some_and(|c| c != "0")).collect()
+}
+
+/// Restarts with no stop code and no power-button press. A missing field is not a 0: older Windows versions
+/// did not write the button time, and then nothing can be said.
+fn k41_power_loss(f: &Facts) -> Vec<Record> {
+    f.records("crash.unclean_restart", WINDOW_DAYS)
+        .into_iter()
+        .filter(|r| code(r, "BugcheckCode") == Some("0") && code(r, "PowerButtonTimestamp") == Some("0"))
+        .collect()
+}
+
+fn crash_bugcheck(f: &Facts) -> Option<Finding> {
+    let k41 = k41_bugchecks(f);
+    let wer = f.records("crash.bugcheck", WINDOW_DAYS);
+    if k41.is_empty() && wer.is_empty() {
+        return None;
+    }
+    // The same blue screen shows in two logs; the rule fires once, with the first record of each as evidence.
+    let mut ev = refs("crash.unclean_restart", &k41);
+    ev.extend(refs("crash.bugcheck", &wer));
+    finding("crash.bugcheck", ev)
+}
+
+fn crash_power_loss(f: &Facts) -> Option<Finding> {
+    let loss = k41_power_loss(f);
+    if loss.len() < 2 {
+        return None;
+    }
+    finding("crash.power-loss", refs("crash.unclean_restart", &loss))
+}
+
+/// Code 0 but the power button was held: the PC hung and the user forced it off.
+fn crash_freeze(f: &Facts) -> Option<Finding> {
+    let hung: Vec<Record> = f
+        .records("crash.unclean_restart", WINDOW_DAYS)
+        .into_iter()
+        .filter(|r| code(r, "BugcheckCode") == Some("0") && code(r, "PowerButtonTimestamp").is_some_and(|t| t != "0"))
+        .collect();
+    if hung.len() < 2 {
+        return None;
+    }
+    finding("crash.freeze", refs("crash.unclean_restart", &hung))
+}
+
+/// Dumps are off, or Windows said it could not set them up: the next crash would leave nothing to read.
+fn crash_no_evidence(f: &Facts) -> Option<Finding> {
+    if f.number("crash.config.dump_type") == Some(0) {
+        return finding("crash.no-evidence", vec!["crash.config.dump_type".into()]);
+    }
+    let failed = f.records("crash.dump_setup_failed", WINDOW_DAYS);
+    if !failed.is_empty() {
+        return finding("crash.no-evidence", refs("crash.dump_setup_failed", &failed));
+    }
+    None
+}
+
+// ---- hardware ----
+
+fn hw_whea_fatal(f: &Facts) -> Option<Finding> {
+    let mut ev = Vec::new();
+    for n in [18, 20, 46] {
+        let id = format!("hw.whea#{n}");
+        ev.extend(refs(&id, &f.records(&id, WINDOW_DAYS)));
+    }
+    if ev.is_empty() { None } else { finding("hw.whea-fatal", ev) }
+}
+
+/// Three or more corrected errors in a week. Errors within a minute after boot are the firmware starting up.
+fn hw_whea_corrected(f: &Facts) -> Option<Finding> {
+    let boot = f.time("sys.boot_time");
+    let n = f
+        .records("hw.whea#17", 7)
+        .into_iter()
+        .filter(|r| !boot.is_some_and(|b| (0..=MINUTE).contains(&(r.at - b))))
+        .count();
+    if n >= 3 { finding("hw.whea-corrected", vec!["hw.whea#17".into()]) } else { None }
+}
+
+fn gpu_hang(f: &Facts) -> Option<Finding> {
+    if f.records("gpu.timeout", 7).len() >= 3 { finding("gpu.hang", vec!["gpu.timeout".into()]) } else { None }
+}
+
+/// A TDR override may be deliberate, so this is a question to the user, never an automatic change.
+fn gpu_tdr_override(f: &Facts) -> Option<Finding> {
+    for id in ["gpu.config.tdr_delay", "gpu.config.tdr_level"] {
+        if f.value(id).is_some() {
+            return finding("gpu.tdr-override", vec![id.into()]);
+        }
+    }
+    None
+}
+
+// ---- Wi-Fi ----
+
+fn drops(f: &Facts) -> Vec<Record> {
+    f.records("wifi.disconnected", WINDOW_DAYS)
+}
+
+/// "Most" needs a real sample: at least five drops, and more than half of them.
+fn most(part: usize, all: usize) -> bool {
+    all >= 5 && part * 2 > all
+}
+
+/// Drops that began within two minutes after the PC woke up.
+fn slept(f: &Facts, drops: &[Record]) -> usize {
+    let wakes = f.records("power.resume", WINDOW_DAYS);
+    drops.iter().filter(|d| wakes.iter().any(|w| (0..=2 * MINUTE).contains(&(d.at - w.at)))).count()
+}
+
+/// Whether the drop rate after the newest Wi-Fi driver install is at least double the rate before it.
+fn rate_rose(f: &Facts, drops: &[Record]) -> bool {
+    let Some(inst) = f.records("wifi.driver_installed", WINDOW_DAYS).first().map(|r| r.at) else { return false };
+    let t = f.now - inst; // age of the install in seconds
+    if t <= 0 {
+        return false;
+    }
+    let before = drops.iter().filter(|d| d.at < inst).count() as f64 / ((WINDOW_DAYS * DAY - t) as f64 / DAY as f64).max(1.0);
+    let after = drops.iter().filter(|d| d.at >= inst).count();
+    after >= 5 && after as f64 / (t as f64 / DAY as f64) >= 2.0 * before
+}
+
+fn wifi_driver_drops(f: &Facts) -> Option<Finding> {
+    let d = drops(f);
+    let by_driver = d.iter().filter(|r| code(r, "ReasonCode").is_some_and(|c| DRIVER_REASONS.contains(&c))).count();
+    if !most(by_driver, d.len()) {
+        return None;
+    }
+    // The reason code alone is the driver's report, not proof. A second sign is needed: the adapter reset
+    // itself, or the drops started after a driver change.
+    let reset = !f.records("wifi.adapter_reset", WINDOW_DAYS).is_empty();
+    let rose = rate_rose(f, &d);
+    if !reset && !rose {
+        return None;
+    }
+    let mut ev = vec!["wifi.disconnected".to_string()];
+    if reset {
+        ev.push("wifi.adapter_reset".into());
+    }
+    if rose {
+        ev.push("wifi.driver_installed@0".into());
+    }
+    finding("wifi.driver-drops", ev)
+}
+
+fn wifi_after_sleep(f: &Facts) -> Option<Finding> {
+    let d = drops(f);
+    if most(slept(f, &d), d.len()) { finding("wifi.after-sleep", vec!["wifi.disconnected".into(), "power.resume".into()]) } else { None }
+}
+
+fn wifi_power_saving(f: &Facts) -> Option<Finding> {
+    // Adapters are numbered by the collector; check every one it wrote.
+    let on: Vec<String> = f.ids().filter(|id| id.starts_with("wifi.adapter.power_off_allowed#") && f.text(id) == Some("Enabled")).map(|s| s.to_string()).collect();
+    let d = drops(f);
+    if on.is_empty() || !most(slept(f, &d), d.len()) {
+        return None;
+    }
+    let mut ev = on;
+    ev.sort();
+    ev.push("wifi.disconnected".into());
+    finding("wifi.power-saving", ev)
+}
+
+fn wifi_new_driver(f: &Facts) -> Option<Finding> {
+    if rate_rose(f, &drops(f)) { finding("wifi.new-driver", vec!["wifi.driver_installed@0".into(), "wifi.disconnected".into()]) } else { None }
+}
+
+// ---- settings ----
+
+fn svc_disabled(f: &Facts) -> Option<Finding> {
+    let mut ev: Vec<String> = f.ids().filter(|id| id.starts_with("svc.start#") && f.number(id) == Some(4)).map(|s| s.to_string()).collect();
+    ev.sort();
+    if ev.is_empty() { None } else { finding("svc.disabled", ev) }
+}
+
+fn boot_nondefault(f: &Facts) -> Option<Finding> {
+    if f.flag("boot.option#testsigning") == Some(true) { finding("boot.nondefault", vec!["boot.option#testsigning".into()]) } else { None }
+}
+
+fn driver_verifier_on(f: &Facts) -> Option<Finding> {
+    let on = f.value("driver.verifier.drivers").and_then(|v| v.as_array()).is_some_and(|a| !a.is_empty());
+    if on { finding("driver.verifier-on", vec!["driver.verifier.drivers".into()]) } else { None }
+}
+
+fn disk_errors(f: &Facts) -> Option<Finding> {
+    if f.records("disk.event#153", 7).len() >= 3 { finding("disk.errors", vec!["disk.event#153".into()]) } else { None }
+}
+
+/// The first failure came within 72 hours after a change PC-Opti made. This is a flag to look, not a verdict.
+fn self_tweak_suspect(f: &Facts) -> Option<Finding> {
+    let mut fails: Vec<(Time, String)> = Vec::new();
+    let bug = k41_bugchecks(f);
+    let wer = f.records("crash.bugcheck", WINDOW_DAYS);
+    fails.extend(bug.iter().map(|r| (r.at, format!("crash.unclean_restart@{}", r.index))));
+    fails.extend(wer.iter().map(|r| (r.at, format!("crash.bugcheck@{}", r.index))));
+    let loss = k41_power_loss(f);
+    if loss.len() > 1 {
+        fails.extend(loss.iter().map(|r| (r.at, format!("crash.unclean_restart@{}", r.index))));
+    }
+    let (first_at, first_ref) = fails.iter().min_by_key(|(at, _)| *at)?.clone();
+    let change = f.records("journal.change", WINDOW_DAYS).into_iter().find(|j| j.at < first_at && first_at - j.at <= 72 * HOUR)?;
+    finding("self.tweak-suspect", vec![format!("journal.change@{}", change.index), first_ref])
+}
+
+// ---- automatic fixes ----
+
+/// Services whose disabled state is fixed without asking (plan section 9). Any other disabled service is a question.
+const AUTO_SERVICES: [&str; 3] = ["Dhcp", "Dnscache", "EventLog"];
+
+fn automatic_fixes(f: &Facts, findings: &[Finding]) -> Vec<String> {
+    // Not managed by an organisation: both facts must have been read, and say "no". Unknown counts as managed.
+    let managed_known_free = f.flag("sys.domain_joined") == Some(false) && f.number("sys.mdm_enrollments") == Some(0);
+    if !managed_known_free {
+        return vec![];
+    }
+    let mut out = Vec::new();
+    for x in findings {
+        match x.rule {
+            "svc.disabled" => {
+                for id in &x.evidence {
+                    if id.strip_prefix("svc.start#").is_some_and(|s| AUTO_SERVICES.contains(&s)) {
+                        out.push(id.clone());
+                    }
+                }
+            }
+            // Dumps off, and a page file exists to write them to.
+            "crash.no-evidence" if f.number("crash.config.dump_type") == Some(0) => {
+                let page_file = f.value("crash.config.page_files").and_then(|v| v.as_array()).is_some_and(|a| !a.is_empty());
+                if page_file {
+                    out.push("crash.dump_type".into());
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+// ---- what could not be checked ----
+
+/// Facts every scan must hold. A missing one means a collector did not finish, and is reported as not checked.
+const REQUIRED: &[&str] = &[
+    "sys.windows.build", "sys.cpu.name", "sys.boot_time", "sys.has_battery", "log.oldest#system", "log.oldest#application",
+    "log.oldest#wlan", "log.oldest#pnp", "crash.config.dump_type", "crash.config.page_files", "crash.unclean_restart",
+    "crash.bugcheck", "crash.dump_setup_failed", "crash.dump_count", "hw.whea#17", "hw.whea#18", "hw.whea#19", "hw.whea#20",
+    "hw.whea#46", "hw.whea#47", "gpu.timeout", "disk.event#153", "journal.change", "gpu.config.tdr_level", "gpu.config.tdr_delay",
+    "boot.option#testsigning", "driver.verifier.drivers", "svc.start#Dhcp", "svc.start#Dnscache", "power.resume", "wifi.adapter_count",
+];
+/// Needed only when the PC has a Wi-Fi adapter (or it is not known that it has none).
+const REQUIRED_WIFI: &[&str] = &[
+    "svc.start#WlanSvc", "svc.start#NlaSvc", "wifi.power_plan_saving#ac", "wifi.disconnected", "wifi.adapter_reset", "wifi.driver_installed",
+];
+
+fn not_checked(f: &Facts) -> Vec<String> {
+    let wifi = f.number("wifi.adapter_count") != Some(0);
+    let mut out: Vec<String> = f.ids().filter(|id| f.get(id).is_some_and(|x| !x.state.is_read())).map(|s| s.to_string()).collect();
+    for id in REQUIRED.iter().chain(if wifi { REQUIRED_WIFI } else { &[] }.iter()) {
+        if f.get(id).is_none() {
+            out.push(id.to_string());
+        }
+    }
+    out.sort();
+    out.dedup();
+    out
+}

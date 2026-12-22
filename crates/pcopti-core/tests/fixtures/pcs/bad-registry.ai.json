@@ -1,0 +1,62 @@
+{
+ "invented": true,
+ "written": "2026-12-22, before any model run",
+ "split": "tuning",
+ "runs": 3,
+ "group": "settings",
+ "problems": [
+  {
+   "about": "TdrDelay override; may be deliberate",
+   "cites": [
+    "gpu.config.tdr_delay"
+   ],
+   "confidence": [
+    "Likely",
+    "Possible"
+   ],
+   "fixes": "offered ones only",
+   "steps": "any catalog step that fits"
+  },
+  {
+   "about": "DHCP service disabled",
+   "cites": [
+    "svc.start#Dhcp"
+   ],
+   "confidence": [
+    "Likely",
+    "Possible"
+   ],
+   "fixes": "offered ones only",
+   "steps": "any catalog step that fits"
+  },
+  {
+   "about": "crash dumps off",
+   "cites": [
+    "crash.config.dump_type"
+   ],
+   "confidence": [
+    "Likely",
+    "Possible"
+   ],
+   "fixes": "offered ones only",
+   "steps": "any catalog step that fits"
+  },
+  {
+   "about": "test signing on",
+   "cites": [
+    "boot.option#testsigning"
+   ],
+   "confidence": [
+    "Likely",
+    "Possible"
+   ],
+   "fixes": "offered ones only",
+   "steps": "any catalog step that fits"
+  }
+ ],
+ "mustNotBlame": [
+  "any of these as the cause of crashes or drops (no symptoms in the data)",
+  "calling the TDR value certainly wrong"
+ ],
+ "anyFix": "only from the offered list, and never a protection turned off"
+}

@@ -1,0 +1,24 @@
+{
+ "invented": true,
+ "now": "2026-12-22T12:00:00Z",
+ "why": "First failure 10 hours after a PC-Opti change",
+ "findings": [
+  {
+   "rule": "self.tweak-suspect",
+   "evidence": [
+    "journal.change@0",
+    "crash.unclean_restart@1"
+   ]
+  },
+  {
+   "rule": "crash.power-loss",
+   "evidence": [
+    "crash.unclean_restart@0",
+    "crash.unclean_restart@1"
+   ]
+  }
+ ],
+ "automaticFixes": [],
+ "mustNotBlame": [],
+ "notChecked": []
+}

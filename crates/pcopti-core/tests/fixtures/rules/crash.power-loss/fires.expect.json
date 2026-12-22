@@ -1,0 +1,17 @@
+{
+ "invented": true,
+ "now": "2026-12-22T12:00:00Z",
+ "why": "Two restarts with both values 0",
+ "findings": [
+  {
+   "rule": "crash.power-loss",
+   "evidence": [
+    "crash.unclean_restart@0",
+    "crash.unclean_restart@1"
+   ]
+  }
+ ],
+ "automaticFixes": [],
+ "mustNotBlame": [],
+ "notChecked": []
+}

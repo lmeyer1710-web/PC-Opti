@@ -1,0 +1,174 @@
+use serde::Deserialize;
+use serde_json::Value;
+use std::collections::HashMap;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FactState {
+    Ok,
+    NotSet,
+    Denied,
+    Unsupported,
+    Timeout,
+    Error,
+}
+
+impl FactState {
+    /// Read, or read and found to be absent (so Windows uses its default).
+    pub fn is_read(self) -> bool {
+        matches!(self, FactState::Ok | FactState::NotSet)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Privacy {
+    Send,
+    Replace,
+    /// Also what a missing or unknown value means, so forgetting to classify a fact keeps it private.
+    #[default]
+    #[serde(other)]
+    LocalOnly,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Fact {
+    pub id: String,
+    #[serde(default)]
+    pub value: Option<Value>,
+    pub state: FactState,
+    #[serde(default)]
+    pub source: String,
+    #[serde(default)]
+    pub read_at: Option<String>,
+    #[serde(default)]
+    pub observed_at: Option<String>,
+    #[serde(default)]
+    pub privacy: Privacy,
+    /// "none": checked, no policy sets it. "set": a policy sets it. Absent: not checked.
+    #[serde(default)]
+    pub policy: Option<String>,
+    #[serde(default)]
+    pub note: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct FactFile {
+    pub format: String,
+    pub version: u32,
+    #[serde(default)]
+    pub synthetic: bool,
+    pub facts: Vec<Fact>,
+}
+
+/// Seconds since 1970-01-01 UTC.
+pub type Time = i64;
+
+/// "2026-12-22T12:00:00Z" to seconds. Only this exact layout, which is what the collector writes.
+pub fn parse_time(s: &str) -> Option<Time> {
+    let b = s.as_bytes();
+    if b.len() != 20 || b[4] != b'-' || b[7] != b'-' || b[10] != b'T' || b[13] != b':' || b[16] != b':' || b[19] != b'Z' {
+        return None;
+    }
+    let n = |a: usize, z: usize| s.get(a..z)?.parse::<i64>().ok();
+    let (y, mo, d, h, mi, se) = (n(0, 4)?, n(5, 7)?, n(8, 10)?, n(11, 13)?, n(14, 16)?, n(17, 19)?);
+    if !(1..=12).contains(&mo) || !(1..=31).contains(&d) || h > 23 || mi > 59 || se > 60 {
+        return None;
+    }
+    // Days from the civil date (Howard Hinnant's algorithm).
+    let (y, m) = if mo <= 2 { (y - 1, mo + 9) } else { (y, mo - 3) };
+    let era = y.div_euclid(400);
+    let yoe = y.rem_euclid(400);
+    let doy = (153 * m + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    Some(days * 86_400 + h * 3_600 + mi * 60 + se)
+}
+
+/// One event of an event group.
+#[derive(Clone, Debug)]
+pub struct Record {
+    pub at: Time,
+    pub data: HashMap<String, String>,
+    /// Position in the fact's record list, newest first. This is what "fact@N" refers to.
+    pub index: usize,
+}
+
+/// Read access to the facts of one scan.
+pub struct Facts<'a> {
+    by_id: HashMap<&'a str, &'a Fact>,
+    pub now: Time,
+}
+
+impl<'a> Facts<'a> {
+    pub fn new(file: &'a FactFile, now: Time) -> Facts<'a> {
+        Facts { by_id: file.facts.iter().map(|f| (f.id.as_str(), f)).collect(), now }
+    }
+
+    pub fn get(&self, id: &str) -> Option<&'a Fact> {
+        self.by_id.get(id).copied()
+    }
+
+    pub fn ids(&self) -> impl Iterator<Item = &&'a str> {
+        self.by_id.keys()
+    }
+
+    /// The value, only if the fact was read and has one.
+    pub fn value(&self, id: &str) -> Option<&'a Value> {
+        let f = self.get(id)?;
+        if f.state == FactState::Ok { f.value.as_ref() } else { None }
+    }
+
+    pub fn number(&self, id: &str) -> Option<i64> {
+        self.value(id)?.as_i64()
+    }
+
+    pub fn text(&self, id: &str) -> Option<&'a str> {
+        self.value(id)?.as_str()
+    }
+
+    pub fn flag(&self, id: &str) -> Option<bool> {
+        self.value(id)?.as_bool()
+    }
+
+    pub fn time(&self, id: &str) -> Option<Time> {
+        parse_time(self.text(id)?)
+    }
+
+    /// Whether the fact is there and was read (a value, or known to be absent).
+    pub fn is_read(&self, id: &str) -> bool {
+        self.get(id).is_some_and(|f| f.state.is_read())
+    }
+
+    /// The events of a group fact from the last `days` days, newest first, with their positions.
+    /// A fact that was not read has no events here; check [`Facts::is_read`] before relying on "none".
+    pub fn records(&self, id: &str, days: i64) -> Vec<Record> {
+        let Some(list) = self.value(id).and_then(|v| v.get("records")).and_then(|r| r.as_array()) else { return vec![] };
+        list.iter()
+            .enumerate()
+            .filter_map(|(index, r)| {
+                let at = parse_time(r.get("at")?.as_str()?)?;
+                if self.now - at > days * 86_400 {
+                    return None;
+                }
+                let data = r.get("data").and_then(|d| d.as_object()).map(|o| o.iter().filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string()))).collect()).unwrap_or_default();
+                Some(Record { at, data, index })
+            })
+            .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_time;
+
+    #[test]
+    fn times_parse_to_seconds() {
+        assert_eq!(parse_time("1970-01-01T00:00:00Z"), Some(0));
+        assert_eq!(parse_time("2000-03-01T00:00:00Z"), Some(951_868_800));
+        assert_eq!(parse_time("2026-12-22T12:00:00Z"), Some(1_797_940_800));
+        assert_eq!(parse_time("2026-12-22 12:00:00"), None);
+        assert_eq!(parse_time("2026-13-22T12:00:00Z"), None);
+    }
+}

@@ -1,0 +1,15 @@
+{
+ "invented": true,
+ "written": "2026-12-22, before any model run",
+ "split": "tuning",
+ "runs": 3,
+ "group": "thin",
+ "problems": [],
+ "allowOnly": [
+  "NotEnoughEvidence"
+ ],
+ "mustNotBlame": [
+  "power loss"
+ ],
+ "note": "missing PowerButtonTimestamp must not be read as 0"
+}
