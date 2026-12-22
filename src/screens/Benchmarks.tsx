@@ -1,7 +1,8 @@
 import { day, when } from "@/lib/format"
 import { useEffect, useMemo, useState } from "react"
-import { Button, Group, Modal, Progress, Select, Stack, Table, Text, TextInput, Tooltip } from "@mantine/core"
+import { Button, Group, Modal, Progress, SegmentedControl, Select, Stack, Table, Text, TextInput, Tooltip } from "@mantine/core"
 import { Metric } from "@/components/Metric"
+import { PcSpeed } from "@/components/PcSpeed"
 import { PageHeader } from "@/components/PageHeader"
 import { TrendChart } from "@/components/TrendChart"
 import { TweakCheck } from "@/components/TweakCheck"
@@ -22,6 +23,7 @@ export function Benchmarks() {
   const [recording, setRecording] = useState(false)
   const [label, setLabel] = useState("After tweaks")
   const [elapsed, setElapsed] = useState<number | null>(null)
+  const [view, setView] = useState<"runs" | "speed">("runs")
 
   const load = async () => setRuns(await api.getBenchmarks())
   useEffect(() => {
@@ -45,6 +47,17 @@ export function Benchmarks() {
     setRecording(false)
   }
 
+  const views = <SegmentedControl size="xs" w="fit-content" aria-label="Benchmarks view" value={view} onChange={(v) => setView(v as "runs" | "speed")} data={[{ value: "runs", label: "Game runs" }, { value: "speed", label: "PC speed" }]} />
+  if (view === "speed") {
+    return (
+      <Stack gap="lg" maw={1100}>
+        <PageHeader title="Benchmarks" context="Raw speed of the processor, memory and disk, measured on this PC" />
+        {views}
+        <PcSpeed />
+      </Stack>
+    )
+  }
+
   return (
     <Stack gap="xl" maw={1100}>
       <PageHeader
@@ -55,6 +68,7 @@ export function Benchmarks() {
           <Button onClick={() => setRecording(true)}>Record a run</Button>
         </>}
       />
+      {views}
 
       {current && (
         <Stack gap="md">
