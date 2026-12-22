@@ -2,6 +2,7 @@
 // returns realistic mock data; the Tauri build will route the same calls to Rust
 // commands (registry, services, power plans, NVAPI) later.
 
+import { sampleCrashes, type CrashGroup } from "@/lib/crashes"
 import { getAutoFixLevel, sampleReport, setAutoFixLevel, stepNames, type AutoFixLevel, type ScanFinding, type ScanOptions, type ScanReport, type Scenario } from "@/lib/scan"
 import { scenarioParam } from "@/lib/nav"
 
@@ -881,6 +882,12 @@ export const api = {
   async getLog(): Promise<LogEntry[]> {
     if (isTauri()) return call<LogEntry[]>("get_log")
     return log.map((l) => ({ ...l })) },
+  /** Crashes grouped by program for the last scan. The browser shows labelled samples. */
+  async getCrashGroups(): Promise<CrashGroup[]> {
+    if (isTauri()) return call<CrashGroup[]>("scan_crash_groups")
+    return sampleCrashes.map((c) => ({ ...c }))
+  },
+
   async revert(id: string): Promise<void> {
     if (isTauri()) { await call("revert_log_entry", { id }); emit("Change reverted", "restore"); return }
     await wait(250)
