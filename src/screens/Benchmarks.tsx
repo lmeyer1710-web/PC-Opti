@@ -1,6 +1,7 @@
 import { day, when } from "@/lib/format"
 import { useEffect, useMemo, useState } from "react"
-import { Button, Group, Modal, Progress, Select, Stack, Table, Text, TextInput, Tooltip } from "@mantine/core"
+import { Button, Group, Modal, Progress, SegmentedControl, Select, Stack, Table, Text, TextInput, Tooltip } from "@mantine/core"
+import { DriveLatency } from "@/components/DriveLatency"
 import { Metric } from "@/components/Metric"
 import { PageHeader } from "@/components/PageHeader"
 import { TrendChart } from "@/components/TrendChart"
@@ -22,6 +23,7 @@ export function Benchmarks() {
   const [recording, setRecording] = useState(false)
   const [label, setLabel] = useState("After tweaks")
   const [elapsed, setElapsed] = useState<number | null>(null)
+  const [view, setView] = useState<"runs" | "drives">("runs")
 
   const load = async () => setRuns(await api.getBenchmarks())
   useEffect(() => {
@@ -45,6 +47,17 @@ export function Benchmarks() {
     setRecording(false)
   }
 
+  const views = <SegmentedControl size="xs" w="fit-content" aria-label="Benchmarks view" value={view} onChange={(v) => setView(v as "runs" | "drives")} data={[{ value: "runs", label: "Game runs" }, { value: "drives", label: "Drive latency" }]} />
+  if (view === "drives") {
+    return (
+      <Stack gap="lg" maw={1100}>
+        <PageHeader title="Benchmarks" context="How quickly your drives answer, over time" />
+        {views}
+        <DriveLatency />
+      </Stack>
+    )
+  }
+
   return (
     <Stack gap="xl" maw={1100}>
       <PageHeader
@@ -55,6 +68,7 @@ export function Benchmarks() {
           <Button onClick={() => setRecording(true)}>Record a run</Button>
         </>}
       />
+      {views}
 
       {current && (
         <Stack gap="md">

@@ -5,6 +5,7 @@
 import { getAutoFixLevel, sampleReport, setAutoFixLevel, stepNames, type AutoFixLevel, type ScanFinding, type ScanOptions, type ScanReport, type Scenario } from "@/lib/scan"
 import { sampleBackups, sampleUpgrades, type GameUpgrade, type UpgradeBackup } from "@/lib/upgrades"
 import { scenarioParam } from "@/lib/nav"
+import { sampleDriveLatency, sampleDriveStatus, type DriveLatencyStatus, type DriveLatencyView } from "@/lib/driveLatency"
 
 export type Risk = "low" | "medium" | "high"
 export type TweakStatus = "applied" | "not-applied" | "unavailable"
@@ -233,6 +234,8 @@ export const isTauri = () => typeof window !== "undefined" && "__TAURI_INTERNALS
 export const usingMockData = true
 let upgradeState: GameUpgrade[] = structuredClone(sampleUpgrades)
 let backupState: UpgradeBackup[] = structuredClone(sampleBackups)
+
+let driveLatencyOn = true
 
 async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
   const { invoke } = await import("@tauri-apps/api/core")
@@ -906,6 +909,16 @@ export const api = {
     backupState = backupState.filter((b) => b.id !== id)
     emit("Game file restored")
   },
+
+  // Drive latency: off by default, numbers and times only, nothing leaves the PC. The browser shows labelled samples.
+  async getDriveLatencyStatus(): Promise<DriveLatencyStatus> { return isTauri() ? call<DriveLatencyStatus>("drivelat_status") : { ...sampleDriveStatus, enabled: driveLatencyOn } },
+  async setDriveLatency(enabled: boolean): Promise<DriveLatencyStatus> {
+    if (isTauri()) return call<DriveLatencyStatus>("drivelat_set_enabled", { enabled })
+    driveLatencyOn = enabled
+    return { enabled, problem: null }
+  },
+  async getDriveLatency(hours: number): Promise<DriveLatencyView[]> { return isTauri() ? call<DriveLatencyView[]>("drivelat_view", { hours }) : structuredClone(sampleDriveLatency) },
+  async clearDriveLatency(): Promise<void> { if (isTauri()) await call("drivelat_clear") },
 
   async revert(id: string): Promise<void> {
     if (isTauri()) { await call("revert_log_entry", { id }); emit("Change reverted", "restore"); return }
