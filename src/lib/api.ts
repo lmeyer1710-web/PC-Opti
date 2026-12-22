@@ -950,11 +950,6 @@ export const api = {
     emit("Game file restored")
   },
 
-  /** Crashes grouped by program for the last scan. The browser shows labelled samples. */
-  async getCrashGroups(): Promise<CrashGroup[]> {
-    if (isTauri()) return call<CrashGroup[]>("scan_crash_groups")
-    return sampleCrashes.map((c) => ({ ...c }))
-  },
 
   async revert(id: string): Promise<void> {
     if (isTauri()) { await call("revert_log_entry", { id }); emit("Change reverted", "restore"); return }
