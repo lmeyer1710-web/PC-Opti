@@ -37,6 +37,18 @@ pub async fn get_timeline() -> Result<Vec<Event>, String> {
     blocking(|| Ok(history::timeline(&load()?, &journal()?))).await
 }
 
+/// What is new since the scan before the newest one: drivers and Windows changes, and what Lathe changed or put
+/// back. Alerts join this list once the alerts center is in. Read-only.
+#[tauri::command]
+pub async fn get_whats_new() -> Result<pcopti_core::whats_new::Strip, String> {
+    blocking(|| {
+        let h = load()?;
+        let since = h.snapshots.get(1).and_then(|s| pcopti_win::local_to_epoch(&s.taken_at).map(|e| (s.taken_at.as_str(), e)));
+        Ok(pcopti_core::whats_new::compose(&h, &journal()?, &[], since))
+    })
+    .await
+}
+
 #[derive(Serialize)]
 pub struct SinceFine {
     since: String,
