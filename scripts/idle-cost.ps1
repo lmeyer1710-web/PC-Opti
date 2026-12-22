@@ -49,7 +49,9 @@ $cpu = [math]::Max(0, ($b.CpuMs - $a.CpuMs) * 100.0 / $elapsedMs)
 $mem = [math]::Max($a.MemoryMb, $b.MemoryMb)
 $line = "Idle cost over $MeasureSeconds s after $SettleSeconds s settling: $($b.Count) processes, $mem MB, $([math]::Round($cpu, 2))% of one core (ceilings $MemoryMb MB, $CpuPercent%)"
 Write-Host $line
+$short = $b.Count -lt 2
+if ($short) { $line += " (WARNING: only $($b.Count) process found, the web view may not have started, so this figure is too low to trust)" }
 if ($env:GITHUB_STEP_SUMMARY) { Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value "### Lathe idle cost`n$line" }
-if ($b.Count -lt 2) { Write-Warning "Expected the app and its web view processes, found $($b.Count): the figure may be too low" }
+if ($short) { Write-Warning "Expected the app and its web view processes, found $($b.Count): the figure may be too low" }
 if ($mem -gt $MemoryMb) { throw "Over the memory ceiling: $mem MB > $MemoryMb MB" }
 if ($cpu -gt $CpuPercent) { throw "Over the CPU ceiling: $([math]::Round($cpu, 2))% > $CpuPercent%" }
