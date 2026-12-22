@@ -12,6 +12,7 @@ pub mod radar_view;
 pub mod parse;
 pub mod registry;
 pub mod restore_frequency;
+pub mod saves_manifest;
 pub mod scan;
 pub mod tweaks;
 pub mod updates;
