@@ -196,11 +196,15 @@ export class Rubble {
   }
 
   step(dt: number) {
-    this.clock = Math.min(this.clock + dt, 4 / 60)
+    // At most three steps a frame, so a slow frame can't snowball into ever more work.
+    this.clock = Math.min(this.clock + dt, 3 / 60)
     while (this.clock >= 1 / 60) {
       this.clock -= 1 / 60
       this.before.clear()
-      for (const b of this.world.bodies) if (b.type === CANNON.Body.DYNAMIC && b.sleepState !== CANNON.Body.SLEEPING) this.before.set(b, { v: b.velocity.clone(), w: b.angularVelocity.clone() })
+      let awake = 0
+      for (const b of this.world.bodies) if (b.type === CANNON.Body.DYNAMIC && b.sleepState !== CANNON.Body.SLEEPING) { awake++; this.before.set(b, { v: b.velocity.clone(), w: b.angularVelocity.clone() }) }
+      // Many bodies in motion: the solver does fewer passes (a pile settles a little looser), so the step stays inside its time budget.
+      ;(this.world.solver as CANNON.GSSolver).iterations = awake > 120 ? 6 : awake > 50 ? 9 : 14
       this.world.step(1 / 60)
       for (const c of this.world.contacts) {
         const v = this.closing(c)
