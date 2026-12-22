@@ -254,6 +254,20 @@ fn media_errors_or_worn_out_drives_are_findings_with_their_own_evidence() {
     assert!(run(&file(json!(disk_facts(1, "Healthy", Some(89), Some(0))))).findings.is_empty());
 }
 
+fn limited(days_ago: &[i64]) -> serde_json::Value {
+    let recs: Vec<serde_json::Value> = days_ago.iter().map(|d| json!({"at": fmt_time(parse_time(NOW).unwrap() - d * 86_400), "data": {}})).collect();
+    json!({"id":"cpu.firmware_limited","state":"ok","value":{"records":recs}})
+}
+
+#[test]
+fn a_processor_limited_by_firmware_shows_only_when_repeated() {
+    assert!(run(&file(json!([limited(&[1, 2])]))).findings.is_empty(), "two in a week is not repeated");
+    assert!(run(&file(json!([limited(&[1, 9, 20])]))).findings.is_empty(), "three, but not within 7 days");
+    let r = run(&file(json!([limited(&[0, 3, 6])])));
+    assert_eq!(rules(&r), ["cpu.firmware-limited"]);
+    assert_eq!(r.findings[0].evidence, ["cpu.firmware_limited"]);
+}
+
 #[test]
 fn unknown_health_is_not_checked_not_fine() {
     let f = file(json!([{"id":"disk.health#disk-1","state":"denied","value":null}]));

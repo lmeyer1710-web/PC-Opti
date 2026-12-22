@@ -51,7 +51,7 @@ pub fn evaluate_touching(file: &FactFile, now: Time) -> (Report, Vec<String>) {
     for rule in [
         crash_bugcheck, crash_power_loss, crash_freeze, crash_no_evidence, hw_whea_fatal, hw_whea_corrected, gpu_hang,
         gpu_tdr_override, gpu_throttle, wifi_driver_drops, wifi_after_sleep, wifi_power_saving, wifi_new_driver, net_upstream_down, svc_disabled,
-        boot_nondefault, driver_verifier_on, disk_errors, disk_health, boot_slower, self_tweak_suspect,
+        boot_nondefault, driver_verifier_on, disk_errors, disk_health, cpu_firmware_limited, boot_slower, self_tweak_suspect,
     ] {
         if let Some(x) = rule(&f) {
             findings.push(x);
@@ -354,6 +354,15 @@ fn disk_health(f: &Facts) -> Option<Finding> {
     }
     ev.sort();
     if ev.is_empty() { None } else { finding("disk.health", ev) }
+}
+
+/// Kernel-Processor-Power event 37: "The speed of processor x in group y is being limited by system firmware"
+/// (a Warning; Microsoft Learn, "Kernel processor power Event ID 37", updated 2026-02-12, a Windows Server 2016 page
+/// that says the platform decided the OS cannot use part of the frequency range). It shows only when repeated, three
+/// or more times in the last 7 days, because a single one is common and means little. It never goes above "info" and
+/// predicts nothing: it says the firmware limited the processor, not why, and not how much it costs.
+fn cpu_firmware_limited(f: &Facts) -> Option<Finding> {
+    if f.records("cpu.firmware_limited", 7).len() >= 3 { finding("cpu.firmware-limited", vec!["cpu.firmware_limited".into()]) } else { None }
 }
 
 /// The first failure came within 72 hours after a change PC-Opti made. This is a flag to look, not a verdict.

@@ -382,6 +382,8 @@ $Collectors['crash.events'] = {
   # Disk retries and resets. A few are normal; many point to the drive, cable or controller.
   Add-EventGroup 'disk.event#153' 'System' 'disk' 153
   Add-EventGroup 'disk.event#129' 'System' 'disk' 129
+  # The firmware says it is limiting the processor (Warning). Only the count and times matter; no data is kept.
+  Add-EventGroup 'cpu.firmware_limited' 'System' 'Microsoft-Windows-Kernel-Processor-Power' 37
 }
 
 $Collectors['crash.files'] = {
@@ -779,7 +781,7 @@ $status = New-Object Collections.ArrayList
 $Owns = @{
   'system' = @('sys.*')
   'logs' = @('log.oldest#*')
-  'crash.events' = @('crash.unclean_restart', 'crash.bugcheck', 'crash.suspected_driver', 'crash.dump_problem', 'hw.thermal_shutdown', 'crash.unexpected_shutdown', 'crash.planned_shutdown', 'crash.dump_setup_failed', 'crash.dump_write_failed', 'hw.whea#*', 'gpu.timeout', 'gpu.driver_event#*', 'app.crash', 'app.hang', 'disk.event#*')
+  'crash.events' = @('crash.unclean_restart', 'crash.bugcheck', 'crash.suspected_driver', 'crash.dump_problem', 'hw.thermal_shutdown', 'crash.unexpected_shutdown', 'crash.planned_shutdown', 'crash.dump_setup_failed', 'crash.dump_write_failed', 'hw.whea#*', 'gpu.timeout', 'gpu.driver_event#*', 'app.crash', 'app.hang', 'disk.event#*', 'cpu.firmware_limited')
   'crash.files' = @('crash.dump_count', 'crash.dump#*', 'crash.full_dump_present', 'gpu.live_report_count')
   'crash.config' = @('crash.config.*', 'gpu.config.*', 'driver.verifier.drivers')
   'storage' = @('disk.health#*', 'disk.wear#*', 'disk.media_errors#*')
