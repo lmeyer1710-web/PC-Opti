@@ -24,25 +24,33 @@ export interface Judgement {
 
 /** A change smaller than this is never called a difference, however quiet the runs were. */
 export const MIN_EFFECT = 0.015
-/** How many standard errors a change must exceed. */
-const Z = 2
+/**
+ * How many standard errors a change must exceed, by degrees of freedom (runs minus one on each side that has two or
+ * more). With only a few runs the spread is itself a guess, so the bar is high: these are the 98.75% two-sided
+ * Student t values, which keep a "real change" verdict on pure noise under about 9% even with two numbers judged.
+ */
+const T: [number, number][] = [[1, 25.5], [2, 6.21], [3, 4.18], [4, 3.5], [5, 3.16], [6, 2.97], [7, 2.84], [8, 2.75], [9, 2.69], [10, 2.63], [12, 2.56], [15, 2.49], [20, 2.42], [30, 2.36]]
+export function criticalT(dof: number): number {
+  for (const [d, t] of T) if (dof <= d) return t
+  return 2.24
+}
 
 const mean = (v: number[]) => v.reduce((a, b) => a + b, 0) / v.length
 const variance = (v: number[]) => { const m = mean(v); return v.reduce((a, b) => a + (b - m) ** 2, 0) / (v.length - 1) }
 
 /** Pooled standard deviation of the sides that have at least two runs, or null if none does. */
-function pooledSd(...sides: number[][]): number | null {
+function pooledSd(...sides: number[][]): { sd: number; dof: number } | null {
   const usable = sides.filter((s) => s.length >= 2)
   if (!usable.length) return null
   const dof = usable.reduce((a, s) => a + s.length - 1, 0)
-  return Math.sqrt(usable.reduce((a, s) => a + variance(s) * (s.length - 1), 0) / dof)
+  return { sd: Math.sqrt(usable.reduce((a, s) => a + variance(s) * (s.length - 1), 0) / dof), dof }
 }
 
-function metric(before: number[], after: number[], sd: number | null): MetricResult {
+function metric(before: number[], after: number[], noise: { sd: number; dof: number } | null): MetricResult {
   const b = mean(before), a = mean(after)
   const changePct = ((a - b) / b) * 100
-  const se = sd === null ? Infinity : sd * Math.sqrt(1 / before.length + 1 / after.length)
-  const significant = Math.abs(a - b) > Math.max(Z * se, MIN_EFFECT * b)
+  const se = noise === null ? Infinity : noise.sd * Math.sqrt(1 / before.length + 1 / after.length)
+  const significant = Math.abs(a - b) > Math.max((noise ? criticalT(noise.dof) : Infinity) * se, MIN_EFFECT * b)
   return { before: b, after: a, changePct, significant }
 }
 
@@ -55,7 +63,7 @@ export function judge(before: BenchmarkRun[], after: BenchmarkRun[]): Judgement 
   const lowSd = pooledSd(get(before, "low1Fps"), get(after, "low1Fps"))
   const avg = metric(get(before, "avgFps"), get(after, "avgFps"), avgSd)
   const low1 = metric(get(before, "low1Fps"), get(after, "low1Fps"), lowSd)
-  const noisePct = avgSd === null ? null : (avgSd / avg.before) * 100
+  const noisePct = avgSd === null ? null : (avgSd.sd / avg.before) * 100
   const moves = [avg, low1].filter((m) => m.significant)
   const up = moves.some((m) => m.changePct > 0)
   const down = moves.some((m) => m.changePct < 0)

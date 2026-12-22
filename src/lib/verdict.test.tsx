@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import type { BenchmarkRun } from "@/lib/api"
-import { judge, steps } from "@/lib/verdict"
+import { criticalT, judge, steps } from "@/lib/verdict"
 
 let n = 0
 const run = (avg: number, low: number, tweaks: string[] = [], game = "G", when = `2026-12-${String(10 + n++).padStart(2, "0")} 12:00`): BenchmarkRun =>
@@ -32,7 +32,7 @@ describe("judge", () => {
     expect(j.verdict).toBe("mixed")
   })
   it("uses the noise of whichever side has two runs", () => {
-    const j = judge([run(100, 60), run(101, 60.5)], [run(112, 70)])!
+    const j = judge([run(100, 60), run(101, 60.5), run(100.5, 60.2)], [run(112, 70)])!
     expect(j.verdict).toBe("better")
   })
   it("a noisy baseline hides a modest rise", () => {
@@ -41,6 +41,38 @@ describe("judge", () => {
   })
   it("has nothing to judge without runs on both sides", () => {
     expect(judge([], [run(1, 1)])).toBeNull()
+  })
+})
+
+function rng(seed: number) {
+  return () => { seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296 }
+}
+const gauss = (r: () => number) => Math.sqrt(-2 * Math.log(1 - r())) * Math.cos(2 * Math.PI * r())
+
+describe("judge on pure noise", () => {
+  it("rarely calls two runs of the same setup a real change", () => {
+    for (const n of [2, 3, 5]) {
+      const r = rng(1234 + n)
+      let wrong = 0
+      const trials = 4000
+      for (let i = 0; i < trials; i++) {
+        const side = () => Array.from({ length: n }, () => run(100 * (1 + 0.02 * gauss(r)), 60 * (1 + 0.02 * gauss(r))))
+        const v = judge(side(), side())!.verdict
+        if (v === "better" || v === "worse" || v === "mixed") wrong++
+      }
+      expect(wrong / trials, `${n} runs each`).toBeLessThanOrEqual(0.09)
+    }
+  })
+  it("two noisy runs of the same setup are 'no measurable change'", () => {
+    expect(judge([run(100, 60), run(103, 62)], [run(101, 61), run(104, 63)])!.verdict).toBe("no-change")
+  })
+  it("still sees a large real change with three runs each", () => {
+    const j = judge([run(100, 60), run(101, 60.4), run(99.6, 59.8)], [run(112, 68), run(113, 68.5), run(111.5, 67.6)])!
+    expect(j.verdict).toBe("better")
+  })
+  it("uses a higher bar when there are fewer runs", () => {
+    expect(criticalT(2)).toBeGreaterThan(criticalT(4))
+    expect(criticalT(4)).toBeGreaterThan(criticalT(40))
   })
 })
 
