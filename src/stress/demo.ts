@@ -5,7 +5,7 @@ import {
   MeshBasicMaterial, MeshLambertMaterial, PCFSoftShadowMap, PerspectiveCamera, PlaneGeometry, PointLight, Quaternion,
   Raycaster, Scene, SphereGeometry, Vector2, Vector3, type WebGLRenderer,
 } from "three"
-import { settingsFor, type LoadSettings } from "./load"
+import { debrisCap, settingsFor, type DebrisSetting, type LoadSettings } from "./load"
 import { createEffects } from "./post"
 import { Rubble } from "./rubble"
 import { skyAt } from "./sky"
@@ -29,6 +29,8 @@ export interface Demo {
   /** Starts the yard again. Detail (how many planks each wall is cut into) follows the load level. */
   reset(level: number): void
   detonate(): void
+  /** Off, Light, Normal, Heavy or Auto (follows the load level). */
+  cycleDebris(): DebrisSetting
   status(): string
   /** Whether anything has been set off since the last reset. */
   fired(): boolean
@@ -109,21 +111,27 @@ export function createDemo(renderer: WebGLRenderer, canvas: HTMLCanvasElement): 
   }
 
   // Sparks and splinters: a pool of small cubes thrown out by each blast.
-  const POOL = 900
+  const POOL = 2500
+  let seed = 777
+  const rand = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296 }
+  let debrisSetting: DebrisSetting = "auto"
+  let cap = 300
   const bits = new InstancedMesh(cube, new MeshLambertMaterial({ color: 0xffffff }), POOL)
   bits.frustumCulled = false
   bits.count = 0
   scene.add(bits)
   const bit = { p: new Float32Array(POOL * 3), v: new Float32Array(POOL * 3), life: new Float32Array(POOL), size: new Float32Array(POOL), n: 0 }
   const bitColor = new Color()
+  let ring = 0
   const spawnBits = (at: { x: number; y: number; z: number }, count: number) => {
-    for (let k = 0; k < count && bit.n < POOL; k++) {
-      const i = bit.n++
-      const a = Math.random() * Math.PI * 2, up = Math.random() * 0.9 + 0.1, sp = 4 + Math.random() * 10
+    for (let k = 0; k < count && cap > 0; k++) {
+      // At the cap, the oldest splinter is reused.
+      const i = bit.n < cap ? bit.n++ : (ring = (ring + 1) % cap)
+      const a = rand() * Math.PI * 2, up = rand() * 0.9 + 0.1, sp = 4 + rand() * 10
       bit.p.set([at.x, at.y, at.z], i * 3)
       bit.v.set([Math.cos(a) * sp * (1 - up * 0.4), up * sp, Math.sin(a) * sp * (1 - up * 0.4)], i * 3)
-      bit.life[i] = 0.7 + Math.random() * 0.9
-      bit.size[i] = 0.1 + Math.random() * 0.22
+      bit.life[i] = 0.7 + rand() * 0.9
+      bit.size[i] = 0.1 + rand() * 0.22
       bits.setColorAt(i, bitColor.setHex([0xffb347, 0xf2e2b8, 0x8a8f94, 0xd8ad6e][k % 4]))
     }
   }
@@ -176,7 +184,7 @@ export function createDemo(renderer: WebGLRenderer, canvas: HTMLCanvasElement): 
     scene.remove(c.mesh)
     rubble.detonate(at, 1)
     flash(at)
-    spawnBits(at, 60 + settingsFor(lastLevel).passes * 12)
+    spawnBits(at, Math.min(cap, 60 + settingsFor(lastLevel).passes * 12) )
     if (!reduced) view.shake = 0.5
   }
 
@@ -207,10 +215,11 @@ export function createDemo(renderer: WebGLRenderer, canvas: HTMLCanvasElement): 
       syncPieces()
     },
     detonate,
+    cycleDebris() { const order: DebrisSetting[] = ["auto", "off", "light", "normal", "heavy"]; debrisSetting = order[(order.indexOf(debrisSetting) + 1) % order.length]; return debrisSetting },
     fired: () => didFire,
     status() {
       const s = rubble.stats()
-      return `charges ${MAX_CHARGES - used} of ${MAX_CHARGES} left · ${pieces.length} planks, ${s.bodies} bodies, ${s.joints} joints holding · detail ${detail}`
+      return `charges ${MAX_CHARGES - used} of ${MAX_CHARGES} left · ${pieces.length} planks, ${s.bodies} bodies, ${s.joints} joints holding · detail ${detail} · debris ${debrisSetting} (${cap})`
     },
     resize() {
       camera.aspect = innerWidth / Math.max(1, innerHeight); camera.updateProjectionMatrix()
@@ -227,6 +236,8 @@ export function createDemo(renderer: WebGLRenderer, canvas: HTMLCanvasElement): 
       detonate()
     },    frame(dt, level) {
       lastLevel = level
+      cap = Math.min(POOL, debrisCap(debrisSetting, level))
+      if (bit.n > cap) bit.n = cap
       const s: LoadSettings = settingsFor(level)
       // Camera controls.
       const pan = (keys.has("w") ? 1 : 0) - (keys.has("s") ? 1 : 0), strafe = (keys.has("d") ? 1 : 0) - (keys.has("a") ? 1 : 0)
@@ -283,9 +294,9 @@ export function createDemo(renderer: WebGLRenderer, canvas: HTMLCanvasElement): 
       view.shake = Math.max(0, view.shake - dt * 1.6)
       const sh = view.shake * view.shake
       camera.position.set(
-        view.target.x + Math.sin(view.yaw) * Math.cos(view.pitch) * view.dist + (Math.random() - 0.5) * sh,
-        view.target.y + Math.sin(view.pitch) * view.dist + (Math.random() - 0.5) * sh,
-        view.target.z + Math.cos(view.yaw) * Math.cos(view.pitch) * view.dist + (Math.random() - 0.5) * sh,
+        view.target.x + Math.sin(view.yaw) * Math.cos(view.pitch) * view.dist + (rand() - 0.5) * sh,
+        view.target.y + Math.sin(view.pitch) * view.dist + (rand() - 0.5) * sh,
+        view.target.z + Math.cos(view.yaw) * Math.cos(view.pitch) * view.dist + (rand() - 0.5) * sh,
       )
       camera.lookAt(view.target)
       sun.target.position.copy(view.target)

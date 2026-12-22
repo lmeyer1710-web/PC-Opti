@@ -70,7 +70,7 @@ describe("charges", () => {
     const top = topPiece(s)
     // One charge at each piece standing on the east side of the base, set off one after another.
     const base = baseSide(s, 0, "+x")
-    for (const p of base) { r.detonate({ x: p.x, y: 0.5, z: p.z }, 1); run(r, 0.1) }
+    for (const p of base) { r.detonate({ x: p.x, y: p.y, z: p.z }, 1); run(r, 0.1) }
     run(r, 25)
     const t = where(r, top)
     expect(t.x - top.x).toBeGreaterThan(2.5)

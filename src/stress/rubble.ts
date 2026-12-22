@@ -3,7 +3,7 @@
 // centre of mass is no longer over what is left, so the whole thing tips that way. When a falling part hits something
 // hard, the joints round the impact wear down, and when they break the group splits into smaller rigid bodies.
 import * as CANNON from "cannon-es"
-import { blast, components, type Joint, type Piece, type Structure, type Vec } from "./structure"
+import { DESTROY_RADIUS, blast, components, type Joint, type Piece, type Structure, type Vec } from "./structure"
 
 /** Impact speed, in world units a second, below which hitting something does no harm. */
 export const SAFE_IMPACT = 3
@@ -15,6 +15,9 @@ interface Member { body: CANNON.Body; offset: CANNON.Vec3 }
 
 export class Rubble {
   world = new CANNON.World({ gravity: new CANNON.Vec3(0, -9.82, 0) })
+  /** Seeded, so the same charges bring the same things down every run. */
+  private seed = 12345
+  private rand() { this.seed = (this.seed * 1664525 + 1013904223) >>> 0; return this.seed / 4294967296 }
   pieces = new Map<number, Piece>()
   /** Joints that have not broken. */
   joints: Joint[] = []
@@ -140,7 +143,7 @@ export class Rubble {
           const total = g.reduce((t, id) => t + this.pieces.get(id)!.mass, 0)
           const share = g.length === 1 ? 1 : 0.6
           nb.velocity.x += (px / total) * share; nb.velocity.y += (py / total) * share; nb.velocity.z += (pz / total) * share
-          if (g.length === 1) nb.angularVelocity.set((Math.random() - 0.5) * 6, (Math.random() - 0.5) * 6, (Math.random() - 0.5) * 6)
+          if (g.length === 1) nb.angularVelocity.set((this.rand() - 0.5) * 6, (this.rand() - 0.5) * 6, (this.rand() - 0.5) * 6)
         }
         nb.wakeUp()
       }
@@ -150,7 +153,7 @@ export class Rubble {
 
   /** A charge going off. */
   detonate(at: Vec, power = 1) {
-    const view: Structure = { name: "all", pieces: [...this.pieces.values()], joints: this.joints }
+    const view: Structure = { name: "all", pieces: [...this.pieces.values()].map((p) => ({ ...p, ...this.worldPos(p.id) })), joints: this.joints }
     const r = blast(view, at, power)
     const freed = new Set(r.destroyed)
     const touched = new Set<number>(freed)
@@ -161,6 +164,14 @@ export class Rubble {
       if (m && m.body.type === CANNON.Body.DYNAMIC && (this.bodyPieces.get(m.body)?.length ?? 0) === 1 && !freed.has(id)) { m.body.velocity.x += k.x; m.body.velocity.y += k.y; m.body.velocity.z += k.z; m.body.wakeUp() }
     }
     this.rebuild(touched, freed, r.impulses)
+    // Whatever sat right on the charge is splinters, not a plank flying off: take it out, so it can't hold up what stands above it.
+    const core = DESTROY_RADIUS * Math.cbrt(power) * 0.65
+    for (const id of r.destroyed) {
+      const p = this.pieces.get(id), m = this.members.get(id)
+      if (!p || !m || (w => Math.hypot(w.x - at.x, w.y - at.y, w.z - at.z))(this.worldPos(id)) >= core) continue
+      this.world.removeBody(m.body); this.bodyPieces.delete(m.body); this.members.delete(id); this.pieces.delete(id)
+    }
+    this.wakeAll()
   }
 
   /** Removes pieces outright, with no push, as if they had been cut away. Used by tests and for set-ups. */

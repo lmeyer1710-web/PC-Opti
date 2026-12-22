@@ -201,12 +201,14 @@ const tempText = () => {
 let mode: "city" | "demo" = params.get("mode") === "demolition" ? "demo" : "city"
 let demo: Demo | null = null
 const demoButtons: HTMLButtonElement[] = []
+let debrisBtn!: HTMLButtonElement
 const bar = $("bar")
-for (const [label, act] of [["Detonate (B)", () => demo?.detonate()], ["Reset (R)", () => demo?.reset(load.level)], ["Switch game (Tab)", () => setMode(mode === "city" ? "demo" : "city")]] as const) {
+for (const [label, act] of [["Detonate (B)", () => demo?.detonate()], ["Debris", () => { const d = demo?.cycleDebris(); if (d) debrisBtn.textContent = "Debris: " + d }], ["Reset (R)", () => demo?.reset(load.level)], ["Switch game (Tab)", () => setMode(mode === "city" ? "demo" : "city")]] as const) {
   const b = document.createElement("button")
   b.textContent = label
   b.addEventListener("click", act)
   bar.prepend(b)
+  if (label === "Debris") { b.textContent = "Debris: auto"; debrisBtn = b }
   demoButtons.push(b)
 }
 function setMode(m: "city" | "demo") {
@@ -215,7 +217,7 @@ function setMode(m: "city" | "demo") {
   $("help").textContent = m === "demo"
     ? "Click a wall or the ground to place a charge (up to 8) · B set them all off · R reset · Z undo · drag to orbit · wheel to zoom · WASD to move the view · Tab for the city"
     : "WASD move or drive · F get in or out of a car · Q/E or drag to turn the camera · [ ] load level · M auto load · Tab for demolition"
-  demoButtons[0].style.display = demoButtons[1].style.display = m === "demo" ? "" : "none"
+  demoButtons.slice(0, 3).forEach((b) => { b.style.display = m === "demo" ? "" : "none" })
 }
 addEventListener("keydown", (e) => { if (e.key === "Tab") { e.preventDefault(); setMode(mode === "city" ? "demo" : "city") } })
 setMode(mode)

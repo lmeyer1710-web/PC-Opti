@@ -13,7 +13,15 @@ export interface LoadSettings {
   /** Ambient occlusion and bloom, from the middle of the scale upwards. */
   occlusion: boolean
   bloom: boolean
+  /** How many splinters and sparks a blast may keep alive at once. Oldest are reused first. */
+  debris: number
 }
+
+export const DEBRIS_CAPS = { off: 0, light: 300, normal: 1000, heavy: 2500 } as const
+export type DebrisSetting = keyof typeof DEBRIS_CAPS | "auto"
+
+/** The debris cap for a setting; "auto" follows the load level. */
+export const debrisCap = (setting: DebrisSetting, level: number) => setting === "auto" ? (level <= 10 ? 300 : level <= 20 ? 1000 : 2500) : DEBRIS_CAPS[setting]
 
 export function settingsFor(level: number): LoadSettings {
   const l = Math.min(MAX_LEVEL, Math.max(1, Math.round(level)))
@@ -23,6 +31,7 @@ export function settingsFor(level: number): LoadSettings {
     passes: 1 + Math.floor(Math.max(0, l - 10) / 2),
     occlusion: l >= 8,
     bloom: l >= 12,
+    debris: debrisCap("auto", l),
   }
 }
 
