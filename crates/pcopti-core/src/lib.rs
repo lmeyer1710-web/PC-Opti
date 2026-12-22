@@ -28,6 +28,7 @@ pub mod vram;
 pub mod upscaler_view;
 pub mod upscalers;
 pub mod watcher;
+pub mod whats_new;
 
 pub use journal::{apply, revert, Journal, JournalEntry};
 pub use registry::{Hive, MemoryRegistry, RegValue, Registry};
