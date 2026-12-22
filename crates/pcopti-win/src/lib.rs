@@ -9,6 +9,7 @@ pub mod health;
 pub mod launch;
 pub mod powershell;
 pub mod procs;
+pub mod quick_fixes;
 pub mod restore;
 pub mod secret;
 pub mod shader_cache;

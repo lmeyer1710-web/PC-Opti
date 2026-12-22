@@ -373,6 +373,18 @@ async fn launch_game(id: String) -> Result<(), String> {
     blocking(move || pcopti_win::launch::launch(&scanned_game(&id)?)).await
 }
 
+/// The fixed list of quick actions, with what each does and how to undo it.
+#[tauri::command]
+fn get_quick_fixes() -> &'static [pcopti_core::quick_fixes::QuickFix] {
+    pcopti_core::quick_fixes::FIXES
+}
+
+/// Runs one quick action by id. The screen shows the action's confirmation first; the id selects a fixed script.
+#[tauri::command]
+async fn run_quick_fix(id: String) -> Result<String, String> {
+    blocking(move || pcopti_win::quick_fixes::run(&id)).await
+}
+
 fn icon_cache_file(g: &FoundGame) -> PathBuf {
     // The exe's size and time are part of the key, so a game update with a new icon is re-read.
     let stamp = std::fs::metadata(std::path::Path::new(&g.install_dir).join(&g.exe))
@@ -520,6 +532,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             history::get_timeline, history::get_since_fine, history::get_reset_tweaks, history::get_history_snapshots, history::mark_fine, history::clear_fine,
             app_version,
+            get_quick_fixes, run_quick_fix,
             is_elevated,
             get_system_info,
             get_health,
