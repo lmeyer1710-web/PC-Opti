@@ -175,7 +175,7 @@ pub fn outages(samples: &[Sample]) -> Vec<Outage> {
     for target in [Target::Router, Target::Internet] {
         let other = if target == Target::Router { Target::Internet } else { Target::Router };
         let mut run: Vec<&Sample> = Vec::new();
-        let mut close = |run: &mut Vec<&Sample>, out: &mut Vec<Outage>| {
+        let close = |run: &mut Vec<&Sample>, out: &mut Vec<Outage>| {
             if run.len() as u32 >= MIN_OUTAGE {
                 out.push(Outage {
                     target,
