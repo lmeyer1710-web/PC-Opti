@@ -43,6 +43,26 @@ impl Level {
     }
 }
 
+/// The saved "Automatic fixes" level, read from the settings file at `path`.
+///
+/// A file that does not exist means the person never chose, so the default applies: `Auto` (Louis's choice). A file
+/// that exists but cannot be read, is not the expected JSON, or holds a level we do not know is damaged: this setting
+/// gates changes to the PC, so it falls back to `Ask`, which changes nothing until the person presses Fix.
+///
+/// `Auto` and `Tell` behave the same in the backend: both apply fixes at the end of a scan (after the first scan on
+/// the PC). They differ only on the screen, where `Tell` adds an after-the-fact notice listing each fix with Undo.
+pub fn level_from_file(path: &std::path::Path) -> Level {
+    let text = match std::fs::read_to_string(path) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Level::Auto,
+        Err(_) => return Level::Ask,
+    };
+    serde_json::from_str::<serde_json::Value>(&text)
+        .ok()
+        .and_then(|v| v.get("level").and_then(|l| l.as_str()).and_then(Level::parse))
+        .unwrap_or(Level::Ask)
+}
+
 /// Whether this PC has finished a scan before. The first scan on a PC never changes anything by itself, whatever
 /// the level: the person sees what would be fixed and presses Fix. Anything unreadable counts as "no".
 pub fn scanned_before(record: &std::path::Path) -> bool {
@@ -536,5 +556,25 @@ mod tests {
         let mut told = vec![];
         run(&["svc.start#Dhcp".to_string(), "svc.start#Dnscache".to_string(), "svc.start#EventLog".to_string()], &calm(), &mut r, &mut j, "now", &mut |_| Ok(()), &mut |n| { told.push(n); Ok(()) });
         assert_eq!(told, [2], "EventLog has no bad value to fix, so two changes");
+    }
+
+    #[test]
+    fn a_missing_settings_file_is_auto_but_a_damaged_or_unknown_one_is_ask() {
+        let r = record("level");
+        let path = r.with_file_name("scan-settings.json");
+        assert_eq!(level_from_file(&path), Level::Auto, "never chosen: the default");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        for good in [Level::Auto, Level::Tell, Level::Ask, Level::Off] {
+            std::fs::write(&path, format!(r#"{{"level":"{}"}}"#, good.name())).unwrap();
+            assert_eq!(level_from_file(&path), good);
+        }
+        for bad in ["", "not json", "{}", r#"{"level":"yes"}"#, r#"{"level":3}"#, "[]", r#"{"level":"AUTO"}"#] {
+            std::fs::write(&path, bad).unwrap();
+            assert_eq!(level_from_file(&path), Level::Ask, "{bad:?}");
+        }
+        // Unreadable for another reason than "not found": a directory where the file should be.
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        assert_eq!(level_from_file(&path), Level::Ask);
     }
 }

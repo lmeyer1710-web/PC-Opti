@@ -154,13 +154,9 @@ fn settings_path() -> std::path::PathBuf {
     crate::journal_path().with_file_name("scan-settings.json")
 }
 
-/// The saved setting. A missing or damaged file means the default Louis chose: fix automatically.
+/// The saved setting; see `fixes::level_from_file` for what a missing or damaged file means.
 fn level() -> Level {
-    std::fs::read_to_string(settings_path())
-        .ok()
-        .and_then(|t| serde_json::from_str::<HashMap<String, String>>(&t).ok())
-        .and_then(|m| m.get("level").and_then(|l| Level::parse(l)))
-        .unwrap_or(Level::Auto)
+    fixes::level_from_file(&settings_path())
 }
 
 #[tauri::command]
