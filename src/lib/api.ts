@@ -2,6 +2,7 @@
 // returns realistic mock data; the Tauri build will route the same calls to Rust
 // commands (registry, services, power plans, NVAPI) later.
 
+import { sampleCrashes, type CrashGroup } from "@/lib/crashes"
 import { sampleReset, sampleScans, sampleSinceFine, sampleTimeline, type ResetTweak, type ScanPoint, type SinceFine, type TimelineEvent } from "@/lib/history"
 import { getAutoFixLevel, sampleReport, setAutoFixLevel, stepNames, type AutoFixLevel, type ScanFinding, type ScanOptions, type ScanReport, type Scenario } from "@/lib/scan"
 import { sampleBackups, sampleUpgrades, type GameUpgrade, type UpgradeBackup } from "@/lib/upgrades"
@@ -27,6 +28,8 @@ export interface Tweak {
   risk: Risk
   recommended?: boolean
   status: TweakStatus
+  /** Set when the evidence does not support changing it: the screen shows this text and no checkbox. */
+  advice?: string
   unavailableReason?: string
   changes: Change[]
 }
@@ -53,6 +56,19 @@ export interface Telemetry {
   gpuLoad: number | null
   gpuClock: number | null
   ramUsedGb: number | null
+}
+
+/** What Lathe itself uses: its own process plus the web view processes it started. */
+export interface SelfCost {
+  processes: number
+  memoryMb: number
+  /** Percent of one core since the last look; null on the first look. */
+  cpuPercent: number | null
+  memoryBudgetMb: number
+  cpuBudgetPercent: number
+  overBudget: boolean
+  /** Only the browser sample sets this; the desktop app measures. */
+  sample?: boolean
 }
 
 export interface ScoreFactor {
@@ -111,15 +127,9 @@ export interface GameProfile {
 }
 
 /** Registry tweaks a profile can turn on per game (the id is the tweak id in the backend). */
-export const SESSION_TWEAKS: Record<string, string> = {
-  dvr: "Xbox Game Bar recording off",
-  mmcss: "Game scheduling priority (MMCSS)",
-  "power-throttling": "Power throttling off",
-  "net-throttle": "Network throttling off",
-  "timer-res": "Global timer resolution",
-  "visual-perf": "Visual effects for performance",
-  transparency: "Transparency off",
-}
+export const SESSION_TWEAKS: Record<string, string> = {}
+/** Tweaks a saved profile used to switch while a game ran. They are advice only now, so they are dropped from profiles. */
+const RETIRED_SESSION_TWEAKS = ["dvr", "mmcss", "power-throttling", "net-throttle", "timer-res", "visual-perf", "transparency"]
 
 export interface Game {
   id: string
@@ -337,50 +347,40 @@ const system: SystemInfo = {
 const MMCSS = "HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Multimedia\\SystemProfile"
 
 const tweaks: Tweak[] = [
-  { id: "power-plan", recommended: true, name: "Ultimate Performance plan", category: "Power", summary: "Switches the active power plan; CPU stays at boost clocks", risk: "low", status: "applied",
+  { id: "power-plan", advice: `Advice only. A Microsoft answer says gamers won't see a large boost, and on a desktop it mainly adds heat and power use. The Power plan view shows what is active.`, name: "Ultimate Performance plan", category: "Power", summary: "Switches the active power plan", risk: "low", status: "applied",
     changes: [{ kind: "powercfg", target: "Active scheme", from: "Balanced (381b4222…)", to: "Ultimate Performance (e9a42b02…)" }] },
-  { id: "power-throttling", recommended: true, name: "Power throttling off", category: "Power", summary: "Stops Windows slowing background apps like voice chat", risk: "low", status: "not-applied",
+  { id: "power-throttling", advice: `Advice only until a source is found. No measured effect has been found.`, name: "Power throttling off", category: "Power", summary: "Stops Windows slowing background apps like voice chat", risk: "low", status: "not-applied",
     changes: [{ kind: "registry", target: "HKLM\\SYSTEM\\CurrentControlSet\\Control\\Power\\PowerThrottling\\PowerThrottlingOff", from: "(not set)", to: "1" }] },
-  { id: "usb-suspend", name: "USB selective suspend off", category: "Power", summary: "Keeps mouse and headset from dropping out", risk: "low", status: "not-applied",
-    changes: [{ kind: "powercfg", target: "USB settings > selective suspend", from: "Enabled", to: "Disabled" }] },
-  { id: "hags", recommended: true, name: "Hardware-accelerated GPU scheduling", category: "GPU / NVIDIA", summary: "Lets the GPU manage its own memory queue", risk: "low", status: "applied",
+  { id: "hags", advice: `Advice only. Tom's Hardware tested it and called it a wash: within 1% on average, up to about 5% in one game, worse in another.`, name: "Hardware-accelerated GPU scheduling", category: "GPU / NVIDIA", summary: "Lets the GPU manage its own memory queue", risk: "low", status: "applied",
     changes: [{ kind: "registry", target: "HKLM\\SYSTEM\\CurrentControlSet\\Control\\GraphicsDrivers\\HwSchMode", from: "1", to: "2" }] },
-  { id: "nv-power", name: "Prefer maximum performance", category: "GPU / NVIDIA", summary: "NVIDIA power management mode for all games", risk: "low", status: "not-applied",
-    changes: [{ kind: "nvidia", target: "Base profile > Power management mode", from: "Normal", to: "Prefer maximum performance" }] },
-  { id: "nv-latency", recommended: true, name: "Low Latency Mode: On", category: "GPU / NVIDIA", summary: "Limits queued frames to cut input lag", risk: "low", status: "not-applied",
+  { id: "nv-latency", advice: `Advice only. NVIDIA says to turn on Reflex in the game itself; the driver's low latency mode is the next best option and Reflex overrides it.`, name: "Low Latency Mode: On", category: "GPU / NVIDIA", summary: "Limits queued frames to cut input lag", risk: "low", status: "not-applied",
     changes: [{ kind: "nvidia", target: "Base profile > Low Latency Mode", from: "Off", to: "On" }] },
-  { id: "framegen", name: "Frame generation mod (dlssg-to-fsr3)", category: "GPU / NVIDIA", summary: "Adds FSR 3 frame generation to DLSS 3 games", risk: "medium", status: "not-applied",
-    changes: [{ kind: "setting", target: "Game folder > version.dll, dlssg_to_fsr3_amd_is_better.dll", from: "(absent)", to: "Installed with backup" }] },
-  { id: "x3d-pin", name: "X3D cache-CCD pinning", category: "CPU / AMD", summary: "Keeps games on the V-Cache cores", risk: "low", status: "unavailable",
-    unavailableReason: "The 7800X3D has a single CCD, so there is nothing to pin.", changes: [] },
-  { id: "mmcss", recommended: true, name: "Game scheduling priority (MMCSS)", category: "CPU / AMD", summary: "Raises CPU and GPU priority for game threads", risk: "medium", status: "not-applied",
+  { id: "mmcss", advice: `Advice only until a source is found. No measured effect has been found.`, name: "Game scheduling priority (MMCSS)", category: "CPU / AMD", summary: "Raises CPU and GPU priority for game threads", risk: "medium", status: "not-applied",
     changes: [
       { kind: "registry", target: `${MMCSS}\\SystemResponsiveness`, from: "20", to: "10" },
       { kind: "registry", target: `${MMCSS}\\Tasks\\Games\\GPU Priority`, from: "8", to: "8" },
       { kind: "registry", target: `${MMCSS}\\Tasks\\Games\\Priority`, from: "2", to: "6" },
       { kind: "registry", target: `${MMCSS}\\Tasks\\Games\\Scheduling Category`, from: "Medium", to: "High" },
     ] },
-  { id: "timer-res", name: "Global timer resolution requests", category: "CPU / AMD", summary: "Lets a game's 0.5 ms timer apply system-wide", risk: "medium", status: "not-applied",
+  { id: "timer-res", advice: `Advice only. Microsoft and Bitsum report no gain, or worse, from forcing the timer resolution.`, name: "Global timer resolution requests", category: "CPU / AMD", summary: "Lets a game's 0.5 ms timer apply system-wide", risk: "medium", status: "not-applied",
     changes: [{ kind: "registry", target: "HKLM\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\kernel\\GlobalTimerResolutionRequests", from: "(not set)", to: "1" }] },
-  { id: "net-throttle", recommended: true, name: "Network throttling off", category: "Network", summary: "Removes the multimedia packet cap", risk: "low", status: "applied",
+  { id: "net-throttle", advice: `Advice only. Independent research says disabling it does not help game latency and can increase network driver latency.`, name: "Network throttling off", category: "Network", summary: "Removes the multimedia packet cap", risk: "low", status: "applied",
     changes: [{ kind: "registry", target: `${MMCSS}\\NetworkThrottlingIndex`, from: "10", to: "0xFFFFFFFF" }] },
-  { id: "dns", recommended: true, name: "Faster DNS (1.1.1.1)", category: "Network", summary: "Measured 31 ms faster than your ISP's resolver", risk: "low", status: "not-applied",
+  { id: "dns", name: "Faster DNS (1.1.1.1)", category: "Network", summary: "Faster lookups for web pages and launchers. Only offered if it times faster on this PC; it does not change in-game ping", risk: "low", status: "not-applied",
     changes: [{ kind: "setting", target: "Ethernet > IPv4 DNS servers", from: "Automatic (DHCP)", to: "1.1.1.1, 1.0.0.1" }] },
-  { id: "sysmain", name: "SysMain on demand", category: "Windows services", summary: "Stops prefetching while a game is running", risk: "medium", status: "not-applied",
+  { id: "sysmain", advice: `Advice only. A 2026 benchmark found no change on a 16 GB PC and slower app launches on a 4 GB test PC. Only worth a look on a 4 GB PC with a hard drive.`, name: "SysMain on demand", category: "Windows services", summary: "Stops prefetching while a game is running", risk: "medium", status: "not-applied",
     changes: [{ kind: "service", target: "SysMain", from: "Automatic", to: "Manual" }] },
-  { id: "dvr", recommended: true, name: "Xbox Game Bar background recording off", category: "Windows services", summary: "Stops automatic clip capture", risk: "low", status: "applied",
+  { id: "dvr", advice: `Advice only until a source is found. No measured effect has been found.`, name: "Xbox Game Bar background recording off", category: "Windows services", summary: "Stops automatic clip capture", risk: "low", status: "applied",
     changes: [{ kind: "registry", target: "HKCU\\System\\GameConfigStore\\GameDVR_Enabled", from: "1", to: "0" }] },
-  { id: "game-mode", recommended: true, name: "Game Mode on", category: "Windows services", summary: "Windows favours the game and holds back update installs; X3D chips need it to pick the cache die", risk: "low", status: "not-applied",
+  { id: "game-mode", recommended: true, name: "Game Mode on", category: "Windows services", summary: "Microsoft says Windows favours the game and holds back driver update installs while it runs. Independent tests found the FPS effect mixed", risk: "low", status: "not-applied",
     changes: [{ kind: "registry", target: "HKCU\\Software\\Microsoft\\GameBar\\AutoGameModeEnabled", from: "0", to: "1" }, { kind: "registry", target: "HKCU\\Software\\Microsoft\\GameBar\\AllowAutoGameMode", from: "(not set)", to: "1" }] },
-  { id: "windowed-opt", recommended: true, name: "Optimizations for windowed games", category: "GPU / NVIDIA", summary: "Lower latency for DX10/11 games in borderless windows; needed for Auto HDR", risk: "low", status: "not-applied",
+  { id: "windowed-opt", recommended: true, name: "Optimizations for windowed games", category: "GPU / NVIDIA", summary: "Microsoft says this lowers frame latency for DX10/11 games in windowed or borderless mode, and it is needed for Auto HDR. No figures given", risk: "low", status: "not-applied",
     changes: [{ kind: "registry", target: "HKCU\\Software\\Microsoft\\DirectX\\UserGpuPreferences\\DirectXUserGlobalSettings", from: "(not set)", to: "SwapEffectUpgradeEnable=1;" }] },
   { id: "mpo-off", name: "Multiplane overlay off", category: "GPU / NVIDIA", summary: "Fixes flicker or stutter on some driver and monitor combinations. Only use it if you see those; needs a restart", risk: "medium", status: "not-applied",
     changes: [{ kind: "registry", target: "HKLM\\SOFTWARE\\Microsoft\\Windows\\Dwm\\OverlayTestMode", from: "(not set)", to: "5" }] },
-  { id: "diagtrack", name: "Connected User Experiences paused while gaming", category: "Windows services", summary: "Pauses telemetry uploads during sessions", risk: "high", status: "not-applied",
-    changes: [{ kind: "service", target: "DiagTrack", from: "Automatic", to: "Manual (resumed after the game)" }] },
-  { id: "visual-perf", name: "Visual effects for performance", category: "Visual effects", summary: "Turns off window animations and shadows", risk: "low", status: "not-applied",
+  { id: "visual-perf", advice: `Advice only. A look-and-feel choice; no measured gain has been found.`, name: "Visual effects for performance", category: "Visual effects", summary: "Turns off window animations and shadows", risk: "low", status: "not-applied",
     changes: [{ kind: "registry", target: "HKCU\\...\\Explorer\\VisualEffects\\VisualFXSetting", from: "0", to: "2" }] },
-  { id: "transparency", name: "Transparency off", category: "Visual effects", summary: "Disables acrylic blur in the taskbar and Start", risk: "low", status: "not-applied",
+  { id: "transparency", advice: `Advice only. A look-and-feel choice; no measured gain has been found.`, name: "Transparency off", category: "Visual effects", summary: "Disables acrylic blur in the taskbar and Start", risk: "low", status: "not-applied",
     changes: [{ kind: "registry", target: "HKCU\\...\\Themes\\Personalize\\EnableTransparency", from: "1", to: "0" }] },
 ]
 
@@ -407,7 +407,13 @@ const loadProfiles = (): Record<string, { profile: GameProfile; active: boolean 
   try { return JSON.parse(localStorage.getItem(PROFILES_KEY) ?? "{}") } catch { return {} }
 }
 /** Profiles saved before the watcher existed have no registry group; fill it in. */
-const withRegistry = (p: GameProfile): GameProfile => ({ ...p, registry: { ...defaultProfile().registry, ...p.registry } })
+const withRegistry = (p: GameProfile): GameProfile => ({
+  ...p,
+  registry: Object.fromEntries(Object.keys(SESSION_TWEAKS).map((id) => [id, p.registry?.[id] ?? false])),
+})
+/** How many retired tweaks saved profiles had switched on. Nothing is changed in Windows for them. */
+const retiredSwitchedOn = (saved: Record<string, { profile: GameProfile }>): number =>
+  Object.values(saved).reduce((n, s) => n + RETIRED_SESSION_TWEAKS.filter((id) => s.profile?.registry?.[id]).length, 0)
 /**
  * Hands the backend the games whose profile is on, so the game watcher can act without the UI
  * (it keeps them in a file). Unknown ids are dropped; the backend refuses them too.
@@ -842,6 +848,12 @@ export const api = {
     if (isTauri()) {
       const found = await call<ScannedGame[]>("scan_games")
       const saved = loadProfiles()
+      const retired = retiredSwitchedOn(saved)
+      if (retired > 0) {
+        for (const g of Object.values(saved)) for (const id of RETIRED_SESSION_TWEAKS) if (g.profile?.registry) delete g.profile.registry[id]
+        localStorage.setItem(PROFILES_KEY, JSON.stringify(saved))
+        emit(`Removed ${retired} Windows ${retired === 1 ? "setting" : "settings"} from your game profiles: ${retired === 1 ? "it is" : "they are"} advice only now. Nothing was changed in Windows.`)
+      }
       scanned = found.map((f) => ({
         id: f.id,
         name: f.name,
@@ -959,6 +971,12 @@ export const api = {
     emit("Game file restored")
   },
 
+  /** Crashes grouped by program for the last scan. The browser shows labelled samples. */
+  async getCrashGroups(): Promise<CrashGroup[]> {
+    if (isTauri()) return call<CrashGroup[]>("scan_crash_groups")
+    return sampleCrashes.map((c) => ({ ...c }))
+  },
+
   async revert(id: string): Promise<void> {
     if (isTauri()) { await call("revert_log_entry", { id }); emit("Change reverted", "restore"); return }
     await wait(250)
@@ -1039,6 +1057,10 @@ export const api = {
     emit("Claude API key removed")
   },
 
+  async getSelfCost(): Promise<SelfCost> {
+    if (isTauri()) return call<SelfCost>("get_self_cost")
+    return { processes: 4, memoryMb: 212, cpuPercent: 0.4, memoryBudgetMb: 600, cpuBudgetPercent: 2, overBudget: false, sample: true }
+  },
   async getSettings(): Promise<Settings> {
     // The game watcher switch lives in the backend, which is what actually obeys it.
     if (isTauri()) {
