@@ -4,10 +4,13 @@
 //! Nothing here touches Windows. The registry is reached through the [`Registry`]
 //! trait; the app implements it with the real registry and the tests with memory.
 
+pub mod games;
 pub mod journal;
 pub mod parse;
 pub mod registry;
 pub mod tweaks;
+pub mod updates;
+pub mod watcher;
 
 pub use journal::{apply, revert, Journal, JournalEntry};
 pub use registry::{Hive, MemoryRegistry, RegValue, Registry};

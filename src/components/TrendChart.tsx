@@ -1,7 +1,7 @@
 import { LineChart, type LineChartSeries } from "@mantine/charts"
 
 interface Props {
-  data: Record<string, number>[]
+  data: Record<string, number | null>[]
   series: LineChartSeries[]
   unit: string
   height?: number

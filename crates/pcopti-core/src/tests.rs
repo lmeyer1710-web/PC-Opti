@@ -136,3 +136,54 @@ fn parsers() {
     assert_eq!(days_between("2026-12-06", "2026-12-18"), Some(12));
     assert_eq!(days_between("2025-12-18", "2026-12-18"), Some(365));
 }
+
+#[test]
+fn key_value_strings_change_one_pair_and_keep_the_rest() {
+    use crate::tweaks::set_kv;
+    assert_eq!(set_kv("", "SwapEffectUpgradeEnable", "1"), "SwapEffectUpgradeEnable=1;");
+    assert_eq!(set_kv("VRROptimizeEnable=0;SwapEffectUpgradeEnable=0;", "SwapEffectUpgradeEnable", "1"), "VRROptimizeEnable=0;SwapEffectUpgradeEnable=1;");
+    assert_eq!(set_kv("AutoHDREnable=1;", "SwapEffectUpgradeEnable", "1"), "AutoHDREnable=1;SwapEffectUpgradeEnable=1;");
+}
+
+#[test]
+fn windowed_optimizations_keep_other_directx_settings_and_revert_exactly() {
+    use crate::registry::{Hive, RegValue, Registry};
+    let mut reg = MemoryRegistry::default();
+    let path = r"Software\Microsoft\DirectX\UserGpuPreferences";
+    reg.set(Hive::Hkcu, path, "DirectXUserGlobalSettings", &RegValue::Str("VRROptimizeEnable=0;".into())).unwrap();
+    let mut j = Journal::default();
+    assert_eq!(apply(&mut reg, &mut j, &ids(&["windowed-opt"]), "2026-12-20 20:00:00").unwrap(), 1);
+    assert_eq!(reg.get(Hive::Hkcu, path, "DirectXUserGlobalSettings").unwrap(), Some(RegValue::Str("VRROptimizeEnable=0;SwapEffectUpgradeEnable=1;".into())));
+    assert_eq!(status(&reg, &find("windowed-opt").unwrap()).unwrap(), TweakStatus::Applied);
+    revert_tweak(&mut reg, &mut j, "windowed-opt").unwrap();
+    assert_eq!(reg.get(Hive::Hkcu, path, "DirectXUserGlobalSettings").unwrap(), Some(RegValue::Str("VRROptimizeEnable=0;".into())));
+}
+
+#[test]
+fn x3d_layouts() {
+    use crate::parse::{vcache, VCache};
+    assert_eq!(vcache("AMD Ryzen 7 7800X3D 8-Core Processor"), VCache::SingleDie);
+    assert_eq!(vcache("AMD Ryzen 7 9800X3D 8-Core Processor"), VCache::SingleDie);
+    assert_eq!(vcache("AMD Ryzen 9 7950X3D 16-Core Processor"), VCache::DualDie);
+    assert_eq!(vcache("AMD Ryzen 9 9900X3D 12-Core Processor"), VCache::DualDie);
+    assert_eq!(vcache("AMD Ryzen 9 9950X3D2 16-Core Processor"), VCache::DualDie);
+    assert_eq!(vcache("AMD Ryzen 7 7700X 8-Core Processor"), VCache::None);
+}
+
+#[test]
+fn turn_off_still_works_after_a_reinstall_lost_the_change_log() {
+    let mut reg = MemoryRegistry::default();
+    let mut j = Journal::default();
+    // Apply with one journal, then "reinstall": a fresh, empty journal and the registry as it was left.
+    apply(&mut reg, &mut j, &ids(&["windowed-opt", "game-mode"]), "2026-12-20 20:00:00").unwrap();
+    reg.set(Hive::Hkcu, r"Software\Microsoft\DirectX\UserGpuPreferences", "DirectXUserGlobalSettings", &RegValue::Str("VRROptimizeEnable=1;SwapEffectUpgradeEnable=1;".into())).unwrap();
+    let mut fresh = Journal::default();
+    // Status reads the registry, so both still show as applied.
+    assert_eq!(status(&reg, &find("windowed-opt").unwrap()).unwrap(), TweakStatus::Applied);
+    assert_eq!(status(&reg, &find("game-mode").unwrap()).unwrap(), TweakStatus::Applied);
+    // Turning off removes only our pair and our values.
+    assert!(revert_tweak(&mut reg, &mut fresh, "windowed-opt").unwrap() >= 1);
+    assert_eq!(reg.get(Hive::Hkcu, r"Software\Microsoft\DirectX\UserGpuPreferences", "DirectXUserGlobalSettings").unwrap(), Some(RegValue::Str("VRROptimizeEnable=1;".into())));
+    assert!(revert_tweak(&mut reg, &mut fresh, "game-mode").unwrap() >= 1);
+    assert_eq!(status(&reg, &find("game-mode").unwrap()).unwrap(), TweakStatus::NotApplied);
+}

@@ -1,3 +1,4 @@
+import { notifications } from "@mantine/notifications"
 import { useEffect, useState } from "react"
 import { Anchor, Button, Collapse, DataList, Group, Stack, Text, Title } from "@mantine/core"
 import { useDisclosure } from "@mantine/hooks"
@@ -15,9 +16,15 @@ export function Overview() {
   const [breakdown, { toggle: toggleBreakdown }] = useDisclosure(false)
   const [sensors, { toggle: toggleSensors }] = useDisclosure(false)
 
-  useEffect(() => { api.getSystemInfo().then(setSys); api.getScore().then(setScore) }, [])
+  useEffect(() => {
+    const fail = (e: unknown) => notifications.show({ color: "red", title: "Couldn't read your system", message: String(e) })
+    api.getSystemInfo().then(setSys).catch(fail)
+    api.getScore().then(setScore).catch(() => undefined)
+  }, [])
 
-  const now = history[history.length - 1]
+  const blank = { t: 0, cpuTemp: null, cpuLoad: null, cpuClock: null, gpuTemp: null, gpuLoad: null, gpuClock: null, ramUsedGb: null }
+  const now = history[history.length - 1] ?? blank
+  const r1 = (v: number | null) => (v == null ? null : +v.toFixed(1))
   const worst = score?.factors.filter((f) => f.points < f.max).sort((a, b) => b.max - b.points - (a.max - a.points))[0]
 
   return (
@@ -64,7 +71,7 @@ export function Overview() {
         </Group>
         <TrendChart
           label="CPU and GPU temperature over the last minute"
-          data={history.map((h, i) => ({ i, CPU: +h.cpuTemp.toFixed(1), GPU: +h.gpuTemp.toFixed(1) }))}
+          data={history.map((h, i) => ({ i, CPU: r1(h.cpuTemp), GPU: r1(h.gpuTemp) }))}
           series={[{ name: "CPU", color: "cyan.5" }, { name: "GPU", color: "dark.2", strokeDasharray: "4 4" }]}
           unit="°"
           yDomain={[30, 90]}
@@ -72,9 +79,9 @@ export function Overview() {
         <Anchor size="sm" component="button" onClick={toggleSensors} w="fit-content">{sensors ? "Hide sensors" : "All sensors and drivers"}</Anchor>
         <Collapse expanded={sensors}>
           <DataList withDivider labelWidth={160} maw={420}>
-            <DataList.Item><DataList.ItemLabel>CPU clock</DataList.ItemLabel><DataList.ItemValue>{(now.cpuClock / 1000).toFixed(2)} GHz</DataList.ItemValue></DataList.Item>
-            <DataList.Item><DataList.ItemLabel>GPU clock</DataList.ItemLabel><DataList.ItemValue>{now.gpuClock.toFixed(0)} MHz</DataList.ItemValue></DataList.Item>
-            <DataList.Item><DataList.ItemLabel>Memory in use</DataList.ItemLabel><DataList.ItemValue>{now.ramUsedGb.toFixed(1)} of {sys?.ramGb} GB · {sys?.ramType}-{sys?.ramSpeed}</DataList.ItemValue></DataList.Item>
+            <DataList.Item><DataList.ItemLabel>CPU clock</DataList.ItemLabel><DataList.ItemValue>{now.cpuClock == null ? "–" : `${(now.cpuClock / 1000).toFixed(2)} GHz`}</DataList.ItemValue></DataList.Item>
+            <DataList.Item><DataList.ItemLabel>GPU clock</DataList.ItemLabel><DataList.ItemValue>{now.gpuClock == null ? "–" : `${now.gpuClock.toFixed(0)} MHz`}</DataList.ItemValue></DataList.Item>
+            <DataList.Item><DataList.ItemLabel>Memory in use</DataList.ItemLabel><DataList.ItemValue>{now.ramUsedGb == null ? "–" : now.ramUsedGb.toFixed(1)} of {sys?.ramGb} GB · {sys?.ramType}-{sys?.ramSpeed}</DataList.ItemValue></DataList.Item>
             <DataList.Item><DataList.ItemLabel>Power plan</DataList.ItemLabel><DataList.ItemValue>{sys?.powerPlan}</DataList.ItemValue></DataList.Item>
             <DataList.Item><DataList.ItemLabel>GPU driver</DataList.ItemLabel><DataList.ItemValue>{sys?.gpuDriver}</DataList.ItemValue></DataList.Item>
             <DataList.Item><DataList.ItemLabel>Chipset driver</DataList.ItemLabel><DataList.ItemValue>{sys?.chipsetDriver}</DataList.ItemValue></DataList.Item>

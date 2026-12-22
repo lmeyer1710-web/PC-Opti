@@ -39,12 +39,22 @@ jobs:
         run: cargo test --manifest-path crates/pcopti-core/Cargo.toml
       - name: Windows crate tests
         run: cargo test --manifest-path crates/pcopti-win/Cargo.toml
-      - name: Fan script parses
+      - name: PowerShell scripts parse
         shell: powershell
         run: |
-          $errs = $null
-          [void][System.Management.Automation.Language.Parser]::ParseFile("$PWD\crates\pcopti-win\assets\fans.ps1", [ref]$null, [ref]$errs)
-          if ($errs) { $errs | ForEach-Object { Write-Error "$($_.Extent.StartLineNumber): $($_.Message)" }; exit 1 }
+          foreach ($f in 'fans.ps1', 'telemetry.ps1') {
+            $errs = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile("$PWD\crates\pcopti-win\assets\$f", [ref]$null, [ref]$errs)
+            if ($errs) { $errs | ForEach-Object { Write-Error "$f $($_.Extent.StartLineNumber): $($_.Message)" }; exit 1 }
+          }
+      - name: Sensor library loads on Windows PowerShell 5.1
+        shell: powershell
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP 'pcopti-libcheck'
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          $out = & "$PWD\crates\pcopti-win\assets\fans.ps1" -Action LibCheck -DataDir $dir 2>&1 | Out-String
+          Write-Host $out
+          if ($out -notmatch 'OK:') { Write-Error 'LibreHardwareMonitor did not load'; exit 1 }
       - name: Tauri app compiles
         run: |
           npm ci

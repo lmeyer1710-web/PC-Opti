@@ -1,3 +1,4 @@
+import { notifications } from "@mantine/notifications"
 import { Fragment, useEffect, useMemo, useState } from "react"
 import { Anchor, Button, Checkbox, Collapse, Group, SegmentedControl, Stack, Table, Text, TextInput, UnstyledButton } from "@mantine/core"
 import { ChangeDialog, type ConfirmOptions } from "@/components/ChangeDialog"
@@ -18,7 +19,7 @@ export function Optimizations() {
   const [confirming, setConfirming] = useState(false)
   const [reverting, setReverting] = useState<Tweak | null>(null)
 
-  const load = () => api.getTweaks().then(setTweaks)
+  const load = () => api.getTweaks().then(setTweaks).catch((e) => notifications.show({ color: "red", title: "Couldn't read the settings", message: String(e) }))
   useEffect(() => { load() }, [])
 
   const available = tweaks.filter((t) => t.status !== "unavailable")

@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react"
 import { Anchor, AppShell, Badge, Group, NavLink, Stack, Text, Tooltip } from "@mantine/core"
 import { notifications } from "@mantine/notifications"
-import { api, onActivity, usingMockData } from "@/lib/api"
+import { api, onActivity, startUpdateEvents, startWatcherEvents, usingMockData } from "@/lib/api"
+import { ChangelogModal } from "@/components/ChangelogModal"
 import { go, type ScreenId } from "@/lib/nav"
 import { Overview } from "@/screens/Overview"
 import { Health } from "@/screens/Health"
@@ -38,6 +39,8 @@ export function App() {
     const onHash = () => setScreen(fromHash())
     window.addEventListener("hashchange", onHash)
     api.getAppVersion().then(setVersion)
+    startWatcherEvents().catch(() => {})
+    startUpdateEvents().catch(() => {})
     // Every action confirms itself in a short notification, with a link to the record.
     let first = true
     const off = onActivity((a) => {
@@ -58,6 +61,8 @@ export function App() {
   const Screen = screens.find((s) => s.id === screen)!.el
 
   return (
+    <>
+    <ChangelogModal />
     <AppShell navbar={{ width: 216, breakpoint: 0 }} padding="xl">
       <AppShell.Navbar p="sm">
         <AppShell.Section>
@@ -74,7 +79,7 @@ export function App() {
           <Group gap="xs" px="sm" py="xs">
             <Text size="xs" c="dimmed">v{version}</Text>
             {usingMockData && (
-              <Tooltip label="Real: system info, health checks, 8 registry tweaks, change log, restore points. Fans: real test and control. Still sample data: benchmarks, game profiles, live sensors, other tweaks.">
+              <Tooltip label="Real: system info, health checks, 11 registry tweaks, change log, restore points. Fans: real test and control. Live sensors: real CPU and GPU load, clocks, GPU temperature (NVIDIA), memory. Game profiles: your installed games, with a watcher that applies a profile while the game runs. Still sample data: benchmarks, other tweaks.">
                 <Badge size="sm" color="yellow" variant="light">Mock data</Badge>
               </Tooltip>
             )}
@@ -85,5 +90,6 @@ export function App() {
         <Screen key={screen} />
       </AppShell.Main>
     </AppShell>
+    </>
   )
 }

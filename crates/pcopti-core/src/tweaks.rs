@@ -11,9 +11,24 @@ pub struct RegOp {
     pub path: &'static str,
     pub name: &'static str,
     pub value: RegValue,
+    /// For "Key=Value;Key2=Value2;" strings: set only this one pair and keep the rest.
+    pub kv: bool,
 }
 
 impl RegOp {
+    /// The value this op wants, given what is there now. For a key=value op that is the
+    /// current string with one pair changed; for anything else it is the fixed value.
+    pub fn desired(&self, current: Option<&RegValue>) -> RegValue {
+        match (&self.value, self.kv) {
+            (RegValue::Str(pair), true) => {
+                let cur = match current { Some(RegValue::Str(s)) => s.as_str(), _ => "" };
+                let (k, v) = pair.split_once('=').unwrap_or((pair.as_str(), ""));
+                RegValue::Str(set_kv(cur, k, v))
+            }
+            _ => self.value.clone(),
+        }
+    }
+
     /// "HKLM\SYSTEM\...\Name", the text the UI shows.
     pub fn target(&self) -> String {
         format!("{}\\{}\\{}", self.hive, self.path, self.name)
@@ -25,11 +40,34 @@ pub struct TweakDef {
     pub ops: Vec<RegOp>,
 }
 
+/// Sets `key` to `value` inside "A=1;B=2;" text, keeping every other pair and their order.
+pub fn set_kv(current: &str, key: &str, value: &str) -> String {
+    let mut found = false;
+    let mut out = String::new();
+    for part in current.split(';').map(str::trim).filter(|p| !p.is_empty()) {
+        let k = part.split_once('=').map_or(part, |(k, _)| k);
+        if k.eq_ignore_ascii_case(key) {
+            found = true;
+            out.push_str(&format!("{key}={value};"));
+        } else {
+            out.push_str(part);
+            out.push(';');
+        }
+    }
+    if !found {
+        out.push_str(&format!("{key}={value};"));
+    }
+    out
+}
+
 fn dword(hive: Hive, path: &'static str, name: &'static str, v: u32) -> RegOp {
-    RegOp { hive, path, name, value: RegValue::Dword(v) }
+    RegOp { hive, path, name, value: RegValue::Dword(v), kv: false }
 }
 fn string(hive: Hive, path: &'static str, name: &'static str, v: &str) -> RegOp {
-    RegOp { hive, path, name, value: RegValue::Str(v.to_string()) }
+    RegOp { hive, path, name, value: RegValue::Str(v.to_string()), kv: false }
+}
+fn kv(hive: Hive, path: &'static str, name: &'static str, pair: &str) -> RegOp {
+    RegOp { hive, path, name, value: RegValue::Str(pair.to_string()), kv: true }
 }
 
 /// Every tweak that is only registry values. Anything else (services, power plans,
@@ -58,6 +96,18 @@ pub fn tweak_defs() -> Vec<TweakDef> {
             ],
         },
         TweakDef { id: "visual-perf", ops: vec![dword(Hkcu, r"Software\Microsoft\Windows\CurrentVersion\Explorer\VisualEffects", "VisualFXSetting", 2)] },
+        // Game Mode: Windows prioritises the game and pauses Windows Update installs while playing.
+        // AMD's 3D V-Cache driver also relies on it to keep games on the cache die of dual-die X3D chips.
+        TweakDef {
+            id: "game-mode",
+            ops: vec![dword(Hkcu, r"Software\Microsoft\GameBar", "AutoGameModeEnabled", 1), dword(Hkcu, r"Software\Microsoft\GameBar", "AllowAutoGameMode", 1)],
+        },
+        // Optimizations for windowed games: DX10/11 games in (borderless) windows use the flip model,
+        // which Microsoft documents as lower latency. Only this one pair changes in the string.
+        TweakDef { id: "windowed-opt", ops: vec![kv(Hkcu, r"Software\Microsoft\DirectX\UserGpuPreferences", "DirectXUserGlobalSettings", "SwapEffectUpgradeEnable=1")] },
+        // Multiplane overlay off: NVIDIA's own fix for flicker and stutter on some driver and monitor
+        // combinations. Not recommended unless you see those symptoms; needs a restart.
+        TweakDef { id: "mpo-off", ops: vec![dword(Hklm, r"SOFTWARE\Microsoft\Windows\Dwm", "OverlayTestMode", 5)] },
         TweakDef { id: "transparency", ops: vec![dword(Hkcu, r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "EnableTransparency", 0)] },
     ]
 }
@@ -76,7 +126,8 @@ pub enum TweakStatus {
 /// A tweak is applied only when every value it sets already holds its target.
 pub fn status(reg: &dyn Registry, def: &TweakDef) -> Result<TweakStatus, String> {
     for op in &def.ops {
-        if reg.get(op.hive, op.path, op.name)?.as_ref() != Some(&op.value) {
+        let cur = reg.get(op.hive, op.path, op.name)?;
+        if cur.as_ref() != Some(&op.desired(cur.as_ref())) {
             return Ok(TweakStatus::NotApplied);
         }
     }
@@ -96,12 +147,8 @@ pub fn preview(reg: &dyn Registry, def: &TweakDef) -> Result<Vec<ChangePreview>,
     def.ops
         .iter()
         .map(|op| {
-            Ok(ChangePreview {
-                kind: "registry",
-                target: op.target(),
-                from: show(&reg.get(op.hive, op.path, op.name)?),
-                to: op.value.to_string(),
-            })
+            let cur = reg.get(op.hive, op.path, op.name)?;
+            Ok(ChangePreview { kind: "registry", target: op.target(), to: op.desired(cur.as_ref()).to_string(), from: show(&cur) })
         })
         .collect()
 }

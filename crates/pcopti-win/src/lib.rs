@@ -2,10 +2,15 @@
 //! saying so, so the app still builds and the UI falls back to sample data.
 
 pub mod fans;
+pub mod games;
 pub mod health;
+pub mod launch;
 pub mod powershell;
+pub mod procs;
 pub mod restore;
 pub mod system;
+pub mod updater;
+pub mod telemetry;
 pub mod winreg_impl;
 
 pub use pcopti_core::Registry;

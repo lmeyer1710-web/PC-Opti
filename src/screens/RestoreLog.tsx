@@ -1,3 +1,4 @@
+import { notifications } from "@mantine/notifications"
 import { useEffect, useState } from "react"
 import { Button, Stack, Table, Tabs, Text } from "@mantine/core"
 import { ChangeDialog } from "@/components/ChangeDialog"
@@ -11,7 +12,10 @@ export function RestoreLog() {
   const [busy, setBusy] = useState(false)
   const [restoring, setRestoring] = useState<RestorePoint | null>(null)
 
-  const load = async () => { setPoints(await api.getRestorePoints()); setLog(await api.getLog()) }
+  const load = async () => {
+    try { setPoints(await api.getRestorePoints()) } catch (e) { notifications.show({ color: "red", title: "Couldn't list restore points", message: String(e) }) }
+    try { setLog(await api.getLog()) } catch (e) { notifications.show({ color: "red", title: "Couldn't read the change log", message: String(e) }) }
+  }
   useEffect(() => { load() }, [])
 
   const create = async () => { setBusy(true); await api.createRestorePoint(); await load(); setBusy(false) }

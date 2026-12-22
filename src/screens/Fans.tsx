@@ -1,11 +1,12 @@
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import { Alert, Button, Group, NumberInput, SegmentedControl, Stack, Table, Text, Tooltip } from "@mantine/core"
 import { notifications } from "@mantine/notifications"
 import { ChangeDialog } from "@/components/ChangeDialog"
 import { Metric } from "@/components/Metric"
 import { PageHeader } from "@/components/PageHeader"
 import { SettingRow } from "@/components/SettingRow"
-import { api, type Change, type FanStatus } from "@/lib/api"
+import { api, type Change, type FanStatus, type TestLoad } from "@/lib/api"
+import { recommendedTargets } from "@/lib/fanTargets"
 
 const startChanges = (cpu: number, gpu: number): Change[] => [
   { kind: "setting", target: "Fan speeds", from: "Set by the BIOS", to: "Varies, ~15 min" },
@@ -17,15 +18,32 @@ const startChanges = (cpu: number, gpu: number): Change[] => [
 export function Fans() {
   const [st, setSt] = useState<FanStatus | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
-  const [game, setGame] = useState(false)
+  const [load, setLoad] = useState<TestLoad>("cpu")
   const [cpu, setCpu] = useState(80)
   const [gpu, setGpu] = useState(75)
+  const [why, setWhy] = useState<{ cpu: string; gpu: string } | null>(null)
+  const [edited, setEdited] = useState(false)
   const [confirm, setConfirm] = useState(false)
 
   const refresh = useCallback(async () => {
     try { setSt(await api.fanStatus()) } catch (e) { notifications.show({ color: "red", message: String(e) }) }
   }, [])
   useEffect(() => { refresh() }, [refresh])
+  // Fill in targets that suit this PC. Anything the user already typed is left alone.
+  useEffect(() => {
+    api.getSystemInfo().then((si) => {
+      const r = recommendedTargets(si.cpu, si.gpu)
+      setWhy({ cpu: r.cpuWhy, gpu: r.gpuWhy })
+      if (!edited) { setCpu(r.cpu); setGpu(r.gpu) }
+    }).catch(() => undefined)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+  // The 3D window belongs to the test: close it when the test ends.
+  const wasRunning = useRef(false)
+  useEffect(() => {
+    if (wasRunning.current && !st?.testRunning) api.closeStressWindow()
+    wasRunning.current = !!st?.testRunning
+  }, [st?.testRunning])
   useEffect(() => {
     if (!st?.testRunning) return
     const t = window.setInterval(refresh, 2000)
@@ -69,14 +87,14 @@ export function Fans() {
 
       {ready && !st.testRunning && (
         <Stack gap={0} maw={720}>
-          <SettingRow label="Test with" hint="Game: start your game first and stay in one scene">
-            <SegmentedControl size="xs" aria-label="Test load" value={game ? "game" : "cpu"} onChange={(v) => setGame(v === "game")} data={[{ value: "cpu", label: "CPU stress" }, { value: "game", label: "My game" }]} />
+          <SettingRow label="Test with" hint={load === "game" ? "Start your game first and stay in one scene" : load === "gpu" ? "Opens a 3D window that loads the graphics card; keep it visible" : "Loads every CPU core"}>
+            <SegmentedControl size="xs" aria-label="Test load" value={load} onChange={(v) => setLoad(v as TestLoad)} data={[{ value: "cpu", label: "CPU stress" }, { value: "gpu", label: "3D stress test" }, { value: "game", label: "My game" }]} />
           </SettingRow>
-          <SettingRow label="CPU target" labelFor="cpu-t">
-            <NumberInput id="cpu-t" w={110} suffix=" °C" min={60} max={90} value={cpu} onChange={(v) => setCpu(Number(v) || 80)} />
+          <SettingRow label="CPU target" labelFor="cpu-t" hint={why?.cpu}>
+            <NumberInput id="cpu-t" w={110} suffix=" °C" min={60} max={90} value={cpu} onChange={(v) => { setEdited(true); setCpu(Number(v) || 80) }} />
           </SettingRow>
-          <SettingRow label="GPU target" labelFor="gpu-t">
-            <NumberInput id="gpu-t" w={110} suffix=" °C" min={55} max={85} value={gpu} onChange={(v) => setGpu(Number(v) || 75)} />
+          <SettingRow label="GPU target" labelFor="gpu-t" hint={why?.gpu}>
+            <NumberInput id="gpu-t" w={110} suffix=" °C" min={55} max={85} value={gpu} onChange={(v) => { setEdited(true); setGpu(Number(v) || 75) }} />
           </SettingRow>
         </Stack>
       )}
@@ -124,7 +142,7 @@ export function Fans() {
         changes={startChanges(cpu, gpu)}
         confirmLabel="Start test"
         restorePointOption={false}
-        onConfirm={async () => { await api.fanStartTest({ game, cpuTarget: cpu, gpuTarget: gpu }); await refresh() }}
+        onConfirm={async () => { await api.fanStartTest({ load, cpuTarget: cpu, gpuTarget: gpu }); await refresh() }}
       />
     </Stack>
   )
