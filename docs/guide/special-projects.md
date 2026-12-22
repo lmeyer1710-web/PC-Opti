@@ -1,4 +1,3 @@
-<!-- Desk sonar (#66) is still open. The rest below "Planned" have no code yet. -->
 # Special projects
 
 Special projects are the fringe tools: things your PC's own hardware can do that most people don't know about, like the WiFi radar. They are fun and sometimes useful, but they are not measuring instruments. Every one is labelled as **preview** or **experimental** and says what it can't do.
@@ -26,12 +25,10 @@ Special projects are the fringe tools: things your PC's own hardware can do that
 ### WiFi radar
 Senses movement near the PC from how your Wi-Fi signal wobbles. See [WiFi radar](radar.md). Limits: it senses movement, not people, and can false-alarm on a noisy link.
 
-## Built, not in a release yet
+## Built, arriving in the next release
 
 ### Block City
 A small voxel city used as a GPU load test for the fan test. See [Block City](block-city.md). Limits: a load test, not a score; its FPS says nothing about real games.
-
-## In an open PR (experimental)
 
 ### Desk sonar
 Uses a tone above most people's hearing from your speaker and the microphone to notice movement near the desk. See [Desk sonar](desk-sonar.md). Limits: depends on speaker, mic and room; pets can hear the tone; headphones don't work; a still person can look like an empty room.

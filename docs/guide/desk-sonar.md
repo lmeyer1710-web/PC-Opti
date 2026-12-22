@@ -1,4 +1,4 @@
-> **Not released yet.** Desk sonar is in an open pull request (#66) and is not in the app today.
+> Built and on main; arrives in the next release.
 
 # Desk sonar (experimental)
 

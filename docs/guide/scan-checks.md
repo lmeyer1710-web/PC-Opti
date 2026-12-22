@@ -1,6 +1,5 @@
-> **Partly released.** The GPU slowdown check and the slower-startup check are on main (not yet in a release). **Drive health** (PR #52) has not landed: that section describes a check that doesn't exist in the app today.
+> These checks are on main and arrive in the next release.
 
-<!-- Drive health needs PR #52. -->
 # Checks the scan makes
 
 The scan reads facts from your PC and applies fixed rules to them. Each rule says what it saw and how sure it is. A rule that can't read what it needs says "not checked" instead of passing.

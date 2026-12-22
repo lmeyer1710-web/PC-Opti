@@ -21,6 +21,10 @@ Find it on a game's own page under **Games** (in the command-center layout), or 
 3. The panel lists, per file: the version and hash now, the version and hash it would become, where the new copy comes from, and the folder the backup goes to.
 4. Tick the files you want and press **Replace N files**.
 
+## When a swap is undone behind your back
+
+Steam's "verify files" or a game update can put the old file back. Lathe can notice that a swapped file has been reverted and offer to apply the swap again. It never does it silently.
+
 ## Restoring
 
 Under **Restore** on the same screen, each backup shows the game, the file, the date and the old version, with **Restore**.
