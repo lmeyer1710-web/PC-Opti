@@ -6,6 +6,7 @@ import { sampleCrashes, type CrashGroup } from "@/lib/crashes"
 import { getAutoFixLevel, sampleReport, setAutoFixLevel, stepNames, type AutoFixLevel, type ScanFinding, type ScanOptions, type ScanReport, type Scenario } from "@/lib/scan"
 import { sampleBackups, sampleUpgrades, type GameUpgrade, type UpgradeBackup } from "@/lib/upgrades"
 import { scenarioParam } from "@/lib/nav"
+import { sampleShortcuts, type SettingsShortcut } from "@/lib/settingsLinks"
 
 export type Risk = "low" | "medium" | "high"
 export type TweakStatus = "applied" | "not-applied" | "unavailable"
@@ -893,7 +894,7 @@ export const api = {
     const g = upgradeState.find((x) => x.gameId === gameId)
     const f = g?.files.find((x) => x.file === file)
     if (!g || !f?.offer) return
-    backupState = [{ id: `b${Date.now()}`, gameName: g.name, file, time: new Date().toISOString(), backedUpVersion: f.version, canRestore: true, note: null }, ...backupState]
+    backupState = [{ id: `b${Date.now()}`, gameId: g.gameId, reverted: false, state: "inPlace", gameName: g.name, file, time: new Date().toISOString(), backedUpVersion: f.version, canRestore: true, note: null }, ...backupState.filter((b) => !(b.gameId === g.gameId && b.file === file))]
     f.version = f.offer.newVersion
     f.sha256 = f.offer.newSha256
     f.offer = null
@@ -912,6 +913,13 @@ export const api = {
   async getCrashGroups(): Promise<CrashGroup[]> {
     if (isTauri()) return call<CrashGroup[]>("scan_crash_groups")
     return sampleCrashes.map((c) => ({ ...c }))
+  },
+
+  // Windows Settings pages Lathe can open (open-only). The UI sends an id; the address lives in the app.
+  async getSettingsShortcuts(): Promise<SettingsShortcut[]> { return isTauri() ? call<SettingsShortcut[]>("get_settings_shortcuts") : sampleShortcuts.map((s) => ({ ...s })) },
+  async openSettingsPage(id: string): Promise<void> {
+    if (isTauri()) { await call("open_settings_page", { id }); return }
+    throw new Error("Windows Settings opens only in the desktop app.")
   },
 
   async revert(id: string): Promise<void> {

@@ -3,6 +3,7 @@ import { useEffect, useState } from "react"
 import { Avatar, Button, Grid, Group, NavLink, Stack, Switch, Text, Title } from "@mantine/core"
 import { CrashCards } from "@/components/CrashCards"
 import { GameUpgradeSection } from "@/components/GameUpgradeSection"
+import { SettingsShortcuts } from "@/components/SettingsShortcuts"
 import { PageHeader } from "@/components/PageHeader"
 import { UpgradePreview } from "@/components/UpgradePreview"
 import { notifications } from "@mantine/notifications"
@@ -166,7 +167,12 @@ export function Profiles() {
               </Stack>
               <Stack gap="sm">
                 <Title order={3}>Upgrades</Title>
-                <GameUpgradeSection upgrade={gameUpgrade} backups={gameBackups} onPreview={setPreviewing} onRestore={restoreUpgrade} sample={!isTauri()} />
+                <GameUpgradeSection upgrade={gameUpgrade} backups={gameBackups} onPreview={setPreviewing} onRestore={restoreUpgrade} onReapply={() => gameUpgrade && setPreviewing(gameUpgrade)} sample={!isTauri()} />
+              </Stack>
+              <Stack gap="sm">
+                <Title order={3}>Windows settings</Title>
+                <Text size="sm" c="dimmed">Pages in Windows Settings that matter for games. Lathe opens them and changes nothing.</Text>
+                <SettingsShortcuts />
               </Stack>
             </Stack>
           )}

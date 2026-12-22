@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vitest"
 import { render } from "@/test/render"
 import * as stories from "./GameUpgradeSection.stories"
 
-const { WithOffer, OnlineGame, NothingFound, WithBackups, Sample } = composeStories(stories)
+const { WithOffer, OnlineGame, NothingFound, WithBackups, Reverted, Sample } = composeStories(stories)
 
 describe("GameUpgradeSection", () => {
   it("shows the files and opens the preview", () => {
@@ -30,5 +30,11 @@ describe("GameUpgradeSection", () => {
   it("labels invented files as sample data", () => {
     render(<Sample />)
     expect(screen.getByText("Sample data, not from this PC")).toBeTruthy()
+  })
+  it("offers Apply again when a swap was undone, and hands it to the screen to preview", () => {
+    const onReapply = vi.fn()
+    render(<Reverted onReapply={onReapply} />)
+    fireEvent.click(screen.getByRole("button", { name: "Apply again" }))
+    expect(onReapply).toHaveBeenCalled()
   })
 })
