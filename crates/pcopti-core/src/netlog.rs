@@ -42,13 +42,13 @@ pub struct Log {
 }
 
 impl Log {
-    /// Adds a sample and drops the oldest when full. A sample older than the newest one
-    /// (the clock went back) is ignored, so the log stays in order.
+    /// Adds a sample in time order and drops the oldest when full. Nothing is thrown away because
+    /// the clock moved: a sample stamped in the future (a wrong date at boot) stays where it sorts
+    /// and `summarize_to` ignores anything later than now, so readings taken after the clock was
+    /// corrected are kept.
     pub fn push(&mut self, s: Sample) {
-        if self.samples.last().is_some_and(|l| s.t < l.t) {
-            return;
-        }
-        self.samples.push(s);
+        let at = self.samples.partition_point(|x| x.t <= s.t);
+        self.samples.insert(at, s);
         if self.samples.len() > MAX_SAMPLES {
             let extra = self.samples.len() - MAX_SAMPLES;
             self.samples.drain(..extra);
@@ -235,7 +235,12 @@ pub struct Summary {
 }
 
 pub fn summarize(log: &Log, since: u64) -> Summary {
-    let part: Vec<Sample> = log.samples.iter().copied().filter(|s| s.t >= since).collect();
+    summarize_to(log, since, u64::MAX)
+}
+
+/// Like `summarize`, but ignores samples stamped after `now` (they came from a wrong clock).
+pub fn summarize_to(log: &Log, since: u64, now: u64) -> Summary {
+    let part: Vec<Sample> = log.samples.iter().copied().filter(|s| s.t >= since && s.t <= now).collect();
     let outs = outages(&part);
     let mut notes: Vec<(u64, String)> = outs.iter().map(|o| (o.start, where_text(o).to_string())).collect();
     notes.sort_by(|a, b| b.0.cmp(&a.0));
@@ -249,6 +254,20 @@ mod tests {
 
     fn s(t: u64, router: Probe, internet: Probe) -> Sample {
         Sample { t, router, internet }
+    }
+
+    #[test]
+    fn a_clock_that_jumped_forward_and_was_corrected_does_not_swallow_later_samples() {
+        let mut l = Log::default();
+        l.push(s(1000, Reply(10), Reply(20)));
+        l.push(s(9_000_000, Reply(10), Reply(20)));
+        l.push(s(1010, Reply(10), Reply(20)));
+        l.push(s(1020, Reply(10), Reply(20)));
+        let times: Vec<u64> = l.samples.iter().map(|x| x.t).collect();
+        assert_eq!(times, [1000, 1010, 1020, 9_000_000]);
+        let sum = summarize_to(&l, 0, 1100);
+        assert_eq!(sum.router.sent, 3, "the wrong-clock sample is not shown");
+        assert_eq!(sum.last, Some(1020));
     }
 
     #[test]
