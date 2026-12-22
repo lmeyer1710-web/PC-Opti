@@ -17,7 +17,7 @@ const API: &str = "https://api.github.com/repos/lmeyer1710-web/PC-Opti";
 const MAX_JSON_BYTES: u64 = 4 * 1024 * 1024;
 
 #[allow(deprecated)] // the ring provider has no post-quantum key exchange; that is fine for plain downloads
-fn agent() -> ureq::Agent {
+pub(crate) fn agent() -> ureq::Agent {
     use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
     let tls = TlsConfig::builder()
         .provider(TlsProvider::Rustls)

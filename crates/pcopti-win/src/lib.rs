@@ -10,6 +10,7 @@ pub mod fans;
 pub mod games;
 pub mod gpu_pref;
 pub mod health;
+pub mod known_list;
 pub mod launch;
 pub mod power_plan;
 pub mod powershell;

@@ -13,6 +13,7 @@ mod crashes;
 mod diagnosis;
 mod fact;
 mod known_report;
+pub mod known_download;
 pub mod known_issues;
 mod rules;
 mod view;
