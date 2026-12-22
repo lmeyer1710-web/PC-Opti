@@ -75,6 +75,7 @@ fn a_read_fact_that_no_rule_looks_at_is_never_counted_as_passed() {
     assert_eq!(passed2, passed, "facts without a rule must not raise the passed count");
     assert_eq!(not_eval2, not_eval + 3, "they are listed as collected, not evaluated");
     assert!(!r.evaluated.iter().any(|id| id.starts_with("zz.no_rule")));
+    assert!(!r.evaluated.iter().any(|id| id == "sys.cpu.name"), "being required to exist is not being judged");
 }
 
 #[test]

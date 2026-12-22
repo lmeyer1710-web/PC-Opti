@@ -58,9 +58,9 @@ pub fn evaluate_touching(file: &FactFile, now: Time) -> (Report, Vec<String>) {
         }
     }
     let fixes = automatic_fixes(&f, &findings);
-    let not_checked = not_checked(&f);
-    // Taken last, so the facts that the fix test and the not-checked list looked at count as looked at too.
+    // Taken before the not-checked list is built: listing what could not be read is not judging it.
     let touched = f.touched();
+    let not_checked = not_checked(&f);
     (Report { automatic_fixes: fixes, not_checked, findings, evaluated: touched.clone() }, touched)
 }
 
@@ -432,7 +432,7 @@ fn not_checked(f: &Facts) -> Vec<String> {
     let wifi = f.number("wifi.adapter_count") != Some(0);
     let mut out: Vec<String> = f.unread_ids();
     for id in REQUIRED.iter().chain(if wifi { REQUIRED_WIFI } else { &[] }.iter()) {
-        if f.get(id).is_none() {
+        if !f.exists(id) {
             out.push(id.to_string());
         }
     }

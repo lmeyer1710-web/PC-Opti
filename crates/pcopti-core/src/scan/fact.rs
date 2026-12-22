@@ -115,6 +115,11 @@ impl<'a> Facts<'a> {
         Some(*fact)
     }
 
+    /// Whether the scan holds this fact at all. Like `unread_ids`, it does not count as looking at the fact.
+    pub fn exists(&self, id: &str) -> bool {
+        self.by_id.contains_key(id)
+    }
+
     /// Ids of facts that were not read. Does not count as looking at them: it is how the report lists what it could not check.
     pub fn unread_ids(&self) -> Vec<String> {
         self.by_id.iter().filter(|(_, x)| !x.state.is_read()).map(|(id, _)| id.to_string()).collect()
