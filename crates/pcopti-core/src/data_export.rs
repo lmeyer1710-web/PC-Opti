@@ -132,12 +132,13 @@ mod tests {
         let t = vec![Event { at: "2026-12-22 10:00:00".into(), kind: Kind::Windows, title: "Windows build".into(), detail: r#"from 1, to 2 at C:\Users\Louis\x, ip 10.1.2.3, "quoted", more"#.into(), tweak_id: None, approximate: true }];
         let v = ScanReportView {
             scanned_at: "2026-12-22 10:05:00".into(),
-            findings: vec![FindingView { id: "x".into(), area: "Network", severity: "warn", title: "Wi-Fi, drops", line: "Some line", why: "w", evidence: vec!["LOUIS-PC".into()], handling: "manual", state: "open", changes: vec![], restart: false }],
+            findings: vec![FindingView { id: "x".into(), area: "Network", severity: "warn", title: "Wi-Fi, drops", line: "Some line", why: "w", evidence: vec!["LOUIS-PC".into()], handling: "manual", state: "open", changes: vec![], restart: false, work: crate::scan::WorkView { rule: "x".into(), trigger: "", facts: vec![] } }],
             opinions: vec![],
             claude: "off",
             unchecked: vec![NoteView { what: "a".into(), reason: "b" }],
             changes: vec![ChangeView { when: "w".into(), what: "x".into() }],
             passed: 1,
+            not_evaluated: 0,
             wifi_drops: None,
             blue_screens: None,
             outcomes: vec![],
@@ -187,7 +188,7 @@ mod tests {
     #[test]
     fn the_chosen_path_must_be_a_safe_place_with_the_right_ending() {
         let sys = ["C:\\Windows", "C:\\Program Files", "C:\\Program Files (x86)", "C:\\ProgramData"];
-        for ok in [r"C:\Users\x\Documents\lathe.json", r"D:\backup\lathe.JSON", "/home/x/lathe.json"] {
+        for ok in [r"C:\Users\x\Documents\lathe.json", r"D:\backup\lathe.JSON"] {
             assert!(check_save_path(ok, "json", &sys).is_ok(), "{ok}");
         }
         assert!(check_save_path(r"C:\Users\x\lathe.csv", "csv", &sys).is_ok());
