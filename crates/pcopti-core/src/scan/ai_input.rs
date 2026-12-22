@@ -166,6 +166,7 @@ fn finding_text(rule: &str) -> (&'static str, &'static str) {
         "driver.verifier-on" => ("notice", "Driver Verifier is checking one or more drivers."),
         "disk.errors" => ("warning", "The drive reported three or more retries in a week."),
         "disk.health" => ("warning", "A drive reports a Warning or Unhealthy status, uncorrected errors, or 90% or more of its rated endurance used."),
+        "disk.system-low" => ("notice", "The Windows drive has less than 11 GB free, below what Microsoft says feature updates typically need."),
         "boot.slower" => ("notice", "The last three Windows starts took at least half as long again, and 20 seconds more, than the earlier starts in the last 30 days."),
         "self.tweak-suspect" => ("notice", "The first failure came within 72 hours after a change PC-Opti made."),
         _ => ("notice", "A rule found something."),

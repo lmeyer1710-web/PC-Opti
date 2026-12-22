@@ -255,6 +255,18 @@ fn media_errors_or_worn_out_drives_are_findings_with_their_own_evidence() {
 }
 
 #[test]
+fn a_nearly_full_windows_drive_is_a_finding_and_an_unread_one_is_not() {
+    let free = |gb: i64| run(&file(json!([{"id":"disk.system_free_gb","state":"ok","value":gb}])));
+    let r = free(10);
+    assert_eq!(rules(&r), ["disk.system-low"]);
+    assert_eq!(r.findings[0].evidence, ["disk.system_free_gb"]);
+    assert!(free(11).findings.is_empty(), "11 GB is the top of Microsoft's range, so it is not below it");
+    assert!(free(250).findings.is_empty());
+    let unread = run(&file(json!([{"id":"disk.system_free_gb","state":"denied","value":null}])));
+    assert!(unread.findings.is_empty(), "an unreadable drive is not a low drive");
+}
+
+#[test]
 fn unknown_health_is_not_checked_not_fine() {
     let f = file(json!([{"id":"disk.health#disk-1","state":"denied","value":null}]));
     let r = run(&f);

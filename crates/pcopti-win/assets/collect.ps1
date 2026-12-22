@@ -288,6 +288,13 @@ $Collectors['system'] = {
   try { Add-Fact 'sys.has_battery' ([bool](@(Get-CimInstance Win32_Battery -Property Availability).Count -gt 0)) 'ok' 'cim:Win32_Battery' 'send' }
   catch { Add-Fact 'sys.has_battery' $null (Get-FailState $_) 'cim:Win32_Battery' 'send' }
 
+  try {
+    $sd = $env:SystemDrive; if (-not $sd) { $sd = 'C:' }
+    $v = Get-CimInstance Win32_LogicalDisk -Filter "DeviceID='$sd'" -Property FreeSpace
+    if ($v -and $null -ne $v.FreeSpace) { Add-Fact 'disk.system_free_gb' ([long][math]::Floor($v.FreeSpace / 1GB)) 'ok' 'cim:Win32_LogicalDisk' 'send' }
+    else { Add-Fact 'disk.system_free_gb' $null 'unsupported' 'cim:Win32_LogicalDisk' 'send' }
+  } catch { Add-Fact 'disk.system_free_gb' $null (Get-FailState $_) 'cim:Win32_LogicalDisk' 'send' }
+
   try { Add-Value 'sys.boot_time' (Format-Utc (Get-CimInstance Win32_OperatingSystem -Property LastBootUpTime).LastBootUpTime) 'cim:Win32_OperatingSystem' }
   catch { Add-Fact 'sys.boot_time' $null (Get-FailState $_) 'cim:Win32_OperatingSystem' 'send' }
 }
@@ -777,7 +784,7 @@ $status = New-Object Collections.ArrayList
 # The facts each collector is meant to write. A trailing * matches the rest of the name. When a collector
 # fails or times out, these are what was not checked.
 $Owns = @{
-  'system' = @('sys.*')
+  'system' = @('sys.*', 'disk.system_free_gb')
   'logs' = @('log.oldest#*')
   'crash.events' = @('crash.unclean_restart', 'crash.bugcheck', 'crash.suspected_driver', 'crash.dump_problem', 'hw.thermal_shutdown', 'crash.unexpected_shutdown', 'crash.planned_shutdown', 'crash.dump_setup_failed', 'crash.dump_write_failed', 'hw.whea#*', 'gpu.timeout', 'gpu.driver_event#*', 'app.crash', 'app.hang', 'disk.event#*')
   'crash.files' = @('crash.dump_count', 'crash.dump#*', 'crash.full_dump_present', 'gpu.live_report_count')

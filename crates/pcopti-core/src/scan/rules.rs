@@ -51,7 +51,7 @@ pub fn evaluate_touching(file: &FactFile, now: Time) -> (Report, Vec<String>) {
     for rule in [
         crash_bugcheck, crash_power_loss, crash_freeze, crash_no_evidence, hw_whea_fatal, hw_whea_corrected, gpu_hang,
         gpu_tdr_override, gpu_throttle, wifi_driver_drops, wifi_after_sleep, wifi_power_saving, wifi_new_driver, net_upstream_down, svc_disabled,
-        boot_nondefault, driver_verifier_on, disk_errors, disk_health, boot_slower, self_tweak_suspect,
+        boot_nondefault, driver_verifier_on, disk_errors, disk_health, disk_system_low, boot_slower, self_tweak_suspect,
     ] {
         if let Some(x) = rule(&f) {
             findings.push(x);
@@ -354,6 +354,16 @@ fn disk_health(f: &Facts) -> Option<Finding> {
     }
     ev.sort();
     if ev.is_empty() { None } else { finding("disk.health", ev) }
+}
+
+/// Free space on the Windows drive, in whole GB, below what Microsoft says updates typically need: "feature updates
+/// require 6 GB - 11 GB or more of free space, while quality updates require 2 GB - 3 GB or more" (Microsoft Support,
+/// "Free up space for Windows updates", page read 2026-12-22). 11 GB is the top of the feature-update range. This says
+/// space is tight for updating, never that anything is broken or slow; a fact that could not be read does not fire.
+pub const SYSTEM_FREE_LOW_GB: i64 = 11;
+
+fn disk_system_low(f: &Facts) -> Option<Finding> {
+    if f.number("disk.system_free_gb").is_some_and(|gb| gb < SYSTEM_FREE_LOW_GB) { finding("disk.system-low", vec!["disk.system_free_gb".into()]) } else { None }
 }
 
 /// The first failure came within 72 hours after a change PC-Opti made. This is a flag to look, not a verdict.
