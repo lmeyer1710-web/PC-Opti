@@ -1,0 +1,44 @@
+[
+  {
+    "kind": "dlss-frame-generation",
+    "version": "310.9.16.0",
+    "sha256": "8d59d49b36410dd6b62fef2503a5871d347415bd85d943fa0848563a95dd50c7",
+    "source": "https://github.com/NVIDIA/DLSS/blob/v310.9.16/lib/Windows_x86_64/rel/nvngx_dlssg.dll",
+    "added": "2026-12-22"
+  },
+  {
+    "kind": "dlss-ray-reconstruction",
+    "version": "310.9.16.0",
+    "sha256": "b49435ae346f227feafe7bbe937d88277ea0ee7323975ec06488f377fdb46cee",
+    "source": "https://github.com/NVIDIA/DLSS/blob/v310.9.16/lib/Windows_x86_64/rel/nvngx_dlssd.dll",
+    "added": "2026-12-22"
+  },
+  {
+    "kind": "dlss-super-resolution",
+    "version": "310.9.16.0",
+    "sha256": "d00b5b0ab29c3ca101b70c3a5ecb3a01b7ef33766a3383a28a18623083e6123e",
+    "source": "https://github.com/NVIDIA/DLSS/blob/v310.9.16/lib/Windows_x86_64/rel/nvngx_dlss.dll",
+    "added": "2026-12-22"
+  },
+  {
+    "kind": "fsr-dx12",
+    "version": "1.0.1.41314",
+    "sha256": "12a5081257ec95b0b53ad51b4a87fb3c03f97fe0bbb59f9496968f8d50ef93a6",
+    "source": "https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/blob/v1.1.4/PrebuiltSignedDLL/amd_fidelityfx_dx12.dll",
+    "added": "2026-12-22"
+  },
+  {
+    "kind": "fsr-vk",
+    "version": "1.0.1.41314",
+    "sha256": "a1624cc4238fef046f30c4d80ce3f47be63fc5f5373f49e3ee9edb9960f54c78",
+    "source": "https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/blob/v1.1.4/PrebuiltSignedDLL/amd_fidelityfx_vk.dll",
+    "added": "2026-12-22"
+  },
+  {
+    "kind": "xess",
+    "version": "2.0.2.68",
+    "sha256": "251659dd84a3e84de67c886a4186e01f3eca49b00641906fe38bb6b807e5d5b7",
+    "source": "https://github.com/intel/xess/blob/v3.0.2/bin/libxess.dll",
+    "added": "2026-12-22"
+  }
+]

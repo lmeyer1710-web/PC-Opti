@@ -98,7 +98,7 @@ export function Fans() {
       {ready && !st.testRunning && (
         <Stack gap={0} maw={720}>
           <SettingRow label="Test with" hint={load === "game" ? "Start your game first and stay in one scene" : load === "gpu" ? "Opens a 3D window that loads the graphics card; keep it visible" : "Loads every CPU core"}>
-            <SegmentedControl size="xs" aria-label="Test load" value={load} onChange={(v) => setLoad(v as TestLoad)} data={[{ value: "cpu", label: "CPU stress" }, { value: "gpu", label: "3D stress test" }, { value: "game", label: "My game" }]} />
+            <SegmentedControl size="xs" aria-label="Test load" value={load} onChange={(v) => setLoad(v as TestLoad)} data={[{ value: "cpu", label: "CPU stress" }, { value: "gpu", label: "Block City (3D)" }, { value: "game", label: "My game" }]} />
           </SettingRow>
           <SettingRow label="CPU target" labelFor="cpu-t" hint={why?.cpu}>
             <NumberInput id="cpu-t" w={110} suffix=" °C" min={60} max={90} value={cpu} onChange={(v) => { setEdited(true); setCpu(Number(v) || 80) }} />
