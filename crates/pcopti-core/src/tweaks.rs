@@ -136,6 +136,17 @@ pub fn repair_defs() -> Vec<TweakDef> {
     ]
 }
 
+/// The value Windows itself uses when nobody has set this one, where that is a documented fixed value. Most of
+/// these settings have no such value (Windows decides by hardware), and for those this is `None` and Lathe offers
+/// no reset.
+pub fn known_default(tweak_id: &str, op: &RegOp) -> Option<RegValue> {
+    match (tweak_id, op.name) {
+        ("transparency", "EnableTransparency") => Some(RegValue::Dword(1)),
+        ("dvr", "GameDVR_Enabled") | ("dvr", "AppCaptureEnabled") => Some(RegValue::Dword(1)),
+        _ => None,
+    }
+}
+
 pub fn find(id: &str) -> Option<TweakDef> {
     tweak_defs().into_iter().chain(repair_defs()).find(|t| t.id == id)
 }
