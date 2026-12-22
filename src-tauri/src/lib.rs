@@ -205,7 +205,7 @@ async fn fan_start_test(load: String, cpu_target: u32, gpu_target: u32) -> Resul
     blocking(move || pcopti_win::fans::start_test(&load, cpu_target, gpu_target)).await
 }
 
-/// Opens the 3D stress window (public/stress.html). Done here so the UI needs no extra window permission.
+/// Opens the 3D stress window (stress.html, built from src/stress). Done here so the UI needs no extra window permission.
 #[tauri::command]
 async fn open_stress_window(app: tauri::AppHandle) -> Result<(), String> {
     use tauri::Manager;
@@ -213,7 +213,7 @@ async fn open_stress_window(app: tauri::AppHandle) -> Result<(), String> {
         return w.show().map_err(|e| e.to_string());
     }
     tauri::WebviewWindowBuilder::new(&app, "stress", tauri::WebviewUrl::App("stress.html".into()))
-        .title("PC-Opti 3D stress test")
+        .title("Lathe Block City stress test")
         .inner_size(1280.0, 720.0)
         .build()
         .map(|_| ())
@@ -359,6 +359,12 @@ async fn restore_upgrade(id: String) -> Result<(), String> {
         pcopti_win::upscale_apply::restore(&b, &games, &running, &root)
     })
     .await
+}
+
+/// Sizes of the driver shader caches and whether this Windows can get shaders ahead of time. Read-only.
+#[tauri::command]
+async fn get_shader_cache() -> Result<pcopti_core::shader_cache::ShaderCacheReport, String> {
+    blocking(|| Ok(pcopti_win::shader_cache::scan())).await
 }
 
 /// Starts a scanned game through its store, or its exe from its own folder.
@@ -545,6 +551,7 @@ pub fn run() {
             fan_apply,
             fan_remove,
             scan_games,
+            get_shader_cache,
             get_game_upgrades,
             get_upgrade_backups,
             apply_upgrade,

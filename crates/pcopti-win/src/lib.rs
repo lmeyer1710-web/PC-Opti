@@ -11,6 +11,7 @@ pub mod powershell;
 pub mod procs;
 pub mod restore;
 pub mod secret;
+pub mod shader_cache;
 pub mod system;
 pub mod updater;
 pub mod upscale_apply;
