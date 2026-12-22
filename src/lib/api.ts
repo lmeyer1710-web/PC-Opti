@@ -1023,7 +1023,7 @@ export const api = {
 
   async getSelfCost(): Promise<SelfCost> {
     if (isTauri()) return call<SelfCost>("get_self_cost")
-    return { processes: 4, memoryMb: 212, cpuPercent: 0.4, memoryBudgetMb: 400, cpuBudgetPercent: 2, overBudget: false, sample: true }
+    return { processes: 4, memoryMb: 212, cpuPercent: 0.4, memoryBudgetMb: 600, cpuBudgetPercent: 2, overBudget: false, sample: true }
   },
   async getSettings(): Promise<Settings> {
     // The game watcher switch lives in the backend, which is what actually obeys it.

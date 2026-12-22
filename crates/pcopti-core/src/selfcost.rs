@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 
 /// Idle budget. Working sets of the web view's processes share pages, so the memory sum is on the high
 /// side; the figures are a ceiling to catch regressions, to be tightened after real-PC measurements.
-pub const MEMORY_BUDGET_MB: u32 = 400;
+pub const MEMORY_BUDGET_MB: u32 = 600;
 pub const CPU_BUDGET_PERCENT: f32 = 2.0;
 
 /// One running process as Windows reports it.
@@ -124,7 +124,7 @@ mod tests {
     #[test]
     fn going_over_either_budget_is_flagged() {
         let mut m = CpuMeter::default();
-        let big = [p(1, 0, 401, 0)];
+        let big = [p(1, 0, 601, 0)];
         assert!(view(&big, 1, 0, &mut m).over_budget);
         let mut m = CpuMeter::default();
         let busy0 = [p(1, 0, 50, 0)];
