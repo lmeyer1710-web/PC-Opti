@@ -373,6 +373,34 @@ async fn launch_game(id: String) -> Result<(), String> {
     blocking(move || pcopti_win::launch::launch(&scanned_game(&id)?)).await
 }
 
+/// Times DNS lookups on this PC and says whether a faster server is worth offering. Changes nothing.
+#[tauri::command]
+async fn dns_measure() -> Result<serde_json::Value, String> {
+    blocking(|| {
+        let (cur, verdict, tried) = pcopti_win::dns::measure()?;
+        Ok(serde_json::json!({
+            "adapter": cur.name,
+            "currentServers": cur.servers,
+            "verdict": verdict,
+            "timings": tried,
+            "hasBackup": pcopti_win::dns::saved_backup().is_some(),
+        }))
+    })
+    .await
+}
+
+/// Switches to one of Lathe's own DNS servers after saving the current setting.
+#[tauri::command]
+async fn dns_apply(candidate: String) -> Result<(), String> {
+    blocking(move || pcopti_win::dns::apply(&candidate)).await
+}
+
+/// Puts the saved DNS setting back.
+#[tauri::command]
+async fn dns_restore() -> Result<(), String> {
+    blocking(pcopti_win::dns::restore).await
+}
+
 fn icon_cache_file(g: &FoundGame) -> PathBuf {
     // The exe's size and time are part of the key, so a game update with a new icon is re-read.
     let stamp = std::fs::metadata(std::path::Path::new(&g.install_dir).join(&g.exe))
@@ -557,6 +585,9 @@ pub fn run() {
             apply_upgrade,
             restore_upgrade,
             launch_game,
+            dns_measure,
+            dns_apply,
+            dns_restore,
             game_icon,
             watcher_status,
             watcher_set_profiles,
