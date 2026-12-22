@@ -36,6 +36,8 @@ A fresh install shows nothing. Someone who already had PC-Opti's data folder but
 - **Transport.** HTTPS with rustls and the bundled Mozilla root certificates (no OpenSSL, no Windows certificate store). Plain HTTP is never used.
 - **Privacy.** Plain GET requests. The only thing sent that identifies anything is the `User-Agent` `PC-Opti-updater/<version>`, which GitHub requires. No machine or user data.
 
+- **Signature.** Once a public key is built in, the installer must have a valid `<installer>.sig` (Ed25519, key kept off GitHub), or it is refused. See `docs/signed-updates.md`. No key is built in yet, so this is not enforced today.
+
 Limits to know:
 
 - **The installer is not code-signed**, and there is no signing key as with `tauri-plugin-updater`. The digest comes from the same GitHub account that hosts the file, so it protects against a corrupt or truncated download and against a tampered CDN, **not** against someone who controls the repository's releases. Whoever can publish a release can ship code to every install. Protect the GitHub account (2FA) and release permissions accordingly. Moving to signed updates later means generating a key, storing it as a repository secret, and switching to the Tauri updater plugin.
