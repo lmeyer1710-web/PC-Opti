@@ -41,19 +41,19 @@ jobs:
           tagName: ${{ github.ref_type == 'tag' && github.ref_name || 'v__VERSION__' }}
           releaseName: Lathe v__VERSION__ (preview)
           releaseBody: |
-            **Lathe v0.9.0 (preview)**
+            **Lathe v0.9.1 (preview)**
 
-            The first automatic fixes, a check on whether a tweak really helped, safer updates and fan control, and many new read-only checks. Still a preview, and most of it has not run on a real PC yet.
+            A round of navigation, accessibility and safety work on top of 0.9.0. Still a preview, and most of it has not run on a real PC yet.
 
-            - **Automatic fixes (new):** after a scan, Lathe can fix up to four wrong settings (crash recording off, and the DHCP Client, DNS Client and Windows Event Log services set to Disabled). It never fixes anything on the first scan of a PC, makes a restore point first, waits while a game runs, logs every change and gives each an Undo. Choose how much it does under Settings > Scanning > Automatic fixes.
-            - **Optimizations are more honest:** most tweaks are now shown as advice only, because no measured benefit was found. Three can still be applied (Game Mode on, windowed-game optimizations, multiplane overlay off).
-            - **New checks and screens:** a Timeline of what changed since it was fine, drive health, slower startups, GPU slowdown, Home dashboard, Game upgrades, Desk sonar (experimental) and a first-run welcome. Settings shows what Lathe itself uses (memory and CPU).
-            - **Benchmarks:** the desktop app cannot record frame rates yet and says so. "Did it help?" is groundwork only.
-            - **Block City:** the simple voxel city that replaces the old 3D stress test.
-            - **Safer updates and fan control:** update installers can be verified by signature (the signing key is not built in yet, so this is not enforced), the fan task runs from a locked folder with its script verified, and uninstalling removes it.
-            - **Faster and easier to use:** keyboard-reachable sidebar, quieter charts for screen readers, screens and charts load on demand, long change logs draw 100 at a time.
+            - **Easier to find your way:** the sidebar is grouped by what you are doing, with a Home screen and a Games hub that now holds the game upgrades.
+            - **What's new since your last scan:** a strip on Home shows what changed.
+            - **More read-only checks:** which graphics card each game uses (hybrid-GPU), VRAM headroom, and a warning when a fan, lighting or mod-manager program may clash with a tweak. A failed check now writes one readable line to Lathe's log.
+            - **Safer:** Lathe refuses a game file that resolves outside its folder, every tweak is proven to undo back to the exact baseline in tests, and the build checks dependencies for exploited advisories.
+            - **Accessibility:** every dialog's close button now has a name for screen readers.
+            - **Block City:** new models and an on-screen display for the voxel test city.
+            - **Also in 0.9.0 but missing from its notes:** an optional tray icon (off by default), driver and BIOS awareness, a power plan view, a disk size report and re-applying a reverted game-file swap.
 
-            Still a preview: the installer isn't code-signed, so Windows SmartScreen will say "Windows protected your PC" (click **More info**, then **Run anyway**). Installed 0.6.x to 0.8.0 can't update themselves, so install this version by hand. Automatic update install stays off by default. Check the log and use Undo or a restore point if anything looks wrong.
+            Still a preview: the installer isn't code-signed, so Windows SmartScreen will say "Windows protected your PC" (click **More info**, then **Run anyway**). Benchmarks still can't record frame rates, and most tweaks are advice only. Install 0.9.0 and 0.9.1 by hand; automatic update install stays off by default. Check the log and use Undo or a restore point if anything looks wrong.
           releaseDraft: false
           prerelease: true
       # Provenance: GitHub signs a statement that these exact files were built by this workflow from this commit.
