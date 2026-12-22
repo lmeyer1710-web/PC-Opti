@@ -400,6 +400,8 @@ pub fn run() {
         .setup(|app| {
             // The updater reads its saved state first, before anything else writes to the data folder.
             updater::start(app.handle().clone());
+            // An earlier restore point call may have been killed before it put its setting back.
+            std::thread::spawn(|| { let _ = restore::repair(); });
             watcher::start(app.handle().clone());
             Ok(())
         })

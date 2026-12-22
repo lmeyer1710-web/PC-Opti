@@ -52,28 +52,34 @@ pub fn list() -> Result<Vec<RestorePoint>, String> {
     Ok(v)
 }
 
-/// Windows normally refuses a second restore point within 24 hours, silently. The limit is
-/// lifted for this one call and the previous setting is put back afterwards.
+/// Where the old restore point setting is recorded while it is lifted. Next to the app's other data.
+fn marker() -> std::path::PathBuf {
+    crate::powershell::fans_dir().parent().map(|p| p.join("restore-frequency.json")).unwrap_or_else(|| "restore-frequency.json".into())
+}
+
+/// Puts back the restore point setting if an earlier run was killed before it could. Run at every start.
+pub fn repair() -> Result<(), String> {
+    pcopti_core::restore_frequency::put_back(&mut crate::winreg_impl::WinRegistry, &marker())
+}
+
+/// Windows normally refuses a second restore point within 24 hours, silently. The limit is lifted for this one
+/// call and the previous setting is put back afterwards. The old value is written to a marker file first, so a
+/// killed process cannot leave it at 0: `repair` restores it at the next start.
 pub fn create(description: &str) -> Result<(), String> {
-    let script = format!(
-        r#"$k='HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\SystemRestore'
-$old=(Get-ItemProperty $k -Name SystemRestorePointCreationFrequency -ErrorAction SilentlyContinue).SystemRestorePointCreationFrequency
-Set-ItemProperty $k -Name SystemRestorePointCreationFrequency -Value 0 -Type DWord
-try {{
-  Checkpoint-Computer -Description {} -RestorePointType MODIFY_SETTINGS -ErrorAction Stop
-}} finally {{
-  if ($null -eq $old) {{ Remove-ItemProperty $k -Name SystemRestorePointCreationFrequency -ErrorAction SilentlyContinue }}
-  else {{ Set-ItemProperty $k -Name SystemRestorePointCreationFrequency -Value $old -Type DWord }}
-}}"#,
-        quote(description)
-    );
-    powershell::run(&script).map(|_| ()).map_err(|e| {
+    let m = marker();
+    pcopti_core::restore_frequency::lift(&mut crate::winreg_impl::WinRegistry, &m)?;
+    let script = format!("Checkpoint-Computer -Description {} -RestorePointType MODIFY_SETTINGS -ErrorAction Stop", quote(description));
+    let made = powershell::run(&script).map(|_| ()).map_err(|e| {
         if e.to_lowercase().contains("disabled") || e.to_lowercase().contains("system restore") {
             "System Protection is off for C:. Turn it on in Windows Settings > System > About > System protection, then try again.".to_string()
         } else {
             e
         }
-    })
+    });
+    // Always put it back, whether or not the point was made. A failure here is reported, but never hides a failure above.
+    let back = pcopti_core::restore_frequency::put_back(&mut crate::winreg_impl::WinRegistry, &m);
+    made?;
+    back
 }
 
 /// Restarts Windows and rolls system settings back to the given point. Only called after the confirmation dialog.
