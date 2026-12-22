@@ -5,7 +5,9 @@ import { useDisclosure } from "@mantine/hooks"
 import { Metric } from "@/components/Metric"
 import { PageHeader } from "@/components/PageHeader"
 import { TrendChart } from "@/components/TrendChart"
-import { api, type SystemInfo, type SystemScore } from "@/lib/api"
+import { api, type LogEntry, type SystemInfo, type SystemScore } from "@/lib/api"
+import { kindLabel, shortTarget } from "@/components/ChangeList"
+import { when } from "@/lib/format"
 import { go } from "@/lib/nav"
 import { useTelemetry } from "@/lib/useTelemetry"
 
@@ -13,6 +15,7 @@ export function Overview() {
   const history = useTelemetry()
   const [sys, setSys] = useState<SystemInfo | null>(null)
   const [score, setScore] = useState<SystemScore | null>(null)
+  const [recent, setRecent] = useState<LogEntry[]>([])
   const [breakdown, { toggle: toggleBreakdown }] = useDisclosure(false)
   const [sensors, { toggle: toggleSensors }] = useDisclosure(false)
 
@@ -20,6 +23,7 @@ export function Overview() {
     const fail = (e: unknown) => notifications.show({ color: "red", title: "Couldn't read your system", message: String(e) })
     api.getSystemInfo().then(setSys).catch(fail)
     api.getScore().then(setScore).catch(() => undefined)
+    api.getLog().then((l) => setRecent(l.filter((e) => !e.reverted).slice(0, 3))).catch(() => undefined)
   }, [])
 
   const blank = { t: 0, cpuTemp: null, cpuLoad: null, cpuClock: null, gpuTemp: null, gpuLoad: null, gpuClock: null, ramUsedGb: null }
@@ -76,7 +80,7 @@ export function Overview() {
           unit="°"
           yDomain={[30, 90]}
         />
-        <Anchor size="sm" component="button" onClick={toggleSensors} w="fit-content">{sensors ? "Hide sensors" : "All sensors and drivers"}</Anchor>
+        <Anchor size="sm" component="button" onClick={toggleSensors} w="fit-content">{sensors ? "Hide sensors" : "Clocks, memory and driver versions"}</Anchor>
         <Collapse expanded={sensors}>
           <DataList withDivider labelWidth={160} maw={420}>
             <DataList.Item><DataList.ItemLabel>CPU clock</DataList.ItemLabel><DataList.ItemValue>{now.cpuClock == null ? "–" : `${(now.cpuClock / 1000).toFixed(2)} GHz`}</DataList.ItemValue></DataList.Item>
@@ -88,6 +92,26 @@ export function Overview() {
           </DataList>
         </Collapse>
       </Stack>
+
+      {recent.length > 0 && (
+        <Stack gap="md">
+          <Group justify="space-between">
+            <Title order={2}>Last changes</Title>
+            <Anchor size="sm" component="button" onClick={() => go("restore")}>All changes and restore points</Anchor>
+          </Group>
+          <DataList withDivider labelWidth={160} maw={620}>
+            {recent.map((e) => (
+              <DataList.Item key={e.id}>
+                <DataList.ItemLabel>{when(e.time)}</DataList.ItemLabel>
+                <DataList.ItemValue>
+                  <Text size="sm" span title={`${kindLabel[e.area]}: ${e.target}`}>{shortTarget(e.target)}</Text>
+                  <Text size="sm" span c="dimmed"> {e.from} → {e.to}</Text>
+                </DataList.ItemValue>
+              </DataList.Item>
+            ))}
+          </DataList>
+        </Stack>
+      )}
     </Stack>
   )
 }

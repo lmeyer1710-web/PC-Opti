@@ -1,6 +1,6 @@
 import { RowAction } from "@/components/RowAction"
 import { useEffect, useRef, useState } from "react"
-import { Alert, Anchor, Button, Collapse, Popover, Stack, Table, Text } from "@mantine/core"
+import { Alert, Anchor, Button, Collapse, Group, Popover, Stack, Table, Text } from "@mantine/core"
 import { useDisclosure } from "@mantine/hooks"
 import { notifications } from "@mantine/notifications"
 import { ChangeDialog } from "@/components/ChangeDialog"
@@ -126,7 +126,7 @@ function QuickCheck({ onFullScan }: { onFullScan?: () => void }) {
         title="Health check"
         context={context}
         actions={<>
-          <Button variant="default" onClick={run} loading={checking}>Check again</Button>
+          <Button variant="subtle" onClick={run} loading={checking}>Check again</Button>
           {auto.length > 0 && <Button variant={onFullScan ? "default" : "filled"} onClick={() => setFixing(auto)}>Fix {auto.length} automatically</Button>}
           {onFullScan && <Button onClick={onFullScan}>Full scan</Button>}
         </>}
@@ -139,11 +139,13 @@ function QuickCheck({ onFullScan }: { onFullScan?: () => void }) {
           <Table.Tbody>
             {open.map((f) => (
               <Table.Tr key={f.id} bg={focus === f.id ? "var(--mantine-color-dark-6)" : undefined}>
-                <Table.Td w="58%">
-                  <Text size="sm" fw={500}>{f.check}</Text>
-                  <Text size="sm" c="dimmed">{f.detail}</Text>
+                <Table.Td>
+                  <Group gap="sm" mb={2}>
+                    <Text size="sm" fw={500}>{f.check}</Text>
+                    <SeverityBadge severity={f.severity} />
+                  </Group>
+                  <Text size="sm" c="dimmed" maw={640}>{f.detail}</Text>
                 </Table.Td>
-                <Table.Td w="18%"><SeverityBadge severity={f.severity} /></Table.Td>
                 <Table.Td ta="right">
                   {f.fixKind === "auto" && <RowAction onClick={() => setFixing([f])}>Fix</RowAction>}
                   {f.fixKind === "bios" && <RowAction onClick={() => setBios(f)}>BIOS steps</RowAction>}
