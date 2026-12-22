@@ -18,10 +18,6 @@ const FILES: &[(&str, &str, bool)] = &[
     ("manual-games.json", "Games you added", false),
 ];
 
-fn leak(s: &'static str) -> &'static str {
-    s
-}
-
 /// What each data file takes. Files that are not there are left out.
 pub fn report(dir: &Path) -> Vec<Row> {
     FILES
@@ -34,7 +30,7 @@ pub fn report(dir: &Path) -> Vec<Row> {
                 serde_json::Value::Object(o) => o.values().find_map(|x| x.as_array().map(|a| a.len())),
                 _ => None,
             });
-            Some(Row { name: leak(name), label: leak(label), bytes: meta.len(), items, trimmable: *trimmable })
+            Some(Row { name, label, bytes: meta.len(), items, trimmable: *trimmable })
         })
         .collect()
 }
