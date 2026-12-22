@@ -170,7 +170,27 @@ pub struct Outage {
 pub const MIN_OUTAGE: u32 = 3;
 
 /// Every outage in `samples`. Skipped probes neither start nor end one.
+///
+/// A run of lost router probes while the internet probe answered is not an outage: many routers ignore or
+/// rate-limit pings while the connection works. Those runs are listed by `router_quiet` instead, and never counted.
 pub fn outages(samples: &[Sample]) -> Vec<Outage> {
+    let mut v = runs(samples);
+    v.retain(|o| !is_router_quiet(o));
+    v
+}
+
+fn is_router_quiet(o: &Outage) -> bool {
+    o.target == Target::Router && o.other_answered
+}
+
+/// Runs where the router did not answer but the internet did: probably a router that ignores pings.
+pub fn router_quiet(samples: &[Sample]) -> Vec<Outage> {
+    let mut v = runs(samples);
+    v.retain(is_router_quiet);
+    v
+}
+
+fn runs(samples: &[Sample]) -> Vec<Outage> {
     let mut out = Vec::new();
     for target in [Target::Router, Target::Internet] {
         let other = if target == Target::Router { Target::Internet } else { Target::Router };
@@ -205,7 +225,8 @@ pub fn where_text(o: &Outage) -> &'static str {
     match (o.target, o.other_answered) {
         (Target::Internet, true) => "The router answered while the internet did not. That points past your router: your provider or the line.",
         (Target::Internet, false) => "Neither the router nor the internet answered, so this PC probably lost its connection to the router.",
-        (Target::Router, _) => "This PC lost contact with the router. That points to Wi-Fi signal, the adapter, or the router itself.",
+        (Target::Router, false) => "This PC lost contact with the router. That points to Wi-Fi signal, the adapter, or the router itself.",
+        (Target::Router, true) => "The router did not answer these tests while the internet did, so the router may be ignoring them. Some routers do. This is not counted as an outage of your connection.",
     }
 }
 
@@ -242,7 +263,7 @@ pub fn summarize(log: &Log, since: u64) -> Summary {
 pub fn summarize_to(log: &Log, since: u64, now: u64) -> Summary {
     let part: Vec<Sample> = log.samples.iter().copied().filter(|s| s.t >= since && s.t <= now).collect();
     let outs = outages(&part);
-    let mut notes: Vec<(u64, String)> = outs.iter().map(|o| (o.start, where_text(o).to_string())).collect();
+    let mut notes: Vec<(u64, String)> = outs.iter().chain(router_quiet(&part).iter()).map(|o| (o.start, where_text(o).to_string())).collect();
     notes.sort_by(|a, b| b.0.cmp(&a.0));
     Summary { router: stats(&part, Target::Router), internet: stats(&part, Target::Internet), first: part.first().map(|s| s.t), last: part.last().map(|s| s.t), outages: outs, notes }
 }
@@ -323,11 +344,31 @@ mod tests {
     }
 
     #[test]
+    fn a_router_that_does_not_answer_while_the_internet_does_is_not_an_outage() {
+        let v = vec![s(0, Reply(5), Reply(9)), s(10, Lost, Reply(9)), s(20, Lost, Reply(9)), s(30, Lost, Reply(9)), s(40, Reply(5), Reply(9))];
+        assert!(outages(&v).is_empty(), "not counted as an outage");
+        let q = router_quiet(&v);
+        assert_eq!(q.len(), 1);
+        assert_eq!((q[0].target, q[0].probes), (Target::Router, 3));
+        // The router and the internet both lost: still an outage, and the router one is not "quiet".
+        let both = vec![s(0, Lost, Lost), s(10, Lost, Lost), s(20, Lost, Lost)];
+        assert_eq!(outages(&both).len(), 2);
+        assert!(router_quiet(&both).is_empty());
+        let log = Log { samples: v, ..Default::default() };
+        let sum = summarize(&log, 0);
+        assert!(sum.outages.is_empty());
+        assert!(sum.notes.iter().any(|(_, t)| t.contains("may be ignoring them")), "{:?}", sum.notes);
+    }
+
+    #[test]
     fn the_wording_points_and_does_not_claim() {
         let past = Outage { target: Target::Internet, start: 0, end: 20, probes: 3, other_answered: true };
         assert!(where_text(&past).contains("points past your router"));
         let router = Outage { target: Target::Router, start: 0, end: 20, probes: 3, other_answered: false };
         assert!(where_text(&router).contains("points to Wi-Fi signal"));
+        let quiet = Outage { target: Target::Router, start: 0, end: 20, probes: 3, other_answered: true };
+        let text = where_text(&quiet);
+        assert!(text.contains("may be ignoring them") && !text.contains("lost contact"), "{text}");
         let both = Outage { target: Target::Internet, start: 0, end: 20, probes: 3, other_answered: false };
         assert!(where_text(&both).contains("probably"));
     }
