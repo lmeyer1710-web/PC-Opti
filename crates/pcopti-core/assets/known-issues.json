@@ -18,7 +18,8 @@
         "Lathe changes nothing here."
       ],
       "source": { "title": "Tom's Hardware: NVIDIA recommends uninstalling KB5074109", "url": "https://www.tomshardware.com/software/windows/yet-another-windows-update-is-wreaking-havoc-on-gaming-rigs-worldwide-nvidia-recommends-uninstalling-windows-11-kb5074109-january-update-to-prevent-framerate-drops-and-artifacting", "date": "2026-02-05" },
-      "expires": "2027-03-22"
+      "expires": "2027-03-22",
+      "lastSeenIn": "KB5074109 (builds 26100.7623 and 26200.7623)"
     },
     {
       "id": "nvidia.driver-595-59-fans",
@@ -35,7 +36,8 @@
         "Lathe changes nothing here."
       ],
       "source": { "title": "PC Perspective: NVIDIA pulls GeForce 595.59 WHQL (quotes NVIDIA's notice of 26 February 2026)", "url": "https://pcper.com/2026/03/nvidia-geforce-595-59-whql-driver-pulled-go-back-to-591-86/", "date": "2026-02-26" },
-      "expires": "2027-03-22"
+      "expires": "2027-03-22",
+      "lastSeenIn": "GeForce 595.59 (NVIDIA notice of 26 February 2026)"
     }
   ]
 }
