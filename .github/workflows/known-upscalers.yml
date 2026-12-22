@@ -20,6 +20,10 @@ jobs:
       - name: Build and verify the list
         shell: pwsh
         run: ./scripts/gen-known-upscalers.ps1 -WorkDir "$env:RUNNER_TEMP/up" -OutDir out
+      - name: Print the files (so they can be read from the log)
+        shell: pwsh
+        run: |
+          Get-ChildItem out/*.json | ForEach-Object { Write-Host "=== $($_.Name)"; Get-Content $_ }
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: known-upscalers
