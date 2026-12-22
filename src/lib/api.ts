@@ -27,6 +27,8 @@ export interface Tweak {
   risk: Risk
   recommended?: boolean
   status: TweakStatus
+  /** Set when the evidence does not support changing it: the screen shows this text and no checkbox. */
+  advice?: string
   unavailableReason?: string
   changes: Change[]
 }
@@ -116,7 +118,6 @@ export const SESSION_TWEAKS: Record<string, string> = {
   mmcss: "Game scheduling priority (MMCSS)",
   "power-throttling": "Power throttling off",
   "net-throttle": "Network throttling off",
-  "timer-res": "Global timer resolution",
   "visual-perf": "Visual effects for performance",
   transparency: "Transparency off",
 }
@@ -329,50 +330,40 @@ const system: SystemInfo = {
 const MMCSS = "HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Multimedia\\SystemProfile"
 
 const tweaks: Tweak[] = [
-  { id: "power-plan", recommended: true, name: "Ultimate Performance plan", category: "Power", summary: "Switches the active power plan; CPU stays at boost clocks", risk: "low", status: "applied",
+  { id: "power-plan", advice: `Advice only. A Microsoft answer says gamers won't see a large boost, and on a desktop it mainly adds heat and power use. The Power plan view shows what is active.`, name: "Ultimate Performance plan", category: "Power", summary: "Switches the active power plan", risk: "low", status: "applied",
     changes: [{ kind: "powercfg", target: "Active scheme", from: "Balanced (381b4222…)", to: "Ultimate Performance (e9a42b02…)" }] },
-  { id: "power-throttling", recommended: true, name: "Power throttling off", category: "Power", summary: "Stops Windows slowing background apps like voice chat", risk: "low", status: "not-applied",
+  { id: "power-throttling", advice: `Advice only until a source is found. No measured effect has been found.`, name: "Power throttling off", category: "Power", summary: "Stops Windows slowing background apps like voice chat", risk: "low", status: "not-applied",
     changes: [{ kind: "registry", target: "HKLM\\SYSTEM\\CurrentControlSet\\Control\\Power\\PowerThrottling\\PowerThrottlingOff", from: "(not set)", to: "1" }] },
-  { id: "usb-suspend", name: "USB selective suspend off", category: "Power", summary: "Keeps mouse and headset from dropping out", risk: "low", status: "not-applied",
-    changes: [{ kind: "powercfg", target: "USB settings > selective suspend", from: "Enabled", to: "Disabled" }] },
-  { id: "hags", recommended: true, name: "Hardware-accelerated GPU scheduling", category: "GPU / NVIDIA", summary: "Lets the GPU manage its own memory queue", risk: "low", status: "applied",
+  { id: "hags", advice: `Advice only. Tom's Hardware tested it and called it a wash: within 1% on average, up to about 5% in one game, worse in another.`, name: "Hardware-accelerated GPU scheduling", category: "GPU / NVIDIA", summary: "Lets the GPU manage its own memory queue", risk: "low", status: "applied",
     changes: [{ kind: "registry", target: "HKLM\\SYSTEM\\CurrentControlSet\\Control\\GraphicsDrivers\\HwSchMode", from: "1", to: "2" }] },
-  { id: "nv-power", name: "Prefer maximum performance", category: "GPU / NVIDIA", summary: "NVIDIA power management mode for all games", risk: "low", status: "not-applied",
-    changes: [{ kind: "nvidia", target: "Base profile > Power management mode", from: "Normal", to: "Prefer maximum performance" }] },
-  { id: "nv-latency", recommended: true, name: "Low Latency Mode: On", category: "GPU / NVIDIA", summary: "Limits queued frames to cut input lag", risk: "low", status: "not-applied",
+  { id: "nv-latency", advice: `Advice only. NVIDIA says to turn on Reflex in the game itself; the driver's low latency mode is the next best option and Reflex overrides it.`, name: "Low Latency Mode: On", category: "GPU / NVIDIA", summary: "Limits queued frames to cut input lag", risk: "low", status: "not-applied",
     changes: [{ kind: "nvidia", target: "Base profile > Low Latency Mode", from: "Off", to: "On" }] },
-  { id: "framegen", name: "Frame generation mod (dlssg-to-fsr3)", category: "GPU / NVIDIA", summary: "Adds FSR 3 frame generation to DLSS 3 games", risk: "medium", status: "not-applied",
-    changes: [{ kind: "setting", target: "Game folder > version.dll, dlssg_to_fsr3_amd_is_better.dll", from: "(absent)", to: "Installed with backup" }] },
-  { id: "x3d-pin", name: "X3D cache-CCD pinning", category: "CPU / AMD", summary: "Keeps games on the V-Cache cores", risk: "low", status: "unavailable",
-    unavailableReason: "The 7800X3D has a single CCD, so there is nothing to pin.", changes: [] },
-  { id: "mmcss", recommended: true, name: "Game scheduling priority (MMCSS)", category: "CPU / AMD", summary: "Raises CPU and GPU priority for game threads", risk: "medium", status: "not-applied",
+  { id: "mmcss", advice: `Advice only until a source is found. No measured effect has been found.`, name: "Game scheduling priority (MMCSS)", category: "CPU / AMD", summary: "Raises CPU and GPU priority for game threads", risk: "medium", status: "not-applied",
     changes: [
       { kind: "registry", target: `${MMCSS}\\SystemResponsiveness`, from: "20", to: "10" },
       { kind: "registry", target: `${MMCSS}\\Tasks\\Games\\GPU Priority`, from: "8", to: "8" },
       { kind: "registry", target: `${MMCSS}\\Tasks\\Games\\Priority`, from: "2", to: "6" },
       { kind: "registry", target: `${MMCSS}\\Tasks\\Games\\Scheduling Category`, from: "Medium", to: "High" },
     ] },
-  { id: "timer-res", name: "Global timer resolution requests", category: "CPU / AMD", summary: "Lets a game's 0.5 ms timer apply system-wide", risk: "medium", status: "not-applied",
+  { id: "timer-res", advice: `Advice only. Microsoft and Bitsum report no gain, or worse, from forcing the timer resolution.`, name: "Global timer resolution requests", category: "CPU / AMD", summary: "Lets a game's 0.5 ms timer apply system-wide", risk: "medium", status: "not-applied",
     changes: [{ kind: "registry", target: "HKLM\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\kernel\\GlobalTimerResolutionRequests", from: "(not set)", to: "1" }] },
-  { id: "net-throttle", recommended: true, name: "Network throttling off", category: "Network", summary: "Removes the multimedia packet cap", risk: "low", status: "applied",
+  { id: "net-throttle", advice: `Advice only. Independent research says disabling it does not help game latency and can increase network driver latency.`, name: "Network throttling off", category: "Network", summary: "Removes the multimedia packet cap", risk: "low", status: "applied",
     changes: [{ kind: "registry", target: `${MMCSS}\\NetworkThrottlingIndex`, from: "10", to: "0xFFFFFFFF" }] },
-  { id: "dns", recommended: true, name: "Faster DNS (1.1.1.1)", category: "Network", summary: "Measured 31 ms faster than your ISP's resolver", risk: "low", status: "not-applied",
+  { id: "dns", name: "Faster DNS (1.1.1.1)", category: "Network", summary: "Faster lookups for web pages and launchers. Only offered if it times faster on this PC; it does not change in-game ping", risk: "low", status: "not-applied",
     changes: [{ kind: "setting", target: "Ethernet > IPv4 DNS servers", from: "Automatic (DHCP)", to: "1.1.1.1, 1.0.0.1" }] },
-  { id: "sysmain", name: "SysMain on demand", category: "Windows services", summary: "Stops prefetching while a game is running", risk: "medium", status: "not-applied",
+  { id: "sysmain", advice: `Advice only. A 2026 benchmark found no change on a 16 GB PC and slower app launches on a 4 GB test PC. Only worth a look on a 4 GB PC with a hard drive.`, name: "SysMain on demand", category: "Windows services", summary: "Stops prefetching while a game is running", risk: "medium", status: "not-applied",
     changes: [{ kind: "service", target: "SysMain", from: "Automatic", to: "Manual" }] },
-  { id: "dvr", recommended: true, name: "Xbox Game Bar background recording off", category: "Windows services", summary: "Stops automatic clip capture", risk: "low", status: "applied",
+  { id: "dvr", advice: `Advice only until a source is found. No measured effect has been found.`, name: "Xbox Game Bar background recording off", category: "Windows services", summary: "Stops automatic clip capture", risk: "low", status: "applied",
     changes: [{ kind: "registry", target: "HKCU\\System\\GameConfigStore\\GameDVR_Enabled", from: "1", to: "0" }] },
-  { id: "game-mode", recommended: true, name: "Game Mode on", category: "Windows services", summary: "Windows favours the game and holds back update installs; X3D chips need it to pick the cache die", risk: "low", status: "not-applied",
+  { id: "game-mode", recommended: true, name: "Game Mode on", category: "Windows services", summary: "Microsoft says Windows favours the game and holds back driver update installs while it runs. Independent tests found the FPS effect mixed", risk: "low", status: "not-applied",
     changes: [{ kind: "registry", target: "HKCU\\Software\\Microsoft\\GameBar\\AutoGameModeEnabled", from: "0", to: "1" }, { kind: "registry", target: "HKCU\\Software\\Microsoft\\GameBar\\AllowAutoGameMode", from: "(not set)", to: "1" }] },
-  { id: "windowed-opt", recommended: true, name: "Optimizations for windowed games", category: "GPU / NVIDIA", summary: "Lower latency for DX10/11 games in borderless windows; needed for Auto HDR", risk: "low", status: "not-applied",
+  { id: "windowed-opt", recommended: true, name: "Optimizations for windowed games", category: "GPU / NVIDIA", summary: "Microsoft says this lowers frame latency for DX10/11 games in windowed or borderless mode, and it is needed for Auto HDR. No figures given", risk: "low", status: "not-applied",
     changes: [{ kind: "registry", target: "HKCU\\Software\\Microsoft\\DirectX\\UserGpuPreferences\\DirectXUserGlobalSettings", from: "(not set)", to: "SwapEffectUpgradeEnable=1;" }] },
   { id: "mpo-off", name: "Multiplane overlay off", category: "GPU / NVIDIA", summary: "Fixes flicker or stutter on some driver and monitor combinations. Only use it if you see those; needs a restart", risk: "medium", status: "not-applied",
     changes: [{ kind: "registry", target: "HKLM\\SOFTWARE\\Microsoft\\Windows\\Dwm\\OverlayTestMode", from: "(not set)", to: "5" }] },
-  { id: "diagtrack", name: "Connected User Experiences paused while gaming", category: "Windows services", summary: "Pauses telemetry uploads during sessions", risk: "high", status: "not-applied",
-    changes: [{ kind: "service", target: "DiagTrack", from: "Automatic", to: "Manual (resumed after the game)" }] },
-  { id: "visual-perf", name: "Visual effects for performance", category: "Visual effects", summary: "Turns off window animations and shadows", risk: "low", status: "not-applied",
+  { id: "visual-perf", advice: `Advice only. A look-and-feel choice; no measured gain has been found.`, name: "Visual effects for performance", category: "Visual effects", summary: "Turns off window animations and shadows", risk: "low", status: "not-applied",
     changes: [{ kind: "registry", target: "HKCU\\...\\Explorer\\VisualEffects\\VisualFXSetting", from: "0", to: "2" }] },
-  { id: "transparency", name: "Transparency off", category: "Visual effects", summary: "Disables acrylic blur in the taskbar and Start", risk: "low", status: "not-applied",
+  { id: "transparency", advice: `Advice only. A look-and-feel choice; no measured gain has been found.`, name: "Transparency off", category: "Visual effects", summary: "Disables acrylic blur in the taskbar and Start", risk: "low", status: "not-applied",
     changes: [{ kind: "registry", target: "HKCU\\...\\Themes\\Personalize\\EnableTransparency", from: "1", to: "0" }] },
 ]
 
