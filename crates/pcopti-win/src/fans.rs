@@ -165,6 +165,11 @@ mod tests {
         assert!(SCRIPT.contains("$script:FanTaskName = 'PCOpti Fan Control'") && hook.contains("PCOpti Fan Control"));
         assert!(SCRIPT.contains("'PC-Opti\\fan-service'") && hook.contains("PC-Opti\\fan-service"));
         assert!(hook.contains("/delete /tn") && hook.contains("Remove-Item"));
+        assert!(hook.contains("${If} $UpdateMode <> 1"), "an update must not remove the fan task or ask for permission");
+        let code: String = hook.lines().filter(|l| !l.trim_start().starts_with(';')).collect::<Vec<_>>().join("\n");
+        assert!(!code.contains("APPDATA"), "the journal and settings in AppData are never touched");
+        assert!(code.contains("PC-Opti\\fans\\\"") || code.contains("PC-Opti\\fans"), "ProgramData is cleaned only under PC-Opti\\fans");
+        assert!(!code.contains("ProgramData \\\"PC-Opti\\\") -Recurse"), "the whole ProgramData\\PC-Opti folder is never deleted recursively");
         assert!(hook.contains("runas"), "removing a SYSTEM task needs administrator rights");
         assert!(!hook.contains("PawnIO_setup") && !hook.to_lowercase().contains("uninstall pawnio"), "the shared driver is left alone");
     }
