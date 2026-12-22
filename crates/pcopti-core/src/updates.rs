@@ -8,8 +8,11 @@
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
 
-/// The only place an installer may be downloaded from.
+/// The only place an installer may be downloaded from today.
 pub const RELEASE_URL_PREFIX: &str = "https://github.com/lmeyer1710-web/PC-Opti/releases/download/";
+/// Every place an installer may come from: the repository under both of its names, same owner. If the repository
+/// is renamed to Lathe, GitHub starts listing downloads under the new name, and installs must not stop working.
+pub const RELEASE_URL_PREFIXES: [&str; 2] = [RELEASE_URL_PREFIX, "https://github.com/lmeyer1710-web/Lathe/releases/download/"];
 /// Smallest and largest installer accepted. Anything outside is not a PC-Opti installer.
 pub const MIN_INSTALLER_BYTES: u64 = 1_000_000;
 pub const MAX_INSTALLER_BYTES: u64 = 500_000_000;
@@ -173,7 +176,7 @@ pub fn parse_digest(digest: Option<&str>) -> Option<String> {
 
 /// True when `url` is a file of release `tag` on this project's own GitHub releases page.
 pub fn is_release_download_url(url: &str, tag: &str) -> bool {
-    let Some(rest) = url.strip_prefix(RELEASE_URL_PREFIX) else { return false };
+    let Some(rest) = RELEASE_URL_PREFIXES.iter().find_map(|p| url.strip_prefix(p)) else { return false };
     let Some((t, file)) = rest.split_once('/') else { return false };
     let safe = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_' | b'+'));
     t == tag && safe(t) && safe(file) && !file.contains("..")
@@ -446,6 +449,12 @@ mod tests {
         assert!(!is_release_download_url("https://github.com.evil.com/lmeyer1710-web/PC-Opti/releases/download/v0.7.0/a.exe", "v0.7.0"));
         assert!(!is_release_download_url(&format!("{RELEASE_URL_PREFIX}v0.7.0/../../x.exe"), "v0.7.0"));
         assert!(!is_release_download_url(&format!("{RELEASE_URL_PREFIX}v0.7.0/a.exe?x=1"), "v0.7.0"));
+        // After a rename of the repository to Lathe, its downloads are still accepted, but only under the same owner.
+        assert!(is_release_download_url("https://github.com/lmeyer1710-web/Lathe/releases/download/v0.7.0/Lathe_0.7.0_x64-setup.exe", "v0.7.0"));
+        assert!(!is_release_download_url("https://github.com/evil/Lathe/releases/download/v0.7.0/Lathe_0.7.0_x64-setup.exe", "v0.7.0"));
+        assert!(!is_release_download_url("https://github.com/lmeyer1710-web/Lathe/releases/download/v0.8.0/Lathe_0.7.0_x64-setup.exe", "v0.7.0"));
+        assert!(!is_release_download_url("https://github.com/lmeyer1710-web/Lathe2/releases/download/v0.7.0/a.exe", "v0.7.0"));
+        assert!(!is_release_download_url("https://github.com/lmeyer1710-web/lathe-evil/releases/download/v0.7.0/a.exe", "v0.7.0"));
         assert!(is_safe_tag("v0.7.0-beta.1"));
         assert!(!is_safe_tag("v1/../x"));
         assert!(!is_safe_tag(""));

@@ -106,6 +106,11 @@ export function ScanResults(p: ScanResultsProps) {
           <Group justify="space-between" wrap="nowrap" align="center"><Text size="sm">{banner.text}</Text><Button size="xs" variant="subtle" onClick={banner.run}>{banner.action}</Button></Group>
         </Alert>
       )}
+      {r.fixNotes && r.fixNotes.length > 0 && (
+        <Alert variant="default" title="About the fixes">
+          <Stack gap={4}>{r.fixNotes.map((n, i) => <Text key={i} size="sm">{n}</Text>)}</Stack>
+        </Alert>
+      )}
       <Group gap={56}>
         <Metric value={r.wifiDrops} label="Wi-Fi drops in 7 days" />
         <Metric value={r.blueScreens} label={r.blueScreens == null ? "Blue screens: could not be read" : "Blue screens in 30 days"} />
