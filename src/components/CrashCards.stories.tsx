@@ -8,4 +8,5 @@ type Story = StoryObj<typeof CrashCards>
 
 export const Default: Story = {}
 export const OneCrash: Story = { args: { groups: [{ ...sampleCrashes[0], count: 1, driverResets: 1, last: sampleCrashes[0].first }] } }
+export const Sample: Story = { args: { sample: true } }
 export const None: Story = { args: { groups: [] } }

@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from "react"
 import { Alert, Anchor, Button, Collapse, Group, Stack, Table, Text, Title } from "@mantine/core"
+import { isTauri } from "@/lib/api"
 import { CrashCards } from "@/components/CrashCards"
 import { Metric } from "@/components/Metric"
 import { PageHeader } from "@/components/PageHeader"
@@ -134,7 +135,7 @@ export function ScanResults(p: ScanResultsProps) {
           </Table>
         </Stack>
       ))}
-      <CrashCards groups={p.crashes ?? []} />
+      <CrashCards groups={p.crashes ?? []} sample={!isTauri()} />
       <Stack gap="sm">
         {drawers.map((d) => (
           <Stack key={d.id} gap="xs">
