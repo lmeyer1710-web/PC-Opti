@@ -2,8 +2,9 @@
 //!
 //! One function builds it, and its text is also what the preview shows, so "what you see is what is sent" holds
 //! by construction. Only facts the user has not marked local-only, and that were actually read, go in. Names
-//! in the facts (programs, devices, networks) stay in as plain JSON strings: the prompt tells the model they
-//! are data, and the answer checks make sure nothing it says can start a change.
+//! of programs are sent as file names only (a crash or hang record's App and Module), never as paths, and no
+//! network names are sent. Device names stay in as plain JSON strings: the prompt tells the model they are
+//! data, and the answer checks make sure nothing it says can start a change.
 
 use super::fact::{FactFile, FactState, Facts, Privacy, Time};
 use super::rules::Report;
