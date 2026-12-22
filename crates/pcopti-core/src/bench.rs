@@ -182,6 +182,15 @@ fn disk_write(dir: &std::path::Path, bytes: u64) -> Result<f64, String> {
 
 /// Runs a capture. `progress` is called before each stage. A failed disk test is a note, not an error.
 pub fn run(opts: &Options, progress: &mut dyn FnMut(Progress)) -> Result<Capture, String> {
+    run_until(opts, &|| false, progress)
+}
+
+/// What `run_until` returns when `stop` says so. Nothing is kept.
+pub const STOPPED: &str = "Stopped. Nothing was saved.";
+
+/// Like `run`, but asks `stop` before every stage and gives up with `STOPPED` when it says yes.
+/// No stage is cut short, so the disk test's temporary file is already gone when this returns.
+pub fn run_until(opts: &Options, stop: &dyn Fn() -> bool, progress: &mut dyn FnMut(Progress)) -> Result<Capture, String> {
     if opts.passes < MIN_PASSES || opts.passes > MAX_PASSES {
         return Err(format!("Run {MIN_PASSES} to {MAX_PASSES} passes: fewer cannot show how much the numbers move by themselves."));
     }
@@ -194,14 +203,26 @@ pub fn run(opts: &Options, progress: &mut dyn FnMut(Progress)) -> Result<Capture
     // Pass 0 is the warm-up: same work, results dropped.
     for pass in 0..=opts.passes {
         let keep = pass > 0;
+        if stop() {
+            return Err(STOPPED.into());
+        }
         progress(Progress { pass, passes: opts.passes, stage: "processor, one core" });
         let a = cpu_single(opts.cpu_mops);
+        if stop() {
+            return Err(STOPPED.into());
+        }
         progress(Progress { pass, passes: opts.passes, stage: "processor, all cores" });
         let b = cpu_multi(opts.cpu_mops, threads);
+        if stop() {
+            return Err(STOPPED.into());
+        }
         progress(Progress { pass, passes: opts.passes, stage: "memory" });
         let c = memory_copy(&src, &mut dst);
         let d = match &opts.disk_dir {
             Some(dir) => {
+                if stop() {
+                    return Err(STOPPED.into());
+                }
                 progress(Progress { pass, passes: opts.passes, stage: "disk" });
                 match disk_write(dir, opts.disk_bytes) {
                     Ok(v) => Some(v),
@@ -329,6 +350,30 @@ mod tests {
         let ids: Vec<&str> = c.metrics.iter().map(|m| m.id.as_str()).collect();
         assert_eq!(ids, ["cpu-single", "cpu-multi", "memory-copy"]);
         assert!(c.notes.iter().any(|n| n.contains("disk test was not run")));
+    }
+
+    #[test]
+    fn stopping_ends_the_run_with_a_plain_sentence_and_leaves_no_temp_file() {
+        let dir = std::env::temp_dir().join(format!("pcopti-benchstop-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut o = tiny(3);
+        o.disk_dir = Some(dir.clone());
+        let calls = std::cell::Cell::new(0u32);
+        // Say stop from the sixth stage on, which is inside the first measured pass.
+        let stop = || {
+            calls.set(calls.get() + 1);
+            calls.get() > 5
+        };
+        let e = run_until(&o, &stop, &mut |_| {}).unwrap_err();
+        assert_eq!(e, "Stopped. Nothing was saved.");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_stop_that_never_comes_changes_nothing() {
+        let c = run_until(&tiny(3), &|| false, &mut |_| {}).unwrap();
+        assert_eq!(c.passes, 3);
     }
 
     #[test]

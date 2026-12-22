@@ -519,7 +519,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            bench::bench_run, bench::bench_list,
+            bench::bench_run, bench::bench_list, bench::bench_abort,
             history::get_timeline, history::get_since_fine, history::get_reset_tweaks, history::get_history_snapshots, history::mark_fine, history::clear_fine,
             app_version,
             is_elevated,
