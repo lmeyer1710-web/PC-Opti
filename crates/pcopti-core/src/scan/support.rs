@@ -83,8 +83,42 @@ fn is_mac(s: &str) -> bool {
     false
 }
 
-/// The report as plain text, already redacted.
-pub fn support_report(view: &ScanReportView, app_version: &str) -> String {
+/// Replaces each of `private` (a user name, the computer name, a serial number, a network name the caller knows)
+/// wherever it appears, ignoring case. Words shorter than 3 characters are skipped: replacing "a" would wreck
+/// the text and hide nothing.
+fn redact_known(text: &str, private: &[String]) -> String {
+    let mut out = text.to_string();
+    for word in private.iter().map(|w| w.trim()).filter(|w| w.chars().count() >= 3) {
+        let lower_word = word.to_lowercase();
+        let mut result = String::with_capacity(out.len());
+        let mut rest = out.as_str();
+        loop {
+            let lower = rest.to_lowercase();
+            // Lowercasing can change byte lengths for some letters; only trust a hit when both strings are the same length.
+            if lower.len() != rest.len() {
+                result.push_str(rest);
+                break;
+            }
+            match lower.find(&lower_word) {
+                Some(i) => {
+                    result.push_str(&rest[..i]);
+                    result.push_str("<private>");
+                    rest = &rest[i + word.len()..];
+                }
+                None => {
+                    result.push_str(rest);
+                    break;
+                }
+            }
+        }
+        out = result;
+    }
+    out
+}
+
+/// The report as plain text, already redacted. `private` is what the caller knows to be personal on this PC
+/// (Windows user name, computer name, and so on); each is removed wherever it appears, on top of the pattern checks.
+pub fn support_report(view: &ScanReportView, app_version: &str, private: &[String]) -> String {
     let mut t = String::new();
     t.push_str(&format!("Lathe support report\nMade by Lathe {app_version} for the scan of {}.\n", view.scanned_at));
     t.push_str("Lathe did not send this anywhere; it exists because you chose to copy or save it.\n");
@@ -120,7 +154,7 @@ pub fn support_report(view: &ScanReportView, app_version: &str) -> String {
             t.push_str(&format!("- {}: {}\n", c.when, c.what));
         }
     }
-    redact(&t)
+    redact(&redact_known(&t, private))
 }
 
 #[cfg(test)]
@@ -188,7 +222,7 @@ mod tests {
 
     #[test]
     fn the_report_has_the_findings_what_was_not_checked_and_the_limits() {
-        let r = support_report(&view(), "0.8.5");
+        let r = support_report(&view(), "0.8.5", &[]);
         for want in ["Lathe 0.8.5", "Findings: 1", "[problem] Wi-Fi drops", "Evidence: 14 drops on network-1", "Checked and fine: 4", "Wi-Fi drops seen: 14", "Not checked (1)", "- Drive health: could not be read", "Dump type set", "not proof of a cause"] {
             assert!(r.contains(want), "missing {want:?} in:\n{r}");
         }
@@ -196,8 +230,28 @@ mod tests {
     }
 
     #[test]
+    fn hostile_names_serials_and_network_names_are_removed_when_the_caller_knows_them() {
+        let mut v = view();
+        v.findings[0].title = "Wi-Fi drops";
+        v.findings[0].evidence = vec!["joined HOME-WIFI-Zebra4 on DESKTOP-LOUIS1".into(), "board serial SN-8842-ZX9 and user LouisMeyer".into(), "path C:\\Users\\Louis Meyer\\a".into()];
+        v.unchecked.push(NoteView { what: "Disk SN-8842-ZX9".into(), reason: "could not be read" });
+        let private: Vec<String> = ["home-wifi-zebra4", "Desktop-Louis1", "SN-8842-ZX9", "louismeyer", "Louis Meyer", "x"].iter().map(|s| s.to_string()).collect();
+        let r = support_report(&v, "0.8.5", &private);
+        for bad in ["HOME-WIFI", "Zebra4", "DESKTOP-LOUIS1", "SN-8842", "LouisMeyer", "Louis Meyer"] {
+            assert!(!r.to_lowercase().contains(&bad.to_lowercase()), "leaked {bad:?} in:\n{r}");
+        }
+        assert!(r.contains("<private>"));
+        assert!(r.contains("Wi-Fi drops"), "ordinary words stay");
+    }
+
+    #[test]
+    fn short_private_words_are_ignored_so_the_text_survives() {
+        assert_eq!(redact_known("a bad day", &["a".to_string(), " ".to_string()]), "a bad day");
+    }
+
+    #[test]
     fn the_report_never_holds_personal_data_or_what_was_sent_to_claude() {
-        let r = support_report(&view(), "0.8.5");
+        let r = support_report(&view(), "0.8.5", &[]);
         for bad in ["Louis", "192.168.0.9", "SECRET TEXT", "louis@example.com"] {
             assert!(!r.contains(bad), "leaked {bad:?} in:\n{r}");
         }
