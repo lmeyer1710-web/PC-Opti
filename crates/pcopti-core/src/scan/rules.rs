@@ -138,12 +138,19 @@ fn hw_whea_fatal(f: &Facts) -> Option<Finding> {
 /// Three or more corrected errors in a week. Errors within a minute after boot are the firmware starting up.
 fn hw_whea_corrected(f: &Facts) -> Option<Finding> {
     let boot = f.time("sys.boot_time");
-    let n = f
-        .records("hw.whea#17", 7)
-        .into_iter()
-        .filter(|r| !boot.is_some_and(|b| (0..=MINUTE).contains(&(r.at - b))))
-        .count();
-    if n >= 3 { finding("hw.whea-corrected", vec!["hw.whea#17".into()]) } else { None }
+    // Events 17, 19 and 47 all say "A corrected hardware error has occurred" (19: processor, 47: memory; 17: PCIe).
+    // Source: that event text, as Windows logs it. Microsoft's WHEA documentation describes corrected errors but does
+    // not list event IDs, so the IDs are unsourced there. Information only: nothing is predicted, and a part is never named.
+    let mut ev = Vec::new();
+    let mut n = 0;
+    for id in ["hw.whea#17", "hw.whea#19", "hw.whea#47"] {
+        let k = f.records(id, 7).into_iter().filter(|r| !boot.is_some_and(|b| (0..=MINUTE).contains(&(r.at - b)))).count();
+        if k > 0 {
+            ev.push(id.to_string());
+        }
+        n += k;
+    }
+    if n >= 3 { finding("hw.whea-corrected", ev) } else { None }
 }
 
 fn gpu_hang(f: &Facts) -> Option<Finding> {
