@@ -33,16 +33,23 @@ pub fn lift(reg: &mut dyn Registry, marker: &Path) -> Result<(), String> {
     reg.set(Hive::Hklm, KEY, NAME, &RegValue::Dword(0))
 }
 
-/// Puts the recorded value back and removes the marker. Without a marker there is nothing to do. If the registry
-/// cannot be written the marker stays, so the next start tries again.
+/// Puts the recorded value back and removes the marker, but only while the value is still the 0 that `lift` set.
+/// If something else changed it since (the person, or another tool), that change is theirs and is left alone. A
+/// damaged marker cannot say what the old value was: if the value is still 0 it is deleted, which is Windows'
+/// default, and the marker is removed either way so this does not repeat at every start. Without a marker there is
+/// nothing to do. If the registry cannot be written the marker stays, so the next start tries again.
 pub fn put_back(reg: &mut dyn Registry, marker: &Path) -> Result<(), String> {
     if !marker.exists() {
         return Ok(());
     }
-    let m: Marker = serde_json::from_str(&std::fs::read_to_string(marker).map_err(|e| e.to_string())?).map_err(|e| format!("The restore point marker is damaged: {e}"))?;
-    match m.old {
-        Some(n) => reg.set(Hive::Hklm, KEY, NAME, &RegValue::Dword(n))?,
-        None => reg.delete(Hive::Hklm, KEY, NAME)?,
+    let still_lifted = reg.get(Hive::Hklm, KEY, NAME)? == Some(RegValue::Dword(0));
+    let old = std::fs::read_to_string(marker).ok().and_then(|t| serde_json::from_str::<Marker>(&t).ok()).map(|m| m.old);
+    if still_lifted {
+        match old {
+            Some(Some(n)) => reg.set(Hive::Hklm, KEY, NAME, &RegValue::Dword(n))?,
+            // Not set before, or the marker is damaged: back to not set.
+            Some(None) | None => reg.delete(Hive::Hklm, KEY, NAME)?,
+        }
     }
     std::fs::remove_file(marker).map_err(|e| format!("Could not remove the restore point marker: {e}"))
 }
@@ -128,12 +135,40 @@ mod tests {
         assert!(!m.exists());
     }
 
-    #[test]
-    fn a_damaged_marker_is_an_error_and_is_kept() {
-        let (m, mut r) = (marker("g"), MemoryRegistry::default());
+    fn damaged(name: &str, value: Option<u32>) -> (std::path::PathBuf, MemoryRegistry) {
+        let (m, mut r) = (marker(name), MemoryRegistry::default());
+        if let Some(v) = value {
+            r.set(Hive::Hklm, KEY, NAME, &RegValue::Dword(v)).unwrap();
+        }
         std::fs::create_dir_all(m.parent().unwrap()).unwrap();
-        std::fs::write(&m, "not json").unwrap();
-        assert!(put_back(&mut r, &m).is_err());
-        assert!(m.exists());
+        std::fs::write(&m, "{").unwrap();
+        (m, r)
+    }
+
+    #[test]
+    fn a_damaged_marker_does_not_leave_zero_and_does_not_repeat() {
+        let (m, mut r) = damaged("g", Some(0));
+        put_back(&mut r, &m).unwrap();
+        assert_eq!(val(&r), None, "back to Windows' default");
+        assert!(!m.exists());
+    }
+
+    #[test]
+    fn a_damaged_marker_leaves_a_changed_value_alone() {
+        let (m, mut r) = damaged("h", Some(60));
+        put_back(&mut r, &m).unwrap();
+        assert_eq!(val(&r), Some(RegValue::Dword(60)));
+        assert!(!m.exists());
+    }
+
+    #[test]
+    fn a_value_changed_after_a_kill_is_not_overwritten() {
+        let (m, mut r) = (marker("u"), MemoryRegistry::default());
+        r.set(Hive::Hklm, KEY, NAME, &RegValue::Dword(1440)).unwrap();
+        lift(&mut r, &m).unwrap();
+        r.set(Hive::Hklm, KEY, NAME, &RegValue::Dword(60)).unwrap();
+        put_back(&mut r, &m).unwrap();
+        assert_eq!(val(&r), Some(RegValue::Dword(60)));
+        assert!(!m.exists());
     }
 }
