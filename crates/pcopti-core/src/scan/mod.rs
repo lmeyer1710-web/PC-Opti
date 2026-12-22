@@ -15,6 +15,7 @@ mod fact;
 pub mod known_issues;
 mod rules;
 mod report_export;
+mod ignore;
 mod support;
 mod view;
 
@@ -25,6 +26,7 @@ pub use view::{catalog, finding_title, manual_steps, opinions, view, CatalogItem
 pub use crashes::{app_crash_groups, CrashGroup};
 pub use rules::{evaluate, evaluate_touching, Finding, Report};
 pub use report_export::{html as report_html, markdown as report_markdown};
+pub use ignore::{Applied, IgnoreList, Ignored, IgnoredView, ReappearedView};
 pub use support::{clean as redact_text, redact, support_report};
 
 #[cfg(test)]
