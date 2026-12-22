@@ -173,7 +173,6 @@ mod tests {
     }
 
     #[test]
-<<<<<<< HEAD
     fn the_uninstaller_removes_the_task_and_folders_the_script_creates() {
         let hook = include_str!("../../../src-tauri/windows/hooks.nsh");
         let conf = include_str!("../../../src-tauri/tauri.conf.json");
@@ -190,7 +189,9 @@ mod tests {
         assert!(!code.contains("ProgramData \\\"PC-Opti\\\") -Recurse"), "the whole ProgramData\\PC-Opti folder is never deleted recursively");
         assert!(hook.contains("runas"), "removing a SYSTEM task needs administrator rights");
         assert!(!hook.contains("PawnIO_setup") && !hook.to_lowercase().contains("uninstall pawnio"), "the shared driver is left alone");
-=======
+    }
+
+    #[test]
     fn the_sensor_library_is_pinned_and_downloaded_into_the_locked_folder() {
         let n = SCRIPT.matches("@('").count();
         assert!(n >= 14);
@@ -203,6 +204,5 @@ mod tests {
         let install = SCRIPT.split("function Install-PCOptiFanService").nth(1).unwrap().split("function Stop-PCOptiFanService").next().unwrap();
         assert!(install.contains("Install-PCOptiHardwareLib -Dest"), "downloaded straight into the locked folder");
         assert!(!install.contains("Copy-Item -Path (Join-Path $lib"), "nothing is copied from the user's folder");
->>>>>>> security/fan-acl
     }
 }
