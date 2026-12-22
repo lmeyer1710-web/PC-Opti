@@ -1,3 +1,4 @@
+import { SelfCheck } from "@/components/SelfCheck"
 import { useEffect, useRef, useState } from "react"
 import { Button, Divider, Group, List, Modal, NativeSelect, NumberInput, PasswordInput, SegmentedControl, Stack, Switch, Text, Title } from "@mantine/core"
 import { PageHeader } from "@/components/PageHeader"
@@ -139,6 +140,7 @@ export function SettingsScreen() {
         </SettingRow>
         </Stack>
       </Stack>
+      <SelfCheck />
       <Modal opened={!!left} onClose={() => setLeft(null)} title={<Text fw={600}>Settings Lathe leaves alone</Text>}>
         {left?.length ? <List size="sm" spacing="xs">{left.map((l) => <List.Item key={l.id}>{l.title}</List.Item>)}</List> : <Text size="sm" c="dimmed">Nothing yet. A fix you undo is added here, and Lathe will not apply it by itself again.</Text>}
       </Modal>
