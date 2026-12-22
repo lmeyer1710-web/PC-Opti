@@ -1,6 +1,7 @@
+import { RowAction } from "@/components/RowAction"
 import { notifications } from "@mantine/notifications"
 import { Fragment, useEffect, useMemo, useState } from "react"
-import { Anchor, Button, Checkbox, Collapse, Group, SegmentedControl, Stack, Table, Text, TextInput, UnstyledButton } from "@mantine/core"
+import { Affix, Anchor, Button, Space, Checkbox, Collapse, Group, SegmentedControl, Stack, Table, Text, TextInput, UnstyledButton } from "@mantine/core"
 import { ChangeDialog, type ConfirmOptions } from "@/components/ChangeDialog"
 import { ChangeList } from "@/components/ChangeList"
 import { PageHeader } from "@/components/PageHeader"
@@ -46,7 +47,6 @@ export function Optimizations() {
       <PageHeader
         title="Optimizations"
         context={`${applied} of ${available.length} applied`}
-        actions={<Button onClick={onApply} disabled={chosen.length === 0}>{chosen.length ? `Apply ${chosen.length} selected` : "Apply selected"}</Button>}
       />
 
       <Group justify="space-between">
@@ -93,7 +93,7 @@ export function Optimizations() {
                           {done ? (
                             <Group gap="xs" justify="flex-end" wrap="nowrap">
                               <Text size="sm" c="dimmed">Applied</Text>
-                              <Button size="xs" variant="subtle" color="gray" onClick={() => setReverting(t)}>Revert</Button>
+                              <RowAction onClick={() => setReverting(t)}>Revert</RowAction>
                             </Group>
                           ) : null}
                         </Table.Td>
@@ -147,6 +147,17 @@ export function Optimizations() {
           await load()
         }}
       />
+      {chosen.length > 0 && (
+        <>
+          <Space h="xl" />
+          <Affix position={{ bottom: 0, left: 216, right: 0 }}>
+            <Group justify="space-between" px="xl" py="sm" bg="dark.6" bd="1px solid var(--mantine-color-dark-4)">
+              <Text size="sm">{chosen.length} selected</Text>
+              <Button onClick={onApply}>Apply {chosen.length} selected</Button>
+            </Group>
+          </Affix>
+        </>
+      )}
     </Stack>
   )
 }
