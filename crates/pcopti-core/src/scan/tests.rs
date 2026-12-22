@@ -216,3 +216,57 @@ fn startup_records_in_any_order_give_the_same_answer() {
     assert_eq!(rules(&run(&file(json!([boots(&newest_first)])))), ["boot.slower"]);
     assert_eq!(rules(&run(&file(json!([boots(&oldest_first)])))), ["boot.slower"], "oldest first must not compare the wrong starts");
 }
+
+// ---- drive health ----
+
+fn disk_facts(n: u32, health: &str, wear: Option<i64>, errors: Option<i64>) -> Vec<serde_json::Value> {
+    let opt = |id: String, v: Option<i64>| match v {
+        Some(x) => json!({"id":id,"state":"ok","value":x}),
+        None => json!({"id":id,"state":"not_set","value":null}),
+    };
+    vec![
+        json!({"id":format!("disk.health#disk-{n}"),"state":"ok","value":health}),
+        opt(format!("disk.wear#disk-{n}"), wear),
+        opt(format!("disk.media_errors#disk-{n}"), errors),
+    ]
+}
+
+#[test]
+fn a_healthy_drive_with_little_wear_is_quiet() {
+    let f = file(json!(disk_facts(1, "Healthy", Some(12), Some(0))));
+    assert!(run(&f).findings.is_empty());
+}
+
+#[test]
+fn a_drive_that_reports_warning_or_unhealthy_is_a_finding() {
+    for h in ["Warning", "Unhealthy"] {
+        let r = run(&file(json!(disk_facts(1, h, Some(5), Some(0)))));
+        assert_eq!(rules(&r), ["disk.health"], "{h}");
+        assert_eq!(r.findings[0].evidence, ["disk.health#disk-1"]);
+    }
+}
+
+#[test]
+fn media_errors_or_worn_out_drives_are_findings_with_their_own_evidence() {
+    let r = run(&file(json!(disk_facts(2, "Healthy", Some(95), Some(3)))));
+    assert_eq!(rules(&r), ["disk.health"]);
+    assert_eq!(r.findings[0].evidence, ["disk.media_errors#disk-2", "disk.wear#disk-2"]);
+    assert!(run(&file(json!(disk_facts(1, "Healthy", Some(89), Some(0))))).findings.is_empty());
+}
+
+#[test]
+fn unknown_health_is_not_checked_not_fine() {
+    let f = file(json!([{"id":"disk.health#disk-1","state":"denied","value":null}]));
+    let r = run(&f);
+    assert!(r.findings.is_empty());
+    assert!(r.not_checked.contains(&"disk.health#disk-1".to_string()));
+}
+
+#[test]
+fn an_unhealthy_drive_blocks_automatic_fixes() {
+    let mut facts = disk_facts(1, "Unhealthy", None, None);
+    facts.push(json!({"id":"svc.start#Dhcp","state":"ok","value":4}));
+    facts.push(json!({"id":"sys.domain_joined","state":"ok","value":false}));
+    facts.push(json!({"id":"sys.mdm_enrollments","state":"ok","value":0}));
+    assert!(run(&file(json!(facts))).automatic_fixes.is_empty());
+}

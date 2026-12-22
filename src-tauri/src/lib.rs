@@ -3,6 +3,7 @@
 // queries, restore points and health checks). This file only exposes them to the UI.
 
 mod history;
+mod tray;
 mod scan;
 use pcopti_core::games::{self, FoundGame};
 use pcopti_core::journal::{self, Journal};
@@ -280,6 +281,12 @@ async fn get_power_plan() -> Result<pcopti_core::power_plan::PowerPlanView, Stri
     blocking(pcopti_win::power_plan::read).await
 }
 
+/// How full the graphics card's memory is across the whole PC. Read-only; never one program's counter.
+#[tauri::command]
+async fn get_vram() -> Result<pcopti_core::vram::VramView, String> {
+    blocking(pcopti_win::vram::read).await
+}
+
 /// The scanned games, scanning once if that has not happened yet.
 fn games_scanned() -> Result<Vec<FoundGame>, String> {
     if scanned().lock().unwrap_or_else(|e| e.into_inner()).is_none() {
@@ -301,6 +308,24 @@ async fn get_game_upgrades() -> Result<Vec<pcopti_core::upscaler_view::GameUpgra
         pcopti_win::upscalers::scan(&games, &running)
     })
     .await
+}
+
+/// Known fan, lighting, tuning, monitor and mod-manager programs that are running right now. Read-only.
+#[tauri::command]
+async fn get_running_tools() -> Result<Vec<pcopti_core::conflicts::RunningTool>, String> {
+    blocking(|| Ok(pcopti_core::conflicts::running_tools(&pcopti_win::procs::running_exes()?))).await
+}
+
+/// The warning to show before Lathe touches fans (`"fans"`) or game files (`"gameFiles"`), or nothing.
+#[tauri::command]
+async fn get_conflict_warning(action: String) -> Result<Option<String>, String> {
+    use pcopti_core::conflicts::{warning, Action};
+    let action = match action.as_str() {
+        "fans" => Action::Fans,
+        "gameFiles" => Action::GameFiles,
+        _ => return Err("Unknown action.".into()),
+    };
+    blocking(move || Ok(warning(action, &pcopti_win::procs::running_exes()?))).await
 }
 
 /// Only one swap or restore at a time.
@@ -394,6 +419,18 @@ async fn get_shader_cache() -> Result<pcopti_core::shader_cache::ShaderCacheRepo
 #[tauri::command]
 async fn launch_game(id: String) -> Result<(), String> {
     blocking(move || pcopti_win::launch::launch(&scanned_game(&id)?)).await
+}
+
+/// Per game: is a Windows graphics preference set, on a PC with two graphics cards. Read-only.
+#[tauri::command]
+async fn get_gpu_preferences() -> Result<pcopti_core::gpu_pref::GpuPrefReport, String> {
+    blocking(|| pcopti_win::gpu_pref::report(&games_scanned()?)).await
+}
+
+/// The installed graphics driver and BIOS, with the maker's page for each. Read-only; Lathe installs nothing.
+#[tauri::command]
+async fn get_driver_info() -> Result<pcopti_core::driver_view::DriverView, String> {
+    blocking(pcopti_win::driver_info::read).await
 }
 
 /// How much room each installed game takes, biggest first. Read-only; there is no delete command.
@@ -534,6 +571,23 @@ async fn get_telemetry() -> Result<Option<serde_json::Value>, String> {
     blocking(pcopti_win::telemetry::latest).await
 }
 
+/// What Lathe itself costs right now: its own process and the web view processes it started. The
+/// CPU figure is the share of one core since the previous call, so Settings asks every few seconds.
+#[tauri::command]
+async fn get_self_cost() -> Result<pcopti_core::selfcost::View, String> {
+    use std::sync::{Mutex, OnceLock};
+    use std::time::Instant;
+    static METER: OnceLock<Mutex<pcopti_core::selfcost::CpuMeter>> = OnceLock::new();
+    static START: OnceLock<Instant> = OnceLock::new();
+    blocking(|| {
+        let procs = pcopti_win::selfcost::processes()?;
+        let now = START.get_or_init(Instant::now).elapsed().as_millis() as u64;
+        let mut meter = METER.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
+        Ok(pcopti_core::selfcost::view(&procs, std::process::id(), now, &mut meter))
+    })
+    .await
+}
+
 /// One look at the Wi-Fi radio for the radar screen. Read-only; the screen asks about once a second.
 #[tauri::command]
 async fn radar_sample() -> Result<pcopti_core::radar_view::Snapshot, String> {
@@ -557,6 +611,7 @@ pub fn run() {
     tauri::Builder::default()
         .setup(|app| {
             // The updater reads its saved state first, before anything else writes to the data folder.
+            tray::start(app.handle());
             updater::start(app.handle().clone());
             // An earlier restore point call may have been killed before it put its setting back.
             std::thread::spawn(|| { let _ = restore::repair(); });
@@ -566,6 +621,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             history::get_timeline, history::get_since_fine, history::get_reset_tweaks, history::get_history_snapshots, history::mark_fine, history::clear_fine,
             app_version,
+            get_gpu_preferences,
+            tray::get_tray_enabled, tray::set_tray_enabled, tray::set_tray_status,
             is_elevated,
             get_system_info,
             get_health,
@@ -600,10 +657,14 @@ pub fn run() {
             get_shader_cache,
             get_game_upgrades,
             get_power_plan,
+            get_vram,
             get_upgrade_backups,
             apply_upgrade,
+            get_running_tools,
+            get_conflict_warning,
             restore_upgrade,
             launch_game,
+            get_driver_info,
             get_disk_report,
             open_game_folder,
             game_icon,
@@ -618,6 +679,7 @@ pub fn run() {
             open_release_page,
             get_telemetry,
             radar_sample,
+            get_self_cost,
             radar_calibrate,
             radar_sensitivity
         ])
