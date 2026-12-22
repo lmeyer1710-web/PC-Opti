@@ -3,11 +3,13 @@
 
 pub mod apply_probe;
 pub mod collector;
+pub mod disk_report;
 pub mod fans;
 pub mod games;
 pub mod gpu_pref;
 pub mod health;
 pub mod launch;
+pub mod power_plan;
 pub mod powershell;
 pub mod procs;
 pub mod restore;

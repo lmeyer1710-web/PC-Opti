@@ -2,7 +2,7 @@ import { lazy, Suspense, useEffect, useState } from "react"
 import { Anchor, AppShell, Badge, Divider, Group, NavLink, Stack, Text, Tooltip } from "@mantine/core"
 import { notifications } from "@mantine/notifications"
 import { Fragment } from "react"
-import { api, onActivity, startUpdateEvents, startWatcherEvents, usingMockData } from "@/lib/api"
+import { api, isTauri, onActivity, startUpdateEvents, startWatcherEvents } from "@/lib/api"
 import { Reveal } from "@/components/Reveal"
 import { ChangelogModal } from "@/components/ChangelogModal"
 import { WelcomeDialog } from "@/components/WelcomeDialog"
@@ -95,9 +95,9 @@ export function App() {
         <AppShell.Section>
           <Group gap="xs" px="sm" py="xs">
             <Text size="xs" c="dimmed">v{version}</Text>
-            {usingMockData && (
-              <Tooltip label="Real: system info, health checks, 11 registry tweaks, change log, restore points. Fans: real test and control. Live sensors: real CPU and GPU load, clocks, GPU temperature (NVIDIA), memory. Game profiles: your installed games, with a watcher that applies a profile while the game runs. Still sample data: benchmarks, other tweaks.">
-                <Badge size="sm" color="orange" variant="light">Mock data</Badge>
+            {!isTauri() && (
+              <Tooltip label="You are looking at the browser preview. Every number and name here is sample data. The desktop app shows what your PC really reports, or says it can't.">
+                <Badge size="sm" color="orange" variant="light">Sample data</Badge>
               </Tooltip>
             )}
           </Group>
