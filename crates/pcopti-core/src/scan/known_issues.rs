@@ -460,3 +460,89 @@ mod tests {
         assert_eq!(run(&m, &g, now()), [Status::Reported]);
     }
 }
+
+/// The list that ships with the app. Hand-written, each entry with a source and an expiry; a test
+/// refuses a list that does not parse, so a typo here cannot reach a release.
+pub const SHIPPED: &str = include_str!("../../assets/known-issues.json");
+
+/// Parses the shipped list.
+pub fn shipped() -> std::result::Result<IssueFile, String> {
+    parse(SHIPPED)
+}
+
+#[cfg(test)]
+mod shipped_tests {
+    use super::*;
+    use crate::scan::FactFile;
+
+    fn facts(json: &str) -> FactFile {
+        serde_json::from_str(&format!(r#"{{"format":"pcopti.facts","version":1,"facts":[{json}]}}"#)).unwrap()
+    }
+    fn now() -> Time {
+        parse_time("2026-12-22T12:00:00Z").unwrap()
+    }
+    fn statuses(f: &FactFile) -> Vec<(String, Status)> {
+        let l = shipped().unwrap();
+        evaluate(&l, &Facts::new(f, now())).into_iter().map(|r| (r.issue.id.clone(), r.status)).collect()
+    }
+
+    #[test]
+    fn the_shipped_list_parses_and_every_entry_cites_an_https_source_and_expires_within_four_months() {
+        let l = shipped().unwrap();
+        assert!(!l.issues.is_empty());
+        let checked = day(&l.checked_on).unwrap();
+        for i in &l.issues {
+            assert!(i.source.url.starts_with("https://"), "{}", i.id);
+            assert!(is_date(&i.source.date), "{}", i.id);
+            assert!(!i.source.title.is_empty(), "{}", i.id);
+            let exp = day(&i.expires).unwrap();
+            assert!(exp > checked && exp - checked <= 120 * 86_400, "{} expiry", i.id);
+            assert!(matches!(i.severity.as_str(), "info" | "warn"), "{}", i.id);
+        }
+        let mut ids: Vec<&str> = l.issues.iter().map(|i| i.id.as_str()).collect();
+        ids.sort();
+        ids.dedup();
+        assert_eq!(ids.len(), l.issues.len(), "ids are unique");
+    }
+
+    #[test]
+    fn the_advice_promises_no_speed_and_gives_no_command() {
+        for i in &shipped().unwrap().issues {
+            for a in i.advice.iter().chain(std::iter::once(&i.summary)) {
+                let a = a.to_lowercase();
+                for banned in ["fps", "faster", "boost", "guarantee", "powershell", "cmd.exe", "run this"] {
+                    assert!(!a.contains(banned), "{}: {banned}", i.id);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_windows_update_entry_needs_both_the_build_and_a_geforce_card() {
+        let both = facts(r#"{"id":"sys.windows.build","value":"26200.7623","state":"ok"},{"id":"sys.gpu.name#gpu-1","value":"NVIDIA GeForce RTX 4070","state":"ok"}"#);
+        assert!(statuses(&both).contains(&("windows.kb5074109-geforce".into(), Status::Reported)));
+        let amd = facts(r#"{"id":"sys.windows.build","value":"26200.7623","state":"ok"},{"id":"sys.gpu.name#gpu-1","value":"AMD Radeon RX 7800 XT","state":"ok"}"#);
+        assert!(statuses(&amd).contains(&("windows.kb5074109-geforce".into(), Status::NotMatched)));
+        let later = facts(r#"{"id":"sys.windows.build","value":"26200.7840","state":"ok"},{"id":"sys.gpu.name#gpu-1","value":"NVIDIA GeForce RTX 4070","state":"ok"}"#);
+        assert!(statuses(&later).contains(&("windows.kb5074109-geforce".into(), Status::NotMatched)));
+    }
+
+    #[test]
+    fn the_driver_entry_matches_only_that_driver_and_is_not_checked_when_it_was_not_read() {
+        let hit = facts(r#"{"id":"sys.gpu.driver_version#gpu-1","value":"32.0.15.9559","state":"ok"}"#);
+        assert!(statuses(&hit).contains(&("nvidia.driver-595-59-fans".into(), Status::Reported)));
+        let newer = facts(r#"{"id":"sys.gpu.driver_version#gpu-1","value":"32.0.15.9571","state":"ok"}"#);
+        assert!(statuses(&newer).contains(&("nvidia.driver-595-59-fans".into(), Status::NotMatched)));
+        let none = facts(r#"{"id":"sys.windows.build","value":"26200.7623","state":"ok"}"#);
+        assert!(statuses(&none).contains(&("nvidia.driver-595-59-fans".into(), Status::NotChecked)));
+    }
+
+    #[test]
+    fn after_the_expiry_the_entries_never_fire_as_current() {
+        let f = facts(r#"{"id":"sys.gpu.driver_version#gpu-1","value":"32.0.15.9559","state":"ok"}"#);
+        let l = shipped().unwrap();
+        let later = parse_time("2027-03-23T00:00:00Z").unwrap();
+        let r = evaluate(&l, &Facts::new(&f, later));
+        assert!(r.iter().all(|x| x.status != Status::Reported));
+    }
+}

@@ -1,0 +1,38 @@
+{
+  "format": "pcopti.known-issues",
+  "version": 1,
+  "checkedOn": "2026-12-22",
+  "issues": [
+    {
+      "id": "windows.kb5074109-geforce",
+      "title": "Reported: January 2026 Windows update and GeForce graphics problems",
+      "summary": "After the Windows 11 update KB5074109 (builds 26100.7623 and 26200.7623), people with GeForce graphics cards reported lower frame rates, visual glitches and black screens. NVIDIA's forum staff said uninstalling the update appeared to be the only way to resolve it while they investigated. Not every PC with this update is affected.",
+      "when": { "all": [
+        { "fact": "sys.windows.build", "op": "in", "value": ["26100.7623", "26200.7623"] },
+        { "fact": "sys.gpu.name#*", "op": "contains", "value": "GeForce" }
+      ] },
+      "severity": "info",
+      "advice": [
+        "Check Windows Update for a newer cumulative update; later updates replace this one.",
+        "Only if you see these problems: Settings > Windows Update > Update history > Uninstall updates lets you remove KB5074109. It also carries security fixes, so this is your call, and Windows may install it again later.",
+        "Lathe changes nothing here."
+      ],
+      "source": { "title": "Tom's Hardware: NVIDIA recommends uninstalling KB5074109", "url": "https://www.tomshardware.com/software/windows/yet-another-windows-update-is-wreaking-havoc-on-gaming-rigs-worldwide-nvidia-recommends-uninstalling-windows-11-kb5074109-january-update-to-prevent-framerate-drops-and-artifacting", "date": "2026-02-05" },
+      "expires": "2027-03-22"
+    },
+    {
+      "id": "nvidia.driver-595-59-fans",
+      "title": "Reported: GeForce driver 595.59 withdrawn over fan control problems",
+      "summary": "NVIDIA removed GeForce driver 595.59 from its downloads after reports of faulty fan detection and instability, and told people with fan control problems to roll back to 591.86. A newer driver, 595.71, was later released.",
+      "when": { "fact": "sys.gpu.driver_version#*", "op": "eq", "value": "32.0.15.9559" },
+      "severity": "info",
+      "advice": [
+        "If your graphics card's fans or clock speeds behave oddly, NVIDIA said to go back to driver 591.86.",
+        "Otherwise look for a newer driver from NVIDIA; 595.71 came out after this one.",
+        "Lathe changes nothing here."
+      ],
+      "source": { "title": "PC Perspective: NVIDIA pulls GeForce 595.59 WHQL (quotes NVIDIA's notice of 26 February 2026)", "url": "https://pcper.com/2026/03/nvidia-geforce-595-59-whql-driver-pulled-go-back-to-591-86/", "date": "2026-02-26" },
+      "expires": "2027-03-22"
+    }
+  ]
+}
