@@ -17,6 +17,8 @@ pub const FILES: &[(&str, &str)] = &[
     ("scan-settings.json", "Scan and automatic fix settings"),
     ("watcher.json", "Game profiles and watcher settings"),
     ("watcher-owned.json", "Settings Lathe leaves alone"),
+    ("alerts.json", "Alerts, dismissed and snoozed"),
+    ("manual-games.json", "Games you added by hand"),
 ];
 const FORMAT: u32 = 1;
 pub const MAX_FILE_BYTES: usize = 20 * 1024 * 1024;
@@ -211,6 +213,19 @@ mod tests {
         std::fs::remove_file(dir.join(PENDING_FILE)).unwrap();
         assert!(guard(&target).is_ok());
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn alerts_and_hand_added_games_are_in_the_backup_and_counted() {
+        let names: Vec<_> = FILES.iter().map(|(n, _)| *n).collect();
+        assert!(names.contains(&"alerts.json") && names.contains(&"manual-games.json"));
+        assert_eq!(count(r#"{"active":[{},{}],"history":[{}],"suppressed":[]}"#), Some(2));
+        assert_eq!(count(r#"{"games":[{},{},{}]}"#), Some(3));
+        // A backup made before these files existed still restores: they are simply not in it.
+        let now = BTreeMap::from([("alerts.json".to_string(), r#"{"active":[{}]}"#.to_string())]);
+        let b = Bundle { format: 1, app_version: "1".into(), created: "x".into(), files: BTreeMap::new(), ui: None };
+        let row = preview(&b, &now).into_iter().find(|r| r.name == "alerts.json").unwrap();
+        assert_eq!(row.change, "keeps");
     }
 
     #[test]
