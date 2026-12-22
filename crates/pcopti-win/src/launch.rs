@@ -14,32 +14,60 @@ mod sys {
     }
 }
 
+/// Why an exe could not be used.
+#[derive(Debug, PartialEq, Eq)]
+#[cfg_attr(not(windows), allow(dead_code))]
+enum ExeProblem {
+    Missing,
+    /// It resolves (through a link or junction) to a place outside the game's folder.
+    Outside,
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+const OUTSIDE_TEXT: &str = "The game's program is a link that leads outside its folder, so Lathe will not start it.";
+
 /// The final path of `path` if it is a file that really lies inside `base`, after following every link and junction.
-/// A link inside the game's folder that leads outside it gives `None`. The returned path is the resolved one, so
+/// A link inside the game's folder that leads outside it is `Outside`. The returned path is the resolved one, so
 /// what was checked is what gets started. (On Windows the `\\?\` prefix of a resolved drive path is dropped.)
-fn contained_file(base: &std::path::Path, path: &std::path::Path) -> Option<std::path::PathBuf> {
-    let base = std::fs::canonicalize(base).ok()?;
-    let real = std::fs::canonicalize(path).ok()?;
-    if !real.starts_with(&base) || !real.is_file() {
-        return None;
+fn contained_file(base: &std::path::Path, path: &std::path::Path) -> Result<std::path::PathBuf, ExeProblem> {
+    let base = std::fs::canonicalize(base).map_err(|_| ExeProblem::Missing)?;
+    let real = std::fs::canonicalize(path).map_err(|_| ExeProblem::Missing)?;
+    if !real.starts_with(&base) {
+        return Err(ExeProblem::Outside);
+    }
+    if !real.is_file() {
+        return Err(ExeProblem::Missing);
     }
     let text = real.to_string_lossy();
-    match text.strip_prefix(r"\\?\") {
-        Some(rest) if rest.as_bytes().get(1) == Some(&b':') => Some(std::path::PathBuf::from(rest)),
-        _ => Some(real),
-    }
+    Ok(match text.strip_prefix(r"\\?\") {
+        Some(rest) if rest.as_bytes().get(1) == Some(&b':') => std::path::PathBuf::from(rest),
+        _ => real,
+    })
 }
 
 /// The game's exe inside its folder. Epic stores only the file name, so if it is not at the
 /// top, look for it in the sub-folders the scanner looks in. Anything that resolves outside the folder is refused.
 #[cfg_attr(not(windows), allow(dead_code))]
-fn resolve_exe(dir: &str, exe: &str) -> Option<std::path::PathBuf> {
+fn resolve_exe(dir: &str, exe: &str) -> Result<std::path::PathBuf, ExeProblem> {
     let base = std::path::Path::new(dir);
-    if let Some(p) = contained_file(base, &base.join(exe)) {
-        return Some(p);
+    let mut outside = false;
+    match contained_file(base, &base.join(exe)) {
+        Ok(p) => return Ok(p),
+        Err(ExeProblem::Outside) => outside = true,
+        Err(ExeProblem::Missing) => {}
     }
     let name = exe.rsplit(['/', '\\']).next().unwrap_or(exe);
-    crate::games::exes_in(base, 4).into_iter().filter(|(rel, _)| rel.rsplit(['/', '\\']).next().is_some_and(|f| f.eq_ignore_ascii_case(name))).find_map(|(rel, _)| contained_file(base, &base.join(rel)))
+    for (rel, _) in crate::games::exes_in(base, 4) {
+        if !rel.rsplit(['/', '\\']).next().is_some_and(|f| f.eq_ignore_ascii_case(name)) {
+            continue;
+        }
+        match contained_file(base, &base.join(rel)) {
+            Ok(p) => return Ok(p),
+            Err(ExeProblem::Outside) => outside = true,
+            Err(ExeProblem::Missing) => {}
+        }
+    }
+    Err(if outside { ExeProblem::Outside } else { ExeProblem::Missing })
 }
 
 #[cfg(test)]
@@ -60,10 +88,10 @@ mod containment_tests {
         std::fs::create_dir_all(game.join("bin")).unwrap();
         std::fs::write(game.join("bin/g.exe"), b"x").unwrap();
         std::fs::write(root.join("evil.exe"), b"x").unwrap();
-        assert!(resolve_exe(game.to_str().unwrap(), "bin/g.exe").is_some());
-        assert!(resolve_exe(game.to_str().unwrap(), "G.EXE").is_some() || cfg!(unix), "found by name in a sub-folder");
-        assert!(resolve_exe(game.to_str().unwrap(), "../evil.exe").is_none());
-        assert!(resolve_exe(game.to_str().unwrap(), "missing.exe").is_none());
+        assert!(resolve_exe(game.to_str().unwrap(), "bin/g.exe").is_ok());
+        assert!(resolve_exe(game.to_str().unwrap(), "G.EXE").is_ok() || cfg!(unix), "found by name in a sub-folder");
+        assert_eq!(resolve_exe(game.to_str().unwrap(), "missing.exe"), Err(ExeProblem::Missing));
+        assert_eq!(resolve_exe(game.to_str().unwrap(), "../evil.exe"), Err(ExeProblem::Outside));
     }
 
     #[cfg(unix)]
@@ -77,14 +105,14 @@ mod containment_tests {
         std::fs::write(outside.join("evil.exe"), b"x").unwrap();
         // The exe itself is a link to a program elsewhere.
         std::os::unix::fs::symlink(outside.join("evil.exe"), game.join("g.exe")).unwrap();
-        assert!(resolve_exe(game.to_str().unwrap(), "g.exe").is_none());
+        assert_eq!(resolve_exe(game.to_str().unwrap(), "g.exe"), Err(ExeProblem::Outside));
         // A folder inside the game folder is a link to a folder elsewhere.
         std::os::unix::fs::symlink(&outside, game.join("bin")).unwrap();
-        assert!(resolve_exe(game.to_str().unwrap(), "bin/evil.exe").is_none());
+        assert!(resolve_exe(game.to_str().unwrap(), "bin/evil.exe").is_err());
         // A link that stays inside is fine.
         std::fs::write(game.join("real.exe"), b"x").unwrap();
         std::os::unix::fs::symlink(game.join("real.exe"), game.join("alias.exe")).unwrap();
-        assert!(resolve_exe(game.to_str().unwrap(), "alias.exe").is_some());
+        assert!(resolve_exe(game.to_str().unwrap(), "alias.exe").is_ok());
     }
 }
 
@@ -101,7 +129,10 @@ pub fn launch(game: &FoundGame) -> Result<(), String> {
         let (file, dir) = match target {
             LaunchTarget::Uri(uri) => (uri, None),
             LaunchTarget::Exe { dir, exe } => {
-                let path = resolve_exe(&dir, &exe).ok_or_else(|| format!("Could not find {exe} in {dir}. Rescan your games."))?;
+                let path = resolve_exe(&dir, &exe).map_err(|p| match p {
+                    ExeProblem::Outside => OUTSIDE_TEXT.to_string(),
+                    ExeProblem::Missing => format!("Could not find {exe} in {dir}. Rescan your games."),
+                })?;
                 (path.to_string_lossy().into_owned(), Some(dir))
             }
         };
@@ -150,7 +181,7 @@ pub fn icon_data_url(game: &FoundGame) -> Result<String, String> {
         if !games::is_safe_exe_rel(&game.exe) {
             return Err("No exe to read an icon from.".into());
         }
-        let path = resolve_exe(&game.install_dir, &game.exe).ok_or("Exe not found.")?;
+        let path = resolve_exe(&game.install_dir, &game.exe).map_err(|p| if p == ExeProblem::Outside { OUTSIDE_TEXT.to_string() } else { "Exe not found.".to_string() })?;
         let script = format!(
             "Add-Type -AssemblyName System.Drawing; $i=[System.Drawing.Icon]::ExtractAssociatedIcon({}); if(-not $i){{exit 1}}; $ms=New-Object IO.MemoryStream; $i.ToBitmap().Save($ms,[System.Drawing.Imaging.ImageFormat]::Png); [Convert]::ToBase64String($ms.ToArray())",
             crate::powershell::quote(&path.to_string_lossy())
