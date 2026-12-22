@@ -473,6 +473,13 @@ $Collectors['crash.config'] = {
   } catch { Add-Fact 'crash.config.page_files' $null (Get-FailState $_) $src 'send' }
 }
 
+# How long each Windows start took, from Windows' own startup timing (milliseconds). Only the times are read.
+$Collectors['boot'] = {
+  Add-EventGroup 'boot.time' 'Microsoft-Windows-Diagnostics-Performance/Operational' 'Microsoft-Windows-Diagnostics-Performance' 100 'send' {
+    param($d) Select-Fields $d 'BootTime', 'MainPathBootTime', 'BootPostBootTime'
+  }
+}
+
 $Collectors['wifi.adapters'] = {
   $src = 'cim:MSFT_NetAdapter'
   try { $all = @(Get-NetAdapter) }
@@ -749,6 +756,7 @@ $Owns = @{
   'crash.events' = @('crash.unclean_restart', 'crash.bugcheck', 'crash.suspected_driver', 'crash.dump_problem', 'hw.thermal_shutdown', 'crash.unexpected_shutdown', 'crash.planned_shutdown', 'crash.dump_setup_failed', 'crash.dump_write_failed', 'hw.whea#*', 'gpu.timeout', 'gpu.driver_event#*', 'app.crash', 'app.hang', 'disk.event#*')
   'crash.files' = @('crash.dump_count', 'crash.dump#*', 'crash.full_dump_present', 'gpu.live_report_count')
   'crash.config' = @('crash.config.*', 'gpu.config.*', 'driver.verifier.drivers')
+  'boot' = @('boot.time')
   'wifi.adapters' = @('wifi.adapter_count', 'wifi.adapter.*', 'net.virtual_adapters')
   'wifi.events' = @('wifi.connected', 'wifi.connect_failed', 'wifi.disconnected', 'wifi.security_event#*', 'wifi.excluded_other_interface', 'wifi.limited_connectivity', 'wifi.adapter_reset', 'wifi.driver_installed')
   'gpu.throttle' = @('gpu.throttle#*')

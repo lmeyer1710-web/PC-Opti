@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Block City, Lathe stress test</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #0e1115; overflow: hidden; color: #e6e9ed; font: 14px "IBM Plex Sans", system-ui, sans-serif; }
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+  #hud { position: fixed; left: 20px; top: 16px; line-height: 1.5; text-shadow: 0 1px 4px #000; pointer-events: none; }
+  #hud b { font-weight: 600; }
+  #hud span { color: #aab3c0; }
+  #bar { position: fixed; right: 20px; top: 16px; display: flex; gap: 8px; align-items: center; text-shadow: 0 1px 4px #000; }
+  #bar button { font: inherit; color: #e6e9ed; background: #1b2028; border: 1px solid #3a4352; border-radius: 4px; padding: 4px 10px; cursor: pointer; }
+  #bar button[aria-pressed="true"] { border-color: #f2c94c; color: #f2c94c; }
+  #err { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; padding: 40px; text-align: center; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="hud">
+  <b>Block City</b> <span>· Lathe stress test</span><br />
+  <span id="stats">Starting…</span><br />
+  <span id="help">WASD move or drive · F get in or out of a car · Q/E or drag to turn the camera · [ ] load level · M auto load</span><br />
+  <span>This is a load test, not a score. Keep this window open and visible. Lathe closes it when the test is done.</span>
+</div>
+<div id="bar">
+  <button id="down" aria-label="Lower the load level">Load −</button>
+  <button id="up" aria-label="Raise the load level">Load +</button>
+  <button id="auto" aria-pressed="true">Auto load</button>
+</div>
+<div id="err"></div>
+<script type="module" src="/src/stress/main.ts"></script>
+</body>
+</html>
