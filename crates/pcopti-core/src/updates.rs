@@ -149,11 +149,19 @@ pub fn latest_release(releases: &[Release]) -> Option<&Release> {
     releases.iter().filter(|r| !r.draft).filter_map(|r| Version::parse(&r.tag_name).map(|v| (v, r))).max_by(|a, b| a.0.cmp(&b.0)).map(|(_, r)| r)
 }
 
-/// The NSIS installer among a release's files: `PC-Opti_<version>_x64-setup.exe`.
+/// Product names the installer and its install folder may carry. The product is being renamed from PC-Opti to
+/// Lathe; an old copy must accept the new name and a new copy the old one, so a rename cannot strand anyone.
+const PRODUCT_NAMES: [&str; 2] = ["pc-opti", "lathe"];
+
+/// The NSIS installer among a release's files: `PC-Opti_<version>_x64-setup.exe` or `Lathe_<version>_x64-setup.exe`.
+/// The name must be the product name followed by `_`, so `lathe-evil_...` or `pc-optimizer...` do not count.
 pub fn select_installer(release: &Release) -> Option<&Asset> {
     release.assets.iter().find(|a| {
         let n = a.name.to_ascii_lowercase();
-        n.starts_with("pc-opti") && n.ends_with("x64-setup.exe") && !n.contains('/') && !n.contains('\\')
+        PRODUCT_NAMES.iter().any(|p| n.strip_prefix(p).is_some_and(|rest| rest.starts_with('_')))
+            && n.ends_with("x64-setup.exe")
+            && !n.contains('/')
+            && !n.contains('\\')
     })
 }
 
@@ -320,13 +328,13 @@ pub fn changelog_action(current: &str, last_seen: Option<&str>, had_data: bool) 
     }
 }
 
-/// The app was installed by the NSIS installer (per user, under %LOCALAPPDATA%\PC-Opti), so
-/// running that installer again replaces this very copy. A dev build, a portable copy or an
-/// MSI install is left alone.
+/// The app was installed by the NSIS installer (per user, under %LOCALAPPDATA%\PC-Opti or %LOCALAPPDATA%\Lathe),
+/// so running that installer again replaces this very copy. A dev build, a portable copy or an MSI install is
+/// left alone.
 pub fn is_nsis_install(exe: &str, local_app_data: &str) -> bool {
     let norm = |s: &str| s.replace('/', "\\").trim_end_matches('\\').to_ascii_lowercase();
     let (e, base) = (norm(exe), norm(local_app_data));
-    !base.is_empty() && e.starts_with(&format!("{base}\\pc-opti\\"))
+    !base.is_empty() && PRODUCT_NAMES.iter().any(|p| e.starts_with(&format!("{base}\\{p}\\")))
 }
 
 #[cfg(test)]
@@ -406,6 +414,12 @@ mod tests {
     fn selects_the_nsis_installer() {
         let r = release("v0.7.0", false, vec![asset("PC-Opti_0.7.0_x64_en-US.msi", 5_000_000, None, "v0.7.0"), asset("PC-Opti_0.7.0_x64-setup.exe", 5_000_000, None, "v0.7.0")]);
         assert_eq!(select_installer(&r).unwrap().name, "PC-Opti_0.7.0_x64-setup.exe");
+        // The renamed product's installer is accepted as well; look-alike names are not.
+        let lathe = release("v0.8.0", false, vec![asset("Lathe_0.8.0_x64_en-US.msi", 5_000_000, None, "v0.8.0"), asset("Lathe_0.8.0_x64-setup.exe", 5_000_000, None, "v0.8.0")]);
+        assert_eq!(select_installer(&lathe).unwrap().name, "Lathe_0.8.0_x64-setup.exe");
+        for bad in ["Lathe-evil_0.8.0_x64-setup.exe", "lathex_0.8.0_x64-setup.exe", "PC-Optimizer_0.8.0_x64-setup.exe", "evil-Lathe_0.8.0_x64-setup.exe"] {
+            assert!(select_installer(&release("v0.8.0", false, vec![asset(bad, 5_000_000, None, "v0.8.0")])).is_none(), "{bad}");
+        }
         let none = release("v0.7.0", false, vec![asset("PC-Opti_0.7.0_x64_en-US.msi", 5_000_000, None, "v0.7.0"), asset("other.exe", 5_000_000, None, "v0.7.0")]);
         assert!(select_installer(&none).is_none());
         assert!(select_installer(&release("v0.7.0", false, vec![])).is_none());
@@ -560,6 +574,10 @@ mod tests {
         assert!(!is_nsis_install(r"C:\dev\PC-Opti\src-tauri\target\debug\pc-opti.exe", base));
         assert!(!is_nsis_install(r"C:\Users\me\AppData\Local\PC-Opti-evil\pc-opti.exe", base));
         assert!(!is_nsis_install(r"C:\x\pc-opti.exe", ""));
+        // After the rename the per-user folder is Lathe; both count, look-alikes do not.
+        assert!(is_nsis_install(r"C:\Users\me\AppData\Local\Lathe\lathe.exe", base));
+        assert!(!is_nsis_install(r"C:\Users\me\AppData\Local\Lathe-evil\lathe.exe", base));
+        assert!(!is_nsis_install(r"C:\Program Files\Lathe\lathe.exe", base));
     }
 
     #[test]
