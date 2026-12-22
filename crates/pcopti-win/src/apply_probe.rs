@@ -44,9 +44,14 @@ mod tests {
     }
 
     #[test]
-    fn a_game_the_watcher_sees_blocks_even_when_nothing_else_can_be_read() {
-        // Off Windows every probe fails; the watcher's word still counts, and unknown stays unknown.
+    fn a_game_the_watcher_sees_blocks_whatever_else_can_be_read() {
         assert_eq!(environment(true).game_running, Some(true));
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn what_cannot_be_read_stays_unknown() {
+        // Off Windows every probe fails; unknown must not turn into "no game, no update".
         assert_eq!(environment(false).game_running, None);
         assert_eq!(environment(false).updates_installing, None);
     }
