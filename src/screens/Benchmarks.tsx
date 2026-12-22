@@ -5,7 +5,7 @@ import { Metric } from "@/components/Metric"
 import { PageHeader } from "@/components/PageHeader"
 import { TrendChart } from "@/components/TrendChart"
 import { TweakCheck } from "@/components/TweakCheck"
-import { api, type BenchmarkRun } from "@/lib/api"
+import { api, isTauri, type BenchmarkRun } from "@/lib/api"
 import { go } from "@/lib/nav"
 import { steps } from "@/lib/verdict"
 
@@ -51,10 +51,16 @@ export function Benchmarks() {
         title="Benchmarks"
         context={baseline && `${list.length} runs · compared with the baseline from ${day(baseline.when)}`}
         actions={<>
-          <Select aria-label="Game" w={200} data={games} value={game} onChange={(g) => { if (g) { setGame(g); setSel(null) } }} allowDeselect={false} />
-          <Button onClick={() => setRecording(true)}>Record a run</Button>
+          {games.length > 0 && <Select aria-label="Game" w={200} data={games} value={game} onChange={(g) => { if (g) { setGame(g); setSel(null) } }} allowDeselect={false} />}
+          <Tooltip label="Lathe does not capture frames in this version, so there is nothing to record yet." disabled={api.canRecordBenchmark()}>
+            <Button onClick={() => setRecording(true)} disabled={!api.canRecordBenchmark()}>Record a run</Button>
+          </Tooltip>
         </>}
       />
+
+      {runs.length === 0 && (
+        <Text c="dimmed" maw={560}>No benchmark runs yet. Lathe can't record frame rates in this version, so this screen has nothing to show. It will fill in once frame capture is added.</Text>
+      )}
 
       {current && (
         <Stack gap="md">
@@ -76,7 +82,7 @@ export function Benchmarks() {
       <TweakCheck
         steps={checked}
         names={names}
-        sample
+        sample={!isTauri()}
         onRepeat={() => { setLabel("Repeat run"); setRecording(true) }}
         onUndo={() => go("restore")}
       />

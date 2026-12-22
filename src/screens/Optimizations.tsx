@@ -42,7 +42,9 @@ export function Optimizations() {
     } finally { setBusy(null); await loadStartup() }
   }
 
-  const available = tweaks.filter((t) => t.status !== "unavailable")
+  // A tweak with advice and no change made yet is shown as advice, with no checkbox. One that is already applied keeps its Revert.
+  const available = tweaks.filter((t) => t.status !== "unavailable" && !(t.advice && t.status !== "applied"))
+  const adviceOnly = tweaks.filter((t) => t.status !== "unavailable" && t.advice && t.status !== "applied")
   const unavailable = tweaks.filter((t) => t.status === "unavailable")
   const q = query.trim().toLowerCase()
   const visible = available.filter((t) =>
@@ -162,6 +164,16 @@ export function Optimizations() {
           })}
         </Table.Tbody>
       </Table>
+
+      {adviceOnly.length > 0 && (
+        <Stack gap="xs">
+          <Text size="sm" fw={600}>Advice only, no change</Text>
+          <Text size="xs" c="dimmed">Lathe does not change these because the evidence does not show a gain.</Text>
+          {adviceOnly.map((t) => (
+            <Text key={t.id} size="sm"><Text size="sm" component="span" fw={600}>{t.name}.</Text> <Text size="sm" component="span" c="dimmed">{t.advice}</Text></Text>
+          ))}
+        </Stack>
+      )}
 
       {unavailable.length > 0 && (
         <Text size="sm" c="dimmed">
