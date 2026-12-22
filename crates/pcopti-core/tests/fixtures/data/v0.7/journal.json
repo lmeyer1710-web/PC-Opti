@@ -1,0 +1,7 @@
+{
+  "entries": [
+    {"id":"j3","time":"2026-12-01 20:15:02","tweakId":"game-mode","hive":"Hkcu","path":"Software\\Microsoft\\GameBar","name":"AutoGameModeEnabled","before":{"type":"Dword","value":0},"after":{"type":"Dword","value":1},"reverted":false,"pending":true},
+    {"id":"j2","time":"2026-11-30 09:00:00","tweakId":"hags","hive":"Hklm","path":"SYSTEM\\CurrentControlSet\\Control\\GraphicsDrivers","name":"HwSchMode","before":null,"after":{"type":"Dword","value":2},"reverted":true},
+    {"id":"j1","time":"2026-11-29 18:30:10","tweakId":"power-throttling","hive":"Hklm","path":"SYSTEM\\CurrentControlSet\\Control\\Power\\PowerThrottling","name":"PowerThrottlingOff","before":{"type":"Dword","value":0},"after":{"type":"Dword","value":1},"reverted":false}
+  ]
+}
