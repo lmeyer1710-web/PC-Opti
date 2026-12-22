@@ -4,7 +4,7 @@ import { readFileSync, readdirSync, statSync } from "node:fs"
 import { join } from "node:path"
 
 const base = process.env.BASE_URL ?? "http://localhost:1420"
-const screens = ["overview", "health", "optimizations", "benchmarks", "fans", "radar", "profiles", "upgrades", "restore", "settings"]
+const screens = ["overview", "health", "optimizations", "benchmarks", "fans", "radar", "profiles", "restore", "settings"]
 let failed = 0
 const check = (ok, msg) => { console.log(`${ok ? "PASS" : "FAIL"}  ${msg}`); if (!ok) failed++ }
 
@@ -71,7 +71,7 @@ for (const s of [...screens, ...scanStates]) {
   check(r.digits === 0, `${s}: tabular figures on every number`)
 }
 // The game upgrade preview drawer: one primary button.
-await page.goto(`${base}/#/upgrades`)
+await page.goto(`${base}/#/profiles`)
 await page.waitForTimeout(600)
 await page.getByRole("button", { name: "Preview" }).click()
 await page.getByText("Close the game first").waitFor({ state: "hidden", timeout: 500 }).catch(() => {})

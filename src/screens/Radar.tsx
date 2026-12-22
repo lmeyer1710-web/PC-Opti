@@ -38,7 +38,7 @@ export function Radar() {
   return (
     <Stack gap="xl" maw={1100}>
       <PageHeader
-        title="WiFi radar"
+        title="Wi-Fi radar"
         context={contextLine(snap)}
         actions={<Button variant="default" onClick={calibrate} disabled={snap.status !== "ok"}>Recalibrate</Button>}
       />
