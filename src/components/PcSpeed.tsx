@@ -52,7 +52,7 @@ export function PcSpeed() {
         <Stack gap="xs" maw={520}>
           <Group justify="space-between">
             <Text size="sm">{progress && progress.pass === 0 ? "Warming up (this pass is thrown away)" : stageText[progress?.stage ?? ""] ?? "Running"}{progress && progress.pass > 0 ? `, pass ${progress.pass} of ${progress.passes}` : ""}</Text>
-            <Button variant="default" size="compact-sm" disabled={stopping} onClick={() => { setStopping(true); api.abortSpeedTest() }}>{stopping ? "Stopping..." : "Abort"}</Button>
+            <Button variant="default" size="compact-sm" disabled={stopping} onClick={() => { setStopping(true); api.abortSpeedTest().catch((e) => { setStopping(false); notifications.show({ color: "red", title: "Could not stop the test", message: e instanceof Error ? e.message : String(e) }) }) }}>{stopping ? "Stopping..." : "Abort"}</Button>
           </Group>
           <Progress value={progress ? (done / ((progress.passes + 1) * 4)) * 100 : 0} size="sm" aria-label="Test progress" />
         </Stack>
