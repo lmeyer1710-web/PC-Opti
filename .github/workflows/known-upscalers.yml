@@ -1,0 +1,24 @@
+name: Known upscalers
+
+# Manual: rebuilds the list of vendor upscaler files the swapper accepts (scripts/gen-known-upscalers.ps1)
+# on a Windows runner, so signatures are checked with Windows' own trust store. The result is an artifact to review and commit.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-list:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Build and verify the list
+        shell: pwsh
+        run: ./scripts/gen-known-upscalers.ps1 -WorkDir "$env:RUNNER_TEMP/up" -OutDir out
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: known-upscalers
+          path: out/*.json
+          if-no-files-found: error
