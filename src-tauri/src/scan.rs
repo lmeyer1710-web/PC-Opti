@@ -74,6 +74,13 @@ impl Drop for Guard {
     }
 }
 
+/// What the person can do about a finding: a few plain steps with Microsoft pages, or "No known safe fix.". Written by
+/// hand; nothing here comes from the AI and nothing is a command.
+#[tauri::command]
+pub fn scan_advice(rule: String) -> Option<scan::advice::AdviceView> {
+    scan::advice::advice_for(&rule)
+}
+
 #[tauri::command]
 pub async fn scan_collect(options: Options) -> Result<Collect, String> {
     if RUNNING.swap(true, Ordering::SeqCst) {

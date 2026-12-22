@@ -8,6 +8,7 @@
 //! missing fact is treated the same way.
 
 pub mod apply;
+pub mod advice;
 mod ai_input;
 mod crashes;
 mod diagnosis;
