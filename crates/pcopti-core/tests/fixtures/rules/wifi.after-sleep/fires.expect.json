@@ -1,0 +1,17 @@
+{
+ "invented": true,
+ "now": "2026-12-22T12:00:00Z",
+ "why": "8 of 10 within 2 minutes of waking",
+ "findings": [
+  {
+   "rule": "wifi.after-sleep",
+   "evidence": [
+    "wifi.disconnected",
+    "power.resume"
+   ]
+  }
+ ],
+ "automaticFixes": [],
+ "mustNotBlame": [],
+ "notChecked": []
+}

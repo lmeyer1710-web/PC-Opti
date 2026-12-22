@@ -1,0 +1,74 @@
+use super::*;
+use serde_json::json;
+
+const NOW: &str = "2026-12-22T12:00:00Z";
+
+fn file(mut facts: serde_json::Value) -> FactFile {
+    // Facts here count as read in this scan; the freshness check has its own tests in tests/scan_gate.rs.
+    for f in facts.as_array_mut().unwrap() {
+        f.as_object_mut().unwrap().entry("readAt").or_insert(json!(NOW));
+    }
+    serde_json::from_value(json!({"format":"pcopti.facts","version":1,"facts":facts})).unwrap()
+}
+fn run(f: &FactFile) -> Report {
+    evaluate(f, parse_time(NOW).unwrap())
+}
+fn rules(r: &Report) -> Vec<&str> {
+    r.findings.iter().map(|f| f.rule).collect()
+}
+fn k41(recs: serde_json::Value) -> serde_json::Value {
+    json!({"id":"crash.unclean_restart","state":"ok","value":{"records":recs}})
+}
+
+#[test]
+fn held_power_button_is_a_freeze_not_a_power_loss() {
+    let f = file(json!([k41(json!([
+        {"at":"2026-12-20T00:00:00Z","data":{"BugcheckCode":"0","PowerButtonTimestamp":"132"}},
+        {"at":"2026-12-10T00:00:00Z","data":{"BugcheckCode":"0","PowerButtonTimestamp":"99"}}
+    ]))]));
+    assert_eq!(rules(&run(&f)), ["crash.freeze"]);
+}
+
+#[test]
+fn dump_setup_failure_means_no_evidence() {
+    let f = file(json!([{"id":"crash.dump_setup_failed","state":"ok","value":{"records":[{"at":"2026-12-21T00:00:00Z","data":{}}]}}]));
+    assert_eq!(rules(&run(&f)), ["crash.no-evidence"]);
+}
+
+#[test]
+fn unread_facts_never_make_a_finding_and_are_listed() {
+    let f = file(json!([{"id":"svc.start#Dhcp","state":"denied","value":null}]));
+    let r = run(&f);
+    assert!(r.findings.is_empty());
+    assert!(r.not_checked.contains(&"svc.start#Dhcp".to_string()));
+}
+
+#[test]
+fn no_automatic_fix_unless_the_pc_is_known_to_be_unmanaged() {
+    let svc = json!({"id":"svc.start#Dhcp","state":"ok","value":4});
+    let free = [json!({"id":"sys.domain_joined","state":"ok","value":false}), json!({"id":"sys.mdm_enrollments","state":"ok","value":0})];
+    assert!(run(&file(json!([svc]))).automatic_fixes.is_empty());
+    let joined = json!([svc, {"id":"sys.domain_joined","state":"ok","value":true}, free[1]]);
+    assert!(run(&file(joined)).automatic_fixes.is_empty());
+    let unknown = json!([svc, {"id":"sys.domain_joined","state":"denied","value":null}, free[1]]);
+    assert!(run(&file(unknown)).automatic_fixes.is_empty());
+    assert_eq!(run(&file(json!([svc, free[0], free[1]]))).automatic_fixes, ["svc.start#Dhcp"]);
+}
+
+#[test]
+fn other_disabled_services_are_asked_about_not_fixed() {
+    let f = file(json!([{"id":"svc.start#WlanSvc","state":"ok","value":4},
+        {"id":"sys.domain_joined","state":"ok","value":false},{"id":"sys.mdm_enrollments","state":"ok","value":0}]));
+    let r = run(&f);
+    assert_eq!(rules(&r), ["svc.disabled"]);
+    assert!(r.automatic_fixes.is_empty());
+}
+
+#[test]
+fn dumps_off_without_a_page_file_is_not_fixed_automatically() {
+    let f = file(json!([{"id":"crash.config.dump_type","state":"ok","value":0},
+        {"id":"sys.domain_joined","state":"ok","value":false},{"id":"sys.mdm_enrollments","state":"ok","value":0}]));
+    let r = run(&f);
+    assert_eq!(rules(&r), ["crash.no-evidence"]);
+    assert!(r.automatic_fixes.is_empty());
+}

@@ -1,0 +1,21 @@
+{
+ "invented": true,
+ "now": "2026-12-22T12:00:00Z",
+ "why": "Three blue screens, each in Event 41, WER 1001 and a dump: counts 3, not 9",
+ "findings": [
+  {
+   "rule": "crash.bugcheck",
+   "evidence": [
+    "crash.unclean_restart@0",
+    "crash.unclean_restart@1",
+    "crash.unclean_restart@2",
+    "crash.bugcheck@0",
+    "crash.bugcheck@1",
+    "crash.bugcheck@2"
+   ]
+  }
+ ],
+ "automaticFixes": [],
+ "mustNotBlame": [],
+ "notChecked": []
+}

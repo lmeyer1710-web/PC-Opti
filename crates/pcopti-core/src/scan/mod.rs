@@ -1,0 +1,17 @@
+//! The scanner's brain: facts in, findings out. No Windows calls and no AI.
+//!
+//! A collector (a separate program) writes a facts file in the layout of `fact-format.md`. This module reads
+//! it and applies fixed rules to it. Every rule is a plain function of the facts, so the same facts always
+//! give the same findings, and each finding points at the facts behind it.
+//!
+//! Two rules are never broken here: a fact that could not be read is "not checked", never "fine", and a
+//! missing fact is treated the same way.
+
+mod fact;
+mod rules;
+
+pub use fact::{parse_time, Fact, FactFile, FactState, Facts, Privacy, Record, Time};
+pub use rules::{evaluate, Finding, Report};
+
+#[cfg(test)]
+mod tests;
