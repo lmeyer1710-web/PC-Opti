@@ -7,7 +7,7 @@ on:
 # A newer push to the same pull request replaces the run still going for it. Pushes to branches
 # (main) are never cancelled, so every merge keeps its own result.
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.ref }}
+  group: ci-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -34,10 +34,17 @@ jobs:
           echo "$files"
           # The workflow itself, or a diff that could not be read: run everything.
           if echo "$files" | grep -qE '^(UNKNOWN$|\.github/workflows/ci\.yml$)'; then echo "ui=true" >> "$GITHUB_OUTPUT"; echo "rust=true" >> "$GITHUB_OUTPUT"; exit 0; fi
-          # Rust side: crates, the Tauri shell, Cargo files, the PowerShell assets, and the tauri config.
-          if echo "$files" | grep -qE '^(crates/|src-tauri/|Cargo\.|rust-toolchain|scripts/.*\.ps1$)'; then echo "rust=true" >> "$GITHUB_OUTPUT"; else echo "rust=false" >> "$GITHUB_OUTPUT"; fi
-          # UI side: the React app, its scripts and config, and its packages.
-          if echo "$files" | grep -qE '^(src/|public/|scripts/|index\.html$|package(-lock)?\.json$|vite\.config|vitest\.config|tsconfig|eslint|\.npmrc)'; then echo "ui=true" >> "$GITHUB_OUTPUT"; else echo "ui=false" >> "$GITHUB_OUTPUT"; fi
+          # Every changed file is sorted; a file that is in neither list is unknown and runs BOTH jobs, so
+          # nothing can go green untested. Only files known to be harmless to a job let that job skip.
+          ui=false; rust=false
+          while IFS= read -r f; do
+            [ -z "$f" ] && continue
+            if echo "$f" | grep -qE '\.(md|txt)$|^docs/|^LICENSE'; then continue; fi
+            if echo "$f" | grep -qE '^scripts/.*\.ps1$|^(crates/|src-tauri/|Cargo\.|rust-toolchain)'; then rust=true; continue; fi
+            if echo "$f" | grep -qE '^(src/|public/|scripts/|index\.html$|package(-lock)?\.json$|vite\.config|vitest\.config|tsconfig)'; then ui=true; continue; fi
+            ui=true; rust=true
+          done <<< "$files"
+          echo "ui=$ui" >> "$GITHUB_OUTPUT"; echo "rust=$rust" >> "$GITHUB_OUTPUT"
 
   ui:
     needs: changes

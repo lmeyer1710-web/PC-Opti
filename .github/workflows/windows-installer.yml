@@ -9,7 +9,7 @@ on:
 
 # A newer push to the same pull request replaces the build still going for it; pushes to branches never cancel.
 concurrency:
-  group: installer-${{ github.event.pull_request.number || github.ref }}
+  group: installer-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
