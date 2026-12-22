@@ -394,6 +394,24 @@ async fn get_telemetry() -> Result<Option<serde_json::Value>, String> {
     blocking(pcopti_win::telemetry::latest).await
 }
 
+/// One look at the Wi-Fi radio for the radar screen. Read-only; the screen asks about once a second.
+#[tauri::command]
+async fn radar_sample() -> Result<pcopti_core::radar_view::Snapshot, String> {
+    blocking(|| Ok(pcopti_win::wifi::sample())).await
+}
+
+/// Forget the quiet level and measure it again.
+#[tauri::command]
+async fn radar_calibrate() -> Result<(), String> {
+    blocking(|| { pcopti_win::wifi::calibrate(); Ok(()) }).await
+}
+
+/// 1 (least sensitive) to 5 (most).
+#[tauri::command]
+async fn radar_sensitivity(level: u8) -> Result<(), String> {
+    blocking(move || { pcopti_win::wifi::set_sensitivity(level); Ok(()) }).await
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -424,7 +442,11 @@ pub fn run() {
             scan::scan_collect,
             scan::scan_claude,
             scan::scan_cancel,
+            scan::scan_get_level,
+            scan::scan_set_level,
             scan::scan_apply_fixes,
+            scan::scan_undo_fix,
+            scan::scan_left_alone,
             fan_status,
             fan_setup,
             fan_start_test,
@@ -445,7 +467,10 @@ pub fn run() {
             update_changelog,
             update_changelog_seen,
             open_release_page,
-            get_telemetry
+            get_telemetry,
+            radar_sample,
+            radar_calibrate,
+            radar_sensitivity
         ])
         .build(tauri::generate_context!())
         .expect("error while building PC-Opti")

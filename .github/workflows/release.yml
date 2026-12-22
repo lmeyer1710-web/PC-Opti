@@ -31,17 +31,16 @@ jobs:
           tagName: ${{ github.ref_type == 'tag' && github.ref_name || 'v__VERSION__' }}
           releaseName: Lathe v__VERSION__ (preview)
           releaseBody: |
-            **Lathe v0.8.0 (preview)**
+            **Lathe v0.8.5 (preview)**
 
-            PC-Opti is now called **Lathe**, with a new icon and a yellow accent, and the whole app got a UX pass.
+            This release is all about motion, plus a Wi-Fi radar.
 
-            - **New look:** grouped navigation, one date style, one look for row buttons, and a sticky Apply bar on Optimizations that only appears once you select tweaks.
-            - **Overview:** a "Last changes" list of what the app changed on your PC.
-            - **Optimizations:** each tweak shows a one-line description and a check mark when applied. Restore & log shows plain tweak names instead of registry paths.
-            - **Settings and profiles:** Settings is grouped (Scanning, Updates, This PC). Game profile sections that aren't finished are shown off and disabled. Fan setup now explains what it installs.
-            - **Health check scan (preview, from 0.7.0):** it still only reports problems and applies no fixes. Under the hood, the fix path and a Watch-mode rule are built but switched off.
-            - **Updater:** it now also recognises installers named Lathe_.
+            - **Page transitions and lists:** screens fade in, and the first rows of Health check and Restore & log slide in one after another.
+            - **Numbers count up:** the Overview score and the Benchmarks results count up once when you open the screen.
+            - **Feedback you can see:** applied tweaks pop a check mark, the scan shows a live dots loader on the step that is running, "Done" pops when it finishes, and the Lathe wordmark fades in at launch.
+            - **Wi-Fi radar (preview):** a new Radar screen watches how the signal of the networks your PC can already see changes, and shows when something moves near your PC. It runs only on your PC, never reads or sends network names, and needs no admin rights. Windows may ask for the location permission; if it is blocked the screen says so instead of guessing. It senses movement near the PC, not who it is.
+            - **You stay in control:** all of it turns off with the animations switch in Settings, and automatically when Windows asks for reduced motion. Nothing animates while the app is idle.
 
-            The installer and installed folder keep the PC-Opti name for now, so existing installs are unaffected. Installed 0.6.x and 0.7.0 can't update themselves, so install this version by hand. The installer isn't code-signed yet, so Windows SmartScreen will say "Windows protected your PC": click **More info, then Run anyway**. Automatic update install stays off by default.
+            The scan is still a preview: it only reports problems and applies no fixes. The installer and installed folder keep the PC-Opti name for now. Installed 0.6.x to 0.8.0 can't update themselves, so install this version by hand. The installer isn't code-signed yet, so Windows SmartScreen will say "Windows protected your PC": click **More info, then Run anyway**. Automatic update install stays off by default.
           releaseDraft: false
           prerelease: true

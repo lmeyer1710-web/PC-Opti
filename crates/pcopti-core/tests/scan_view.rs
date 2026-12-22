@@ -61,3 +61,32 @@ fn names_from_the_pc_do_not_reach_the_screen() {
         assert!(!text.to_lowercase().contains("defender"), "{rel}");
     }
 }
+
+#[test]
+fn a_finding_with_a_gated_fix_is_eligible_and_says_what_it_changes() {
+    use serde_json::json;
+    const NOW: &str = "2026-12-22T12:00:00Z";
+    let ok = |id: &str, v: Value| json!({"id":id,"state":"ok","value":v,"readAt":NOW});
+    let mk = |facts: Vec<Value>| -> Value {
+        let f: FactFile = serde_json::from_value(json!({"format":"pcopti.facts","version":1,"facts":facts})).unwrap();
+        let now = parse_time(NOW).unwrap();
+        let r = evaluate(&f, now);
+        serde_json::to_value(view(&f, &r, None, now, String::new())).unwrap()
+    };
+    let free = || vec![ok("sys.domain_joined", json!(false)), ok("sys.mdm_enrollments", json!(0))];
+    // A disabled service Lathe may fix, plus one it may not.
+    let mut facts = free();
+    facts.push(ok("svc.start#Dhcp", json!(4)));
+    facts.push(ok("svc.start#BITS", json!(4)));
+    let v = mk(facts);
+    let f = v["findings"].as_array().unwrap().iter().find(|f| f["id"] == "svc.disabled").unwrap();
+    assert_eq!(f["handling"], "auto");
+    let changes = f["changes"].as_array().unwrap();
+    assert_eq!(changes.len(), 1, "only the fix that passed the gate: {changes:?}");
+    assert_eq!((changes[0]["from"].as_str(), changes[0]["to"].as_str()), (Some("Disabled"), Some("Automatic")));
+    assert_eq!(f["restart"], true);
+    // On a managed PC nothing is eligible, so nothing is offered.
+    let v = mk(vec![ok("sys.domain_joined", json!(true)), ok("sys.mdm_enrollments", json!(0)), ok("svc.start#Dhcp", json!(4))]);
+    let f = v["findings"].as_array().unwrap().iter().find(|f| f["id"] == "svc.disabled").unwrap();
+    assert_eq!((f["handling"].as_str(), f["changes"].as_array().unwrap().len()), (Some("none"), 0));
+}
