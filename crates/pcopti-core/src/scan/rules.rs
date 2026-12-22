@@ -42,7 +42,7 @@ pub fn evaluate(file: &FactFile, now: Time) -> Report {
     for rule in [
         crash_bugcheck, crash_power_loss, crash_freeze, crash_no_evidence, hw_whea_fatal, hw_whea_corrected, gpu_hang,
         gpu_tdr_override, gpu_throttle, wifi_driver_drops, wifi_after_sleep, wifi_power_saving, wifi_new_driver, net_upstream_down, svc_disabled,
-        boot_nondefault, driver_verifier_on, disk_errors, disk_health, boot_slower, self_tweak_suspect,
+        boot_nondefault, driver_verifier_on, disk_errors, disk_health, boot_slower, ram_below_rated, self_tweak_suspect,
     ] {
         if let Some(x) = rule(&f) {
             findings.push(x);
@@ -334,6 +334,18 @@ fn disk_health(f: &Facts) -> Option<Finding> {
     }
     ev.sort();
     if ev.is_empty() { None } else { finding("disk.health", ev) }
+}
+
+/// Memory runs at least a tenth slower than the speed its modules report. Information only: the modules'
+/// "reported" speed may be the standard one, and a faster profile (XMP, EXPO) is the maker's and the person's
+/// call. Needs both readings; a blank is never treated as 0.
+fn ram_below_rated(f: &Facts) -> Option<Finding> {
+    let (cfg, rated) = ("ram.configured_mts", "ram.rated_mts");
+    let (c, r) = (f.number(cfg)?, f.number(rated)?);
+    if !(c > 0 && r > 0 && c * 10 <= r * 9 && f.fresh(cfg, FRESH) && f.fresh(rated, FRESH)) {
+        return None;
+    }
+    finding("ram.speed-below-rated", vec![cfg.to_string(), rated.to_string()])
 }
 
 /// The first failure came within 72 hours after a change PC-Opti made. This is a flag to look, not a verdict.

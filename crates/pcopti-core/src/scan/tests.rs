@@ -270,3 +270,36 @@ fn an_unhealthy_drive_blocks_automatic_fixes() {
     facts.push(json!({"id":"sys.mdm_enrollments","state":"ok","value":0}));
     assert!(run(&file(json!(facts))).automatic_fixes.is_empty());
 }
+
+// ---- memory speed ----
+
+fn ram_facts(cfg: Option<i64>, rated: Option<i64>) -> serde_json::Value {
+    let one = |id: &str, v: Option<i64>| match v {
+        Some(x) => json!({"id":id,"state":"ok","value":x}),
+        None => json!({"id":id,"state":"not_set","value":null}),
+    };
+    json!([one("ram.configured_mts", cfg), one("ram.rated_mts", rated)])
+}
+
+#[test]
+fn memory_a_tenth_or_more_below_its_reported_speed_is_an_information_finding() {
+    let r = run(&file(ram_facts(Some(4800), Some(6000))));
+    assert_eq!(rules(&r), ["ram.speed-below-rated"]);
+    assert_eq!(r.findings[0].evidence, ["ram.configured_mts", "ram.rated_mts"]);
+    // Exactly a tenth below still counts; one MT/s less than that does not.
+    assert_eq!(rules(&run(&file(ram_facts(Some(5400), Some(6000))))), ["ram.speed-below-rated"]);
+    assert!(run(&file(ram_facts(Some(5401), Some(6000)))).findings.is_empty());
+}
+
+#[test]
+fn memory_at_or_above_its_reported_speed_is_quiet() {
+    assert!(run(&file(ram_facts(Some(6000), Some(6000)))).findings.is_empty());
+    assert!(run(&file(ram_facts(Some(6400), Some(6000)))).findings.is_empty());
+}
+
+#[test]
+fn a_blank_memory_speed_is_not_read_as_zero() {
+    assert!(run(&file(ram_facts(None, Some(6000)))).findings.is_empty());
+    assert!(run(&file(ram_facts(Some(4800), None))).findings.is_empty());
+    assert!(run(&file(ram_facts(Some(0), Some(6000)))).findings.is_empty());
+}

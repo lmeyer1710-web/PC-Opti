@@ -506,6 +506,31 @@ $Collectors['storage'] = {
   } catch { Add-Fact 'disk.health#disk-1' $null (Get-FailState $_) 'cim:MSFT_PhysicalDisk' 'send' }
 }
 
+# Installed memory: how much, how many modules, the speed it runs at and the speed the modules report. Only
+# Capacity, Speed and ConfiguredClockSpeed are read; serial numbers, part numbers and slot names never are.
+# Blank or zero speeds are "not set", never 0.
+$Collectors['memory'] = {
+  $src = 'cim:Win32_PhysicalMemory'
+  try {
+    $m = @(Get-CimInstance Win32_PhysicalMemory -Property Capacity, Speed, ConfiguredClockSpeed)
+    if ($m.Count -eq 0) {
+      foreach ($x in 'total_bytes', 'module_count', 'configured_mts', 'rated_mts') { Add-Fact "ram.$x" $null 'unsupported' $src 'send' }
+    } else {
+      $cap = @($m | Where-Object { $_.Capacity -gt 0 } | ForEach-Object { [long]$_.Capacity })
+      if ($cap.Count -gt 0) { Add-Fact 'ram.total_bytes' ([long](($cap | Measure-Object -Sum).Sum)) 'ok' $src 'send' } else { Add-Fact 'ram.total_bytes' $null 'not_set' $src 'send' }
+      Add-Fact 'ram.module_count' $m.Count 'ok' $src 'send'
+      # The lowest value across modules: the slowest module sets the speed the others run at.
+      $cfg = @($m | Where-Object { $_.ConfiguredClockSpeed -gt 0 } | ForEach-Object { [long]$_.ConfiguredClockSpeed })
+      $rated = @($m | Where-Object { $_.Speed -gt 0 } | ForEach-Object { [long]$_.Speed })
+      if ($cfg.Count -gt 0) { Add-Fact 'ram.configured_mts' ([long]($cfg | Measure-Object -Minimum).Minimum) 'ok' $src 'send' } else { Add-Fact 'ram.configured_mts' $null 'not_set' $src 'send' }
+      if ($rated.Count -gt 0) { Add-Fact 'ram.rated_mts' ([long]($rated | Measure-Object -Minimum).Minimum) 'ok' $src 'send' } else { Add-Fact 'ram.rated_mts' $null 'not_set' $src 'send' }
+    }
+  } catch {
+    $st = Get-FailState $_
+    foreach ($x in 'total_bytes', 'module_count', 'configured_mts', 'rated_mts') { Add-Fact "ram.$x" $null $st $src 'send' }
+  }
+}
+
 $Collectors['wifi.adapters'] = {
   $src = 'cim:MSFT_NetAdapter'
   try { $all = @(Get-NetAdapter) }
@@ -782,6 +807,7 @@ $Owns = @{
   'crash.events' = @('crash.unclean_restart', 'crash.bugcheck', 'crash.suspected_driver', 'crash.dump_problem', 'hw.thermal_shutdown', 'crash.unexpected_shutdown', 'crash.planned_shutdown', 'crash.dump_setup_failed', 'crash.dump_write_failed', 'hw.whea#*', 'gpu.timeout', 'gpu.driver_event#*', 'app.crash', 'app.hang', 'disk.event#*')
   'crash.files' = @('crash.dump_count', 'crash.dump#*', 'crash.full_dump_present', 'gpu.live_report_count')
   'crash.config' = @('crash.config.*', 'gpu.config.*', 'driver.verifier.drivers')
+  'memory' = @('ram.*')
   'storage' = @('disk.health#*', 'disk.wear#*', 'disk.media_errors#*')
   'boot' = @('boot.time')
   'wifi.adapters' = @('wifi.adapter_count', 'wifi.adapter.*', 'net.virtual_adapters')
