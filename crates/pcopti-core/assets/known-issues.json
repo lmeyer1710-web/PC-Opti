@@ -36,6 +36,181 @@
       ],
       "source": { "title": "PC Perspective: NVIDIA pulls GeForce 595.59 WHQL (quotes NVIDIA's notice of 26 February 2026)", "url": "https://pcper.com/2026/03/nvidia-geforce-595-59-whql-driver-pulled-go-back-to-591-86/", "date": "2026-02-26" },
       "expires": "2027-03-22"
+    },
+    {
+      "id": "amd.26-12-1-ac-black-flag-rx7000",
+      "title": "Reported: Adrenalin 26.12.1 and Assassin's Creed Black Flag Resynced on Radeon RX 7000",
+      "summary": "AMD lists, as a known issue in Adrenalin Edition 26.12.1, intermittent application crashes or driver timeouts in Assassin's Creed Black Flag Resynced on Radeon RX 7000 series graphics. Not every PC with this driver is affected.",
+      "when": {
+        "all": [
+          {
+            "fact": "sys.gpu.name#*",
+            "op": "contains",
+            "value": "RX 7"
+          },
+          {
+            "fact": "sys.gpu.driver_version#*",
+            "op": "in",
+            "value": [
+              "32.0.32031.5009",
+              "32.0.21045.35002"
+            ]
+          }
+        ]
+      },
+      "severity": "info",
+      "advice": [
+        "Check AMD's site for a newer Adrenalin release; AMD's notes say whether a later one fixes it.",
+        "Lathe changes nothing here."
+      ],
+      "source": {
+        "title": "AMD: Adrenalin Edition 26.12.1 release notes (known issues)",
+        "url": "https://www.amd.com/en/resources/support-articles/release-notes/RN-RAD-WIN-26-12-1.html",
+        "date": "2026-12-16"
+      },
+      "expires": "2027-03-22"
+    },
+    {
+      "id": "amd.26-12-1-overwatch-stutter",
+      "title": "Reported: Adrenalin 26.12.1 and early-session stutter in Overwatch 2",
+      "summary": "AMD lists, as a known issue in Adrenalin Edition 26.12.1, stuttering and a lower frame rate during the first part of play after launching Overwatch 2, on Radeon RX 7000 series and newer. AMD lists a similar problem on RX 5000 and RX 6000 as fixed in this release.",
+      "when": {
+        "all": [
+          {
+            "any": [
+              {
+                "fact": "sys.gpu.name#*",
+                "op": "contains",
+                "value": "RX 7"
+              },
+              {
+                "fact": "sys.gpu.name#*",
+                "op": "contains",
+                "value": "RX 9"
+              }
+            ]
+          },
+          {
+            "fact": "sys.gpu.driver_version#*",
+            "op": "in",
+            "value": [
+              "32.0.32031.5009",
+              "32.0.21045.35002"
+            ]
+          }
+        ]
+      },
+      "severity": "info",
+      "advice": [
+        "Check AMD's site for a newer Adrenalin release; AMD's notes say whether a later one fixes it.",
+        "Lathe changes nothing here."
+      ],
+      "source": {
+        "title": "AMD: Adrenalin Edition 26.12.1 release notes (known issues)",
+        "url": "https://www.amd.com/en/resources/support-articles/release-notes/RN-RAD-WIN-26-12-1.html",
+        "date": "2026-12-16"
+      },
+      "expires": "2027-03-22"
+    },
+    {
+      "id": "amd.26-11-2-cyberpunk-rx9000",
+      "title": "Reported: Adrenalin 26.11.2 and Cyberpunk 2077 crashes on some Radeon RX 9000",
+      "summary": "AMD listed, as a known issue in Adrenalin Edition 26.11.2, intermittent crashes or driver timeouts in Cyberpunk 2077 with FSR upscaling, Anti-Lag and in-game frame generation on while video plays on a second display, on some Radeon RX 9000 series cards. AMD suggested turning off in-game frame generation, and lists it as fixed in 26.12.1.",
+      "when": {
+        "all": [
+          {
+            "fact": "sys.gpu.name#*",
+            "op": "contains",
+            "value": "RX 9"
+          },
+          {
+            "fact": "sys.gpu.driver_version#*",
+            "op": "in",
+            "value": [
+              "32.0.32029.2010",
+              "32.0.21045.29003"
+            ]
+          }
+        ]
+      },
+      "severity": "info",
+      "advice": [
+        "AMD's notes say to turn off in-game frame generation if you see this.",
+        "AMD lists it as fixed in Adrenalin 26.12.1 and later.",
+        "Lathe changes nothing here."
+      ],
+      "source": {
+        "title": "AMD: Adrenalin Edition 26.11.2 release notes (known issues)",
+        "url": "https://www.amd.com/en/resources/support-articles/release-notes/RN-RAD-WIN-26-11-2.html",
+        "date": "2026-11-18"
+      },
+      "expires": "2027-03-22"
+    },
+    {
+      "id": "amd.26-11-2-cod-mwr-rx9000",
+      "title": "Reported: Adrenalin 26.11.2 and black corruption in Call of Duty: Modern Warfare Remastered on Radeon RX 9000",
+      "summary": "AMD listed, as a known issue in Adrenalin Edition 26.11.2, black corruption in Call of Duty: Modern Warfare Remastered on Radeon RX 9000 series. AMD lists it as fixed in 26.12.1.",
+      "when": {
+        "all": [
+          {
+            "fact": "sys.gpu.name#*",
+            "op": "contains",
+            "value": "RX 9"
+          },
+          {
+            "fact": "sys.gpu.driver_version#*",
+            "op": "in",
+            "value": [
+              "32.0.32029.2010",
+              "32.0.21045.29003"
+            ]
+          }
+        ]
+      },
+      "severity": "info",
+      "advice": [
+        "AMD lists this as fixed in Adrenalin 26.12.1 and later.",
+        "Lathe changes nothing here."
+      ],
+      "source": {
+        "title": "AMD: Adrenalin Edition 26.11.2 release notes (known issues)",
+        "url": "https://www.amd.com/en/resources/support-articles/release-notes/RN-RAD-WIN-26-11-2.html",
+        "date": "2026-11-18"
+      },
+      "expires": "2027-03-22"
+    },
+    {
+      "id": "amd.26-11-2-crimson-desert-rx6000",
+      "title": "Reported: Adrenalin 26.11.2 and Crimson Desert not starting on Radeon RX 6000",
+      "summary": "AMD listed, as a known issue in Adrenalin Edition 26.11.2, Crimson Desert failing to launch on Radeon RX 6000 series. AMD's notes recommended installing Adrenalin 26.11.1, and list it as fixed in 26.12.1.",
+      "when": {
+        "all": [
+          {
+            "fact": "sys.gpu.name#*",
+            "op": "contains",
+            "value": "RX 6"
+          },
+          {
+            "fact": "sys.gpu.driver_version#*",
+            "op": "in",
+            "value": [
+              "32.0.32029.2010",
+              "32.0.21045.29003"
+            ]
+          }
+        ]
+      },
+      "severity": "info",
+      "advice": [
+        "AMD's notes say to install Adrenalin 26.11.1 for this, and list it as fixed in 26.12.1 and later.",
+        "Lathe changes nothing here."
+      ],
+      "source": {
+        "title": "AMD: Adrenalin Edition 26.11.2 release notes (known issues)",
+        "url": "https://www.amd.com/en/resources/support-articles/release-notes/RN-RAD-WIN-26-11-2.html",
+        "date": "2026-11-18"
+      },
+      "expires": "2027-03-22"
     }
   ]
 }
