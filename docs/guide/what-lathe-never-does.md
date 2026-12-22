@@ -28,11 +28,11 @@ Claude, if you turn it on, gives opinions. Lathe never executes anything Claude 
 
 ## It never makes promises about speed
 
-No "up to 20% more FPS". Some tweaks help some PCs a little and some do nothing. Benchmarks measures your own PC before and after and says when a change is within normal noise. Newer upscaler files "sometimes look better and sometimes break a game".
+No "up to 20% more FPS". Some tweaks help some PCs a little and some do nothing. The Benchmarks screen is built to judge a change against normal noise, but it doesn't record real runs yet. Newer upscaler files "sometimes look better and sometimes break a game".
 
 ## It never shows made-up data as yours
 
-In a browser, the app runs on sample data and labels it. The desktop app never shows sample data. A reading it can't get shows as unavailable or "not checked", never as fine.
+In a browser, the whole app runs on sample data and labels it. The desktop app is mostly real, but a few screens (Benchmarks today) still show sample data, and the sidebar then carries an orange **Mock data** badge. Features that aren't built are marked "Coming in a later version" and can't be applied. A reading Lathe can't get shows as unavailable or "not checked", never as fine.
 
 ## It never pretends to be sure
 
