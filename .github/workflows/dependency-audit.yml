@@ -1,0 +1,41 @@
+name: Dependency audit
+
+# Warnings first: advisories and licences are listed in the job log and summary. The job fails only when an
+# advisory is a known exploited vulnerability (CISA list), checked by scripts/dependency-audit.py.
+on:
+  schedule:
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "**/Cargo.toml"
+      - "**/Cargo.lock"
+      - "package.json"
+      - "package-lock.json"
+      - "deny.toml"
+      - "scripts/dependency-audit.py"
+      - ".github/workflows/dependency-audit.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Script tests
+        run: python3 -I scripts/test_dependency_audit.py
+      - name: npm audit (report only)
+        run: npm audit --json > npm-audit.json || true
+      - name: Install cargo-deny
+        run: cargo install cargo-deny --locked --version 0.18.3
+      - name: cargo deny (advisories, licences, sources: report only)
+        run: cargo deny --manifest-path src-tauri/Cargo.toml check || true
+      - name: Fail only on known exploited vulnerabilities
+        run: |
+          cargo deny --manifest-path src-tauri/Cargo.toml --format json check advisories 2> cargo-deny.json || true
+          python3 -I scripts/dependency-audit.py --npm npm-audit.json --cargo cargo-deny.json
