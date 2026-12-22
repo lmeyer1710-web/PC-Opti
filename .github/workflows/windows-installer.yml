@@ -25,7 +25,7 @@ concurrency:
 
 jobs:
   build-and-smoke-test:
-    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false || contains(github.event.pull_request.labels.*.name, 'installer')
+    if: (github.event_name != 'pull_request' || github.event.pull_request.draft == false || contains(github.event.pull_request.labels.*.name, 'installer')) && !(github.event.action == 'labeled' && github.event.label.name != 'installer')
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
