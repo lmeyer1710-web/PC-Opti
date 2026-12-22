@@ -205,7 +205,7 @@ async fn fan_start_test(load: String, cpu_target: u32, gpu_target: u32) -> Resul
     blocking(move || pcopti_win::fans::start_test(&load, cpu_target, gpu_target)).await
 }
 
-/// Opens the 3D stress window (public/stress.html). Done here so the UI needs no extra window permission.
+/// Opens the 3D stress window (stress.html, built from src/stress). Done here so the UI needs no extra window permission.
 #[tauri::command]
 async fn open_stress_window(app: tauri::AppHandle) -> Result<(), String> {
     use tauri::Manager;
@@ -213,7 +213,7 @@ async fn open_stress_window(app: tauri::AppHandle) -> Result<(), String> {
         return w.show().map_err(|e| e.to_string());
     }
     tauri::WebviewWindowBuilder::new(&app, "stress", tauri::WebviewUrl::App("stress.html".into()))
-        .title("PC-Opti 3D stress test")
+        .title("Lathe Block City stress test")
         .inner_size(1280.0, 720.0)
         .build()
         .map(|_| ())
@@ -272,6 +272,12 @@ async fn scan_games() -> Result<Vec<FoundGame>, String> {
         Ok(found)
     })
     .await
+}
+
+/// The power plans on this PC, the active one, and its processor limits. Read-only: Lathe never switches a plan.
+#[tauri::command]
+async fn get_power_plan() -> Result<pcopti_core::power_plan::PowerPlanView, String> {
+    blocking(pcopti_win::power_plan::read).await
 }
 
 /// The scanned games, scanning once if that has not happened yet.
@@ -377,6 +383,29 @@ async fn launch_game(id: String) -> Result<(), String> {
 #[tauri::command]
 async fn get_driver_info() -> Result<pcopti_core::driver_view::DriverView, String> {
     blocking(pcopti_win::driver_info::read).await
+}
+
+/// How much room each installed game takes, biggest first. Read-only; there is no delete command.
+#[tauri::command]
+async fn get_disk_report() -> Result<pcopti_core::disk_report::DiskReport, String> {
+    blocking(|| {
+        if scanned().lock().unwrap_or_else(|e| e.into_inner()).is_none() {
+            let found = pcopti_win::games::scan()?;
+            let mut slot = scanned().lock().unwrap_or_else(|e| e.into_inner());
+            if slot.is_none() {
+                *slot = Some(found);
+            }
+        }
+        let games = scanned().lock().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or_default();
+        Ok(pcopti_win::disk_report::report(&games))
+    })
+    .await
+}
+
+/// Opens a scanned game's folder in File Explorer. It only opens: nothing is moved or deleted.
+#[tauri::command]
+async fn open_game_folder(id: String) -> Result<(), String> {
+    blocking(move || pcopti_win::launch::open_folder(&scanned_game(&id)?)).await
 }
 
 fn icon_cache_file(g: &FoundGame) -> PathBuf {
@@ -559,11 +588,14 @@ pub fn run() {
             scan_games,
             get_shader_cache,
             get_game_upgrades,
+            get_power_plan,
             get_upgrade_backups,
             apply_upgrade,
             restore_upgrade,
             launch_game,
             get_driver_info,
+            get_disk_report,
+            open_game_folder,
             game_icon,
             watcher_status,
             watcher_set_profiles,
