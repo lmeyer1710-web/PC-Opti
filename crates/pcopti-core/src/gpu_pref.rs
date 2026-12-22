@@ -1,7 +1,8 @@
 //! Windows' per-app graphics preference on PCs with two graphics cards (a laptop's integrated and
 //! dedicated chip). Read-only. It says which scanned games have no preference entry at all, and
 //! nothing else: what a set value means is not worded until it is confirmed on a real PC, and no
-//! speed is promised. A PC with one real graphics card gets no warning.
+//! speed is promised. A missing entry is the normal state for most games, so it is reported as
+//! "notSet", never as a warning. A PC with one real graphics card gets no warning.
 
 use serde::Serialize;
 
@@ -33,7 +34,8 @@ pub enum Entry {
 pub struct GameGpuPref {
     pub game_id: String,
     pub name: String,
-    /// "ok" (an entry exists), "needsAttention" (no entry on a two-card PC) or "notMeasured".
+    /// "set" (an entry exists), "notSet" (no entry on a two-card PC; the normal state for most games, so it is
+    /// information, not a warning), "ok" (one card, nothing to choose) or "notMeasured".
     pub state: &'static str,
     pub text: String,
 }
@@ -59,8 +61,8 @@ pub fn check(gpu_names: &[String], games: &[(String, String, Option<Entry>)]) ->
             let (state, text) = match e {
                 None => ("notMeasured", "Lathe could not find this game's program to check.".to_string()),
                 Some(_) if !two_cards => ("ok", "This PC has one graphics card, so there is nothing to choose.".to_string()),
-                Some(Entry::Set(_)) => ("ok", "A graphics preference is set for this game in Windows.".to_string()),
-                Some(Entry::Missing) => ("needsAttention", "No graphics preference is set for this game, so Windows picks the card.".to_string()),
+                Some(Entry::Set(_)) => ("set", "A graphics preference is set for this game in Windows.".to_string()),
+                Some(Entry::Missing) => ("notSet", "No graphics preference is set for this game, so Windows picks the card.".to_string()),
             };
             GameGpuPref { game_id: id.clone(), name: name.clone(), state, text }
         })
@@ -87,17 +89,18 @@ mod tests {
     }
 
     #[test]
-    fn only_a_two_card_pc_with_no_entry_needs_attention() {
+    fn only_a_two_card_pc_with_no_entry_reports_not_set() {
         let two = names(&["Intel(R) UHD Graphics", "NVIDIA GeForce RTX 4060 Laptop GPU"]);
         let r = check(&two, &[game("a", Some(Entry::Missing)), game("b", Some(Entry::Set("GpuPreference=2;".into()))), game("c", None)]);
         assert!(r.two_cards);
         let st: Vec<_> = r.games.iter().map(|g| g.state).collect();
-        assert_eq!(st, ["needsAttention", "ok", "notMeasured"]);
+        assert_eq!(st, ["notSet", "set", "notMeasured"]);
         let one = check(&names(&["NVIDIA GeForce RTX 4070"]), &[game("a", Some(Entry::Missing))]);
         assert!(!one.two_cards);
         assert_eq!(one.games[0].state, "ok", "a one-card PC gets no warning");
         let none = check(&[], &[game("a", Some(Entry::Missing))]);
         assert_eq!(none.games[0].state, "ok");
+        assert!(!r.games.iter().any(|g| g.state == "needsAttention"), "never a warning state");
     }
 
     #[test]
