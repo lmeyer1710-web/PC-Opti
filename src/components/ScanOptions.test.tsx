@@ -39,4 +39,11 @@ describe("ScanOptions", () => {
     fireEvent.click(screen.getByRole("button", { name: "Start full scan" }))
     expect(onStart).toHaveBeenCalledWith(expect.objectContaining({ ai: false }))
   })
+  it("hides the automatic-fix level and starts with level off when previewOnly", () => {
+    const onStart = vi.fn()
+    render(<Default previewOnly onStart={onStart} />)
+    expect(screen.queryByLabelText("Fix high-confidence problems automatically")).toBeNull()
+    fireEvent.click(screen.getByRole("button", { name: "Start full scan" }))
+    expect(onStart).toHaveBeenCalledWith(expect.objectContaining({ level: "off" }))
+  })
 })

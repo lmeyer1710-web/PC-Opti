@@ -1,0 +1,123 @@
+//! Runs the bundled read-only fact collector (assets/collect.ps1) and returns what it wrote.
+//!
+//! The script changes nothing on the PC. It writes one facts file and one file of real network and adapter
+//! names into a fresh folder; both are read into memory and the folder is deleted straight away, so nothing
+//! about the scan stays on disk. The real names never leave this PC.
+
+/// Exposed so CI can check it parses and a test can check it stays read-only.
+pub const SCRIPT: &str = include_str!("../assets/collect.ps1");
+
+/// The whole run may not take longer than this. Each collector inside has its own, shorter limit.
+pub const LIMIT_SECS: u64 = 300;
+
+static CANCEL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Stops a scan that is running. The script is killed and its folder deleted; it had changed nothing.
+pub fn cancel() {
+    CANCEL.store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
+pub struct Collected {
+    /// `pcopti.facts` JSON, with aliases (network-1, adapter-1) in place of real names.
+    pub facts_json: String,
+    /// Which alias is which real name, for the screen on this PC only. Never sent, never saved.
+    pub aliases_json: String,
+}
+
+#[cfg(windows)]
+pub fn collect() -> Result<Collected, String> {
+    use std::io::Read;
+    use std::os::windows::process::CommandExt;
+    use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+    CANCEL.store(false, std::sync::atomic::Ordering::SeqCst);
+    let base = crate::powershell::fans_dir().parent().map(|p| p.join("scan")).ok_or("No data folder")?;
+    // Old folders from a scan that was cut short.
+    let _ = std::fs::remove_dir_all(&base);
+    let dir = base.join(format!("run-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).map_err(|e| format!("Could not create {}: {e}", dir.display()))?;
+    let result = run_in(&dir);
+    let _ = std::fs::remove_dir_all(&base);
+    return result;
+
+    fn run_in(dir: &std::path::Path) -> Result<Collected, String> {
+        let script = dir.join("collect.ps1");
+        // Windows PowerShell 5.1 reads a script as ANSI unless it starts with a UTF-8 byte order mark.
+        let mut bytes = vec![0xEF, 0xBB, 0xBF];
+        bytes.extend_from_slice(SCRIPT.as_bytes());
+        std::fs::write(&script, bytes).map_err(|e| format!("Could not write the scan script: {e}"))?;
+        let (facts, aliases) = (dir.join("facts.json"), dir.join("facts.aliases.json"));
+        let mut child = Command::new("powershell.exe")
+            .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File"])
+            .arg(&script)
+            .arg("-OutFile").arg(&facts)
+            .arg("-AliasFile").arg(&aliases)
+            .creation_flags(CREATE_NO_WINDOW)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|e| format!("Could not start PowerShell: {e}"))?;
+        let (mut so, mut se) = (child.stdout.take().unwrap(), child.stderr.take().unwrap());
+        let out_t = std::thread::spawn(move || { let mut b = Vec::new(); let _ = so.read_to_end(&mut b); b });
+        let err_t = std::thread::spawn(move || { let mut b = Vec::new(); let _ = se.read_to_end(&mut b); b });
+        let start = Instant::now();
+        let status = loop {
+            match child.try_wait().map_err(|e| e.to_string())? {
+                Some(st) => break st,
+                None if CANCEL.load(std::sync::atomic::Ordering::SeqCst) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err("The scan was cancelled. Nothing was changed.".into());
+                }
+                None if start.elapsed() > Duration::from_secs(LIMIT_SECS) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err("The scan took more than five minutes and was stopped. Nothing was changed.".into());
+                }
+                None => std::thread::sleep(Duration::from_millis(100)),
+            }
+        };
+        let _ = out_t.join();
+        let err = String::from_utf8_lossy(&err_t.join().unwrap_or_default()).trim().to_string();
+        if !status.success() {
+            return Err(if err.is_empty() { "The scan script failed.".into() } else { format!("The scan script failed: {err}") });
+        }
+        let facts_json = std::fs::read_to_string(&facts).map_err(|e| format!("The scan wrote no result: {e}"))?;
+        // A missing alias file only means there were no names to replace.
+        let aliases_json = std::fs::read_to_string(&aliases).unwrap_or_else(|_| "{}".into());
+        Ok(Collected { facts_json, aliases_json })
+    }
+}
+
+#[cfg(not(windows))]
+pub fn collect() -> Result<Collected, String> {
+    Err(crate::NOT_WINDOWS.into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::SCRIPT;
+
+    /// The script must not be able to change anything. These verbs would; the only write is the output file.
+    #[test]
+    fn the_script_has_no_write_verbs() {
+        let lines: Vec<&str> = SCRIPT.lines().filter(|l| !l.trim_start().starts_with('#')).collect();
+        let body = lines.join("\n").to_lowercase();
+        for bad in [
+            "set-itemproperty", "new-itemproperty", "remove-item", "remove-itemproperty", "set-service", "stop-service", "start-service",
+            "restart-service", "new-service", "invoke-webrequest", "invoke-restmethod", "start-process", "set-content", "add-content",
+            "out-file", "reg add", "reg delete", "netsh", "sc config", "clear-eventlog", "wevtutil", "set-netadapter", "disable-", "enable-",
+            "restart-computer", "stop-computer",
+        ] {
+            assert!(!body.contains(bad), "the collector contains {bad}");
+        }
+    }
+
+    #[test]
+    fn the_script_keeps_names_out_of_the_facts_file() {
+        assert!(SCRIPT.contains("-AliasFile") && SCRIPT.contains("CreateNew"));
+    }
+}

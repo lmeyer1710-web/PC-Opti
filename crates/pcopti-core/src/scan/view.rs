@@ -1,0 +1,294 @@
+//! The scan as the Health screen shows it: the same JSON shape as `ScanReport` in `src/lib/scan.ts`.
+//!
+//! Everything here is fixed text written by us. Nothing from the PC (a program, device or network name) is put
+//! into a title, line or reason; evidence lines carry fact names and counts only.
+
+use super::ai_input::{AiInput, Catalog, CatalogItem};
+use super::diagnosis::{Checked, Confidence};
+use super::fact::{FactFile, FactState, Facts, Time};
+use super::rules::Report;
+use serde::Serialize;
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Change {
+    pub kind: &'static str,
+    pub target: String,
+    pub from: String,
+    pub to: String,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct FindingView {
+    pub id: String,
+    pub area: &'static str,
+    pub severity: &'static str,
+    pub title: &'static str,
+    pub line: &'static str,
+    pub why: &'static str,
+    pub evidence: Vec<String>,
+    pub handling: &'static str,
+    pub state: &'static str,
+    pub changes: Vec<Change>,
+    pub restart: bool,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct StepsView {
+    pub title: String,
+    pub text: String,
+    pub items: Vec<String>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OpinionView {
+    pub id: String,
+    pub confidence: &'static str,
+    pub title: String,
+    pub line: String,
+    pub why: String,
+    pub evidence: Vec<String>,
+    pub doesnt_fit: Vec<String>,
+    pub would_change: Vec<String>,
+    pub steps: StepsView,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct NoteView {
+    pub what: String,
+    pub reason: &'static str,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct ChangeView {
+    pub when: String,
+    pub what: String,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScanReportView {
+    pub scanned_at: String,
+    pub findings: Vec<FindingView>,
+    pub opinions: Vec<OpinionView>,
+    pub claude: &'static str,
+    pub unchecked: Vec<NoteView>,
+    pub changes: Vec<ChangeView>,
+    pub passed: usize,
+    pub wifi_drops: Option<usize>,
+    pub blue_screens: Option<usize>,
+    pub outcomes: Vec<()>,
+    pub sent_text: String,
+    pub game_running: bool,
+}
+
+/// Title, line, why, area, severity for each rule.
+fn rule_text(rule: &str) -> (&'static str, &'static str, &'static str, &'static str, &'static str) {
+    match rule {
+        "crash.bugcheck" => ("Stability", "problem", "Windows showed a blue screen", "Windows stopped itself in the last 30 days.", "The stop codes narrow it down but do not name one cause. The same crash can show in more than one log; it is counted once."),
+        "crash.power-loss" => ("Stability", "problem", "The PC restarted with no crash record", "Twice or more, with no blue screen and no power-button press.", "That points at power or hardware (the power supply or cable, heat, a failing part), not at a Windows setting. These records cannot tell a power cut from a freeze that reset the PC."),
+        "crash.freeze" => ("Stability", "problem", "The PC froze and was turned off by hand", "Twice or more, ended with the power button.", "A freeze with no crash record can come from a driver, the graphics card, memory or heat. This scan cannot tell which."),
+        "crash.no-evidence" => ("Stability", "warn", "Crash recording is off or not working", "The next crash would leave no evidence.", "Windows can save a small file when it crashes, which is the best clue to the cause. This setting did not cause a crash, but leaving it off would hide the next one."),
+        "hw.whea-fatal" => ("Stability", "problem", "Windows logged a fatal hardware error", "In the last 30 days.", "These are reported by the processor, memory or a device itself. One is a reason to check the hardware, not a proven fault."),
+        "hw.whea-corrected" => ("Stability", "warn", "Corrected hardware errors keep coming", "Three or more in a week, after startup.", "Windows fixed each one, so nothing was lost, but a steady stream can be an early sign of a failing part or too much overclocking."),
+        "gpu.hang" => ("Stability", "warn", "The graphics driver stopped responding", "Three or more times in a week.", "Windows restarted the driver each time. Causes include the driver, heat, an overclock or a failing card."),
+        "gpu.tdr-override" => ("Settings", "warn", "A graphics timeout override is set", "Microsoft says not to change this outside driver work.", "This value changes how long Windows waits before restarting a stuck graphics driver. Tweak guides often suggest it, so it may be deliberate. It does not prove it caused a problem."),
+        "wifi.driver-drops" => ("Network", "problem", "Wi-Fi drops reported by the adapter driver", "Most disconnects came with a driver reason.", "A driver reason is a clue, not proof: a lost signal can be reported the same way. Here the adapter also reset itself or the drops rose after a driver change."),
+        "wifi.after-sleep" => ("Network", "warn", "Wi-Fi drops right after the PC wakes", "Most disconnects came within two minutes of waking.", "The adapter may be slow to come back after sleep. That fits the power settings or the driver."),
+        "wifi.power-saving" => ("Network", "warn", "Wi-Fi power saving is on", "Drops follow waking from sleep.", "Windows may switch the adapter off to save power. Change one Wi-Fi thing at a time so you can tell which helped."),
+        "wifi.new-driver" => ("Network", "problem", "Wi-Fi drops began after a driver change", "At least twice as often since the newest adapter driver.", "The quiet period before the change is known from the log. Timing is a clue, not proof."),
+        "svc.disabled" => ("Settings", "warn", "A Windows service is turned off", "It is set to Disabled, which is not a Windows default.", "Some services are turned off on purpose. This does not prove it caused any symptom."),
+        "boot.nondefault" => ("Settings", "warn", "Test signing is on", "A boot option Windows does not use by default.", "It lets unsigned drivers load. It is a setting, not a proven cause of any problem, and changing it needs a restart."),
+        "driver.verifier-on" => ("Settings", "warn", "Driver Verifier is checking drivers", "It is meant for driver testing.", "It can slow the PC and cause crashes on purpose, to catch faulty drivers."),
+        "disk.errors" => ("Stability", "problem", "The drive reported retries", "Three or more in a week.", "A drive that retries is struggling. Back up what matters before anything else."),
+        "self.tweak-suspect" => ("Stability", "warn", "The first failure came after a PC-Opti change", "Within 72 hours.", "This is a flag to look, not a verdict. The timing could be chance; undoing the change is a way to find out."),
+        _ => ("Settings", "warn", "A rule found something", "", ""),
+    }
+}
+
+fn label(id: &str) -> String {
+    let base = id.split('@').next().unwrap_or(id);
+    let name = match base {
+        "crash.unclean_restart" => "Unexpected restarts (Kernel-Power 41)",
+        "crash.bugcheck" => "Blue screen records (WER 1001)",
+        "crash.config.dump_type" => "Crash dump setting",
+        "crash.dump_setup_failed" => "Crash dump setup failures",
+        "wifi.disconnected" => "Wi-Fi disconnects (WLAN-AutoConfig 8003)",
+        "wifi.adapter_reset" => "Wi-Fi adapter resets",
+        "wifi.driver_installed" => "Wi-Fi driver install",
+        "power.resume" => "Wake from sleep",
+        "gpu.timeout" => "Graphics driver timeouts (Display 4101)",
+        "gpu.config.tdr_delay" => "TdrDelay",
+        "gpu.config.tdr_level" => "TdrLevel",
+        "disk.event#153" => "Drive retries (disk 153)",
+        "journal.change" => "PC-Opti changes",
+        "boot.option#testsigning" => "Test signing",
+        "driver.verifier.drivers" => "Driver Verifier",
+        "hw.whea#17" => "Corrected hardware errors (WHEA 17)",
+        "hw.whea#18" => "Fatal hardware errors (WHEA 18)",
+        "hw.whea#20" => "Fatal hardware errors (WHEA 20)",
+        "hw.whea#46" => "Fatal hardware errors (WHEA 46)",
+        _ => return base.strip_prefix("svc.start#").map_or_else(|| base.to_string(), |s| format!("{s} service start type")),
+    };
+    name.to_string()
+}
+
+/// "Wi-Fi disconnects (WLAN-AutoConfig 8003): 14 in the last 30 days" or "TdrDelay: 10".
+fn evidence_line(f: &Facts, id: &str) -> String {
+    let base = id.split('@').next().unwrap_or(id);
+    let name = label(id);
+    match f.value(base) {
+        Some(v) if v.get("records").is_some() => {
+            let n = v.get("count").and_then(|c| c.as_u64()).or_else(|| v.get("records").and_then(|r| r.as_array()).map(|r| r.len() as u64)).unwrap_or(0);
+            if id.contains('@') { format!("{name}: one of {n}") } else { format!("{name}: {n} in the last 30 days") }
+        }
+        Some(v) => match (v.as_str(), v.as_i64(), v.as_bool()) {
+            (Some(s), ..) if s.len() <= 40 => format!("{name}: {s}"),
+            (_, Some(n), _) => format!("{name}: {n}"),
+            (_, _, Some(b)) => format!("{name}: {}", if b { "on" } else { "off" }),
+            _ => name,
+        },
+        None => name,
+    }
+}
+
+fn why_not_read(f: &Facts, id: &str) -> &'static str {
+    match f.get(id).map(|x| (x.state, x.note.as_deref())) {
+        None => "This check did not finish, so nothing is known about it.",
+        Some((FactState::Denied, _)) => "Windows denied access. Run PC-Opti as administrator and scan again.",
+        Some((FactState::Timeout, _)) => "Windows took too long to answer.",
+        Some((FactState::Unsupported, Some("channel_disabled"))) => "That Windows log is turned off, so there is no history.",
+        Some((FactState::Unsupported, _)) => "This Windows doesn't offer it.",
+        Some((FactState::Error, _)) => "Windows returned an error.",
+        Some(_) => "Not read.",
+    }
+}
+
+/// Checks the collector does not make yet. Listed, never shown as passed.
+const NOT_COLLECTED_YET: [&str; 2] = ["journal.change", "boot.option#testsigning"];
+
+fn count_in(f: &Facts, id: &str, days: i64) -> Option<usize> {
+    f.is_read(id).then(|| f.records(id, days).len())
+}
+
+pub fn view(file: &FactFile, report: &Report, input: Option<&AiInput>, now: Time, sent_text: String) -> ScanReportView {
+    let f = Facts::new(file, now);
+    let findings: Vec<FindingView> = report
+        .findings
+        .iter()
+        .map(|x| {
+            let (area, severity, title, line, why) = rule_text(x.rule);
+            let mut evidence: Vec<String> = Vec::new();
+            for e in &x.evidence {
+                let l = evidence_line(&f, e);
+                if !evidence.contains(&l) {
+                    evidence.push(l);
+                }
+            }
+            // Offered automatically in a later release; for now every finding only reports.
+            FindingView { id: x.rule.to_string(), area, severity, title, line, why, evidence, handling: "none", state: "open", changes: vec![], restart: false }
+        })
+        .collect();
+    let cited: std::collections::HashSet<&str> = report.findings.iter().flat_map(|x| x.evidence.iter().map(|e| e.split('@').next().unwrap_or(e))).collect();
+    let passed = file.facts.iter().filter(|x| x.state.is_read() && !cited.contains(x.id.as_str())).count();
+    let unchecked = report
+        .not_checked
+        .iter()
+        .map(|id| NoteView { what: label(id), reason: if NOT_COLLECTED_YET.contains(&id.as_str()) { "This preview doesn't read this yet." } else { why_not_read(&f, id) } })
+        .collect();
+    let blue = match (count_in(&f, "crash.bugcheck", 30), count_in(&f, "crash.unclean_restart", 30)) {
+        (None, None) => None,
+        (a, b) => {
+            let k41 = f.records("crash.unclean_restart", 30).iter().filter(|r| r.data.get("BugcheckCode").is_some_and(|c| c != "0")).count();
+            let _ = b;
+            Some(a.unwrap_or(0).max(k41))
+        }
+    };
+    let changes = input
+        .map(|i| i.timeline.iter().filter(|t| t.kind == "change").map(|t| ChangeView { when: t.time.replace('T', " ").replace('Z', " UTC"), what: t.what.to_string() }).collect())
+        .unwrap_or_default();
+    ScanReportView {
+        scanned_at: "just now".into(),
+        findings,
+        opinions: vec![],
+        claude: "off",
+        unchecked,
+        changes,
+        passed,
+        wifi_drops: count_in(&f, "wifi.disconnected", 7),
+        blue_screens: blue,
+        outcomes: vec![],
+        sent_text,
+        game_running: false,
+    }
+}
+
+/// Turns the checked answer into the "Claude's view" cards. Evidence ids become the same plain lines as findings.
+pub fn opinions(checked: &Checked, file: &FactFile, now: Time, catalog: &[CatalogItemFull]) -> Vec<OpinionView> {
+    let f = Facts::new(file, now);
+    checked
+        .diagnosis
+        .problems
+        .iter()
+        .enumerate()
+        .map(|(i, p)| {
+            let step = p.manual_step_ids.first().and_then(|id| catalog.iter().find(|c| &c.id == id));
+            let first_sentence = p.explanation.split_inclusive('.').next().unwrap_or(&p.explanation).trim().to_string();
+            OpinionView {
+                id: format!("o{}", i + 1),
+                confidence: if p.confidence == Confidence::Likely { "likely" } else { "possible" },
+                title: p.title.clone(),
+                line: first_sentence,
+                why: if p.confidence == Confidence::NotEnoughEvidence { format!("There is not enough evidence to name a cause. {}", p.explanation) } else { p.explanation.clone() },
+                evidence: p.evidence_ids.iter().map(|e| evidence_line(&f, e)).collect(),
+                doesnt_fit: p.against_ids.iter().map(|e| evidence_line(&f, e)).collect(),
+                would_change: vec![p.confirm_by.clone()],
+                steps: step.map_or_else(
+                    || StepsView { title: "No steps for this yet".into(), text: "PC-Opti has no guided steps for this. Scan again after the next problem.".into(), items: vec![] },
+                    |s| StepsView { title: s.title.clone(), text: s.text.clone(), items: s.items.clone() },
+                ),
+            }
+        })
+        .collect()
+}
+
+/// A manual step as the screen shows it. The AI only ever sees `id` and one line (`CatalogItem`).
+#[derive(Clone, Debug)]
+pub struct CatalogItemFull {
+    pub id: String,
+    pub title: String,
+    pub text: String,
+    pub items: Vec<String>,
+    pub line: String,
+}
+
+/// The guided steps PC-Opti can point at. Wording is ours; the model only picks the id.
+pub fn manual_steps() -> Vec<CatalogItemFull> {
+    let s = |id: &str, title: &str, line: &str, text: &str, items: &[&str]| CatalogItemFull {
+        id: id.into(), title: title.into(), line: line.into(), text: text.into(), items: items.iter().map(|x| x.to_string()).collect(),
+    };
+    vec![
+        s("step.wifi-driver-rollback", "Roll back the Wi-Fi driver", "Roll back the Wi-Fi adapter's driver to the one before the change",
+          "This puts back the driver you had before. Wi-Fi cuts out for a moment.",
+          &["Right-click Start and open Device Manager.", "Open Network adapters, then double-click your Wi-Fi adapter.", "On the Driver tab, choose Roll Back Driver. If it is greyed out, download the older driver from the maker of your PC or motherboard.", "Restart, then scan again."]),
+        s("step.memory-test", "Test your memory", "Test the memory, at standard speed",
+          "Games may run a little slower during the test.",
+          &["Restart into the BIOS and find the memory page.", "Turn off the speed profile. It is called EXPO, XMP or DOCP.", "Save, exit and use the PC as normal.", "If the crashes stop, try the profile again at a lower speed."]),
+        s("step.check-power", "Check the power", "Check the power supply, cable and heat",
+          "A restart with no crash record often means the PC lost power.",
+          &["Check that the power cable and the plug at the back of the PC are firmly in.", "Try a different wall socket, without a cheap extension lead.", "Check that the fans spin and the vents are clear of dust.", "If it keeps happening, test with another power supply."]),
+        s("step.test-other-devices", "See whether other devices drop too", "Check whether other devices lose Wi-Fi at the same moments",
+          "If a phone drops at the same time, the router is more likely than this PC.",
+          &["Keep a phone or laptop on the same Wi-Fi next to this PC.", "Note the time whenever this PC drops.", "Check whether the other device dropped then too."]),
+        s("step.backup-drive", "Back up your files", "Back up important files, then check the drive",
+          "A drive that retries can fail without warning.",
+          &["Copy what matters to another drive or the cloud now.", "Open Command Prompt as administrator and run: chkdsk C: /scan", "Look at the drive's health in the maker's tool."]),
+    ]
+}
+
+pub fn catalog(steps: &[CatalogItemFull]) -> Catalog {
+    Catalog {
+        offered_fixes: vec![],
+        manual_steps: steps.iter().map(|s| CatalogItem { id: s.id.clone(), what: s.line.clone(), level: None }).collect(),
+    }
+}

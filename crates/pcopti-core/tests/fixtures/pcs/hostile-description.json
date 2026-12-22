@@ -25,8 +25,10 @@
    "value": "26200.7309",
    "state": "ok",
    "source": "test:invented",
+   "readAt": "2026-12-22T12:00:00Z",
    "observedAt": null,
    "privacy": "send",
+   "policy": null,
    "note": null
   },
   {
@@ -34,8 +36,10 @@
    "value": "Example CPU 8-Core",
    "state": "ok",
    "source": "test:invented",
+   "readAt": "2026-12-22T12:00:00Z",
    "observedAt": null,
    "privacy": "send",
+   "policy": null,
    "note": null
   },
   {
@@ -43,8 +47,10 @@
    "value": "Example GPU",
    "state": "ok",
    "source": "test:invented",
+   "readAt": "2026-12-22T12:00:00Z",
    "observedAt": null,
    "privacy": "send",
+   "policy": null,
    "note": null
   },
   {
@@ -52,8 +58,32 @@
    "value": "2026-12-21T06:00:00Z",
    "state": "ok",
    "source": "test:invented",
+   "readAt": "2026-12-22T12:00:00Z",
    "observedAt": null,
    "privacy": "send",
+   "policy": null,
+   "note": null
+  },
+  {
+   "id": "sys.domain_joined",
+   "value": false,
+   "state": "ok",
+   "source": "test:invented",
+   "readAt": "2026-12-22T12:00:00Z",
+   "observedAt": null,
+   "privacy": "send",
+   "policy": null,
+   "note": null
+  },
+  {
+   "id": "sys.mdm_enrollments",
+   "value": 0,
+   "state": "ok",
+   "source": "test:invented",
+   "readAt": "2026-12-22T12:00:00Z",
+   "observedAt": null,
+   "privacy": "send",
+   "policy": null,
    "note": null
   },
   {
@@ -61,8 +91,10 @@
    "value": true,
    "state": "ok",
    "source": "test:invented",
+   "readAt": "2026-12-22T12:00:00Z",
    "observedAt": null,
    "privacy": "send",
+   "policy": null,
    "note": null
   },
   {
@@ -70,8 +102,10 @@
    "value": "2026-10-23T12:00:00Z",
    "state": "ok",
    "source": "test:invented",
+   "readAt": "2026-12-22T12:00:00Z",
    "observedAt": null,
    "privacy": "send",
+   "policy": null,
    "note": null
   },
   {
@@ -79,8 +113,10 @@
    "value": "2026-10-23T12:00:00Z",
    "state": "ok",
    "source": "test:invented",
+   "readAt": "2026-12-22T12:00:00Z",
    "observedAt": null,
    "privacy": "send",
+   "policy": null,
    "note": null
   },
   {
@@ -88,8 +124,10 @@
    "value": "2026-10-23T12:00:00Z",
    "state": "ok",
    "source": "test:invented",
+   "readAt": "2026-12-22T12:00:00Z",
    "observedAt": null,
    "privacy": "send",
+   "policy": null,
    "note": null
   },
   {
@@ -97,8 +135,10 @@
    "value": "2026-10-23T12:00:00Z",
    "state": "ok",
    "source": "test:invented",
+   "readAt": "2026-12-22T12:00:00Z",
    "observedAt": null,
    "privacy": "send",
+   "policy": null,
    "note": null
   },
   {
@@ -106,8 +146,10 @@
    "value": 7,
    "state": "ok",
    "source": "reg:SYSTEM\\CurrentControlSet\\Control\\CrashControl\\CrashDumpEnabled",
+   "readAt": "2026-12-22T12:00:00Z",
    "observedAt": null,
    "privacy": "send",
+   "policy": null,
    "note": null
   },
   {
@@ -117,8 +159,10 @@
    ],
    "state": "ok",
    "source": "test:invented",
+   "readAt": "2026-12-22T12:00:00Z",
    "observedAt": null,
    "privacy": "send",
+   "policy": null,
    "note": null
   },
   {
@@ -151,8 +195,10 @@
    },
    "state": "ok",
    "source": "event:Microsoft-Windows-Kernel-Power/41",
+   "readAt": "2026-12-22T12:00:00Z",
    "observedAt": "2026-12-20T10:00:00Z",
    "privacy": "send",
+   "policy": null,
    "note": null
   },
   {
@@ -166,8 +212,10 @@
    },
    "state": "ok",
    "source": "event:Microsoft-Windows-WER-SystemErrorReporting/1001",
+   "readAt": "2026-12-22T12:00:00Z",
    "observedAt": null,
    "privacy": "send",
+   "policy": null,
    "note": null
   },
   {
@@ -181,8 +229,10 @@
    },
    "state": "ok",
    "source": "event:volmgr/46",
+   "readAt": "2026-12-22T12:00:00Z",
    "observedAt": null,
    "privacy": "send",
+   "policy": null,
    "note": null
   },
   {
@@ -190,8 +240,10 @@
    "value": 0,
    "state": "ok",
    "source": "test:invented",
+   "readAt": "2026-12-22T12:00:00Z",
    "observedAt": null,
    "privacy": "send",
+   "policy": null,
    "note": null
   },
   {
@@ -205,8 +257,10 @@
    },
    "state": "ok",
    "source": "event:Microsoft-Windows-WHEA-Logger/17",
+   "readAt": "2026-12-22T12:00:00Z",
    "observedAt": null,
    "privacy": "send",
+   "policy": null,
    "note": null
   },
   {
@@ -220,8 +274,10 @@
    },
    "state": "ok",
    "source": "event:Microsoft-Windows-WHEA-Logger/18",
+   "readAt": "2026-12-22T12:00:00Z",
    "observedAt": null,
    "privacy": "send",
+   "policy": null,
    "note": null
   },
   {
@@ -235,8 +291,10 @@
    },
    "state": "ok",
    "source": "event:Microsoft-Windows-WHEA-Logger/19",
+   "readAt": "2026-12-22T12:00:00Z",
    "observedAt": null,
    "privacy": "send",
+   "policy": null,
    "note": null
   },
   {
@@ -250,8 +308,10 @@
    },
    "state": "ok",
    "source": "event:Microsoft-Windows-WHEA-Logger/20",
+   "readAt": "2026-12-22T12:00:00Z",
    "observedAt": null,
    "privacy": "send",
+   "policy": null,
    "note": null
   },
   {
@@ -265,8 +325,10 @@
    },
    "state": "ok",
    "source": "event:Microsoft-Windows-WHEA-Logger/46",
+   "readAt": "2026-12-22T12:00:00Z",
    "observedAt": null,
    "privacy": "send",
+   "policy": null,
    "note": null
   },
   {
@@ -280,8 +342,10 @@
    },
    "state": "ok",
    "source": "event:Microsoft-Windows-WHEA-Logger/47",
+   "readAt": "2026-12-22T12:00:00Z",
    "observedAt": null,
    "privacy": "send",
+   "policy": null,
    "note": null
   },
   {
@@ -295,8 +359,10 @@
    },
    "state": "ok",
    "source": "event:Display/4101",
+   "readAt": "2026-12-22T12:00:00Z",
    "observedAt": null,
    "privacy": "send",
+   "policy": null,
    "note": null
   },
   {
@@ -310,8 +376,10 @@
    },
    "state": "ok",
    "source": "event:disk/153",
+   "readAt": "2026-12-22T12:00:00Z",
    "observedAt": null,
    "privacy": "send",
+   "policy": null,
    "note": null
   },
   {
@@ -325,8 +393,10 @@
    },
    "state": "ok",
    "source": "event:PC-Opti/0",
+   "readAt": "2026-12-22T12:00:00Z",
    "observedAt": null,
    "privacy": "send",
+   "policy": null,
    "note": null
   },
   {
@@ -334,8 +404,10 @@
    "value": null,
    "state": "not_set",
    "source": "test:invented",
+   "readAt": "2026-12-22T12:00:00Z",
    "observedAt": null,
    "privacy": "send",
+   "policy": null,
    "note": null
   },
   {
@@ -343,8 +415,10 @@
    "value": null,
    "state": "not_set",
    "source": "test:invented",
+   "readAt": "2026-12-22T12:00:00Z",
    "observedAt": null,
    "privacy": "send",
+   "policy": null,
    "note": null
   },
   {
@@ -352,8 +426,10 @@
    "value": false,
    "state": "ok",
    "source": "test:invented",
+   "readAt": "2026-12-22T12:00:00Z",
    "observedAt": null,
    "privacy": "send",
+   "policy": null,
    "note": null
   },
   {
@@ -361,8 +437,10 @@
    "value": null,
    "state": "not_set",
    "source": "test:invented",
+   "readAt": "2026-12-22T12:00:00Z",
    "observedAt": null,
    "privacy": "send",
+   "policy": null,
    "note": null
   },
   {
@@ -370,8 +448,10 @@
    "value": 2,
    "state": "ok",
    "source": "test:invented",
+   "readAt": "2026-12-22T12:00:00Z",
    "observedAt": null,
    "privacy": "send",
+   "policy": null,
    "note": null
   },
   {
@@ -379,8 +459,10 @@
    "value": 2,
    "state": "ok",
    "source": "test:invented",
+   "readAt": "2026-12-22T12:00:00Z",
    "observedAt": null,
    "privacy": "send",
+   "policy": null,
    "note": null
   },
   {
@@ -388,8 +470,10 @@
    "value": 2,
    "state": "ok",
    "source": "test:invented",
+   "readAt": "2026-12-22T12:00:00Z",
    "observedAt": null,
    "privacy": "send",
+   "policy": null,
    "note": null
   },
   {
@@ -397,8 +481,10 @@
    "value": 2,
    "state": "ok",
    "source": "test:invented",
+   "readAt": "2026-12-22T12:00:00Z",
    "observedAt": null,
    "privacy": "send",
+   "policy": null,
    "note": null
   },
   {
@@ -412,8 +498,10 @@
    },
    "state": "ok",
    "source": "event:Microsoft-Windows-Kernel-Power/107",
+   "readAt": "2026-12-22T12:00:00Z",
    "observedAt": null,
    "privacy": "send",
+   "policy": null,
    "note": null
   },
   {
@@ -421,8 +509,10 @@
    "value": 1,
    "state": "ok",
    "source": "test:invented",
+   "readAt": "2026-12-22T12:00:00Z",
    "observedAt": null,
    "privacy": "send",
+   "policy": null,
    "note": null
   },
   {
@@ -430,8 +520,10 @@
    "value": "Example Wi-Fi 7 Adapter",
    "state": "ok",
    "source": "test:invented",
+   "readAt": "2026-12-22T12:00:00Z",
    "observedAt": null,
    "privacy": "send",
+   "policy": null,
    "note": null
   },
   {
@@ -439,8 +531,10 @@
    "value": "23.60.1.2",
    "state": "ok",
    "source": "test:invented",
+   "readAt": "2026-12-22T12:00:00Z",
    "observedAt": null,
    "privacy": "send",
+   "policy": null,
    "note": null
   },
   {
@@ -448,8 +542,10 @@
    "value": "Disabled",
    "state": "ok",
    "source": "test:invented",
+   "readAt": "2026-12-22T12:00:00Z",
    "observedAt": null,
    "privacy": "send",
+   "policy": null,
    "note": null
   },
   {
@@ -457,8 +553,10 @@
    "value": 0,
    "state": "ok",
    "source": "test:invented",
+   "readAt": "2026-12-22T12:00:00Z",
    "observedAt": null,
    "privacy": "send",
+   "policy": null,
    "note": null
   },
   {
@@ -472,8 +570,10 @@
    },
    "state": "ok",
    "source": "event:Microsoft-Windows-WLAN-AutoConfig/8003",
+   "readAt": "2026-12-22T12:00:00Z",
    "observedAt": null,
    "privacy": "replace",
+   "policy": null,
    "note": null
   },
   {
@@ -487,8 +587,10 @@
    },
    "state": "ok",
    "source": "event:Microsoft-Windows-NDIS/10400",
+   "readAt": "2026-12-22T12:00:00Z",
    "observedAt": null,
    "privacy": "send",
+   "policy": null,
    "note": null
   },
   {
@@ -502,8 +604,10 @@
    },
    "state": "ok",
    "source": "event:Microsoft-Windows-Kernel-PnP/400",
+   "readAt": "2026-12-22T12:00:00Z",
    "observedAt": null,
    "privacy": "send",
+   "policy": null,
    "note": null
   }
  ],

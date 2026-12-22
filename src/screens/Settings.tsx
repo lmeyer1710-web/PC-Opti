@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react"
 import { Button, Divider, Group, List, Modal, NativeSelect, NumberInput, PasswordInput, SegmentedControl, Stack, Switch, Text } from "@mantine/core"
 import { PageHeader } from "@/components/PageHeader"
 import { SettingRow } from "@/components/SettingRow"
-import { api, type Settings, type UpdateStatus } from "@/lib/api"
+import { api, isTauri, type Settings, type UpdateStatus } from "@/lib/api"
 import { getAutoFixLevel, LEVEL_HINT, setAutoFixLevel, type AutoFixLevel } from "@/lib/scan"
 
 /** Settings save themselves; a notification confirms each save. */
@@ -65,7 +65,8 @@ export function SettingsScreen() {
           </Group>
         </SettingRow>
         <Divider />
-        {api.scanAvailable() && (
+        {/* The desktop scan only reports for now, so there is nothing to automate or to leave alone. */}
+        {api.scanAvailable() && !isTauri() && (
           <>
             <SettingRow label="Automatic fixes" hint={LEVEL_HINT[level]} labelFor="level">
               <NativeSelect id="level" w={220} value={level} onChange={(e) => { const v = e.currentTarget.value as AutoFixLevel; setLevel(v); setAutoFixLevel(v) }}

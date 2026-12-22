@@ -2,6 +2,7 @@
 // change journal and revert; tested everywhere) and pcopti-win (the real registry, PowerShell
 // queries, restore points and health checks). This file only exposes them to the UI.
 
+mod scan;
 use pcopti_core::games::{self, FoundGame};
 use pcopti_core::journal::{self, Journal};
 use pcopti_core::tweaks::{self, ChangePreview, TweakStatus};
@@ -25,7 +26,7 @@ fn journal_path() -> PathBuf {
 }
 
 /// Runs blocking work (PowerShell, registry) off the UI thread.
-async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String> {
+pub(crate) async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String> {
     tauri::async_runtime::spawn_blocking(f).await.map_err(|e| e.to_string())?
 }
 
@@ -418,6 +419,9 @@ pub fn run() {
             claude_key_status,
             claude_key_save,
             claude_key_clear,
+            scan::scan_collect,
+            scan::scan_claude,
+            scan::scan_cancel,
             fan_status,
             fan_setup,
             fan_start_test,
