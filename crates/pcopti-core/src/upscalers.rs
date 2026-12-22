@@ -120,6 +120,35 @@ pub struct KnownFile {
     pub version: Version,
     /// SHA-256, lower-case hex.
     pub sha256: String,
+    /// Where the file was taken from: an https address on a vendor's own site or repository.
+    pub source: String,
+    /// The day the entry was added, "YYYY-MM-DD".
+    pub added: String,
+}
+
+/// Places a known file may be taken from. Anything else is refused when the list is read.
+const SOURCE_PREFIXES: &[&str] = &[
+    "https://github.com/NVIDIA/",
+    "https://github.com/GPUOpen-LibrariesAndSDKs/",
+    "https://github.com/GPUOpen-Effects/",
+    "https://github.com/intel/",
+    "https://developer.nvidia.com/",
+    "https://download.nvidia.com/",
+    "https://gpuopen.com/",
+];
+
+fn plain_date(s: &str) -> bool {
+    let b = s.as_bytes();
+    b.len() == 10
+        && b[4] == b'-'
+        && b[7] == b'-'
+        && b.iter().enumerate().all(|(i, c)| i == 4 || i == 7 || c.is_ascii_digit())
+        && matches!(s[5..7].parse::<u32>(), Ok(1..=12))
+        && matches!(s[8..10].parse::<u32>(), Ok(1..=31))
+}
+
+fn good_source(s: &str) -> bool {
+    s.len() <= 300 && SOURCE_PREFIXES.iter().any(|p| s.starts_with(p) && s.len() > p.len()) && !s.chars().any(|c| c.is_whitespace() || c.is_control())
 }
 
 /// Reads the known-file list. Anything malformed is an error: a half-read list must not become an allow-list.
@@ -129,6 +158,22 @@ pub fn parse_known(json: &str) -> Result<Vec<KnownFile>, String> {
         k.sha256 = k.sha256.to_ascii_lowercase();
         if k.sha256.len() != 64 || !k.sha256.bytes().all(|b| b.is_ascii_hexdigit()) {
             return Err(format!("bad hash for {:?} {}", k.kind, String::from(k.version.clone())));
+        }
+        if !good_source(&k.source) {
+            return Err(format!("{:?} {}: the source must be an https address on a vendor's own site or repository", k.kind, String::from(k.version.clone())));
+        }
+        if !plain_date(&k.added) {
+            return Err(format!("{:?} {}: the date added must be YYYY-MM-DD", k.kind, String::from(k.version.clone())));
+        }
+    }
+    for (i, a) in list.iter().enumerate() {
+        for b in &list[i + 1..] {
+            if a.sha256 == b.sha256 {
+                return Err(format!("the same hash is listed twice ({})", a.sha256));
+            }
+            if a.kind == b.kind && a.version == b.version {
+                return Err(format!("{:?} {} is listed with two different hashes", a.kind, String::from(a.version.clone())));
+            }
         }
     }
     Ok(list)
@@ -316,7 +361,7 @@ mod tests {
         Candidate { source_path: "D:\\Other\\nvngx_dlss.dll".into(), kind: Kind::DlssSuperResolution, version: v(ver), sha256: sha.into(), signature_valid: true, signer: "NVIDIA Corporation".into() }
     }
     fn known(ver: &str, sha: &str) -> KnownFile {
-        KnownFile { kind: Kind::DlssSuperResolution, version: v(ver), sha256: sha.into() }
+        KnownFile { kind: Kind::DlssSuperResolution, version: v(ver), sha256: sha.into(), source: "https://github.com/NVIDIA/DLSS".into(), added: "2026-12-22".into() }
     }
 
     #[test]
@@ -453,14 +498,47 @@ mod tests {
         assert_eq!(safe_dir_name(""), "game");
     }
 
+    fn entry(kind: &str, ver: &str, sha: &str, source: &str, added: &str) -> String {
+        format!(r#"{{"kind":"{kind}","version":"{ver}","sha256":"{sha}","source":"{source}","added":"{added}"}}"#)
+    }
+    const SRC: &str = "https://github.com/NVIDIA/DLSS/releases/tag/v310.2.1";
+
     #[test]
     fn a_malformed_known_list_is_an_error_not_a_shorter_list() {
-        let good = format!(r#"[{{"kind":"dlss-super-resolution","version":"310.2.1.0","sha256":"{}"}}]"#, B.to_uppercase());
+        let good = format!("[{}]", entry("dlss-super-resolution", "310.2.1.0", &B.to_uppercase(), SRC, "2026-12-22"));
         let l = parse_known(&good).unwrap();
-        assert_eq!(l[0].sha256, B);
-        assert!(parse_known(r#"[{"kind":"dlss-super-resolution","version":"310.2.1.0","sha256":"abc"}]"#).is_err());
-        assert!(parse_known(r#"[{"kind":"nope","version":"1.0","sha256":""}]"#).is_err());
+        assert_eq!((l[0].sha256.as_str(), l[0].added.as_str()), (B, "2026-12-22"));
+        assert!(parse_known(&format!("[{}]", entry("dlss-super-resolution", "310.2.1.0", "abc", SRC, "2026-12-22"))).is_err());
+        assert!(parse_known(&format!("[{}]", entry("nope", "1.0", B, SRC, "2026-12-22"))).is_err());
         assert!(parse_known("not json").is_err());
+        assert!(parse_known("[]").unwrap().is_empty());
+    }
+
+    #[test]
+    fn every_entry_needs_a_vendor_source_and_a_date() {
+        let bad_src = ["http://github.com/NVIDIA/DLSS", "https://github.com/someone-else/DLSS", "https://github.com/NVIDIA/", "https://evil.example/github.com/NVIDIA/x", "", "https://github.com/NVIDIA/a b"];
+        for s in bad_src {
+            assert!(parse_known(&format!("[{}]", entry("dlss-super-resolution", "310.2.1.0", B, s, "2026-12-22"))).is_err(), "{s:?}");
+        }
+        for d in ["", "2026-13-01", "2026-12-32", "22-12-2026", "2026/12/22", "yesterday"] {
+            assert!(parse_known(&format!("[{}]", entry("dlss-super-resolution", "310.2.1.0", B, SRC, d))).is_err(), "{d:?}");
+        }
+        // an entry with no source or date at all is not accepted either
+        assert!(parse_known(&format!(r#"[{{"kind":"dlss-super-resolution","version":"310.2.1.0","sha256":"{B}"}}]"#)).is_err());
+    }
+
+    #[test]
+    fn the_list_that_ships_in_the_app_follows_the_schema() {
+        let shipped = include_str!("../../pcopti-win/assets/known-upscalers.json");
+        parse_known(shipped).expect("crates/pcopti-win/assets/known-upscalers.json must follow the schema in docs or scripts/add-known-upscaler.py");
+    }
+
+    #[test]
+    fn a_hash_or_a_version_cannot_be_listed_twice() {
+        let two = |v2: &str, h2: &str| format!("[{},{}]", entry("dlss-super-resolution", "310.2.1.0", B, SRC, "2026-12-22"), entry("dlss-super-resolution", v2, h2, SRC, "2026-12-22"));
+        assert!(parse_known(&two("310.3.0.0", B)).is_err(), "same hash twice");
+        assert!(parse_known(&two("310.2.1", C)).is_err(), "same version, other hash");
+        assert!(parse_known(&two("310.3.0.0", C)).is_ok());
     }
 
     #[test]
