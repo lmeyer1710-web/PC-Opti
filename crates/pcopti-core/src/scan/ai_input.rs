@@ -1,0 +1,230 @@
+//! The document that is sent to the AI step, and the list of ids an answer may cite.
+//!
+//! One function builds it, and its text is also what the preview shows, so "what you see is what is sent" holds
+//! by construction. Only facts the user has not marked local-only, and that were actually read, go in. Names
+//! in the facts (programs, devices, networks) stay in as plain JSON strings: the prompt tells the model they
+//! are data, and the answer checks make sure nothing it says can start a change.
+
+use super::fact::{FactFile, FactState, Facts, Privacy, Time};
+use super::rules::Report;
+use serde::Serialize;
+use serde_json::Value;
+use std::collections::HashSet;
+
+const WINDOW_DAYS: i64 = 30;
+
+/// A fix or a manual step the model may point at. The wording is ours; the model only picks the id.
+#[derive(Clone, Debug, Serialize)]
+pub struct CatalogItem {
+    pub id: String,
+    pub what: String,
+    /// Fixes only: 1 is safe and undoable, 2 is undoable but disruptive.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub level: Option<u8>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Catalog {
+    pub offered_fixes: Vec<CatalogItem>,
+    pub manual_steps: Vec<CatalogItem>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct ScanInfo {
+    pub now: String,
+    pub window_days: i64,
+    pub log_oldest: Vec<(String, String)>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct FindingOut {
+    pub id: String,
+    pub severity: &'static str,
+    pub text: &'static str,
+    pub evidence: Vec<String>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct FactOut {
+    pub id: String,
+    pub value: Value,
+    pub observed_at: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct TimelineOut {
+    pub id: String,
+    pub time: String,
+    pub kind: &'static str,
+    pub what: &'static str,
+    pub fact_ids: Vec<String>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct NotChecked {
+    pub id: String,
+    pub why: &'static str,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct AiInput {
+    pub scan: ScanInfo,
+    pub findings: Vec<FindingOut>,
+    pub facts: Vec<FactOut>,
+    pub timeline: Vec<TimelineOut>,
+    pub not_checked: Vec<NotChecked>,
+    pub user_description: String,
+    pub offered_fixes: Vec<CatalogItem>,
+    pub manual_steps: Vec<CatalogItem>,
+}
+
+/// Severity and the fixed sentence for a rule. The model gets the sentence, not any text from the PC.
+fn finding_text(rule: &str) -> (&'static str, &'static str) {
+    match rule {
+        "crash.bugcheck" => ("warning", "Windows showed a blue screen (stop error) in the last 30 days."),
+        "crash.power-loss" => ("warning", "The PC restarted at least twice with no crash record and no power-button press."),
+        "crash.freeze" => ("warning", "The PC hung at least twice and was turned off with the power button."),
+        "crash.no-evidence" => ("notice", "Crash dumps are off or could not be set up, so a crash would leave nothing to read."),
+        "hw.whea-fatal" => ("warning", "Windows logged a fatal hardware error."),
+        "hw.whea-corrected" => ("notice", "Windows corrected hardware errors three or more times in a week, after the first minute of startup."),
+        "gpu.hang" => ("warning", "The graphics driver stopped responding three or more times in a week."),
+        "gpu.tdr-override" => ("notice", "The graphics timeout setting (TDR) has been changed from Windows' default."),
+        "wifi.driver-drops" => ("warning", "Most Wi-Fi disconnects were reported by the adapter driver, and the adapter reset itself or the drops rose after a driver change."),
+        "wifi.after-sleep" => ("warning", "Most Wi-Fi disconnects happened within two minutes after the PC woke up."),
+        "wifi.power-saving" => ("notice", "Wi-Fi adapter power saving is on, and most disconnects happened right after waking."),
+        "wifi.new-driver" => ("warning", "Wi-Fi disconnects became at least twice as frequent after the newest adapter driver was installed."),
+        "svc.disabled" => ("notice", "A Windows service is set to Disabled."),
+        "boot.nondefault" => ("notice", "A boot option that Windows does not use by default (test signing) is on."),
+        "driver.verifier-on" => ("notice", "Driver Verifier is checking one or more drivers."),
+        "disk.errors" => ("warning", "The drive reported three or more retries in a week."),
+        "self.tweak-suspect" => ("notice", "The first failure came within 72 hours after a change PC-Opti made."),
+        _ => ("notice", "A rule found something."),
+    }
+}
+
+fn why_not_checked(state: Option<FactState>) -> &'static str {
+    match state {
+        None => "missing",
+        Some(FactState::Denied) => "denied",
+        Some(FactState::Timeout) => "timeout",
+        Some(FactState::Unsupported) => "unsupported",
+        Some(FactState::Error) => "error",
+        Some(_) => "not_read",
+    }
+}
+
+fn timeline(f: &Facts) -> Vec<TimelineOut> {
+    // (fact id, kind, fixed text)
+    let sources: [(&str, &'static str, &'static str); 5] = [
+        ("journal.change", "change", "PC-Opti changed a setting"),
+        ("wifi.driver_installed", "change", "Wi-Fi adapter driver installed"),
+        ("crash.unclean_restart", "failure", "Unexpected restart"),
+        ("crash.bugcheck", "failure", "Blue screen recorded"),
+        ("hw.whea#18", "failure", "Fatal hardware error"),
+    ];
+    let mut rows: Vec<(Time, String, &'static str, &'static str, String)> = Vec::new();
+    for (id, kind, what) in sources {
+        for r in f.records(id, WINDOW_DAYS) {
+            rows.push((r.at, fmt_time(r.at), kind, what, format!("{id}@{}", r.index)));
+        }
+    }
+    // Older dev.driver_installed#* groups, if the collector writes them: any device's driver change.
+    let mut dev: Vec<&str> = f.ids().filter(|i| i.starts_with("dev.driver_installed#")).copied().collect();
+    dev.sort();
+    for id in dev {
+        for r in f.records(id, WINDOW_DAYS) {
+            rows.push((r.at, fmt_time(r.at), "change", "Device driver installed", format!("{id}@{}", r.index)));
+        }
+    }
+    rows.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.4.cmp(&b.4)));
+    rows.into_iter().enumerate().map(|(i, (_, time, kind, what, fact))| TimelineOut { id: format!("t{}", i + 1), time, kind, what, fact_ids: vec![fact] }).collect()
+}
+
+/// Seconds since 1970 back to the collector's layout.
+pub fn fmt_time(t: Time) -> String {
+    let days = t.div_euclid(86_400);
+    let secs = t.rem_euclid(86_400);
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z", secs / 3_600, secs % 3_600 / 60, secs % 60)
+}
+
+/// Builds the document. `None` when no fact could be read at all: there is nothing to analyse and the model
+/// might fill the gap, so the call is not made.
+pub fn build_input(file: &FactFile, report: &Report, now: Time, catalog: &Catalog, user_description: &str) -> Option<AiInput> {
+    let f = Facts::new(file, now);
+    if !file.facts.iter().any(|x| x.state == FactState::Ok) {
+        return None;
+    }
+    let mut facts: Vec<FactOut> = file
+        .facts
+        .iter()
+        .filter(|x| x.state.is_read() && x.privacy != Privacy::LocalOnly)
+        .map(|x| FactOut { id: x.id.clone(), value: x.value.clone().unwrap_or(Value::Null), observed_at: x.observed_at.clone() })
+        .collect();
+    facts.sort_by(|a, b| a.id.cmp(&b.id));
+    let mut log_oldest: Vec<(String, String)> = file
+        .facts
+        .iter()
+        .filter_map(|x| Some((x.id.strip_prefix("log.oldest#")?.to_string(), x.value.as_ref()?.as_str()?.to_string())))
+        .collect();
+    log_oldest.sort();
+    let not_checked = report
+        .not_checked
+        .iter()
+        .map(|id| NotChecked { id: id.clone(), why: why_not_checked(f.get(id).map(|x| x.state)) })
+        .collect();
+    let findings = report
+        .findings
+        .iter()
+        .map(|x| {
+            let (severity, text) = finding_text(x.rule);
+            FindingOut { id: x.rule.to_string(), severity, text, evidence: x.evidence.clone() }
+        })
+        .collect();
+    Some(AiInput {
+        scan: ScanInfo { now: fmt_time(now), window_days: WINDOW_DAYS, log_oldest },
+        findings,
+        facts,
+        timeline: timeline(&f),
+        not_checked,
+        user_description: user_description.chars().take(1_000).collect(),
+        offered_fixes: catalog.offered_fixes.clone(),
+        manual_steps: catalog.manual_steps.clone(),
+    })
+}
+
+impl AiInput {
+    /// The exact text sent as the user message, and shown in the preview.
+    pub fn to_json(&self) -> String {
+        serde_json::to_string_pretty(self).expect("the input has only strings, numbers and JSON values")
+    }
+
+    /// Every id an answer may cite as evidence: findings, facts, record references of sent event facts, and
+    /// timeline entries.
+    pub fn citable_ids(&self) -> HashSet<String> {
+        let mut ids: HashSet<String> = self.findings.iter().map(|x| x.id.clone()).collect();
+        ids.extend(self.timeline.iter().map(|x| x.id.clone()));
+        for x in &self.facts {
+            ids.insert(x.id.clone());
+            let n = x.value.get("records").and_then(|r| r.as_array()).map_or(0, |r| r.len());
+            ids.extend((0..n).map(|i| format!("{}@{i}", x.id)));
+        }
+        ids
+    }
+
+    pub fn fix_ids(&self) -> HashSet<&str> {
+        self.offered_fixes.iter().map(|x| x.id.as_str()).collect()
+    }
+
+    pub fn step_ids(&self) -> HashSet<&str> {
+        self.manual_steps.iter().map(|x| x.id.as_str()).collect()
+    }
+}

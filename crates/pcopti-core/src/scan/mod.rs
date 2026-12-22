@@ -7,10 +7,14 @@
 //! Two rules are never broken here: a fact that could not be read is "not checked", never "fine", and a
 //! missing fact is treated the same way.
 
+mod ai_input;
+mod diagnosis;
 mod fact;
 mod rules;
 
 pub use fact::{parse_time, Fact, FactFile, FactState, Facts, Privacy, Record, Time};
+pub use ai_input::{build_input, fmt_time, AiInput, Catalog, CatalogItem};
+pub use diagnosis::{check, Checked, Confidence, Diagnosis, NextCheck, Problem};
 pub use rules::{evaluate, Finding, Report};
 
 #[cfg(test)]
