@@ -122,6 +122,15 @@ pub async fn scan_collect(options: Options) -> Result<Collect, String> {
     Ok(Collect { report: view, sent_text: sent, claude_status, fix_notes })
 }
 
+/// Problems that others have reported for setups like this one, from the list shipped with Lathe. Local only.
+#[tauri::command]
+pub fn get_known_issues() -> Result<scan::KnownReport, String> {
+    let list = scan::known_issues::shipped().map_err(|e| format!("The known-issue list could not be read: {e}"))?;
+    let s = SESSION.lock().map_err(|_| "The last scan could not be read.".to_string())?;
+    let s = s.as_ref().ok_or_else(|| "Run a scan first.".to_string())?;
+    Ok(scan::known_report(&list, &scan::Facts::new(&s.file, s.now)))
+}
+
 #[tauri::command]
 pub async fn scan_claude() -> Result<ClaudeAnswer, String> {
     let (file, input, now) = {
