@@ -191,7 +191,6 @@ export interface Settings {
   gameWatcher: boolean
   /** Install updates without asking. */
   autoUpdate: boolean
-  claudeKey: string
 }
 
 export interface UpdateStatus {
@@ -401,7 +400,9 @@ const leftAlone: string[] = []
 const logChange = (kind: Change["kind"], target: string, from: string, to: string) =>
   log.unshift({ id: `l${Date.now()}${Math.random()}`, time: stamp(new Date()), area: kind, target, from, to, reverted: false })
 
-let settings: Settings = { startWithWindows: true, restorePointFirst: true, refreshMs: 1000, tempUnit: "C", gameWatcher: true, autoUpdate: false, claudeKey: "" }
+let settings: Settings = { startWithWindows: true, restorePointFirst: true, refreshMs: 1000, tempUnit: "C", gameWatcher: true, autoUpdate: false }
+/** Browser preview only: the real key lives in Windows Credential Manager and never reaches the UI. */
+let mockKeySaved = false
 
 const health: HealthFinding[] = [
   { id: "refresh", area: "Display", check: "Refresh rate", severity: "problem", detail: "Display 1 runs at 60 Hz but supports 165 Hz at 2560x1440.", fix: "Switch the display to 165 Hz.", fixKind: "auto",
@@ -843,6 +844,21 @@ export const api = {
     if (isTauri()) return call("fan_remove")
     mockFan.status.service = { installed: false, running: false, cpu: null, gpu: null, fans: [] }
     emit("Automatic fan control is off; fans are back on BIOS control", "fans")
+  },
+
+  /** Whether a Claude API key is saved. The key itself can never be read back. */
+  async getClaudeKeyStatus(): Promise<boolean> {
+    return isTauri() ? call<boolean>("claude_key_status") : mockKeySaved
+  },
+  async saveClaudeKey(key: string): Promise<void> {
+    if (isTauri()) await call("claude_key_save", { key })
+    else mockKeySaved = key.trim().length > 0
+    emit("Claude API key saved")
+  },
+  async clearClaudeKey(): Promise<void> {
+    if (isTauri()) await call("claude_key_clear")
+    else mockKeySaved = false
+    emit("Claude API key removed")
   },
 
   async getSettings(): Promise<Settings> {

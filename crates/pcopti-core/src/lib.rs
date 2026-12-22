@@ -18,3 +18,9 @@ pub use tweaks::{find, status, tweak_defs, RegOp, TweakDef, TweakStatus};
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod repair_tests;
+#[cfg(test)]
+mod repair_tests_extra;
+#[cfg(test)]
+mod repair_tests_crash;
