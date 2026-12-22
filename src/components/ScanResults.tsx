@@ -1,9 +1,12 @@
 import { useState, type ReactNode } from "react"
 import { Alert, Anchor, Button, Collapse, Group, Stack, Table, Text, Title } from "@mantine/core"
+import { isTauri } from "@/lib/api"
+import { CrashCards } from "@/components/CrashCards"
 import { Metric } from "@/components/Metric"
 import { PageHeader } from "@/components/PageHeader"
 import { FindingBadge, OpinionBadge, VerdictBadge } from "@/components/ScanBadges"
 import { ScanRow, type RowModel } from "@/components/ScanRow"
+import type { CrashGroup } from "@/lib/crashes"
 import type { AutoFixLevel, Opinion, ScanArea, ScanFinding, ScanReport } from "@/lib/scan"
 
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`
@@ -22,6 +25,8 @@ export interface ScanResultsProps {
   onResume: () => void
   onSaveGood: () => void
   onCopyReport: () => void
+  /** Crashes grouped by program, from the same scan. */
+  crashes?: CrashGroup[]
 }
 
 interface Section { name: string; note: string; rows: RowModel[] }
@@ -130,6 +135,7 @@ export function ScanResults(p: ScanResultsProps) {
           </Table>
         </Stack>
       ))}
+      <CrashCards groups={p.crashes ?? []} sample={!isTauri()} />
       <Stack gap="sm">
         {drawers.map((d) => (
           <Stack key={d.id} gap="xs">
