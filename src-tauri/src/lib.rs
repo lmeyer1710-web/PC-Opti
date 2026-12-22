@@ -274,6 +274,12 @@ async fn scan_games() -> Result<Vec<FoundGame>, String> {
     .await
 }
 
+/// The power plans on this PC, the active one, and its processor limits. Read-only: Lathe never switches a plan.
+#[tauri::command]
+async fn get_power_plan() -> Result<pcopti_core::power_plan::PowerPlanView, String> {
+    blocking(pcopti_win::power_plan::read).await
+}
+
 /// The scanned games, scanning once if that has not happened yet.
 fn games_scanned() -> Result<Vec<FoundGame>, String> {
     if scanned().lock().unwrap_or_else(|e| e.into_inner()).is_none() {
@@ -388,6 +394,29 @@ async fn get_shader_cache() -> Result<pcopti_core::shader_cache::ShaderCacheRepo
 #[tauri::command]
 async fn launch_game(id: String) -> Result<(), String> {
     blocking(move || pcopti_win::launch::launch(&scanned_game(&id)?)).await
+}
+
+/// How much room each installed game takes, biggest first. Read-only; there is no delete command.
+#[tauri::command]
+async fn get_disk_report() -> Result<pcopti_core::disk_report::DiskReport, String> {
+    blocking(|| {
+        if scanned().lock().unwrap_or_else(|e| e.into_inner()).is_none() {
+            let found = pcopti_win::games::scan()?;
+            let mut slot = scanned().lock().unwrap_or_else(|e| e.into_inner());
+            if slot.is_none() {
+                *slot = Some(found);
+            }
+        }
+        let games = scanned().lock().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or_default();
+        Ok(pcopti_win::disk_report::report(&games))
+    })
+    .await
+}
+
+/// Opens a scanned game's folder in File Explorer. It only opens: nothing is moved or deleted.
+#[tauri::command]
+async fn open_game_folder(id: String) -> Result<(), String> {
+    blocking(move || pcopti_win::launch::open_folder(&scanned_game(&id)?)).await
 }
 
 fn icon_cache_file(g: &FoundGame) -> PathBuf {
@@ -570,10 +599,13 @@ pub fn run() {
             scan_games,
             get_shader_cache,
             get_game_upgrades,
+            get_power_plan,
             get_upgrade_backups,
             apply_upgrade,
             restore_upgrade,
             launch_game,
+            get_disk_report,
+            open_game_folder,
             game_icon,
             watcher_status,
             watcher_set_profiles,
