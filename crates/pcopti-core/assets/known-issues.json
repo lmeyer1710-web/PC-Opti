@@ -13,7 +13,7 @@
       ] },
       "severity": "info",
       "advice": [
-        "Check Windows Update for a newer cumulative update; later updates replace this one.",
+        "Check Windows Update: a newer cumulative update may fix this.",
         "Only if you see these problems: Settings > Windows Update > Update history > Uninstall updates lets you remove KB5074109. It also carries security fixes, so this is your call, and Windows may install it again later.",
         "Lathe changes nothing here."
       ],
@@ -24,7 +24,10 @@
       "id": "nvidia.driver-595-59-fans",
       "title": "Reported: GeForce driver 595.59 withdrawn over fan control problems",
       "summary": "NVIDIA removed GeForce driver 595.59 from its downloads after reports of faulty fan detection and instability, and told people with fan control problems to roll back to 591.86. A newer driver, 595.71, was later released.",
-      "when": { "fact": "sys.gpu.driver_version#*", "op": "eq", "value": "32.0.15.9559" },
+      "when": { "all": [
+        { "fact": "sys.gpu.name#*", "op": "contains", "value": "NVIDIA" },
+        { "fact": "sys.gpu.driver_version#*", "op": "eq", "value": "32.0.15.9559" }
+      ] },
       "severity": "info",
       "advice": [
         "If your graphics card's fans or clock speeds behave oddly, NVIDIA said to go back to driver 591.86.",

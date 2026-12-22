@@ -550,17 +550,20 @@ mod shipped_tests {
 
     #[test]
     fn the_driver_entry_matches_only_that_driver_and_is_not_checked_when_it_was_not_read() {
-        let hit = facts(r#"{"id":"sys.gpu.driver_version#gpu-1","value":"32.0.15.9559","state":"ok"}"#);
+        let hit = facts(r#"{"id":"sys.gpu.name#gpu-1","value":"NVIDIA GeForce RTX 4070","state":"ok"},{"id":"sys.gpu.driver_version#gpu-1","value":"32.0.15.9559","state":"ok"}"#);
         assert!(statuses(&hit).contains(&("nvidia.driver-595-59-fans".into(), Status::Reported)));
-        let newer = facts(r#"{"id":"sys.gpu.driver_version#gpu-1","value":"32.0.15.9571","state":"ok"}"#);
+        let newer = facts(r#"{"id":"sys.gpu.name#gpu-1","value":"NVIDIA GeForce RTX 4070","state":"ok"},{"id":"sys.gpu.driver_version#gpu-1","value":"32.0.15.9571","state":"ok"}"#);
         assert!(statuses(&newer).contains(&("nvidia.driver-595-59-fans".into(), Status::NotMatched)));
+        // The same version string on another maker's card never matches.
+        let other = facts(r#"{"id":"sys.gpu.name#gpu-1","value":"Intel(R) Arc(TM) A770","state":"ok"},{"id":"sys.gpu.driver_version#gpu-1","value":"32.0.15.9559","state":"ok"}"#);
+        assert!(statuses(&other).contains(&("nvidia.driver-595-59-fans".into(), Status::NotMatched)));
         let none = facts(r#"{"id":"sys.windows.build","value":"26200.7623","state":"ok"}"#);
         assert!(statuses(&none).contains(&("nvidia.driver-595-59-fans".into(), Status::NotChecked)));
     }
 
     #[test]
     fn after_the_expiry_the_entries_never_fire_as_current() {
-        let f = facts(r#"{"id":"sys.gpu.driver_version#gpu-1","value":"32.0.15.9559","state":"ok"}"#);
+        let f = facts(r#"{"id":"sys.gpu.name#gpu-1","value":"NVIDIA GeForce RTX 4070","state":"ok"},{"id":"sys.gpu.driver_version#gpu-1","value":"32.0.15.9559","state":"ok"}"#);
         let l = shipped().unwrap();
         let later = parse_time("2027-03-23T00:00:00Z").unwrap();
         let r = evaluate(&l, &Facts::new(&f, later));
