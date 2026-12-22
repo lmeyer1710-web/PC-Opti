@@ -8,6 +8,7 @@ import { ChangeDialog } from "@/components/ChangeDialog"
 import { PcFacts } from "@/components/PcFacts"
 import { PageHeader } from "@/components/PageHeader"
 import { SeverityBadge } from "@/components/Severity"
+import type { CrashGroup } from "@/lib/crashes"
 import { api, isTauri, type HealthFinding, type Severity } from "@/lib/api"
 import { ClaudePreview } from "@/components/ClaudePreview"
 import { ScanOptions } from "@/components/ScanOptions"
@@ -31,10 +32,13 @@ export function Health() {
   const [level, setLevel] = useState<AutoFixLevel | null>(null)
   // Until the saved choice is known nothing is shown as chosen; if it cannot be read, the safe choice is shown.
   useEffect(() => { api.getScanLevel().then(setLevel, () => setLevel("ask")) }, [])
+  // Crash groups come from the same scan; if they cannot be read the section just stays out.
+  useEffect(() => { if (mode === "results") api.getCrashGroups().then(setCrashes, () => setCrashes([])) }, [mode])
   const [report, setReport] = useState<ScanReport | null>(null)
   const [scan, setScan] = useState<{ steps: string[]; current: number; waiting?: string } | null>(null)
   const [preview, setPreview] = useState<{ text: string; answer: (send: boolean) => void } | null>(null)
   const [reviewing, setReviewing] = useState<ScanFinding[] | null>(null)
+  const [crashes, setCrashes] = useState<CrashGroup[]>([])
   const [steps, setSteps] = useState<Opinion | null>(null)
   const abort = useRef<AbortController | null>(null)
   const lastOptions = useRef<Options | null>(null)
@@ -64,7 +68,7 @@ export function Health() {
       <Stack gap="xl" maw={1100}>
         {mode === "results" && report ? (
           <ScanResults
-            report={report} level={level ?? "ask"}
+            report={report} level={level ?? "ask"} crashes={crashes}
             onReview={setReviewing}
             onRescan={() => setMode("options")}
             onUndo={async (id) => setReport(await api.undoScanFix(id))}

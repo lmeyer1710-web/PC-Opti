@@ -4,9 +4,11 @@
 //! Nothing here touches Windows. The registry is reached through the [`Registry`]
 //! trait; the app implements it with the real registry and the tests with memory.
 
+pub mod availability;
 pub mod conflicts;
 pub mod driver_view;
 pub mod disk_report;
+pub mod failure_log;
 pub mod games;
 pub mod gpu_pref;
 pub mod history;
@@ -23,9 +25,11 @@ pub mod shader_cache;
 pub mod tray;
 pub mod tweaks;
 pub mod updates;
+pub mod vram;
 pub mod upscaler_view;
 pub mod upscalers;
 pub mod watcher;
+pub mod whats_new;
 
 pub use journal::{apply, revert, Journal, JournalEntry};
 pub use registry::{Hive, MemoryRegistry, RegValue, Registry};
