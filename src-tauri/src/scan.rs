@@ -84,6 +84,8 @@ pub async fn scan_collect(options: Options) -> Result<Collect, String> {
     let collected = crate::blocking(pcopti_win::collector::collect).await?;
     let file: FactFile = serde_json::from_str(&collected.facts_json).map_err(|e| format!("The scan result could not be read: {e}"))?;
     let now = now_secs();
+    // One readable line per check that could not be read, in Lathe's own log. A write failure is ignored.
+    let _ = pcopti_win::failure_log::write(&crate::journal_path().with_file_name("lathe.log"), &pcopti_core::failure_log::lines(&file));
     let report = scan::evaluate(&file, now);
     let steps = scan::manual_steps();
     let key_saved = if options.ai { crate::blocking(pcopti_win::secret::is_saved).await.unwrap_or(false) } else { false };
