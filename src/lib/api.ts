@@ -579,6 +579,8 @@ export function getTelemetryHistory(seconds = 60): Telemetry[] {
 export function subscribeTelemetry(cb: (s: Telemetry) => void, intervalMs = settings.refreshMs): () => void {
   if (isTauri()) {
     const id = setInterval(async () => {
+      // A hidden window asks for nothing, which lets the sensor reader sleep until it is shown again.
+      if (document.hidden) return
       try {
         const s = await call<Omit<Telemetry, "t"> | null>("get_telemetry")
         if (s) cb({ ...s, t: Date.now() })
