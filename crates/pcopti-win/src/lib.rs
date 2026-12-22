@@ -4,6 +4,7 @@
 pub mod apply_probe;
 pub mod collector;
 pub mod fans;
+pub mod drivecounters;
 pub mod games;
 pub mod health;
 pub mod launch;
