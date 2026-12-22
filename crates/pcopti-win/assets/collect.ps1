@@ -473,6 +473,23 @@ $Collectors['crash.config'] = {
   } catch { Add-Fact 'crash.config.page_files' $null (Get-FailState $_) $src 'send' }
 }
 
+# Battery wear: what the battery was designed to hold against what it holds now (milliwatt-hours). A PC with no
+# battery has no such records and the facts read "not set". Nothing is written.
+$Collectors['battery'] = {
+  try {
+    $d = @(Get-CimInstance -Namespace 'root/wmi' -ClassName BatteryStaticData) | Select-Object -First 1
+    $f = @(Get-CimInstance -Namespace 'root/wmi' -ClassName BatteryFullChargedCapacity) | Select-Object -First 1
+    if ($null -ne $d -and $null -ne $d.DesignedCapacity) { Add-Fact 'battery.design_capacity' ([long]$d.DesignedCapacity) 'ok' 'cim:BatteryStaticData' 'send' }
+    else { Add-Fact 'battery.design_capacity' $null 'not_set' 'cim:BatteryStaticData' 'send' }
+    if ($null -ne $f -and $null -ne $f.FullChargedCapacity) { Add-Fact 'battery.full_capacity' ([long]$f.FullChargedCapacity) 'ok' 'cim:BatteryFullChargedCapacity' 'send' }
+    else { Add-Fact 'battery.full_capacity' $null 'not_set' 'cim:BatteryFullChargedCapacity' 'send' }
+  } catch {
+    $st = Get-FailState $_
+    Add-Fact 'battery.design_capacity' $null $st 'cim:BatteryStaticData' 'send'
+    Add-Fact 'battery.full_capacity' $null $st 'cim:BatteryFullChargedCapacity' 'send'
+  }
+}
+
 $Collectors['wifi.adapters'] = {
   $src = 'cim:MSFT_NetAdapter'
   try { $all = @(Get-NetAdapter) }
@@ -749,6 +766,7 @@ $Owns = @{
   'crash.events' = @('crash.unclean_restart', 'crash.bugcheck', 'crash.suspected_driver', 'crash.dump_problem', 'hw.thermal_shutdown', 'crash.unexpected_shutdown', 'crash.planned_shutdown', 'crash.dump_setup_failed', 'crash.dump_write_failed', 'hw.whea#*', 'gpu.timeout', 'gpu.driver_event#*', 'app.crash', 'app.hang', 'disk.event#*')
   'crash.files' = @('crash.dump_count', 'crash.dump#*', 'crash.full_dump_present', 'gpu.live_report_count')
   'crash.config' = @('crash.config.*', 'gpu.config.*', 'driver.verifier.drivers')
+  'battery' = @('battery.*')
   'wifi.adapters' = @('wifi.adapter_count', 'wifi.adapter.*', 'net.virtual_adapters')
   'wifi.events' = @('wifi.connected', 'wifi.connect_failed', 'wifi.disconnected', 'wifi.security_event#*', 'wifi.excluded_other_interface', 'wifi.limited_connectivity', 'wifi.adapter_reset', 'wifi.driver_installed')
   'gpu.throttle' = @('gpu.throttle#*')

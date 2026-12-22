@@ -154,3 +154,39 @@ fn the_second_card_counts_too_and_only_throttled_cards_are_cited() {
     let r = run(&file(json!([throttle("gpu.throttle#nvidia-1", json!(["power_cap"])), throttle("gpu.throttle#nvidia-2", json!(["thermal_sw"]))])));
     assert_eq!(r.findings[0].evidence, ["gpu.throttle#nvidia-2"]);
 }
+
+// ---- battery wear ----
+
+fn battery(design: i64, full: i64) -> serde_json::Value {
+    json!([{"id":"battery.design_capacity","state":"ok","value":design},{"id":"battery.full_capacity","state":"ok","value":full}])
+}
+
+#[test]
+fn a_battery_holding_under_70_percent_is_reported_with_both_readings() {
+    let r = run(&file(battery(50_000, 34_000)));
+    assert_eq!(rules(&r), ["battery.worn"]);
+    assert_eq!(r.findings[0].evidence, ["battery.design_capacity", "battery.full_capacity"]);
+}
+
+#[test]
+fn a_battery_at_70_percent_or_more_is_quiet() {
+    assert!(run(&file(battery(50_000, 35_000))).findings.is_empty());
+    assert!(run(&file(battery(50_000, 49_000))).findings.is_empty());
+}
+
+#[test]
+fn readings_that_cannot_be_true_say_nothing() {
+    assert!(run(&file(battery(0, 0))).findings.is_empty());
+    assert!(run(&file(battery(50_000, 0))).findings.is_empty(), "zero full charge is a failed read, not a dead battery");
+    assert!(run(&file(battery(40_000, 55_000))).findings.is_empty(), "more than the design is a bad reading");
+}
+
+#[test]
+fn an_unread_or_missing_battery_is_not_checked_not_fine() {
+    let f = file(json!([{"id":"battery.design_capacity","state":"denied","value":null},{"id":"battery.full_capacity","state":"ok","value":10}]));
+    let r = run(&f);
+    assert!(r.findings.is_empty());
+    assert!(r.not_checked.contains(&"battery.design_capacity".to_string()));
+    let desktop = file(json!([{"id":"battery.design_capacity","state":"not_set","value":null}]));
+    assert!(run(&desktop).findings.is_empty());
+}

@@ -9,7 +9,7 @@ from datetime import datetime, timedelta
 ROOT = pathlib.Path(__file__).resolve().parent
 NOW = datetime(2026, 12, 22, 12, 0, 0)
 # Names the collector does not write yet; follow fact-format.md once they are added.
-PROVISIONAL = ("gpu.config.tdr_", "boot.option", "driver.verifier.drivers", "disk.event", "journal.change", "wifi.adapter_reset", "hw.whea#20", "hw.whea#46")
+PROVISIONAL = ("battery.", "gpu.config.tdr_", "boot.option", "driver.verifier.drivers", "disk.event", "journal.change", "wifi.adapter_reset", "hw.whea#20", "hw.whea#46")
 STATES = {"ok", "not_set", "denied", "unsupported", "timeout", "error"}
 
 def ts(**ago): return (NOW - timedelta(**ago)).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -107,6 +107,10 @@ def main():
     rule("svc.disabled", [fact("svc.start#Dhcp", 4)], [fact("svc.start#Dhcp", 3)], ["svc.start#Dhcp"], "DHCP is disabled", "DHCP is on demand", auto=["svc.start#Dhcp"])
     rule("boot.nondefault", [fact("boot.option#testsigning", True)], [fact("boot.option#testsigning", False)], ["boot.option#testsigning"], "Test signing on", "Present but off")
     rule("driver.verifier-on", [fact("driver.verifier.drivers", ["example.sys"])], [], ["driver.verifier.drivers"], "Verifier watches a driver", "Not configured")
+    bat = lambda d, f: [fact("battery.design_capacity", d, "cim:BatteryStaticData"), fact("battery.full_capacity", f, "cim:BatteryFullChargedCapacity")]
+    rule("battery.worn", bat(50000, 34000), bat(50000, 41000), ["battery.design_capacity", "battery.full_capacity"], "Holds 68% of its design capacity", "Holds 82%")
+    scan("rules/battery.worn/bad-reading", bat(50000, 0), [], "A zero full charge is a failed read, not a dead battery")
+    scan("rules/battery.worn/denied", [fact("battery.design_capacity", None, state="denied"), fact("battery.full_capacity", 30000)], [], "Design capacity unreadable: not checked, never passed")
     rule("disk.errors", [disk([2 * i + 1 for i in range(41)])], [disk([5])], ["disk.event#153"], "41 retries on one drive", "One retry in 30 days")
     rule("self.tweak-suspect", [journal([(210, "hags")]), kp41([(50, 0, 0), (200, 0, 0)])], [journal([(273, "hags")]), kp41([(50, 0, 0), (200, 0, 0)])],
          ["journal.change@0", "crash.unclean_restart@1"], "First failure 10 hours after a PC-Opti change", "First failure 73 hours after",
@@ -208,6 +212,7 @@ def check():
             "wifi.power-saving": val("wifi.adapter.power_off_allowed#adapter-1") == "Enabled" and most(slept), "wifi.new-driver": rose(),
             "svc.disabled": any(v["value"] == 4 for k, v in F.items() if k.startswith("svc.start#")), "boot.nondefault": val("boot.option#testsigning"),
             "driver.verifier-on": val("driver.verifier.drivers"), "disk.errors": len(recs("disk.event#153", 7)) >= 3,
+            "battery.worn": (val("battery.design_capacity") or 0) > 0 and 0 < (val("battery.full_capacity") or 0) <= val("battery.design_capacity") and val("battery.full_capacity") * 10 < val("battery.design_capacity") * 7,
             "self.tweak-suspect": fails and any(timedelta(0) < j - max(fails) <= 72 * H for j, _ in recs("journal.change")),
         }.items() if on}
         want = {x["rule"] for x in e["findings"]}
