@@ -14,6 +14,7 @@ pub mod startup;
 pub mod secret;
 pub mod system;
 pub mod updater;
+pub mod upscalers;
 pub mod wifi;
 pub mod telemetry;
 pub mod winreg_impl;

@@ -16,6 +16,8 @@ pub mod scan;
 pub mod startup;
 pub mod tweaks;
 pub mod updates;
+pub mod upscaler_view;
+pub mod upscalers;
 pub mod watcher;
 
 pub use journal::{apply, revert, Journal, JournalEntry};
