@@ -419,7 +419,7 @@ mod tests {
     #[test]
     fn a_restore_still_knows_a_save_folder_the_game_lost() {
         let t = Tree::new();
-        let m = Manifest::parse(YAML).unwrap();
+        let m = Manifest::parse_with_floor(YAML, 1).unwrap();
         let g = game("Hades", "Steam", "steam://rungameid/1145360", "");
         assert!(m.locate(&g, &t.env()).is_empty());
         assert_eq!(m.locate_for_restore(&g, &t.env()), vec![t.0.join("home/Documents").join("Saved Games/Hades")]);
@@ -476,7 +476,7 @@ mod tests {
     fn the_windows_folder_is_never_a_save_location() {
         let t = Tree::new();
         t.mk("win/x");
-        let m = Manifest::parse("---\nGame One:\n  files:\n    \"<winDir>/x\":\n      tags: [save]\n  steam:\n    id: 5\n").unwrap();
+        let m = Manifest::parse_with_floor("---\nGame One:\n  files:\n    \"<winDir>/x\":\n      tags: [save]\n  steam:\n    id: 5\n", 1).unwrap();
         assert!(m.locate(&game("Game One", "Steam", "steam://rungameid/5", ""), &t.env()).is_empty());
     }
 

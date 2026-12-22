@@ -191,10 +191,15 @@ fn on_disk(source: &Path, rel: &str) -> PathBuf {
 /// Copies the saves into `<dest_root>/<game>/<time>/`, writes the note last, and returns it.
 /// A failure part-way removes the half-made backup folder (the only thing it ever deletes: its own).
 pub fn backup(game: &str, sources: &[PathBuf], dest_root: &Path, taken_at: &str) -> Result<Note, String> {
+    backup_named(game, sources, dest_root, taken_at).map(|(_, n)| n)
+}
+
+/// Like `backup`, also returning the name of the backup folder it made.
+pub fn backup_named(game: &str, sources: &[PathBuf], dest_root: &Path, taken_at: &str) -> Result<(String, Note), String> {
     backup_kind(game, sources, dest_root, taken_at, "manual")
 }
 
-fn backup_kind(game: &str, sources: &[PathBuf], dest_root: &Path, taken_at: &str, kind: &str) -> Result<Note, String> {
+fn backup_kind(game: &str, sources: &[PathBuf], dest_root: &Path, taken_at: &str, kind: &str) -> Result<(String, Note), String> {
     for s in sources {
         check_source(s)?;
         if inside(dest_root, s) || inside(s, dest_root) {
@@ -209,7 +214,7 @@ fn backup_kind(game: &str, sources: &[PathBuf], dest_root: &Path, taken_at: &str
     }
     fs::create_dir_all(&dir).map_err(|e| format!("The backup folder could not be made: {e}"))?;
     match copy_all(game, sources, &dir, taken_at, kind) {
-        Ok(note) => Ok(note),
+        Ok(note) => Ok((name, note)),
         Err(e) => {
             let _ = fs::remove_dir_all(&dir);
             Err(e)
