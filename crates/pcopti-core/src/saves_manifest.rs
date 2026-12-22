@@ -143,7 +143,6 @@ impl Manifest {
             ("winLocalAppDataLow", Some(dir(&env.win_local_app_data_low))),
             ("winPublic", Some(dir(&env.win_public))),
             ("winProgramData", Some(dir(&env.win_program_data))),
-            ("winDir", Some(dir(&env.win_dir))),
             ("osUserName", (!env.user_name.is_empty()).then(|| env.user_name.clone())),
             ("storeGameId", steam),
             // The store's user id is a folder name we cannot know in advance; a wildcard finds it.
@@ -416,6 +415,14 @@ mod tests {
         // Without an install folder, <base> has no value either.
         let no_dir = game("Some Game", "Steam", "steam://rungameid/42", "");
         assert!(m.locate(&no_dir, &t.env()).is_empty());
+    }
+
+    #[test]
+    fn the_windows_folder_is_never_a_save_location() {
+        let t = Tree::new();
+        t.mk("win/x");
+        let m = Manifest::parse("---\nGame One:\n  files:\n    \"<winDir>/x\":\n      tags: [save]\n  steam:\n    id: 5\n").unwrap();
+        assert!(m.locate(&game("Game One", "Steam", "steam://rungameid/5", ""), &t.env()).is_empty());
     }
 
     #[test]

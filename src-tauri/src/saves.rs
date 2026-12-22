@@ -56,7 +56,7 @@ pub struct ListStatus {
 fn status_now() -> Result<ListStatus, String> {
     let m = manifest()?;
     let updated_at = std::fs::metadata(manifest_path()).and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs());
-    Ok(ListStatus { downloaded: m.is_some(), games: m.map_or(0, |m| m.len()), updated_at, credit: "Save locations come from the Ludusavi manifest, compiled from PCGamingWiki." })
+    Ok(ListStatus { downloaded: m.is_some(), games: m.map_or(0, |m| m.len()), updated_at, credit: "Save locations come from the Ludusavi manifest (MIT licence, by mtkennerly), compiled from PCGamingWiki. Downloaded when you ask, never changed." })
 }
 
 #[tauri::command]
@@ -140,10 +140,8 @@ pub async fn saves_for_game(id: String) -> Result<GameSaves, String> {
 }
 
 fn guard(g: &pcopti_core::games::FoundGame) -> Result<(), String> {
-    if is_running(&g.exe) {
-        return Err(format!("{} is running. Close it first, so no save is half-written while Lathe copies.", g.name));
-    }
-    Ok(())
+    let running = pcopti_win::procs::running_exes().ok();
+    saves::may_touch(&g.name, &g.exe, running.as_ref())
 }
 
 /// Copies the game's save folders into a new backup.
