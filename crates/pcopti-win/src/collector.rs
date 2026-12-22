@@ -121,3 +121,19 @@ mod tests {
         assert!(SCRIPT.contains("-AliasFile") && SCRIPT.contains("CreateNew"));
     }
 }
+
+#[cfg(test)]
+mod throttle_tests {
+    #[test]
+    fn the_gpu_throttle_collector_only_reads_and_asks_nvidia_smi_by_known_field_names() {
+        let s = super::SCRIPT;
+        assert!(s.contains("$Collectors['gpu.throttle']"));
+        assert!(s.contains("'gpu.throttle' = @('gpu.throttle#*')"), "its facts must be listed as owned, so a timeout reads as not checked");
+        for field in ["hw_thermal_slowdown", "sw_thermal_slowdown", "hw_power_brake_slowdown", "sw_power_cap"] {
+            assert!(s.contains(field), "{field}");
+        }
+        assert!(s.contains("clocks_event_reasons") && s.contains("clocks_throttle_reasons"), "newer and older driver names");
+        // Only the read-only query form is used, never a setting.
+        assert!(s.contains("--query-gpu=") && !s.contains("--applications-clocks") && !s.contains("-pl ") && !s.contains("--power-limit"));
+    }
+}
