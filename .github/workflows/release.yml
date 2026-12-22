@@ -31,10 +31,14 @@ jobs:
           tagName: ${{ github.ref_type == 'tag' && github.ref_name || 'v__VERSION__' }}
           releaseName: PC-Opti v__VERSION__ (preview)
           releaseBody: |
-            First preview build of PC-Opti for Windows 10/11 (64-bit).
+            **PC-Opti v0.7.0 (preview)**
 
-            **This is a UI preview running on sample data.** Every number is mock data and no button changes anything on your PC yet. The real Windows back end (registry, services, NVIDIA driver settings, PresentMon, sensors) comes next.
+            New: a read-only full PC scan on the Health screen. It reads Windows settings, services, drivers, event logs and network state, checks them against 18 rules (crashes, Wi-Fi dropping, power and driver settings), and lists what it found with the next step to try. Optionally, Claude can explain the findings: add your own Anthropic API key in Settings (stored in Windows Credential Manager). Real Wi-Fi names and other private values are never sent.
 
-            **Install:** download the file ending in `x64-setup.exe` (or the `.msi`) below and run it. The installer isn't code-signed yet, so Windows SmartScreen will say "Windows protected your PC": click **More info → Run anyway**. If WebView2 is missing, the installer downloads it.
+            **This is a preview.** The scan reports problems and **applies no fixes yet**. It has not yet been run on a real PC outside the automated Windows build, so expect rough edges. Please report anything wrong.
+
+            Also in this release: the undo log is now saved before each change and survives crashes, and the Claude key moved from memory into Windows secure storage.
+
+            **Install:** download the file ending in `x64-setup.exe` (or the `.msi`) below. The installer isn't code-signed yet, so Windows SmartScreen will say "Windows protected your PC": click **More info, then Run anyway**. Automatic update install stays off by default.
           releaseDraft: false
           prerelease: true
