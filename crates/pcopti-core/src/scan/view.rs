@@ -167,6 +167,7 @@ fn rule_text(rule: &str) -> (&'static str, &'static str, &'static str, &'static 
         "disk.errors" => ("Stability", "problem", "The drive reported retries", "Three or more in a week.", "A drive that retries is struggling. Back up what matters before anything else."),
         "disk.health" => ("Stability", "problem", "A drive reports a problem", "Its health status, error count or wear is outside normal.", "This is what the drive says about itself. A quiet drive can still fail without warning, so keep backups either way. Back up what matters before anything else."),
         "boot.slower" => ("Stability", "warn", "Windows has become slower to start", "The last three starts took at least half as long again as the ones before.", "Windows timed each start. This says it got slower, not why: new startup programs, a driver or Windows update, or a nearly full drive are common causes. Compare with what changed around then."),
+        "display.refresh-below-max" => ("Display", "info", "Your screen is set below its highest refresh rate", "Windows lists a higher refresh rate for this screen at the same size.", "Lathe only reads this; it does not change your display. Windows may simply have picked a lower rate, or the screen may be running at 60 Hz because of the cable or the driver. To check: open Settings > System > Display > Advanced display and choose the highest refresh rate there. If the higher rate is not offered or the screen goes blank, check the cable (older HDMI cables and ports may not have the bandwidth for high refresh rates; DisplayPort or a newer HDMI cable usually does), confirm that the display itself supports the rate, and try a clean driver install from the graphics maker. A monitor whose identification data (EDID) was stripped by an adapter or a switch can also be stuck at 60 Hz. This says nothing about how many frames a game will run at."),
         "self.tweak-suspect" => ("Stability", "warn", "The first failure came after a PC-Opti change", "Within 72 hours.", "This is a flag to look, not a verdict. The timing could be chance; undoing the change is a way to find out."),
         _ => ("Settings", "warn", "A rule found something", "", ""),
     }
@@ -197,6 +198,8 @@ fn label(id: &str) -> String {
         "hw.whea#18" => "Fatal hardware errors (WHEA 18)",
         "hw.whea#20" => "Fatal hardware errors (WHEA 20)",
         "hw.whea#46" => "Fatal hardware errors (WHEA 46)",
+        _ if base.starts_with("display.refresh_millihz#") => return format!("Screen refresh rate ({})", &base[24..]),
+        _ if base.starts_with("display.max_refresh_millihz#") => return format!("Screen's highest listed refresh rate ({})", &base[28..]),
         _ if base.starts_with("disk.health#") => return format!("Drive health ({})", &base[12..]),
         _ if base.starts_with("disk.media_errors#") => return format!("Drive uncorrected errors ({})", &base[18..]),
         _ if base.starts_with("disk.wear#") => return format!("Drive wear used, % ({})", &base[10..]),
@@ -209,6 +212,12 @@ fn label(id: &str) -> String {
 fn evidence_line(f: &Facts, id: &str) -> String {
     let base = id.split('@').next().unwrap_or(id);
     let name = label(id);
+    // Refresh rates are stored in thousandths of a hertz; a person reads whole hertz.
+    if base.starts_with("display.refresh_millihz#") || base.starts_with("display.max_refresh_millihz#") {
+        if let Some(n) = f.number(base) {
+            return format!("{name}: {} Hz", (n + 500) / 1000);
+        }
+    }
     match f.value(base) {
         Some(v) if v.get("records").is_some() => {
             let n = v.get("count").and_then(|c| c.as_u64()).or_else(|| v.get("records").and_then(|r| r.as_array()).map(|r| r.len() as u64)).unwrap_or(0);
