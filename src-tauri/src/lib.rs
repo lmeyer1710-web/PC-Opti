@@ -695,6 +695,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             saves::saves_status, saves::saves_download, saves::saves_for_game, saves::saves_backup, saves::saves_restore,
+            scan::scan_support_report, scan::save_support_report, scan::scan_crash_groups,
             get_unlogged_tweak, reset_tweak_to_default,
             history::get_timeline, history::get_whats_new, history::get_since_fine, history::get_reset_tweaks, history::get_history_snapshots, history::mark_fine, history::clear_fine,
             app_version,
