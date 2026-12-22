@@ -6,6 +6,7 @@ import {
 } from "three"
 import { generateCity, KIND, SIZE } from "./city"
 import { buildScenery, cube as scenery_cube, textureFor } from "./scenery"
+import { createDemo, type Demo } from "./demo"
 import { createEffects } from "./post"
 import { skyAt } from "./sky"
 import { LoadController, MAX_LEVEL, settingsFor } from "./load"
@@ -196,6 +197,29 @@ const tempText = () => {
   const f = (v: number | null) => (v === null ? "not available" : `${Math.round(v)} °C`)
   return ` · CPU ${f(temps.cpu)} · GPU ${f(temps.gpu)}`
 }
+// Two games in one window: the city, and demolition, where a yard of wooden buildings is there to be blown up.
+let mode: "city" | "demo" = params.get("mode") === "demolition" ? "demo" : "city"
+let demo: Demo | null = null
+const demoButtons: HTMLButtonElement[] = []
+const bar = $("bar")
+for (const [label, act] of [["Detonate (B)", () => demo?.detonate()], ["Reset (R)", () => demo?.reset(load.level)], ["Switch game (Tab)", () => setMode(mode === "city" ? "demo" : "city")]] as const) {
+  const b = document.createElement("button")
+  b.textContent = label
+  b.addEventListener("click", act)
+  bar.prepend(b)
+  demoButtons.push(b)
+}
+function setMode(m: "city" | "demo") {
+  mode = m
+  if (m === "demo" && !demo) { demo = createDemo(renderer, canvas); load.auto = false; $("auto").setAttribute("aria-pressed", "false"); const sc = params.get("script"); if (sc) setTimeout(() => demo?.script(sc), 1500) }
+  $("help").textContent = m === "demo"
+    ? "Click a wall or the ground to place a charge (up to 8) · B set them all off · R reset · Z undo · drag to orbit · wheel to zoom · WASD to move the view · Tab for the city"
+    : "WASD move or drive · F get in or out of a car · Q/E or drag to turn the camera · [ ] load level · M auto load · Tab for demolition"
+  demoButtons[0].style.display = demoButtons[1].style.display = m === "demo" ? "" : "none"
+}
+addEventListener("keydown", (e) => { if (e.key === "Tab") { e.preventDefault(); setMode(mode === "city" ? "demo" : "city") } })
+setMode(mode)
+
 const stats = $("stats")
 let last = performance.now(), shown = 0
 
@@ -204,6 +228,14 @@ function frame(now: number) {
   const dt = Math.min(0.05, ms / 1000)
   if (ms > 0 && ms < 1000) load.record(ms)
   if (applied !== load.level || canvas.width === 0) applySettings()
+
+  if (mode === "demo" && demo) {
+    demo.frame(dt, load.level)
+    shown = load.frameMs || shown
+    stats.textContent = `${shown ? Math.round(1000 / shown) + " fps · " + shown.toFixed(0) + " ms · " : ""}load level ${load.level} of ${MAX_LEVEL}${load.auto ? " (auto)" : ""} · ${demo.status()}${tempText()}`
+    requestAnimationFrame(frame)
+    return
+  }
 
   // Controls. On foot, the keys are relative to where the camera looks; in a car they are throttle and steering.
   const fwd = (keys.has("w") || keys.has("arrowup") ? 1 : 0) - (keys.has("s") || keys.has("arrowdown") ? 1 : 0)
