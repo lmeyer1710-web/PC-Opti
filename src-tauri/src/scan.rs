@@ -74,6 +74,27 @@ impl Drop for Guard {
     }
 }
 
+fn timings_path() -> std::path::PathBuf {
+    crate::journal_path().with_file_name("scan-timings.json")
+}
+
+/// Keeps the step timings of the latest scan, redacted, so the About page can show them without scanning again.
+/// A write failure is ignored: timings are a convenience.
+fn record_timings(t: &scan::SelfTest) {
+    let doc = serde_json::json!({"at": pcopti_core::scan::fmt_time(now_secs()), "selfTest": t});
+    let path = timings_path();
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let _ = std::fs::write(path, serde_json::to_string(&doc).unwrap_or_default());
+}
+
+/// The step timings of the latest scan (`{at, selfTest}`), or nothing if no scan has run yet.
+#[tauri::command]
+pub fn scan_timings() -> Option<serde_json::Value> {
+    serde_json::from_str(&std::fs::read_to_string(timings_path()).ok()?).ok()
+}
+
 /// Runs every collector step once and reports, for each, whether it worked, was not measured or failed, and how long it
 /// took. Nothing is judged, applied, sent or saved: it exists so the first run on a real PC shows in one place what the
 /// collector could and could not read. The text is redacted and safe to paste into a message.
@@ -86,7 +107,9 @@ pub async fn scan_self_test() -> Result<scan::SelfTest, String> {
     let collected = crate::blocking(pcopti_win::collector::collect).await?;
     let file: FactFile = serde_json::from_str(&collected.facts_json).map_err(|e| format!("The scan result could not be read: {e}"))?;
     let private: Vec<String> = ["USERNAME", "COMPUTERNAME", "USERDOMAIN"].iter().filter_map(|k| std::env::var(k).ok()).collect();
-    Ok(scan::self_test(&file, &private))
+    let t = scan::self_test(&file, &private);
+    record_timings(&t);
+    Ok(t)
 }
 
 #[tauri::command]
@@ -98,6 +121,8 @@ pub async fn scan_collect(options: Options) -> Result<Collect, String> {
     let collected = crate::blocking(pcopti_win::collector::collect).await?;
     let file: FactFile = serde_json::from_str(&collected.facts_json).map_err(|e| format!("The scan result could not be read: {e}"))?;
     let now = now_secs();
+    let private: Vec<String> = ["USERNAME", "COMPUTERNAME", "USERDOMAIN"].iter().filter_map(|k| std::env::var(k).ok()).collect();
+    record_timings(&scan::self_test(&file, &private));
     // One readable line per check that could not be read, in Lathe's own log. A write failure is ignored.
     let _ = pcopti_win::failure_log::write(&crate::journal_path().with_file_name("lathe.log"), &pcopti_core::failure_log::lines(&file));
     let report = scan::evaluate(&file, now);
