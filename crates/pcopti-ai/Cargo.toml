@@ -1,0 +1,22 @@
+[package]
+name = "pcopti-ai"
+version = "0.6.1"
+edition = "2024"
+# The SDK needs this. CI uses the stable toolchain, which is newer.
+rust-version = "1.94.1"
+description = "PC-Opti: the Claude analysis step of the scanner. Reads facts and rule findings, never changes anything."
+
+[dependencies]
+# Types, the input document and the checks on the answer. NOT pcopti-win: this crate cannot write to Windows.
+pcopti-core = { path = "../pcopti-core" }
+# The SDK's default features pull in aws-lc (a C and NASM build on Windows). `rustls-no-provider` keeps the
+# tree to `ring` and `cc`, which PC-Opti already builds. Pinned: four releases came out in six days.
+anthropic = { version = "=0.4.0", default-features = false, features = ["rustls-no-provider", "schemars"] }
+schemars = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt", "macros"] }

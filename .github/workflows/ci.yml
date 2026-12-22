@@ -34,11 +34,21 @@ jobs:
           workspaces: |
             crates/pcopti-core
             crates/pcopti-win
+            crates/pcopti-ai
             src-tauri
       - name: Core tests
         run: cargo test --manifest-path crates/pcopti-core/Cargo.toml
       - name: Windows crate tests
         run: cargo test --manifest-path crates/pcopti-win/Cargo.toml
+      - name: AI crate tests (mock transport, no API call)
+        run: cargo test --manifest-path crates/pcopti-ai/Cargo.toml
+      - name: AI crate has no native build step and cannot reach pcopti-win
+        shell: bash
+        run: |
+          out=$(cargo tree --manifest-path crates/pcopti-ai/Cargo.toml -i aws-lc-sys 2>&1 || true)
+          echo "$out"; echo "$out" | grep -q "did not match any packages"
+          out=$(cargo tree --manifest-path crates/pcopti-ai/Cargo.toml -i pcopti-win 2>&1 || true)
+          echo "$out"; echo "$out" | grep -q "did not match any packages"
       - name: PowerShell scripts parse
         shell: powershell
         run: |
