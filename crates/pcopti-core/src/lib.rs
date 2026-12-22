@@ -14,6 +14,7 @@ pub mod radar;
 pub mod radar_view;
 pub mod parse;
 pub mod registry;
+pub mod restore_check;
 pub mod restore_frequency;
 pub mod scan;
 pub mod selfcost;
