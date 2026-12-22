@@ -13,12 +13,14 @@ pub mod games;
 pub mod gpu_pref;
 pub mod history;
 pub mod journal;
+pub mod netlog;
 pub mod power_plan;
 pub mod radar;
 pub mod radar_view;
 pub mod parse;
 pub mod registry;
 pub mod restore_frequency;
+pub mod saves_manifest;
 pub mod retention;
 pub mod scan;
 pub mod selfcost;
@@ -47,3 +49,4 @@ mod repair_tests_crash;
 
 #[cfg(test)]
 mod registry_tests;
+mod undo_complete;
