@@ -254,6 +254,48 @@ fn media_errors_or_worn_out_drives_are_findings_with_their_own_evidence() {
     assert!(run(&file(json!(disk_facts(1, "Healthy", Some(89), Some(0))))).findings.is_empty());
 }
 
+fn latency_fact(n: u32, ms: Option<i64>) -> serde_json::Value {
+    match ms {
+        Some(x) => json!({"id":format!("disk.latency_max_ms#disk-{n}"),"state":"ok","value":x}),
+        None => json!({"id":format!("disk.latency_max_ms#disk-{n}"),"state":"not_set","value":null}),
+    }
+}
+
+#[test]
+fn a_single_request_over_ten_seconds_is_a_finding_and_ten_seconds_is_not() {
+    let mut facts = disk_facts(1, "Healthy", Some(10), Some(0));
+    facts.push(latency_fact(1, Some(10_001)));
+    let r = run(&file(json!(facts)));
+    assert_eq!(rules(&r), ["disk.health"]);
+    assert_eq!(r.findings[0].evidence, ["disk.latency_max_ms#disk-1"]);
+    let mut facts = disk_facts(1, "Healthy", Some(10), Some(0));
+    facts.push(latency_fact(1, Some(10_000)));
+    assert!(run(&file(json!(facts))).findings.is_empty());
+}
+
+#[test]
+fn blank_counters_on_a_usb_or_unreporting_drive_are_not_reported_never_zero() {
+    // Health unsupported, every counter blank: no finding, and nothing is read as a 0 that looks fine.
+    let mut facts = vec![json!({"id":"disk.health#disk-1","state":"unsupported","value":null})];
+    facts.extend(disk_facts(1, "Healthy", None, None).into_iter().skip(1));
+    facts.push(latency_fact(1, None));
+    facts.push(json!({"id":"disk.temp#disk-1","state":"not_set","value":null}));
+    let f = file(json!(facts));
+    assert!(run(&f).findings.is_empty());
+    let facts = Facts::new(&f, 0);
+    assert_eq!(facts.number("disk.temp#disk-1"), None);
+    assert_eq!(facts.number("disk.latency_max_ms#disk-1"), None);
+}
+
+#[test]
+fn corrected_errors_hours_and_temperature_alone_never_raise_a_finding() {
+    let mut facts = disk_facts(1, "Healthy", Some(10), Some(0));
+    facts.push(json!({"id":"disk.errors_corrected#disk-1","state":"ok","value":5000}));
+    facts.push(json!({"id":"disk.power_on_hours#disk-1","state":"ok","value":60000}));
+    facts.push(json!({"id":"disk.temp#disk-1","state":"ok","value":68}));
+    assert!(run(&file(json!(facts))).findings.is_empty());
+}
+
 #[test]
 fn unknown_health_is_not_checked_not_fine() {
     let f = file(json!([{"id":"disk.health#disk-1","state":"denied","value":null}]));
