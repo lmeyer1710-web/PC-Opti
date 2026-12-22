@@ -102,6 +102,10 @@ pub fn swap(i: &SwapInput) -> Result<StoredBackup, String> {
     if !Path::new(i.rel_path).components().all(|c| matches!(c, std::path::Component::Normal(_))) || i.rel_path.is_empty() {
         return Err("The file is outside the game's folder, so Lathe leaves it alone.".into());
     }
+    // Only the upscaler files Lathe knows by name, never any other file in the game's folder.
+    if Path::new(i.rel_path).file_name().and_then(|n| n.to_str()).and_then(pcopti_core::upscalers::kind_of).is_none() {
+        return Err("Lathe only replaces upscaler files, and this is not one.".into());
+    }
     let target = i.install_dir.join(i.rel_path);
     // Known limit: the link check and the rename are separate steps, so a folder swapped for a junction in between
     // is not caught. That needs write access to the game's folder, which is already enough to replace the file.
@@ -177,6 +181,9 @@ pub fn restore_blocker(b: &StoredBackup, games: &[pcopti_core::games::FoundGame]
     let rel = Path::new(&b.manifest.rel_path);
     if b.manifest.rel_path.is_empty() || !rel.components().all(|c| matches!(c, std::path::Component::Normal(_))) {
         return Some("This backup note is not valid, so it was ignored.".into());
+    }
+    if rel.file_name().and_then(|n| n.to_str()).and_then(pcopti_core::upscalers::kind_of).is_none() {
+        return Some("This backup note names a file that is not an upscaler file, so it was ignored.".into());
     }
     let install = Path::new(&game.install_dir);
     let target = install.join(rel);
@@ -377,6 +384,15 @@ mod tests {
         x.target_path = r.game.join("../victim.txt").to_string_lossy().into_owned();
         assert!(restore(&x, &games, &none(), &r.backups).is_err());
         assert_eq!(std::fs::read(&victim).unwrap(), b"new dll");
+        // 4b. Any other file inside the game's own folder, with a matching target text.
+        std::fs::write(r.game.join("bin/game.exe"), b"new dll").unwrap();
+        let mut x = b.clone();
+        x.manifest.rel_path = "bin/game.exe".into();
+        x.target_path = r.game.join("bin/game.exe").to_string_lossy().into_owned();
+        x.manifest.backup_file = Path::new(&b.manifest.backup_file).parent().unwrap().join("game.exe").to_string_lossy().into_owned();
+        std::fs::copy(&b.manifest.backup_file, &x.manifest.backup_file).unwrap_or(0);
+        assert!(restore(&x, &games, &none(), &r.backups).unwrap_err().contains("not an upscaler file"));
+        assert_eq!(std::fs::read(r.game.join("bin/game.exe")).unwrap(), b"new dll");
         // 5. An id that is a path.
         let mut x = b.clone();
         x.id = "../x".into();
@@ -408,6 +424,19 @@ mod tests {
         assert_eq!(std::fs::read(outside.join("nvngx_dlss.dll")).unwrap(), b"old dll");
         std::fs::remove_dir_all(&r.root).unwrap();
         std::fs::remove_dir_all(&outside).unwrap();
+    }
+
+    #[test]
+    fn a_swap_only_touches_upscaler_file_names() {
+        let r = rig("names");
+        std::fs::write(r.game.join("bin/game.exe"), b"old dll").unwrap();
+        let (ns, os) = (sha(b"new dll"), sha(b"old dll"));
+        let mut i = input(&r, &ns, &os);
+        i.rel_path = "bin/game.exe";
+        assert!(swap(&i).unwrap_err().contains("only replaces upscaler files"));
+        assert_eq!(std::fs::read(r.game.join("bin/game.exe")).unwrap(), b"old dll");
+        assert!(list(&r.backups).is_empty());
+        std::fs::remove_dir_all(&r.root).unwrap();
     }
 
     #[test]
