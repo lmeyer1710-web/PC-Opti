@@ -84,7 +84,7 @@ export function App() {
                 {i > 0 && <Divider my="xs" />}
                 {ids.map((id) => {
                   const s = screens.find((x) => x.id === id)!
-                  return <NavLink key={s.id} label={s.label} active={s.id === screen} onClick={() => go(s.id)} variant="light" />
+                  return <NavLink key={s.id} label={s.label} href={`#/${s.id}`} aria-current={s.id === screen ? "page" : undefined} active={s.id === screen} variant="light" />
                 })}
               </Fragment>
             ))}
