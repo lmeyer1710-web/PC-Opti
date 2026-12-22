@@ -412,6 +412,12 @@ async fn backup_make(ui: Option<String>) -> Result<(String, Vec<String>), String
     .await
 }
 
+/// The installed graphics driver and BIOS, with the maker's page for each. Read-only; Lathe installs nothing.
+#[tauri::command]
+async fn get_driver_info() -> Result<pcopti_core::driver_view::DriverView, String> {
+    blocking(pcopti_win::driver_info::read).await
+}
+
 /// How much room each installed game takes, biggest first. Read-only; there is no delete command.
 #[tauri::command]
 async fn get_disk_report() -> Result<pcopti_core::disk_report::DiskReport, String> {
@@ -683,6 +689,7 @@ pub fn run() {
             apply_upgrade,
             restore_upgrade,
             launch_game,
+            get_driver_info,
             get_disk_report,
             open_game_folder,
             game_icon,

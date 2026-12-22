@@ -4,6 +4,7 @@
 pub mod apply_probe;
 pub mod collector;
 pub mod data_backup;
+pub mod driver_info;
 pub mod disk_report;
 pub mod fans;
 pub mod games;
