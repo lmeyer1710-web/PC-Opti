@@ -4,6 +4,7 @@
 
 import { getAutoFixLevel, sampleReport, setAutoFixLevel, stepNames, type AutoFixLevel, type ScanFinding, type ScanOptions, type ScanReport, type Scenario } from "@/lib/scan"
 import { scenarioParam } from "@/lib/nav"
+import { sampleStartup, type StartupItem, type StartupList } from "@/lib/startup"
 
 export type Risk = "low" | "medium" | "high"
 export type TweakStatus = "applied" | "not-applied" | "unavailable"
@@ -230,6 +231,8 @@ export const isTauri = () => typeof window !== "undefined" && "__TAURI_INTERNALS
  * live sensors are still samples. In the browser everything is a sample.
  */
 export const usingMockData = true
+
+let startupState: StartupList = structuredClone(sampleStartup)
 
 async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
   const { invoke } = await import("@tauri-apps/api/core")
@@ -881,6 +884,20 @@ export const api = {
   async getLog(): Promise<LogEntry[]> {
     if (isTauri()) return call<LogEntry[]>("get_log")
     return log.map((l) => ({ ...l })) },
+  /** Programs that start with Windows. The browser shows labelled samples. */
+  async getStartupItems(): Promise<StartupList> { return isTauri() ? call<StartupList>("get_startup_items") : structuredClone(startupState) },
+  /** Switches one startup entry on or off without deleting it. Returns false when it was already in that state. */
+  async setStartupItem(item: StartupItem, enabled: boolean): Promise<boolean> {
+    if (isTauri()) { const changed = await call<boolean>("set_startup_item", { id: item.id, enabled }); if (changed) emit(enabled ? "Startup item switched on" : "Startup item switched off", "restore"); return changed }
+    await wait(250)
+    const it = startupState.items.find((x) => x.id === item.id)
+    if (!it) return false
+    it.state = enabled ? "enabled" : "disabled"
+    startupState = { ...startupState, running: startupState.items.filter((x) => x.state !== "disabled").length, switchedOff: startupState.items.filter((x) => x.state === "disabled").length }
+    emit(enabled ? "Startup item switched on" : "Startup item switched off", "restore")
+    return true
+  },
+
   async revert(id: string): Promise<void> {
     if (isTauri()) { await call("revert_log_entry", { id }); emit("Change reverted", "restore"); return }
     await wait(250)
