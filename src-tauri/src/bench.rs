@@ -36,7 +36,9 @@ pub async fn bench_run(app: tauri::AppHandle, label: String, tweaks: Vec<String>
         STOP.store(false, Ordering::SeqCst);
         // Read the saved results first: a damaged file stops the run before any time is spent.
         let mut store = Store::try_load(&store_path())?;
-        let opts = Options { passes: passes.unwrap_or(5), disk_dir: Some(std::env::temp_dir()), ..Options::default() };
+        let dir = std::env::temp_dir();
+        // The disk test writes 256 MB six times: it only runs when the temp drive has the room.
+        let opts = Options { passes: passes.unwrap_or(5), disk_free_bytes: pcopti_win::diskfree::free_bytes(&dir), disk_dir: Some(dir), ..Options::default() };
         let capture = bench::run_until(&opts, &|| STOP.load(Ordering::SeqCst), &mut |p| {
             let _ = app.emit("bench-progress", p);
         })?;
