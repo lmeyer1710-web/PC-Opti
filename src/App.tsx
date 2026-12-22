@@ -12,6 +12,7 @@ import { Health } from "@/screens/Health"
 import { Optimizations } from "@/screens/Optimizations"
 import { Benchmarks } from "@/screens/Benchmarks"
 import { Fans } from "@/screens/Fans"
+import { Upgrades } from "@/screens/Upgrades"
 import { Radar } from "@/screens/Radar"
 import { Profiles } from "@/screens/Profiles"
 import { RestoreLog } from "@/screens/RestoreLog"
@@ -25,12 +26,13 @@ const screens: { id: ScreenId; label: string; el: () => React.JSX.Element | null
   { id: "fans", label: "Fans", el: Fans },
   { id: "radar", label: "WiFi radar", el: Radar },
   { id: "profiles", label: "Game profiles", el: Profiles },
+  { id: "upgrades", label: "Game upgrades", el: Upgrades },
   { id: "restore", label: "Restore & log", el: RestoreLog },
   { id: "settings", label: "Settings", el: SettingsScreen },
 ]
 
 // Grouped by job: check, tune, measure, then the app itself.
-const groups: ScreenId[][] = [["overview", "health"], ["optimizations", "profiles", "fans"], ["benchmarks", "radar"], ["restore", "settings"]]
+const groups: ScreenId[][] = [["overview", "health"], ["optimizations", "profiles", "upgrades", "fans"], ["benchmarks", "radar"], ["restore", "settings"]]
 
 const fromHash = (): ScreenId => {
   const h = window.location.hash.replace("#/", "").split("?")[0]
