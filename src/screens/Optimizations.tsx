@@ -46,7 +46,7 @@ export function Optimizations() {
     <Stack gap="lg" maw={1100}>
       <PageHeader
         title="Optimizations"
-        context={`${applied} of ${available.length} applied`}
+        context={`${applied} of ${available.length} applied${chosen.length === 0 ? " · Select tweaks to apply" : ""}`}
       />
 
       <Group justify="space-between">
