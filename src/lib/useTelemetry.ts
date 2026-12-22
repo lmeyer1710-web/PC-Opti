@@ -11,8 +11,10 @@ function ensureFeed() {
   if (!stop) {
     stop = subscribeTelemetry((s) => {
       history = [...history!.slice(-59), s]
-      listeners.forEach((l) => l(history!))
+      // A hidden or minimized window keeps the samples but skips the redraw, so it costs no rendering.
+      if (!document.hidden) listeners.forEach((l) => l(history!))
     })
+    document.addEventListener("visibilitychange", () => { if (!document.hidden && history) listeners.forEach((l) => l(history!)) })
   }
 }
 
