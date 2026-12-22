@@ -33,7 +33,7 @@ jobs:
         run: npm audit --json > npm-audit.json || true
       - name: Install cargo-deny
         run: cargo install cargo-deny --locked --version 0.18.3
-      - name: cargo deny (advisories, licences, sources: report only)
+      - name: cargo deny, advisories and licences and sources (report only)
         run: cargo deny --manifest-path src-tauri/Cargo.toml check || true
       - name: Fail only on known exploited vulnerabilities
         run: |
