@@ -1,8 +1,16 @@
 import { day } from "@/lib/format"
 import { useEffect, useState } from "react"
 import { Avatar, Button, Grid, Group, NavLink, Stack, Switch, Text, Title } from "@mantine/core"
+import { CrashCards } from "@/components/CrashCards"
+import { GameUpgradeSection } from "@/components/GameUpgradeSection"
 import { PageHeader } from "@/components/PageHeader"
-import { api, SESSION_TWEAKS, type Game, type GameProfile } from "@/lib/api"
+import { UpgradePreview } from "@/components/UpgradePreview"
+import { notifications } from "@mantine/notifications"
+import { api, isTauri, SESSION_TWEAKS, type Game, type GameProfile } from "@/lib/api"
+import type { CrashGroup } from "@/lib/crashes"
+import type { GameUpgrade, UpgradeBackup } from "@/lib/upgrades"
+
+const exeName = (p: string) => p.split(/[\\/]/).pop()?.toLowerCase() ?? ""
 
 // Only the first group is applied by the game watcher today; the others are saved with the profile.
 const groups: { key: keyof GameProfile; label: string; live: boolean }[] = [
@@ -38,6 +46,10 @@ export function Profiles() {
   const [running, setRunning] = useState<string[]>([])
   const [launching, setLaunching] = useState(false)
   const [launchError, setLaunchError] = useState("")
+  const [crashes, setCrashes] = useState<CrashGroup[]>([])
+  const [upgrades, setUpgrades] = useState<GameUpgrade[]>([])
+  const [backups, setBackups] = useState<UpgradeBackup[]>([])
+  const [previewing, setPreviewing] = useState<GameUpgrade | null>(null)
 
   const pick = (g: Game) => { setSel(g.id); setDraft(structuredClone(g.profile)); setActive(g.profileActive) }
   const scan = async () => {
@@ -51,11 +63,31 @@ export function Profiles() {
     setScanning(false)
   }
   useEffect(() => { scan() }, [])
+  // Per-game extras come from other checks; if one cannot be read, its section simply says nothing was found.
+  const loadExtras = () => {
+    api.getCrashGroups().then(setCrashes, () => setCrashes([]))
+    api.getGameUpgrades().then(setUpgrades, () => setUpgrades([]))
+    api.getUpgradeBackups().then(setBackups, () => setBackups([]))
+  }
+  useEffect(loadExtras, [])
+  const applyUpgrade = async (g: GameUpgrade, files: string[]) => {
+    for (const f of files) {
+      try { await api.applyUpgrade(g.gameId, f) } catch (e) { notifications.show({ color: "red", title: `Couldn't replace ${f}`, message: String(e) }); break }
+    }
+    loadExtras()
+  }
+  const restoreUpgrade = async (id: string) => {
+    try { await api.restoreUpgrade(id) } catch (e) { notifications.show({ color: "red", title: "Couldn't restore the file", message: String(e) }) }
+    loadExtras()
+  }
   useEffect(() => {
     api.watcherRunning().then(setRunning).catch(() => {})
     return api.onWatcherRunning(setRunning)
   }, [])
   const game = games.find((g) => g.id === sel)
+  const gameCrashes = crashes.filter((c) => game && exeName(game.exe) === c.program.toLowerCase())
+  const gameUpgrade = upgrades.find((u) => game && (u.gameId === game.id || u.name.toLowerCase() === game.name.toLowerCase()))
+  const gameBackups = backups.filter((b) => game && b.gameName.toLowerCase() === game.name.toLowerCase())
 
   const set = (group: keyof GameProfile, name: string, v: boolean) => setDraft((d) => (d ? { ...d, [group]: { ...d[group], [name]: v } } : d))
   const launch = async () => {
@@ -80,12 +112,12 @@ export function Profiles() {
   return (
     <Stack gap="lg" maw={1100}>
       <PageHeader
-        title="Game profiles"
-        context="A profile applies when its game starts and undoes itself when you quit."
+        title="Games"
+        context="One page per game: its profile, its upscaler files and its crashes. A profile applies when the game starts and undoes itself when you quit."
         actions={
           <>
             <Button variant="default" onClick={scan} loading={scanning}>Rescan games</Button>
-            <Button onClick={save} loading={saving} disabled={!game}>Save profile</Button>
+            <Button variant="default" onClick={save} loading={saving} disabled={!game}>Save profile</Button>
           </>
         }
       />
@@ -109,13 +141,15 @@ export function Profiles() {
                     <Text size="sm" c="dimmed">{game.store}{game.lastPlayed ? ` · Last played ${day(game.lastPlayed)}` : ""}</Text>
                   </Stack>
                 </Group>
-                <Button variant="default" onClick={launch} loading={launching} disabled={running.includes(game.id)}>Launch</Button>
+                <Button onClick={launch} loading={launching} disabled={running.includes(game.id)}>{active ? "Launch with its profile" : "Launch"}</Button>
               </Group>
               {launchError && <Text size="sm" c="red">{launchError}</Text>}
+              <CrashCards groups={gameCrashes} sample={!isTauri()} title="Last crash" order={3} />
+              <Stack gap="sm"><Title order={3}>Profile</Title>
               <Switch label="Use a profile for this game" checked={active} onChange={(e) => setActive(e.currentTarget.checked)} />
               {groups.map(({ key, label, live }) => (
                 <Stack key={key} gap="sm" opacity={active ? 1 : 0.45}>
-                  <Title order={3}>{label}</Title>
+                  <Title order={4} fz="md">{label}</Title>
                   {!live && <Text size="sm" c="dimmed">Not available yet. Nothing here is applied while you play.</Text>}
                   {Object.entries(draft[key]).map(([name, on]) => (
                     <Switch
@@ -129,10 +163,16 @@ export function Profiles() {
                   ))}
                 </Stack>
               ))}
+              </Stack>
+              <Stack gap="sm">
+                <Title order={3}>Upgrades</Title>
+                <GameUpgradeSection upgrade={gameUpgrade} backups={gameBackups} onPreview={setPreviewing} onRestore={restoreUpgrade} sample={!isTauri()} />
+              </Stack>
             </Stack>
           )}
         </Grid.Col>
       </Grid>
+      <UpgradePreview game={previewing} onClose={() => setPreviewing(null)} onApply={applyUpgrade} />
     </Stack>
   )
 }

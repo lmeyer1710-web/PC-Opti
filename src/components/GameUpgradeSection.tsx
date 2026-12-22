@@ -9,13 +9,16 @@ interface Props {
   backups: UpgradeBackup[]
   onPreview: (g: GameUpgrade) => void
   onRestore: (id: string) => void
+  /** True in the browser, where the files are invented. */
+  sample?: boolean
 }
 
 /** DLSS, FSR and XeSS files in this one game, the preview button, and the files Lathe replaced here. */
-export function GameUpgradeSection({ upgrade, backups, onPreview, onRestore }: Props) {
+export function GameUpgradeSection({ upgrade, backups, onPreview, onRestore, sample }: Props) {
   const offers = upgrade?.files.filter((f) => f.offer).length ?? 0
   return (
     <Stack gap="sm">
+      {sample && <Badge color="orange" variant="light" w="fit-content">Sample data, not from this PC</Badge>}
       {!upgrade ? (
         <Text size="sm" c="dimmed">Lathe has not found upscaler files in this game.</Text>
       ) : (

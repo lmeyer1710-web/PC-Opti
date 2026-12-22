@@ -6,11 +6,11 @@ import type { CrashGroup } from "@/lib/crashes"
 const span = (g: CrashGroup) => (g.count === 1 || day(g.first) === day(g.last) ? `${g.count === 1 ? "1 crash" : `${g.count} crashes`} on ${day(g.last)}` : `${g.count} crashes, ${day(g.first)} to ${day(g.last)}`)
 
 /** Crashes grouped by program. These are leads, never a verdict: the wording stays hedged. */
-export function CrashCards({ groups, sample }: { groups: CrashGroup[]; sample?: boolean }) {
+export function CrashCards({ groups, sample, title = "Crashes", order = 2 }: { groups: CrashGroup[]; sample?: boolean; title?: string; order?: 2 | 3 }) {
   if (!groups.length) return null
   return (
     <Stack gap="xs">
-      <Group justify="space-between" align="baseline" px="md"><Title order={2}>Crashes</Title><Group gap="sm">{sample && <Badge color="orange" variant="light">Sample data, not from this PC</Badge>}<Text size="sm" c="dimmed">Leads, not proof</Text></Group></Group>
+      <Group justify="space-between" align="baseline" px="md"><Title order={order}>{title}</Title><Group gap="sm">{sample && <Badge color="orange" variant="light">Sample data, not from this PC</Badge>}<Text size="sm" c="dimmed">Leads, not proof</Text></Group></Group>
       <Stack gap="sm">
         {groups.map((g, i) => (
           <Reveal key={g.program} index={i}>
