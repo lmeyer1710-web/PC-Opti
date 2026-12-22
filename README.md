@@ -12,7 +12,7 @@ A Windows gaming PC optimizer for an NVIDIA GPU + AMD CPU rig. Desktop app built
 | **Optimizations** | Ruled table of tweaks grouped by Power, GPU / NVIDIA, CPU / AMD, Network, Windows services and Visual effects, with what each changes, risk, status and a switch. One primary action: **Apply selected**. Anything that edits the registry or a service opens a dialog listing the exact changes, with **Create restore point first** checked. |
 | **Game profiles** | Detected games, each with the tweaks applied only while that game runs (session, NVIDIA, CPU). |
 | **Restore & log** | Restore points, and a timestamped log of every registry/setting change with a revert action. |
-| **Settings** | Start with Windows, restore-point default, telemetry refresh, temperature unit, game watcher, Claude API key. |
+| **Settings** | Start with Windows, restore-point default, telemetry refresh, temperature unit, game watcher, automatic updates and the update check, Claude API key. |
 
 Screenshots of every screen at 1440x900 and 1280x720 are in [`screenshots/`](screenshots).
 
@@ -51,6 +51,11 @@ src/lib/api.ts       typed mock API (swap for Tauri commands)
 .storybook/          Storybook with the app theme
 src-tauri/           Tauri 2 shell
 ```
+
+## What's new (next release)
+
+- **Automatic updates.** PC-Opti checks GitHub for a newer release at every start, downloads the installer, checks it, installs it silently and restarts itself, with no prompts. Turn it off with **Settings > Install updates automatically**; **Check now** is there too. How it works and what it trusts: [`docs/updates.md`](docs/updates.md).
+- **Release notes after an update.** The first time you open a new version, a window shows that release's notes from GitHub.
 
 ## What's new in 0.5
 

@@ -2,15 +2,19 @@
 // change journal and revert; tested everywhere) and pcopti-win (the real registry, PowerShell
 // queries, restore points and health checks). This file only exposes them to the UI.
 
+use pcopti_core::games::{self, FoundGame};
 use pcopti_core::journal::{self, Journal};
 use pcopti_core::tweaks::{self, ChangePreview, TweakStatus};
 use pcopti_win::health::{self, Finding};
 use pcopti_win::restore::{self, RestorePoint};
 use pcopti_win::system::{self, SystemInfo};
 use pcopti_win::winreg_impl::{self, WinRegistry};
+mod updater;
+mod watcher;
+
 use serde::Serialize;
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 
 /// Registry writes and the journal are one unit; only one runs at a time.
 static WRITE_LOCK: Mutex<()> = Mutex::new(());
@@ -166,10 +170,99 @@ async fn fan_start_test(game: bool, cpu_target: u32, gpu_target: u32) -> Result<
     blocking(move || pcopti_win::fans::start_test(game, cpu_target, gpu_target)).await
 }
 
+/// The games from the last scan. Launching and icons name a game by id and are looked up
+/// here, so the UI can never make the backend start or read an arbitrary path.
+fn scanned() -> &'static Mutex<Option<Vec<FoundGame>>> {
+    static SCANNED: OnceLock<Mutex<Option<Vec<FoundGame>>>> = OnceLock::new();
+    SCANNED.get_or_init(|| Mutex::new(None))
+}
+
+/// Icons that could not be read this run, so they are not retried on every page load. A
+/// rescan clears it.
+fn failed_icons() -> &'static Mutex<Vec<String>> {
+    static FAILED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+    &FAILED
+}
+
+fn scanned_game(id: &str) -> Result<FoundGame, String> {
+    let cached = scanned().lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|l| games::find_game(l, id).cloned());
+    if let Some(g) = cached {
+        return Ok(g);
+    }
+    // Not scanned yet: scan once, outside the lock. A list that is already there (even an empty
+    // one) is never scanned again just because the game is missing from it.
+    let have_list = scanned().lock().unwrap_or_else(|e| e.into_inner()).is_some();
+    if !have_list {
+        let found = pcopti_win::games::scan()?;
+        let mut slot = scanned().lock().unwrap_or_else(|e| e.into_inner());
+        if slot.is_none() {
+            *slot = Some(found);
+        }
+    }
+    let slot = scanned().lock().unwrap_or_else(|e| e.into_inner());
+    slot.as_ref().and_then(|l| games::find_game(l, id).cloned()).ok_or_else(|| "That game is not in the scanned list. Rescan your games.".to_string())
+}
+
 /// Installed games found on this PC's drives (Steam, Epic, Xbox, EA, GOG...).
 #[tauri::command]
-async fn scan_games() -> Result<Vec<pcopti_core::games::FoundGame>, String> {
-    blocking(pcopti_win::games::scan).await
+async fn scan_games() -> Result<Vec<FoundGame>, String> {
+    blocking(|| {
+        let found = pcopti_win::games::scan()?;
+        *scanned().lock().unwrap_or_else(|e| e.into_inner()) = Some(found.clone());
+        failed_icons().lock().unwrap_or_else(|e| e.into_inner()).clear();
+        Ok(found)
+    })
+    .await
+}
+
+/// Starts a scanned game through its store, or its exe from its own folder.
+#[tauri::command]
+async fn launch_game(id: String) -> Result<(), String> {
+    blocking(move || pcopti_win::launch::launch(&scanned_game(&id)?)).await
+}
+
+fn icon_cache_file(g: &FoundGame) -> PathBuf {
+    // The exe's size and time are part of the key, so a game update with a new icon is re-read.
+    let stamp = std::fs::metadata(std::path::Path::new(&g.install_dir).join(&g.exe))
+        .map(|m| (m.len(), m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs())))
+        .unwrap_or((0, 0));
+    let hash = format!("{}|{}|{}|{}", g.install_dir, g.exe, stamp.0, stamp.1).bytes().fold(0xcbf29ce484222325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100000001b3));
+    journal_path().with_file_name("icons").join(format!("{hash:016x}.txt"))
+}
+
+/// A game's icon as a PNG data URL, read from its exe once and then kept on disk. None when
+/// there is no icon (the UI shows a letter instead).
+#[tauri::command]
+async fn game_icon(id: String) -> Result<Option<String>, String> {
+    blocking(move || {
+        // One PowerShell at a time, and none for a game that already failed this run.
+        static BUSY: Mutex<()> = Mutex::new(());
+        let g = scanned_game(&id)?;
+        let file = icon_cache_file(&g);
+        if let Ok(url) = std::fs::read_to_string(&file) {
+            if url.starts_with("data:image/png;base64,") {
+                return Ok(Some(url));
+            }
+        }
+        let _one = BUSY.lock().unwrap_or_else(|e| e.into_inner());
+        if failed_icons().lock().unwrap_or_else(|e| e.into_inner()).contains(&id) {
+            return Ok(None);
+        }
+        match pcopti_win::launch::icon_data_url(&g) {
+            Ok(url) => {
+                if let Some(dir) = file.parent() {
+                    let _ = std::fs::create_dir_all(dir);
+                }
+                let _ = std::fs::write(&file, &url);
+                Ok(Some(url))
+            }
+            Err(_) => {
+                failed_icons().lock().unwrap_or_else(|e| e.into_inner()).push(id);
+                Ok(None)
+            }
+        }
+    })
+    .await
 }
 
 #[tauri::command]
@@ -187,9 +280,65 @@ async fn fan_remove() -> Result<(), String> {
     blocking(pcopti_win::fans::remove).await
 }
 
+#[tauri::command]
+fn watcher_status() -> watcher::Status {
+    watcher::status()
+}
+
+/// The games whose profile is switched on, with the tweaks to apply. Saved to disk so the
+/// watcher keeps working without the UI having been opened.
+#[tauri::command]
+fn watcher_set_profiles(games: Vec<pcopti_core::watcher::WatchedGame>) -> Result<(), String> {
+    watcher::set_profiles(games)
+}
+
+#[tauri::command]
+fn watcher_set_enabled(enabled: bool) -> Result<(), String> {
+    watcher::set_enabled(enabled)
+}
+
+#[tauri::command]
+fn update_status() -> updater::Status {
+    updater::status()
+}
+
+/// Checks GitHub now. With `install` set, installs a newer version even when automatic
+/// installing is off (the "Install now" button).
+#[tauri::command]
+async fn update_check(app: tauri::AppHandle, install: bool) -> Result<updater::Status, String> {
+    blocking(move || Ok(updater::run(&app, if install { updater::Mode::InstallNow } else { updater::Mode::Manual }))).await
+}
+
+#[tauri::command]
+fn update_set_auto(enabled: bool) {
+    updater::set_auto_install(enabled)
+}
+
+/// The release notes to show now, when PC-Opti was just updated.
+#[tauri::command]
+async fn update_changelog() -> Result<Option<updater::ChangelogInfo>, String> {
+    blocking(|| Ok(updater::changelog())).await
+}
+
+#[tauri::command]
+fn update_changelog_seen() {
+    updater::changelog_seen()
+}
+
+#[tauri::command]
+async fn open_release_page(tag: String) -> Result<(), String> {
+    blocking(move || pcopti_win::updater::open_release_page(&tag)).await
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .setup(|app| {
+            // The updater reads its saved state first, before anything else writes to the data folder.
+            updater::start(app.handle().clone());
+            watcher::start(app.handle().clone());
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             app_version,
             is_elevated,
@@ -209,8 +358,25 @@ pub fn run() {
             fan_stop_test,
             fan_apply,
             fan_remove,
-            scan_games
+            scan_games,
+            launch_game,
+            game_icon,
+            watcher_status,
+            watcher_set_profiles,
+            watcher_set_enabled,
+            update_status,
+            update_check,
+            update_set_auto,
+            update_changelog,
+            update_changelog_seen,
+            open_release_page
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running PC-Opti");
+        .build(tauri::generate_context!())
+        .expect("error while building PC-Opti")
+        .run(|_app, event| {
+            // Closing PC-Opti while a game runs: put the PC back first.
+            if let tauri::RunEvent::Exit = event {
+                watcher::shutdown();
+            }
+        });
 }

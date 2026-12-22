@@ -1,14 +1,20 @@
 import { useEffect, useRef, useState } from "react"
-import { Divider, NumberInput, PasswordInput, SegmentedControl, Stack, Switch } from "@mantine/core"
+import { Button, Divider, Group, NumberInput, PasswordInput, SegmentedControl, Stack, Switch } from "@mantine/core"
 import { PageHeader } from "@/components/PageHeader"
 import { SettingRow } from "@/components/SettingRow"
-import { api, type Settings } from "@/lib/api"
+import { api, type Settings, type UpdateStatus } from "@/lib/api"
 
 /** Settings save themselves; a notification confirms each save. */
 export function SettingsScreen() {
   const [s, setS] = useState<Settings | null>(null)
   const timer = useRef<number | undefined>(undefined)
-  useEffect(() => { api.getSettings().then(setS) }, [])
+  const [u, setU] = useState<UpdateStatus | null>(null)
+  const [checking, setChecking] = useState(false)
+  useEffect(() => { api.getSettings().then(setS); api.getUpdateStatus().then(setU) }, [])
+  const check = async (install: boolean) => {
+    setChecking(true)
+    try { setU(await api.checkForUpdates(install)) } finally { setChecking(false) }
+  }
 
   const up = (patch: Partial<Settings>) => setS((cur) => {
     if (!cur) return cur
@@ -29,6 +35,17 @@ export function SettingsScreen() {
         <Divider />
         <SettingRow label="Game watcher" hint="Applies a game's profile when it starts" labelFor="watcher">
           <Switch id="watcher" checked={s.gameWatcher} onChange={(e) => up({ gameWatcher: e.currentTarget.checked })} />
+        </SettingRow>
+        <Divider />
+        <SettingRow label="Install updates automatically" hint="Checks at each start and restarts PC-Opti to update" labelFor="autoupdate">
+          <Switch id="autoupdate" checked={s.autoUpdate} onChange={(e) => up({ autoUpdate: e.currentTarget.checked })} />
+        </SettingRow>
+        <Divider />
+        <SettingRow label="Check for updates" hint={u ? `Version ${u.current}${u.message ? `. ${u.message}` : ""}` : undefined}>
+          <Group gap="sm" wrap="nowrap">
+            {u?.canInstall && <Button variant="default" disabled={checking} onClick={() => check(true)}>Install now</Button>}
+            <Button variant="default" loading={checking} onClick={() => check(false)}>Check now</Button>
+          </Group>
         </SettingRow>
         <Divider />
         <SettingRow label="Restore point before changes" labelFor="rp">

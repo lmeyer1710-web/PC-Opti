@@ -57,7 +57,7 @@ fn fixed_drives() -> Vec<PathBuf> {
 /// Every .exe within `depth` folders of `dir`, as (path relative to dir, size). Shallow
 /// folders are read first, so a huge Content folder can't use up the budget before the
 /// game's own Binaries folder is reached.
-fn exes_in(dir: &Path, depth: usize) -> Vec<(String, u64)> {
+pub(crate) fn exes_in(dir: &Path, depth: usize) -> Vec<(String, u64)> {
     let mut out = Vec::new();
     let mut budget = 30_000usize;
     let mut level = vec![dir.to_path_buf()];
@@ -139,7 +139,7 @@ fn scan_steam(seen: &mut HashSet<String>, out: &mut Vec<FoundGame>) {
             // No .exe at all means the files are gone or the install never finished.
             let Some(exe) = games::pick_main_exe(&exes_in(&dir, 4), &app.name) else { continue };
             seen.insert(norm_path(&dir.to_string_lossy()));
-            out.push(FoundGame { id: games::make_id("Steam", &app.name), name: app.name, store: "Steam".into(), exe, install_dir: dir.to_string_lossy().into_owned(), last_played: app.last_played });
+            out.push(FoundGame { id: games::make_id("Steam", &app.name), name: app.name, store: "Steam".into(), exe, install_dir: dir.to_string_lossy().into_owned(), last_played: app.last_played, launch_uri: games::steam_uri(&app.appid).unwrap_or_default() });
         }
     }
 }
@@ -180,7 +180,7 @@ fn scan_registry(seen: &mut HashSet<String>, out: &mut Vec<FoundGame>) -> std::c
         }
         let Some(exe) = games::pick_main_exe(&exes_in(dir, 4), &prog.name) else { continue };
         seen.insert(norm_path(&loc));
-        out.push(FoundGame { id: games::make_id(store, &prog.name), name: prog.name, store: store.into(), exe, install_dir: loc, last_played: 0 });
+        out.push(FoundGame { id: games::make_id(store, &prog.name), name: prog.name, store: store.into(), exe, install_dir: loc, last_played: 0, launch_uri: String::new() });
     }
     known
 }
@@ -223,7 +223,7 @@ fn scan_folders(seen: &mut HashSet<String>, known: &std::collections::HashMap<St
                 let Some(exe) = games::pick_main_exe(&exes_in(&dir, 4), &name) else { continue };
                 let store = known.get(&games::normalize(&name)).cloned().unwrap_or_else(|| store.clone());
                 seen.insert(key);
-                out.push(FoundGame { id: games::make_id(&store, &name), name, store, exe, install_dir: dir.to_string_lossy().into_owned(), last_played: 0 });
+                out.push(FoundGame { id: games::make_id(&store, &name), name, store, exe, install_dir: dir.to_string_lossy().into_owned(), last_played: 0, launch_uri: String::new() });
             }
         }
     }

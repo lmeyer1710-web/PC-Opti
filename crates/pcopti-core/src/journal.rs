@@ -36,6 +36,16 @@ impl Journal {
     pub fn load(path: &std::path::Path) -> Journal {
         std::fs::read_to_string(path).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
     }
+    /// Like `load`, but only a missing file counts as an empty journal. A file that cannot be
+    /// read or parsed is an error, so a caller that is about to save never overwrites history
+    /// it failed to read.
+    pub fn try_load(path: &std::path::Path) -> Result<Journal, String> {
+        match std::fs::read_to_string(path) {
+            Ok(s) => serde_json::from_str(&s).map_err(|e| format!("The change log could not be read ({e}); it was left as it is")),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Journal::default()),
+            Err(e) => Err(format!("The change log could not be read ({e}); it was left as it is")),
+        }
+    }
     /// Written to a temp file first so a crash cannot leave a half-written journal.
     pub fn save(&self, path: &std::path::Path) -> Result<(), String> {
         if let Some(dir) = path.parent() {
@@ -86,6 +96,11 @@ pub fn revert(reg: &mut dyn Registry, journal: &mut Journal, entry_id: &str) -> 
     if e.reverted {
         return Ok(());
     }
+    // The journal file is user-writable, so only ever write to a place a known tweak owns.
+    let known = find(&e.tweak_id).is_some_and(|d| d.ops.iter().any(|op| op.hive == e.hive && op.path.eq_ignore_ascii_case(&e.path) && op.name.eq_ignore_ascii_case(&e.name)));
+    if !known {
+        return Err(format!("{} is not a registry value PC-Opti changes, so it was not touched", e.target()));
+    }
     match &e.before {
         Some(v) => reg.set(e.hive, &e.path, &e.name, v)?,
         None => reg.delete(e.hive, &e.path, &e.name)?,
@@ -101,4 +116,39 @@ pub fn revert_tweak(reg: &mut dyn Registry, journal: &mut Journal, tweak_id: &st
         revert(reg, journal, id)?;
     }
     Ok(ids.len())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::registry::MemoryRegistry;
+
+    #[test]
+    fn revert_refuses_a_value_no_tweak_owns() {
+        let mut reg = MemoryRegistry::default();
+        let mut j = Journal::default();
+        j.entries.push(JournalEntry {
+            id: "jX".into(),
+            time: "t".into(),
+            tweak_id: "dvr".into(),
+            hive: Hive::Hklm,
+            path: r"SOFTWARE\Evil".into(),
+            name: "Run".into(),
+            before: Some(RegValue::Dword(1)),
+            after: RegValue::Dword(0),
+            reverted: false,
+        });
+        assert!(revert(&mut reg, &mut j, "jX").is_err());
+        assert!(reg.values.is_empty());
+        assert!(!j.entries[0].reverted);
+    }
+
+    #[test]
+    fn revert_still_works_for_real_entries() {
+        let mut reg = MemoryRegistry::default();
+        let mut j = Journal::default();
+        apply(&mut reg, &mut j, &["dvr".to_string()], "2026-12-21 20:00:00").unwrap();
+        assert_eq!(revert_tweak(&mut reg, &mut j, "dvr").unwrap(), j.entries.len());
+        assert!(j.entries.iter().all(|e| e.reverted));
+    }
 }

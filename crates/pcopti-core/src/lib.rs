@@ -9,6 +9,8 @@ pub mod journal;
 pub mod parse;
 pub mod registry;
 pub mod tweaks;
+pub mod updates;
+pub mod watcher;
 
 pub use journal::{apply, revert, Journal, JournalEntry};
 pub use registry::{Hive, MemoryRegistry, RegValue, Registry};

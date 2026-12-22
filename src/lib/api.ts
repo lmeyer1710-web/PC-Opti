@@ -97,9 +97,22 @@ export interface Activity {
 }
 
 export interface GameProfile {
+  /** Registry tweaks the game watcher switches on while the game runs, keyed by tweak id. */
+  registry: Record<string, boolean>
   sessionTweaks: Record<string, boolean>
   nvidia: Record<string, boolean>
   cpu: Record<string, boolean>
+}
+
+/** Registry tweaks a profile can turn on per game (the id is the tweak id in the backend). */
+export const SESSION_TWEAKS: Record<string, string> = {
+  dvr: "Xbox Game Bar recording off",
+  mmcss: "Game scheduling priority (MMCSS)",
+  "power-throttling": "Power throttling off",
+  "net-throttle": "Network throttling off",
+  "timer-res": "Global timer resolution",
+  "visual-perf": "Visual effects for performance",
+  transparency: "Transparency off",
 }
 
 export interface Game {
@@ -171,7 +184,26 @@ export interface Settings {
   refreshMs: number
   tempUnit: "C" | "F"
   gameWatcher: boolean
+  /** Install updates without asking. */
+  autoUpdate: boolean
   claudeKey: string
+}
+
+export interface UpdateStatus {
+  current: string
+  autoInstall: boolean
+  state: "idle" | "checking" | "upToDate" | "available" | "installing" | "error"
+  latest: string | null
+  message: string
+  /** "Install now" can be offered. */
+  canInstall: boolean
+}
+
+export interface ChangelogInfo {
+  version: string
+  tag: string
+  /** Markdown from the GitHub release; null when it could not be loaded. */
+  body: string | null
 }
 
 export interface ApplyOptions {
@@ -259,6 +291,7 @@ const tweaks: Tweak[] = [
 ]
 
 const defaultProfile = (): GameProfile => ({
+  registry: Object.fromEntries(Object.keys(SESSION_TWEAKS).map((id) => [id, false])),
   sessionTweaks: { "Performance power plan while playing": true, "Close browsers and launchers": false, "Calm background apps that hog the CPU": true, "Pause Windows Update": true },
   nvidia: { "Low Latency Mode: On": true, "Prefer maximum performance": true, "FPS cap at 141": false },
   cpu: { "Game priority: Above normal": true, "Pin to cache CCD": false },
@@ -278,6 +311,52 @@ const PROFILES_KEY = "pcopti.profiles"
 let scanned: Game[] = []
 const loadProfiles = (): Record<string, { profile: GameProfile; active: boolean }> => {
   try { return JSON.parse(localStorage.getItem(PROFILES_KEY) ?? "{}") } catch { return {} }
+}
+/** Profiles saved before the watcher existed have no registry group; fill it in. */
+const withRegistry = (p: GameProfile): GameProfile => ({ ...p, registry: { ...defaultProfile().registry, ...p.registry } })
+/**
+ * Hands the backend the games whose profile is on, so the game watcher can act without the UI
+ * (it keeps them in a file). Unknown ids are dropped; the backend refuses them too.
+ */
+async function syncWatcher(): Promise<void> {
+  const saved = loadProfiles()
+  const watched = scanned
+    .filter((g) => saved[g.id]?.active && g.exe)
+    .map((g) => ({
+      id: g.id,
+      name: g.name,
+      exe: g.exe,
+      tweaks: Object.entries(withRegistry(saved[g.id].profile).registry).filter(([id, on]) => on && id in SESSION_TWEAKS).map(([id]) => id),
+    }))
+  await call("watcher_set_profiles", { games: watched })
+}
+
+interface WatcherEvent { kind: "applied" | "reverted" | "failed"; id: string; name: string; message: string }
+let watcherListening = false
+/** Turns the watcher's events into activity-feed lines. Call once when the app starts. */
+export async function startWatcherEvents(): Promise<void> {
+  if (!isTauri() || watcherListening) return
+  watcherListening = true
+  const { listen } = await import("@tauri-apps/api/event")
+  await listen<WatcherEvent>("watcher-event", ({ payload: e }) => {
+    const who = e.name
+    if (e.kind === "applied") emit(`Profile applied: ${who}`, "restore")
+    else if (e.kind === "reverted") emit(e.id ? `Profile reverted: ${who}` : "Profile reverted after an unexpected exit", "restore")
+    else emit(`Profile problem: ${who}. ${e.message}`, "restore")
+  })
+}
+
+/** Tells the user what the updater is doing. Call once when the app starts. */
+export async function startUpdateEvents(): Promise<void> {
+  if (!isTauri()) return
+  const { listen } = await import("@tauri-apps/api/event")
+  let lastState = ""
+  await listen<UpdateStatus>("update-status", ({ payload: u }) => {
+    if (u.state === lastState && u.state !== "available") return
+    lastState = u.state
+    if (u.state === "installing" && u.latest) emit(`Updating PC-Opti to version ${u.latest}. It restarts by itself`)
+    else if (u.state === "available" && u.latest) emit(u.message || `Update available: version ${u.latest}`)
+  })
 }
 
 const restorePoints: RestorePoint[] = ([
@@ -299,7 +378,7 @@ let log: LogEntry[] = [
   { id: "l1", time: "2026-12-16 18:04:59", area: "registry", target: "HKCU\\Control Panel\\Mouse\\MouseThreshold1", from: "6", to: "0", reverted: false },
 ]
 
-let settings: Settings = { startWithWindows: true, restorePointFirst: true, refreshMs: 1000, tempUnit: "C", gameWatcher: true, claudeKey: "" }
+let settings: Settings = { startWithWindows: true, restorePointFirst: true, refreshMs: 1000, tempUnit: "C", gameWatcher: true, autoUpdate: false, claudeKey: "" }
 
 const health: HealthFinding[] = [
   { id: "refresh", area: "Display", check: "Refresh rate", severity: "problem", detail: "Display 1 runs at 60 Hz but supports 165 Hz at 2560x1440.", fix: "Switch the display to 165 Hz.", fixKind: "auto",
@@ -550,11 +629,24 @@ export const api = {
         exe: f.exe,
         lastPlayed: f.lastPlayed ? stamp(new Date(f.lastPlayed * 1000)).slice(0, 16) : "",
         profileActive: saved[f.id]?.active ?? false,
-        profile: saved[f.id]?.profile ?? defaultProfile(),
+        profile: withRegistry(saved[f.id]?.profile ?? defaultProfile()),
       }))
+      await syncWatcher().catch(() => {})
       return structuredClone(scanned)
     }
     return games.map((g) => ({ ...g, profile: structuredClone(g.profile) }))
+  },
+  /** A game's icon as a PNG data URL, or null (browser preview, or no icon in the exe). Loaded per game. */
+  async getGameIcon(id: string): Promise<string | null> {
+    if (!isTauri()) return null
+    return call<string | null>("game_icon", { id }).catch(() => null)
+  },
+  /** Starts the game through its store (Steam, Epic) or its own exe. The backend looks the game up by id. */
+  async launchGame(id: string): Promise<void> {
+    if (isTauri()) { await call("launch_game", { id }); return }
+    const g = games.find((x) => x.id === id)
+    if (g) emit(`Started ${g.name}`)
+    await wait(300)
   },
   async saveProfile(id: string, profile: GameProfile, active = true): Promise<void> {
     if (isTauri()) {
@@ -562,6 +654,7 @@ export const api = {
       const saved = loadProfiles()
       saved[id] = { profile, active }
       localStorage.setItem(PROFILES_KEY, JSON.stringify(saved))
+      await syncWatcher()
       if (g) emit(active ? `Saved profile: ${g.name}` : `Profile off: ${g.name}`)
       return
     }
@@ -645,8 +738,56 @@ export const api = {
     emit("Automatic fan control is off; fans are back on BIOS control", "fans")
   },
 
-  async getSettings(): Promise<Settings> { return { ...settings } },
-  async saveSettings(s: Settings): Promise<void> { settings = { ...s }; await wait(150); emit("Settings saved") },
+  async getSettings(): Promise<Settings> {
+    // The game watcher switch lives in the backend, which is what actually obeys it.
+    if (isTauri()) {
+      const [w, u] = await Promise.all([call<{ enabled: boolean }>("watcher_status"), call<UpdateStatus>("update_status")])
+      settings = { ...settings, gameWatcher: w.enabled, autoUpdate: u.autoInstall }
+    }
+    return { ...settings }
+  },
+  async saveSettings(s: Settings): Promise<void> {
+    if (isTauri() && s.gameWatcher !== settings.gameWatcher) await call("watcher_set_enabled", { enabled: s.gameWatcher })
+    if (isTauri() && s.autoUpdate !== settings.autoUpdate) await call("update_set_auto", { enabled: s.autoUpdate })
+    settings = { ...s }
+    await wait(150)
+    emit("Settings saved")
+  },
+
+  async getUpdateStatus(): Promise<UpdateStatus> {
+    if (isTauri()) return call<UpdateStatus>("update_status")
+    return { current: "0.6.1", autoInstall: settings.autoUpdate, state: "idle", latest: null, message: "", canInstall: false }
+  },
+  /** Asks GitHub now. With `install`, installs a newer version even when automatic installing is off. */
+  async checkForUpdates(install = false): Promise<UpdateStatus> {
+    if (isTauri()) return call<UpdateStatus>("update_check", { install })
+    await wait(600)
+    return { current: "0.6.1", autoInstall: settings.autoUpdate, state: "upToDate", latest: null, message: "PC-Opti is up to date", canInstall: false }
+  },
+  /** Release notes to show now, or null when PC-Opti was not just updated. */
+  async getChangelog(): Promise<ChangelogInfo | null> {
+    return isTauri() ? call<ChangelogInfo | null>("update_changelog") : null
+  },
+  async markChangelogSeen(): Promise<void> {
+    if (isTauri()) await call("update_changelog_seen")
+  },
+  async openReleasePage(tag: string): Promise<void> {
+    if (isTauri()) await call("open_release_page", { tag })
+    else window.open(`https://github.com/lmeyer1710-web/PC-Opti/releases/tag/${encodeURIComponent(tag)}`, "_blank", "noopener")
+  },
+
+  /** Ids of games the watcher sees running right now (always none in the browser preview). */
+  async watcherRunning(): Promise<string[]> {
+    return isTauri() ? (await call<{ running: string[] }>("watcher_status")).running : []
+  },
+  /** Calls back whenever the set of running profiled games changes. Returns an unsubscribe. */
+  onWatcherRunning(cb: (ids: string[]) => void): () => void {
+    if (!isTauri()) return () => {}
+    let off: (() => void) | undefined
+    let closed = false
+    import("@tauri-apps/api/event").then(({ listen }) => listen<string[]>("watcher-running", (e) => cb(e.payload))).then((u) => { if (closed) u(); else off = u })
+    return () => { closed = true; off?.() }
+  },
 }
 
 /** True when a tweak edits the registry or a service and must be confirmed first. */

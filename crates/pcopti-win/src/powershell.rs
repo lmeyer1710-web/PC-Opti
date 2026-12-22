@@ -25,8 +25,19 @@ pub fn run(_script: &str) -> Result<String, String> {
 }
 
 /// Single-quotes a value for PowerShell ('' escapes a quote). Used for any text the user can type.
+/// PowerShell also treats the curly single quotes U+2018 to U+201B as quote marks, so those are
+/// doubled too; a folder named with one cannot end the string early.
 pub fn quote(s: &str) -> String {
-    format!("'{}'", s.replace('\'', "''"))
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('\'');
+    for c in s.chars() {
+        out.push(c);
+        if matches!(c, '\'' | '\u{2018}' | '\u{2019}' | '\u{201A}' | '\u{201B}') {
+            out.push(c);
+        }
+    }
+    out.push('\'');
+    out
 }
 
 /// Where the bundled fan script and its data live. ProgramData, because the startup task runs as SYSTEM.
@@ -72,4 +83,16 @@ pub fn run_fans(_args: &[&str]) -> Result<String, String> {
 #[cfg(not(windows))]
 pub fn spawn_fans(_args: &[&str]) -> Result<(), String> {
     Err(crate::NOT_WINDOWS.into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::quote;
+
+    #[test]
+    fn quote_doubles_every_kind_of_single_quote() {
+        assert_eq!(quote("it's"), "'it''s'");
+        assert_eq!(quote("X\u{2019}; calc; \u{2018}"), "'X\u{2019}\u{2019}; calc; \u{2018}\u{2018}'");
+        assert_eq!(quote("\u{201A}\u{201B}"), "'\u{201A}\u{201A}\u{201B}\u{201B}'");
+    }
 }
