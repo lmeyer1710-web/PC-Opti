@@ -125,6 +125,14 @@ mod imp {
                 Err(e) => Err(err(hive, path, name, e)),
             }
         }
+
+        fn key_exists(&self, hive: Hive, path: &str) -> Result<bool> {
+            match root(hive).open_subkey_with_flags(path, KEY_READ) {
+                Ok(_) => Ok(true),
+                Err(e) if e.kind() == ErrorKind::NotFound => Ok(false),
+                Err(e) => Err(err(hive, path, "", e)),
+            }
+        }
     }
 
     /// Writing under HKLM\SOFTWARE needs administrator rights, so this is a reliable test for them.
@@ -185,6 +193,9 @@ mod imp {
             Err(NOT_WINDOWS.into())
         }
         fn delete(&mut self, _: Hive, _: &str, _: &str) -> Result<()> {
+            Err(NOT_WINDOWS.into())
+        }
+        fn key_exists(&self, _: Hive, _: &str) -> Result<bool> {
             Err(NOT_WINDOWS.into())
         }
     }

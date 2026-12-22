@@ -120,8 +120,24 @@ pub fn tweak_defs() -> Vec<TweakDef> {
     ]
 }
 
+/// Repairs the scan can make by itself: each puts one wrong setting back to the Windows default. They are not
+/// optimisations, so they are not in `tweak_defs` (which feeds the Optimizations screen), but they go through
+/// the same journal, so each one is logged and can be undone.
+pub fn repair_defs() -> Vec<TweakDef> {
+    use Hive::*;
+    let svc = |id: &'static str, path: &'static str| TweakDef { id, ops: vec![dword(Hklm, path, "Start", 2)] };
+    vec![
+        // Crash dumps back to Windows' default: automatic memory dump.
+        TweakDef { id: "fix.crash-dump", ops: vec![dword(Hklm, r"SYSTEM\CurrentControlSet\Control\CrashControl", "CrashDumpEnabled", 7)] },
+        // Start type back to Automatic. Only the Start value changes; trigger settings are left alone.
+        svc("fix.svc-dhcp", r"SYSTEM\CurrentControlSet\Services\Dhcp"),
+        svc("fix.svc-dnscache", r"SYSTEM\CurrentControlSet\Services\Dnscache"),
+        svc("fix.svc-eventlog", r"SYSTEM\CurrentControlSet\Services\EventLog"),
+    ]
+}
+
 pub fn find(id: &str) -> Option<TweakDef> {
-    tweak_defs().into_iter().find(|t| t.id == id)
+    tweak_defs().into_iter().chain(repair_defs()).find(|t| t.id == id)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
