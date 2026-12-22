@@ -14,10 +14,10 @@ pub(crate) fn history_path() -> std::path::PathBuf {
 
 /// Remembers this scan. A history file that cannot be read is left as it is (and this scan is not added),
 /// rather than overwritten.
-pub(crate) fn remember_scan(file: &FactFile) {
+pub(crate) fn remember_scan(file: &FactFile, report: &pcopti_core::scan::Report) {
     let path = history_path();
     let Ok(mut h) = History::try_load(&path) else { return };
-    h.push(history::snapshot_of(file, &pcopti_win::now_local()));
+    h.push(history::snapshot_of(file, &pcopti_win::now_local()).with_findings(report));
     if let Some(dir) = path.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
@@ -35,6 +35,18 @@ fn journal() -> Result<Journal, String> {
 #[tauri::command]
 pub async fn get_timeline() -> Result<Vec<Event>, String> {
     blocking(|| Ok(history::timeline(&load()?, &journal()?))).await
+}
+
+/// What is new since the scan before the newest one: drivers and Windows changes, and what Lathe changed or put
+/// back. Alerts join this list once the alerts center is in. Read-only.
+#[tauri::command]
+pub async fn get_whats_new() -> Result<pcopti_core::whats_new::Strip, String> {
+    blocking(|| {
+        let h = load()?;
+        let since = h.snapshots.get(1).and_then(|s| pcopti_win::local_to_epoch(&s.taken_at).map(|e| (s.taken_at.as_str(), e)));
+        Ok(pcopti_core::whats_new::compose(&h, &journal()?, &[], since))
+    })
+    .await
 }
 
 #[derive(Serialize)]
@@ -63,6 +75,19 @@ pub struct SnapshotRow {
 #[tauri::command]
 pub async fn get_history_snapshots() -> Result<Vec<SnapshotRow>, String> {
     blocking(|| Ok(load()?.snapshots.iter().map(|s: &Snapshot| SnapshotRow { taken_at: s.taken_at.clone(), fine: s.fine }).collect())).await
+}
+
+/// Compares two saved scans by their `takenAt` times (the earlier one first or second, either works).
+#[tauri::command]
+pub async fn compare_scans(a: String, b: String) -> Result<pcopti_core::scan_compare::Comparison, String> {
+    blocking(move || {
+        let h = load()?;
+        let find = |t: &str| h.snapshots.iter().find(|s| s.taken_at == t).ok_or_else(|| "That scan is no longer in the history.".to_string());
+        let (x, y) = (find(&a)?, find(&b)?);
+        let (earlier, later) = if x.taken_at <= y.taken_at { (x, y) } else { (y, x) };
+        Ok(pcopti_core::scan_compare::compare(earlier, later))
+    })
+    .await
 }
 
 #[tauri::command]
