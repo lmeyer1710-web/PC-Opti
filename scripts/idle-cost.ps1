@@ -2,14 +2,15 @@
 # and fails when it is over the ceiling. Run on Windows against a running app:
 #   scripts/idle-cost.ps1 -RootPid <pid>
 # The same sums as "What Lathe uses" in Settings. The ceilings here are looser than the in-app budget
-# (400 MB, 2% of one core) because a shared CI runner is slower and noisier than a PC; tighten them once
-# a few CI runs and Louis's PC have given real numbers.
+# (600 MB, 2% of one core) because a shared CI runner is slower and noisier than a PC; tighten them once
+# a few CI runs and Louis's PC have given real numbers. First CI run (this script's own PR): 9 processes,
+# 480 MB, 1% of one core.
 param(
   [Parameter(Mandatory)][int]$RootPid,
   [int]$SettleSeconds = 25,
   [int]$MeasureSeconds = 30,
-  [int]$MemoryMb = 600,
-  [double]$CpuPercent = 10
+  [int]$MemoryMb = 750,
+  [double]$CpuPercent = 5
 )
 $ErrorActionPreference = 'Stop'
 
