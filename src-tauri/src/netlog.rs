@@ -137,7 +137,7 @@ pub async fn netlog_set_enabled(enabled: bool) -> Result<Status, String> {
 pub async fn netlog_summary(hours: u32) -> Result<Summary, String> {
     blocking(move || {
         let since = unix_now().saturating_sub(hours.clamp(1, 48) as u64 * 3600);
-        with_log(|l| netlog::summarize(l, since))
+        with_log(|l| netlog::summarize_to(l, since, unix_now()))
     })
     .await
 }
