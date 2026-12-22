@@ -78,12 +78,20 @@ async fn apply_registry_tweaks(ids: Vec<String>) -> Result<usize, String> {
     blocking(move || {
         let _guard = WRITE_LOCK.lock().map_err(|_| "Another change is running".to_string())?;
         let path = journal_path();
-        let mut j = Journal::load(&path);
+        // A log that cannot be read is an error, never an empty log: saving over it would lose the undo history.
+        let mut j = Journal::try_load(&path)?;
         let mut reg = WinRegistry;
-        let result = journal::apply(&mut reg, &mut j, &ids, &pcopti_win::now_local());
-        // Save even when a write failed, so the writes that did happen can be reverted.
-        j.save(&path)?;
-        result
+        // Entries left pending by a crash are settled against the registry first.
+        if j.settle(&reg)? {
+            j.save(&path)?;
+        }
+        // The log goes to disk before each value is written, so a crash in between still leaves the undo record.
+        let result = journal::apply_saving(&mut reg, &mut j, &ids, &pcopti_win::now_local(), &mut |j| j.save(&path));
+        // A last save, so nothing stays marked as pending if the save after a write failed.
+        let saved = j.save(&path);
+        let written = result?;
+        saved?;
+        Ok(written)
     })
     .await
 }
@@ -93,8 +101,11 @@ async fn revert_registry_tweak(id: String) -> Result<usize, String> {
     blocking(move || {
         let _guard = WRITE_LOCK.lock().map_err(|_| "Another change is running".to_string())?;
         let path = journal_path();
-        let mut j = Journal::load(&path);
+        let mut j = Journal::try_load(&path)?;
         let mut reg = WinRegistry;
+        if j.settle(&reg)? {
+            j.save(&path)?;
+        }
         let result = journal::revert_tweak(&mut reg, &mut j, &id);
         j.save(&path)?;
         result
@@ -117,9 +128,11 @@ struct LogRow {
 #[tauri::command]
 async fn get_log() -> Result<Vec<LogRow>, String> {
     blocking(|| {
-        Ok(Journal::load(&journal_path())
+        Ok(Journal::try_load(&journal_path())?
             .entries
             .iter()
+            // A change still being written has not happened yet.
+            .filter(|e| !e.pending)
             .map(|e| LogRow { id: e.id.clone(), time: e.time.clone(), area: "registry", target: e.target(), from: e.before_text(), to: e.after.to_string(), reverted: e.reverted })
             .collect())
     })
@@ -131,8 +144,11 @@ async fn revert_log_entry(id: String) -> Result<(), String> {
     blocking(move || {
         let _guard = WRITE_LOCK.lock().map_err(|_| "Another change is running".to_string())?;
         let path = journal_path();
-        let mut j = Journal::load(&path);
+        let mut j = Journal::try_load(&path)?;
         let mut reg = WinRegistry;
+        if j.settle(&reg)? {
+            j.save(&path)?;
+        }
         let result = journal::revert(&mut reg, &mut j, &id);
         j.save(&path)?;
         result
@@ -153,6 +169,23 @@ async fn create_restore_point(description: String) -> Result<(), String> {
 #[tauri::command]
 async fn restore_to_point(id: String) -> Result<(), String> {
     blocking(move || restore::restore(&id)).await
+}
+
+/// Whether a Claude API key is saved. The key itself is never sent to the UI.
+#[tauri::command]
+async fn claude_key_status() -> Result<bool, String> {
+    blocking(pcopti_win::secret::is_saved).await
+}
+
+/// Stores the key in Windows Credential Manager. It goes one way: the UI can save and remove it, not read it.
+#[tauri::command]
+async fn claude_key_save(key: String) -> Result<(), String> {
+    blocking(move || pcopti_win::secret::save(&key)).await
+}
+
+#[tauri::command]
+async fn claude_key_clear() -> Result<(), String> {
+    blocking(pcopti_win::secret::clear).await
 }
 
 #[tauri::command]
@@ -382,6 +415,9 @@ pub fn run() {
             get_restore_points,
             create_restore_point,
             restore_to_point,
+            claude_key_status,
+            claude_key_save,
+            claude_key_clear,
             fan_status,
             fan_setup,
             fan_start_test,

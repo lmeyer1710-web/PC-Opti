@@ -179,6 +179,20 @@ pub struct ApplyReport {
 /// Switches the tweaks on, recording which journal entries it wrote. A failure on one tweak
 /// does not stop the others; whatever was written before a failure is still owned.
 pub fn apply_session(reg: &mut dyn Registry, journal: &mut Journal, owned: &mut Owned, tweaks: &[String], now: &str) -> ApplyReport {
+    apply_session_saving(reg, journal, owned, tweaks, now, &mut |_, _| Ok(()))
+}
+
+/// Like [`apply_session`], and calls `save` with the journal and the owned list before each registry
+/// write. The journal is saved with the new entry already in it and the owned list already naming it,
+/// so a crash during a game never leaves a change that neither the log nor the watcher knows about.
+pub fn apply_session_saving(
+    reg: &mut dyn Registry,
+    journal: &mut Journal,
+    owned: &mut Owned,
+    tweaks: &[String],
+    now: &str,
+    save: &mut dyn FnMut(&Journal, &Owned) -> Result<(), String>,
+) -> ApplyReport {
     let mut report = ApplyReport::default();
     for id in tweaks {
         if !is_session_tweak(id) {
@@ -201,15 +215,22 @@ pub fn apply_session(reg: &mut dyn Registry, journal: &mut Journal, owned: &mut 
             }
         }
         let before: HashSet<String> = journal.entries.iter().map(|e| e.id.clone()).collect();
-        let result = journal::apply(reg, journal, std::slice::from_ref(id), now);
-        // Newest first, like the journal itself.
-        let new: Vec<String> = journal.entries.iter().filter(|e| !before.contains(&e.id)).map(|e| e.id.clone()).collect();
-        if !new.is_empty() {
-            let mine = owned.entries.entry(id.clone()).or_default();
-            let mut merged = new;
-            merged.append(mine);
-            *mine = merged;
-        }
+        let owned_before = owned.entries.get(id).cloned().unwrap_or_default();
+        // Before each write the journal gets the new entry and the owned list names it. The owned list
+        // is saved first: an id with no entry behind it is ignored later, but an entry nobody owns
+        // would be left switched on.
+        let result = journal::apply_saving(reg, journal, std::slice::from_ref(id), now, &mut |j: &Journal| {
+            let new: Vec<String> = j.entries.iter().filter(|e| !before.contains(&e.id)).map(|e| e.id.clone()).collect();
+            if new.is_empty() {
+                if owned_before.is_empty() { owned.entries.remove(id); } else { owned.entries.insert(id.clone(), owned_before.clone()); }
+            } else {
+                // Newest first, like the journal itself.
+                let mut merged = new;
+                merged.extend(owned_before.iter().cloned());
+                owned.entries.insert(id.clone(), merged);
+            }
+            save(j, owned)
+        });
         match result {
             Ok(_) => report.applied.push(id.clone()),
             Err(e) => report.failed.push((id.clone(), e)),
