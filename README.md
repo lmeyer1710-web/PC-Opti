@@ -95,6 +95,7 @@ The look is governed by [`style.md`](style.md): stock Mantine components, one th
 - [Full scan](docs/guide/scan.md)
 - [WiFi radar](docs/guide/radar.md)
 - [Undo and restore points](docs/guide/undo-and-restore.md)
+- [FAQ](docs/guide/faq.md)
 - [How updates work](docs/updates.md)
 - [Layout spec](docs/layout-spec.md)
 
