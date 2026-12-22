@@ -202,6 +202,38 @@ export function buildTank(at: At, detail: number, idBase = 3000): Structure {
   return b.finish("tank")
 }
 
+/** A three-level scaffold: posts, decks and cross-braces, the kind that goes up the side of a building. */
+export function buildScaffold(at: At, detail: number, idBase = 5000): Structure {
+  const b = new Builder(at, detail, idBase)
+  const L = 6, D = 1.6
+  for (let i = 0; i <= 3; i++) for (const z of [-D / 2, D / 2 - 0.25]) b.box("post", -L / 2 + i * ((L - 0.25) / 3), 0, z, 0.25, 6.2, 0.25)
+  for (let lv = 1; lv <= 3; lv++) { b.box("board", -L / 2, lv * 2 - 0.2, -D / 2, L, 0.2, D); }
+  for (const z of [-D / 2, D / 2 - 0.1]) { b.run("beam", -L / 2 + 0.25, 1, z, L - 0.5, 0.15, 0.1, true); b.run("beam", -L / 2 + 0.25, 3, z, L - 0.5, 0.15, 0.1, true) }
+  return b.finish("scaffold")
+}
+
+/** A freestanding brick wall, a few courses high. */
+export function buildWall(at: At, detail: number, idBase = 6000): Structure {
+  const b = new Builder(at, detail, idBase)
+  for (let c = 0; c < 6; c++) for (let i = 0; i < 6; i++) b.box("block", -4.8 + i * 1.6 + (c % 2) * 0.8 - (c % 2 && i === 5 ? 0.8 : 0), c * 0.6, -0.3, c % 2 && i === 5 ? 0.8 : 1.6, 0.6, 0.6, 0.9)
+  return b.finish("wall")
+}
+
+/** Stacked crates: a pyramid of boxes that goes over in pieces. */
+export function buildCrates(at: At, detail: number, idBase = 7000): Structure {
+  const b = new Builder(at, detail, idBase)
+  for (let r = 0; r < 4; r++) for (let i = 0; i < 4 - r; i++) b.box("board", -2 + r * 0.55 + i * 1.1, r * 1.1, -0.55, 1.1, 1.1, 1.1)
+  return b.finish("crates")
+}
+
+/** A picket fence: posts and two rails. */
+export function buildFence(at: At, detail: number, idBase = 8000): Structure {
+  const b = new Builder(at, detail, idBase)
+  for (let i = 0; i < 8; i++) b.box("post", -5.6 + i * 1.6, 0, -0.1, 0.25, 1.4, 0.25)
+  b.run("beam", -5.6, 0.35, 0.15, 11.4, 0.18, 0.1, true); b.run("beam", -5.6, 0.95, 0.15, 11.4, 0.18, 0.1, true)
+  return b.finish("fence")
+}
+
 /**
  * A tower crane: a wide foundation of blocks bolted into the ground, a tall mast, a jib out to one side and a counterweight on the other, weighted so
  * that the whole crane balances over the middle of its base, like a real one.

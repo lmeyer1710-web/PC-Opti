@@ -215,8 +215,9 @@ function setMode(m: "city" | "demo") {
   mode = m
   if (m === "demo" && !demo) { demo = createDemo(renderer, canvas); load.auto = false; $("auto").setAttribute("aria-pressed", "false"); const sc = params.get("script"); if (sc) setTimeout(() => demo?.script(sc), 1500) }
   $("help").textContent = m === "demo"
-    ? "Click a wall or the ground to place a charge (up to 8) · B set them all off · R reset · Z undo · drag to orbit · wheel to zoom · WASD to move the view · Tab for the city"
+    ? "Click to capture the mouse · look with the mouse, WASD to walk, Shift to run, Space to jump · click to put a charge where the cross-hair points (up to 8) · B sets them all off · R reset · Z undo · V orbit view · Esc frees the mouse · Tab for the city"
     : "WASD move or drive · F get in or out of a car · Q/E or drag to turn the camera · [ ] load level · M auto load · Tab for demolition"
+  $("cross").style.display = m === "demo" ? "" : "none"
   demoButtons.slice(0, 3).forEach((b) => { b.style.display = m === "demo" ? "" : "none" })
 }
 addEventListener("keydown", (e) => { if (e.key === "Tab") { e.preventDefault(); setMode(mode === "city" ? "demo" : "city") } })

@@ -2,14 +2,14 @@
 // Place charges on them and set them off. Collapse comes from the physics in rubble.ts, not from a script.
 import {
   AmbientLight, BoxGeometry, Color, DirectionalLight, DoubleSide, Fog, HemisphereLight, InstancedMesh, Matrix4, Mesh,
-  MeshBasicMaterial, MeshLambertMaterial, PCFSoftShadowMap, PerspectiveCamera, PlaneGeometry, PointLight, Quaternion,
+  Float32BufferAttribute, MeshBasicMaterial, MeshLambertMaterial, PCFSoftShadowMap, PerspectiveCamera, PlaneGeometry, PointLight, Quaternion,
   Raycaster, Scene, SphereGeometry, Vector2, Vector3, type WebGLRenderer,
 } from "three"
 import { debrisCap, settingsFor, type DebrisSetting, type LoadSettings } from "./load"
 import { createEffects } from "./post"
 import { Rubble } from "./rubble"
 import { skyAt } from "./sky"
-import { buildBridge, buildCrane, buildHouse, buildTank, buildTower, type Piece, type Structure } from "./structure"
+import { buildBridge, buildCrane, buildCrates, buildFence, buildHouse, buildScaffold, buildTank, buildTower, buildWall, type Piece, type Structure } from "./structure"
 
 export const MAX_CHARGES = 8
 /** Seconds between charges going off when you set them all off. */
@@ -46,6 +46,11 @@ function layout(detail: number): Structure[] {
     buildBridge({ x: 4, z: 12 }, detail),
     buildTank({ x: 20, z: 8 }, detail),
     buildCrane({ x: -4, z: -16 }, detail),
+    buildScaffold({ x: -24, z: -10 }, detail),
+    buildWall({ x: 24, z: -8 }, detail),
+    buildCrates({ x: -2, z: 7 }, detail),
+    buildFence({ x: -9, z: 14 }, detail),
+    buildFence({ x: 13, z: 1 }, detail, 8100),
   ]
 }
 
@@ -64,10 +69,48 @@ export function createDemo(renderer: WebGLRenderer, canvas: HTMLCanvasElement): 
   sun.shadow.bias = -0.0006
   scene.add(sun, sun.target)
   renderer.shadowMap.type = PCFSoftShadowMap
-  const ground = new Mesh(new PlaneGeometry(400, 400), new MeshLambertMaterial({ color: 0x7a9a5a }))
+  // Ground: flat where the buildings are (that is where the physics floor is), rolling hills further out.
+  const gg = new PlaneGeometry(300, 300, 150, 150)
+  const gp = gg.attributes.position, gc: number[] = []
+  const hill = (x: number, y: number) => Math.sin(x * 0.045) * Math.cos(y * 0.05) * 4 + Math.sin(x * 0.11 + y * 0.07) * 1.2
+  for (let i = 0; i < gp.count; i++) {
+    const x = gp.getX(i), y = gp.getY(i), d = Math.hypot(x, y)
+    const k = Math.min(1, Math.max(0, (d - 42) / 40))
+    const h = Math.max(0, hill(x, y) + 2) * k * k * (3 - 2 * k) * 1.4
+    gp.setZ(i, h)
+    const patch = 0.88 + 0.12 * Math.sin(x * 0.7) * Math.cos(y * 0.6)
+    const path = Math.abs(x * 0.35 - y * 0.2 + 3) < 1.4 && d < 36 ? 1 : 0
+    const c = new Color(path ? 0xb59c73 : h > 3 ? 0x6e8a4c : 0x7a9a5a).multiplyScalar(patch)
+    gc.push(c.r, c.g, c.b)
+  }
+  gg.setAttribute("color", new Float32BufferAttribute(gc, 3))
+  gg.computeVertexNormals()
+  const ground = new Mesh(gg, new MeshLambertMaterial({ vertexColors: true }))
   ground.rotation.x = -Math.PI / 2
   ground.receiveShadow = true
   scene.add(ground)
+  // Scenery that stays put: trees, rocks and lamp posts, in one instanced mesh each.
+  let ps = 4242
+  const pr = () => { ps = (ps * 1664525 + 1013904223) >>> 0; return ps / 4294967296 }
+  const heightAt = (x: number, z: number) => { const d = Math.hypot(x, z), k = Math.min(1, Math.max(0, (d - 42) / 40)); return Math.max(0, hill(x, -z) + 2) * k * k * (3 - 2 * k) * 1.4 }
+  const props: { x: number; y: number; z: number; sx: number; sy: number; sz: number; c: number }[] = []
+  for (let n = 0; n < 70; n++) {
+    const a = pr() * Math.PI * 2, d = 34 + pr() * 55, x = Math.cos(a) * d, z = Math.sin(a) * d, y = heightAt(x, z), h = 3 + pr() * 3
+    props.push({ x, y: y + h / 2, z, sx: 0.5, sy: h, sz: 0.5, c: 0x6b4a2b })
+    for (const [dy, w] of [[h, 3.2], [h + 1.3, 2.3], [h + 2.4, 1.3]]) props.push({ x, y: y + dy, z, sx: w, sy: 1.4, sz: w, c: n % 3 ? 0x3f7a3a : 0x55872f })
+  }
+  for (let n = 0; n < 40; n++) {
+    const a = pr() * Math.PI * 2, d = 22 + pr() * 40, x = Math.cos(a) * d, z = Math.sin(a) * d, w = 0.5 + pr() * 1.2
+    props.push({ x, y: heightAt(x, z) + w * 0.35, z, sx: w * 1.4, sy: w * 0.8, sz: w, c: 0x8a8d90 })
+  }
+  for (let n = 0; n < 12; n++) {
+    const x = -34 + n * 6.2, z = 30 + Math.sin(n) * 1.5
+    props.push({ x, y: 2, z, sx: 0.15, sy: 4, sz: 0.15, c: 0x44484c }, { x, y: 4.1, z, sx: 0.7, sy: 0.25, sz: 0.7, c: 0xfff0b0 })
+  }
+  const propMesh = new InstancedMesh(new BoxGeometry(1, 1, 1), new MeshLambertMaterial({ color: 0xffffff }), props.length)
+  props.forEach((p, i) => { propMesh.setMatrixAt(i, new Matrix4().compose(new Vector3(p.x, p.y, p.z), new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), i), new Vector3(p.sx, p.sy, p.sz))); propMesh.setColorAt(i, new Color(p.c)) })
+  propMesh.castShadow = true; propMesh.receiveShadow = true; propMesh.frustumCulled = false
+  scene.add(propMesh)
   const effects = createEffects(renderer, scene, camera)
 
   const cube = new BoxGeometry(1, 1, 1)
@@ -149,11 +192,15 @@ export function createDemo(renderer: WebGLRenderer, canvas: HTMLCanvasElement): 
 
   // Camera: orbit round a point on the ground.
   const view = { yaw: 0.9, pitch: 0.42, dist: 46, target: new Vector3(-2, 3, -2), shake: 0 }
+  // First person by default: walk the yard with the mouse and keys, cross-hair to place charges. V swaps to the orbit view.
+  const walker = { x: 8, z: 22, yaw: 0.3, pitch: -0.1, on: true, vy: 0, y: 0 }
   const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches
   const keys = new Set<string>()
   let dragged = 0, dragging = false
   canvas.addEventListener("pointerdown", () => { dragging = true; dragged = 0 })
-  addEventListener("pointermove", (e) => { if (!dragging) return; dragged += Math.abs(e.movementX) + Math.abs(e.movementY); view.yaw -= e.movementX * 0.005; view.pitch = Math.min(1.45, Math.max(0.05, view.pitch + e.movementY * 0.004)) })
+  addEventListener("pointermove", (e) => {
+    if (walker.on) { if (document.pointerLockElement === canvas) { walker.yaw -= e.movementX * 0.0022; walker.pitch = Math.min(1.5, Math.max(-1.5, walker.pitch - e.movementY * 0.0022)) } return }
+    if (!dragging) return; dragged += Math.abs(e.movementX) + Math.abs(e.movementY); view.yaw -= e.movementX * 0.005; view.pitch = Math.min(1.45, Math.max(0.05, view.pitch + e.movementY * 0.004)) })
   canvas.addEventListener("wheel", (e) => { view.dist = Math.min(110, Math.max(8, view.dist * (1 + Math.sign(e.deltaY) * 0.08))); e.preventDefault() }, { passive: false })
   addEventListener("keydown", (e) => { keys.add(e.key.toLowerCase()) })
   addEventListener("keyup", (e) => keys.delete(e.key.toLowerCase()))
@@ -161,12 +208,14 @@ export function createDemo(renderer: WebGLRenderer, canvas: HTMLCanvasElement): 
   const ray = new Raycaster()
   canvas.addEventListener("pointerup", (e) => {
     dragging = false
-    if (dragged > 6 || paused) return
+    if (walker.on && document.pointerLockElement !== canvas) { canvas.requestPointerLock?.(); return }
+    if (!walker.on && dragged > 6) return
+    if (paused) return
     // A click puts a charge on whatever is under the pointer: a plank, or the ground.
     const r = canvas.getBoundingClientRect()
-    ray.setFromCamera(new Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1), camera)
+    ray.setFromCamera(walker.on ? new Vector2(0, 0) : new Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1), camera)
     const hit = ray.intersectObjects([mesh, ground], false)[0]
-    if (!hit) return
+    if (!hit || hit.distance > 60) return
     const n = hit.face ? hit.face.normal.clone() : new Vector3(0, 1, 0)
     if (hit.object === mesh && hit.instanceId !== undefined) { const m = new Matrix4(); mesh.getMatrixAt(hit.instanceId, m); n.transformDirection(m) }
     else n.set(0, 1, 0)
@@ -232,15 +281,30 @@ export function createDemo(renderer: WebGLRenderer, canvas: HTMLCanvasElement): 
         ? [[-2.2, 0.45, -17.8], [-2.2, 0.45, -16], [-2.2, 0.45, -14.2], [-4, 0.45, -17.8], [-4, 0.45, -14.2]]
         : [[-12.3, 1, -1.7], [-12.3, 1, 0], [-12.3, 1, 1.7], [-13.2, 1, -1.7], [-13.2, 1, 1.7]]
       for (const [x, y, z] of spots) placeCharge(new Vector3(x, y, z))
-      if (which === "crane") { view.target.set(-4, 7, -16); view.dist = 40; view.yaw = 0.6 } else { view.target.set(-14, 6, 0); view.dist = 40; view.yaw = 0.5 }
+      const look = which === "crane" ? { x: -4, z: -16, fx: 4, fz: -3, py: 5 } : { x: -14, z: 0, fx: 14, fz: 10, py: 5 }
+      walker.x = look.x + look.fx + (which === "crane" ? 8 : 6); walker.z = look.z + look.fz + (which === "crane" ? 12 : 14)
+      walker.yaw = Math.atan2(-(look.x - walker.x), -(look.z - walker.z)); walker.pitch = 0.12
+      if (which === "crane") { walker.x = -9; walker.z = -2; walker.yaw = Math.atan2(-(-4 - walker.x), -(-16 - walker.z)); walker.pitch = 0.3 }
+      if (which === "tower") { walker.x = -2; walker.z = 16; walker.yaw = Math.atan2(-(-14 - walker.x), -(0 - walker.z)); walker.pitch = 0.2 }
       detonate()
     },    frame(dt, level) {
       lastLevel = level
       cap = Math.min(POOL, debrisCap(debrisSetting, level))
       if (bit.n > cap) bit.n = cap
       const s: LoadSettings = settingsFor(level)
+      // Walking.
+      if (keys.delete("v")) walker.on = !walker.on, document.exitPointerLock?.()
+      if (walker.on) {
+        const fwd = (keys.has("w") ? 1 : 0) - (keys.has("s") ? 1 : 0), side = (keys.has("d") ? 1 : 0) - (keys.has("a") ? 1 : 0)
+        const sp = (keys.has("shift") ? 11 : 5.5) * dt
+        walker.x += (-Math.sin(walker.yaw) * fwd + Math.cos(walker.yaw) * side) * sp
+        walker.z += (-Math.cos(walker.yaw) * fwd - Math.sin(walker.yaw) * side) * sp
+        walker.x = Math.min(60, Math.max(-60, walker.x)); walker.z = Math.min(60, Math.max(-60, walker.z))
+        if (keys.has(" ") && walker.y <= 0.001) walker.vy = 5
+        walker.vy -= 14 * dt; walker.y = Math.max(0, walker.y + walker.vy * dt); if (walker.y === 0) walker.vy = 0
+      }
       // Camera controls.
-      const pan = (keys.has("w") ? 1 : 0) - (keys.has("s") ? 1 : 0), strafe = (keys.has("d") ? 1 : 0) - (keys.has("a") ? 1 : 0)
+      const pan = walker.on ? 0 : (keys.has("w") ? 1 : 0) - (keys.has("s") ? 1 : 0), strafe = walker.on ? 0 : (keys.has("d") ? 1 : 0) - (keys.has("a") ? 1 : 0)
       if (pan || strafe) {
         view.target.x += (-Math.sin(view.yaw) * pan + Math.cos(view.yaw) * strafe) * dt * 14
         view.target.z += (-Math.cos(view.yaw) * pan - Math.sin(view.yaw) * strafe) * dt * 14
@@ -293,12 +357,17 @@ export function createDemo(renderer: WebGLRenderer, canvas: HTMLCanvasElement): 
       // Camera.
       view.shake = Math.max(0, view.shake - dt * 1.6)
       const sh = view.shake * view.shake
+      if (walker.on) {
+        camera.position.set(walker.x, 1.7 + walker.y, walker.z)
+        camera.rotation.set(walker.pitch, walker.yaw, 0, "YXZ")
+      } else {
       camera.position.set(
         view.target.x + Math.sin(view.yaw) * Math.cos(view.pitch) * view.dist + (rand() - 0.5) * sh,
         view.target.y + Math.sin(view.pitch) * view.dist + (rand() - 0.5) * sh,
         view.target.z + Math.cos(view.yaw) * Math.cos(view.pitch) * view.dist + (rand() - 0.5) * sh,
       )
       camera.lookAt(view.target)
+      }
       sun.target.position.copy(view.target)
       sun.position.copy(view.target).add(new Vector3(40, 70, 30))
       if (sun.shadow.mapSize.x !== s.shadowSize) { sun.shadow.mapSize.set(s.shadowSize, s.shadowSize); sun.shadow.map?.dispose(); sun.shadow.map = null }
