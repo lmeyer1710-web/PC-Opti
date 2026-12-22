@@ -10,6 +10,7 @@ pub mod launch;
 pub mod powershell;
 pub mod procs;
 pub mod restore;
+pub mod saves;
 pub mod secret;
 pub mod system;
 pub mod updater;
