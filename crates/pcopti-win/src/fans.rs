@@ -22,12 +22,29 @@ fn script_bytes() -> Vec<u8> {
     bytes
 }
 
-/// Writes the script next to its data (overwriting any older copy) and returns its path.
+/// Where the script runs from when this process is an administrator: a folder under Program Files, which only
+/// administrators can write, so a script they run elevated cannot have been swapped by an ordinary user. A process
+/// that is not an administrator cannot create it; it falls back to the data folder, where nothing runs with more
+/// rights than the user already has.
+#[cfg(windows)]
+fn protected_script_dir() -> Option<PathBuf> {
+    std::env::var_os("ProgramFiles").map(|p| PathBuf::from(p).join("PC-Opti").join("fan-run"))
+}
+
+/// Writes the script and returns its path (overwriting any older copy).
 pub fn write_script() -> Result<PathBuf, String> {
+    let bytes = script_bytes();
+    #[cfg(windows)]
+    if let Some(dir) = protected_script_dir() {
+        let path = dir.join("fans.ps1");
+        if std::fs::create_dir_all(&dir).is_ok() && std::fs::write(&path, &bytes).is_ok() {
+            return Ok(path);
+        }
+    }
     let dir = fans_dir();
     std::fs::create_dir_all(&dir).map_err(|e| format!("Could not create {}: {e}", dir.display()))?;
     let path = dir.join("fans.ps1");
-    std::fs::write(&path, script_bytes()).map_err(|e| format!("Could not write the fan script: {e}"))?;
+    std::fs::write(&path, bytes).map_err(|e| format!("Could not write the fan script: {e}"))?;
     Ok(path)
 }
 
@@ -156,6 +173,7 @@ mod tests {
     }
 
     #[test]
+<<<<<<< HEAD
     fn the_uninstaller_removes_the_task_and_folders_the_script_creates() {
         let hook = include_str!("../../../src-tauri/windows/hooks.nsh");
         let conf = include_str!("../../../src-tauri/tauri.conf.json");
@@ -172,5 +190,19 @@ mod tests {
         assert!(!code.contains("ProgramData \\\"PC-Opti\\\") -Recurse"), "the whole ProgramData\\PC-Opti folder is never deleted recursively");
         assert!(hook.contains("runas"), "removing a SYSTEM task needs administrator rights");
         assert!(!hook.contains("PawnIO_setup") && !hook.to_lowercase().contains("uninstall pawnio"), "the shared driver is left alone");
+=======
+    fn the_sensor_library_is_pinned_and_downloaded_into_the_locked_folder() {
+        let n = SCRIPT.matches("@('").count();
+        assert!(n >= 14);
+        let pinned = SCRIPT.split("$script:LhmPackages = @(").nth(1).unwrap().split("\n)\n").next().unwrap();
+        for line in pinned.lines().filter(|l| l.contains("@('")) {
+            let hash = line.rsplit('\'').nth(1).unwrap();
+            assert!(hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)), "{line}");
+        }
+        assert!(SCRIPT.contains("does not match its pinned checksum"));
+        let install = SCRIPT.split("function Install-PCOptiFanService").nth(1).unwrap().split("function Stop-PCOptiFanService").next().unwrap();
+        assert!(install.contains("Install-PCOptiHardwareLib -Dest"), "downloaded straight into the locked folder");
+        assert!(!install.contains("Copy-Item -Path (Join-Path $lib"), "nothing is copied from the user's folder");
+>>>>>>> security/fan-acl
     }
 }
