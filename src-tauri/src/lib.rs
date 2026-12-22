@@ -296,6 +296,24 @@ async fn get_game_upgrades() -> Result<Vec<pcopti_core::upscaler_view::GameUpgra
     .await
 }
 
+/// Known fan, lighting, tuning, monitor and mod-manager programs that are running right now. Read-only.
+#[tauri::command]
+async fn get_running_tools() -> Result<Vec<pcopti_core::conflicts::RunningTool>, String> {
+    blocking(|| Ok(pcopti_core::conflicts::running_tools(&pcopti_win::procs::running_exes()?))).await
+}
+
+/// The warning to show before Lathe touches fans (`"fans"`) or game files (`"gameFiles"`), or nothing.
+#[tauri::command]
+async fn get_conflict_warning(action: String) -> Result<Option<String>, String> {
+    use pcopti_core::conflicts::{warning, Action};
+    let action = match action.as_str() {
+        "fans" => Action::Fans,
+        "gameFiles" => Action::GameFiles,
+        _ => return Err("Unknown action.".into()),
+    };
+    blocking(move || Ok(warning(action, &pcopti_win::procs::running_exes()?))).await
+}
+
 /// Only one swap or restore at a time.
 fn upgrade_lock() -> &'static Mutex<()> {
     static LOCK: Mutex<()> = Mutex::new(());
@@ -546,6 +564,8 @@ pub fn run() {
             get_game_upgrades,
             get_upgrade_backups,
             apply_upgrade,
+            get_running_tools,
+            get_conflict_warning,
             restore_upgrade,
             launch_game,
             game_icon,
