@@ -16,7 +16,7 @@ interface Props {
   names: Record<string, string>
   /** Record the current setup again, to learn the noise. */
   onRepeat: () => void
-  /** Go to where the changes can be undone. */
+  /** Open Restore & log, where the changes can be reverted. */
   onUndo: (tweakIds: string[]) => void
   /** True while the runs are sample data (the browser, or the desktop app until real capture exists). */
   sample?: boolean
@@ -31,7 +31,7 @@ export function TweakCheck({ steps, names, onRepeat, onUndo, sample }: Props) {
     <Stack gap="sm">
       <Group justify="space-between" align="baseline">
         <Title order={2}>Did it help?</Title>
-        {sample && <Text size="sm" c="dimmed">Sample runs, not measured on this PC</Text>}
+        {sample && <Badge variant="light" color="orange">Sample runs, not measured on this PC</Badge>}
       </Group>
       {[...steps].reverse().map((s, i) => {
         const look = verdictLook[s.judgement.verdict]
@@ -48,9 +48,9 @@ export function TweakCheck({ steps, names, onRepeat, onUndo, sample }: Props) {
                   <Text size="xs" c="dimmed">{s.before.length} {s.before.length === 1 ? "run" : "runs"} before, {s.after.length} after</Text>
                 </Stack>
                 <Group gap="sm" wrap="nowrap">
-                  <Badge variant="dot" color={look.color}>{look.label}</Badge>
+                  <Badge variant="dot" color={look.color} aria-label={`${look.label}: ${title}`}>{look.label}</Badge>
                   {s.judgement.verdict === "need-repeat" && <Button size="xs" variant="default" onClick={onRepeat}>Record again</Button>}
-                  {(s.judgement.verdict === "no-change" || s.judgement.verdict === "worse") && <Button size="xs" variant="default" onClick={() => onUndo(ids)}>Undo {ids.length === 1 ? "this" : "these"}</Button>}
+                  {(s.judgement.verdict === "no-change" || s.judgement.verdict === "worse" || s.judgement.verdict === "mixed") && <Button size="xs" variant="default" onClick={() => onUndo(ids)}>Revert in log</Button>}
                 </Group>
               </Group>
             </Stack>

@@ -18,11 +18,11 @@ describe("TweakCheck", () => {
     fireEvent.click(screen.getByRole("button", { name: "Record again" }))
     expect(S.OneRunEach.args.onRepeat).toHaveBeenCalled()
   })
-  it("offers Undo only where the change did not help", () => {
+  it("offers Revert in log only where the change did not help, including a mixed result", () => {
     render(<S.MixedResults />)
     const verdicts = screen.getAllByText(/Better|Worse|Mixed|No measurable change/).map((e) => e.textContent)
-    const undo = screen.queryAllByRole("button", { name: /^Undo/ })
-    expect(undo.length).toBe(verdicts.filter((v) => v === "No measurable change" || v === "Worse").length)
+    const undo = screen.queryAllByRole("button", { name: "Revert in log" })
+    expect(undo.length).toBe(verdicts.filter((v) => v === "No measurable change" || v === "Worse" || v === "Mixed").length)
   })
   it("says the runs are samples and that it is not a promise", () => {
     render(<S.MixedResults />)

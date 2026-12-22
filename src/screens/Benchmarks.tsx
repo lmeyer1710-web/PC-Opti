@@ -78,7 +78,7 @@ export function Benchmarks() {
         names={names}
         sample
         onRepeat={() => { setLabel("Repeat run"); setRecording(true) }}
-        onUndo={(ids) => go("optimizations", ids[0])}
+        onUndo={() => go("restore")}
       />
 
       <Table layout="fixed">
