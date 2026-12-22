@@ -293,8 +293,16 @@ $Collectors['system'] = {
   Add-RegNumber 'sys.secure_boot' 'SYSTEM\CurrentControlSet\Control\SecureBoot\State' 'UEFISecureBootEnabled'
   try {
     $t = @(Get-CimInstance -Namespace 'root/cimv2/Security/MicrosoftTpm' -ClassName Win32_Tpm -Property SpecVersion) | Select-Object -First 1
-    Add-Fact 'sys.tpm.present' ([bool]($null -ne $t)) 'ok' 'cim:Win32_Tpm' 'send'
-    if ($null -ne $t) { Add-Value 'sys.tpm.version' ([string]$t.SpecVersion -split ',' | Select-Object -First 1) 'cim:Win32_Tpm' }
+    if ($null -ne $t) {
+      Add-Fact 'sys.tpm.present' $true 'ok' 'cim:Win32_Tpm' 'send'
+      Add-Value 'sys.tpm.version' ([string]$t.SpecVersion -split ',' | Select-Object -First 1) 'cim:Win32_Tpm'
+    } else {
+      # An empty answer may only mean the query was not allowed to see the TPM. "No TPM" is said only when a
+      # second source that any user can read agrees: no TPM device in the device list.
+      $dev = @(Get-CimInstance Win32_PnPEntity -Filter "Name LIKE '%Trusted Platform Module%'" -Property Name)
+      if ($dev.Count -eq 0) { Add-Fact 'sys.tpm.present' $false 'ok' 'cim:Win32_Tpm+Win32_PnPEntity' 'send' }
+      else { Add-Fact 'sys.tpm.present' $null 'not_set' 'cim:Win32_Tpm' 'send' $null 'unconfirmed' }
+    }
   } catch { Add-Fact 'sys.tpm.present' $null (Get-FailState $_) 'cim:Win32_Tpm' 'send' }
 
   try { Add-Value 'sys.boot_time' (Format-Utc (Get-CimInstance Win32_OperatingSystem -Property LastBootUpTime).LastBootUpTime) 'cim:Win32_OperatingSystem' }

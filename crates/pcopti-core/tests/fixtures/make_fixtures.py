@@ -109,6 +109,7 @@ def main():
     rule("game.anticheat", [sb(0), *tpm(True, "2.0")], [sb(1), *tpm(True, "2.0")], ["sys.secure_boot"], "Secure Boot is off, TPM 2.0 present", "Secure Boot on and TPM 2.0 present")
     scan("rules/game.anticheat/no-tpm", [sb(1), *tpm(False)], [("game.anticheat", ["sys.tpm.present"])], "Secure Boot on but no TPM")
     scan("rules/game.anticheat/old-tpm", [sb(1), *tpm(True, "1.2")], [("game.anticheat", ["sys.tpm.version"])], "TPM is version 1.2")
+    scan("rules/game.anticheat/tpm-empty-unconfirmed", [sb(1), fact("sys.tpm.present", None, "cim:Win32_Tpm", state="not_set")], [], "The TPM query came back empty and no second source agrees: not said, not a finding")
     scan("rules/game.anticheat/unread", [fact("sys.secure_boot", None, state="not_set"), fact("sys.tpm.present", None, state="denied")], [],
          "Legacy BIOS (Secure Boot not set) and a TPM query denied: nothing is said either way")
     rule("disk.errors", [disk([2 * i + 1 for i in range(41)])], [disk([5])], ["disk.event#153"], "41 retries on one drive", "One retry in 30 days")
