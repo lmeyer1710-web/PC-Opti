@@ -15,6 +15,7 @@ mod fact;
 pub mod known_issues;
 mod rules;
 mod ignore;
+mod fixture_tool;
 mod support;
 mod view;
 
@@ -25,7 +26,8 @@ pub use view::{catalog, finding_title, manual_steps, opinions, view, CatalogItem
 pub use crashes::{app_crash_groups, CrashGroup};
 pub use rules::{evaluate, evaluate_touching, Finding, Report};
 pub use ignore::{Applied, IgnoreList, Ignored, IgnoredView, ReappearedView};
-pub use support::{redact, support_report};
+pub use fixture_tool::{make_fixture, Fixture};
+pub use support::{redact, redact_with, support_report};
 
 #[cfg(test)]
 mod tests;
