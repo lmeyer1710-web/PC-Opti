@@ -2,7 +2,9 @@
 
 A Windows gaming PC optimizer for an NVIDIA GPU + AMD CPU rig. Desktop app built with **Tauri 2 + React + TypeScript + Vite + [Mantine](https://mantine.dev)**, themed in `src/theme.ts` and governed by [`style.md`](style.md).
 
-> Status: UI preview. Every system call goes through a typed mock API (`src/lib/api.ts`) with realistic data, so the whole app runs in a browser. Rust wiring (registry, services, power plans, NVAPI, sensors) comes next, behind the same API.
+> Status: preview. v0.7.0 adds a read-only full PC scan (Health check) with an optional Claude explanation; it reports problems and applies no fixes yet. Everything else below still describes the app.
+>
+> UI preview. Every system call goes through a typed mock API (`src/lib/api.ts`) with realistic data, so the whole app runs in a browser. Rust wiring (registry, services, power plans, NVAPI, sensors) comes next, behind the same API.
 
 ## Screens
 
