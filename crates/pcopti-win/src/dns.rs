@@ -6,9 +6,35 @@ use pcopti_core::dns::{self, DnsBackup, Timing, Verdict, ROUNDS, TEST_NAMES};
 use pcopti_core::dns::valid_address;
 use std::path::PathBuf;
 
+/// Kept under %ProgramData%, in a folder only administrators and SYSTEM can write, because restoring later writes
+/// whatever this file says to the PC's DNS settings.
+fn backup_dir() -> PathBuf {
+    let base = std::env::var_os("ProgramData").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
+    base.join("PC-Opti").join("dns")
+}
+
 fn backup_path() -> PathBuf {
-    let base = std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
-    base.join("PC-Opti").join("dns-backup.json")
+    backup_dir().join("dns-backup.json")
+}
+
+/// Creates the folder and removes write access for everyone but administrators and SYSTEM (Windows only).
+fn secure_dir() -> Result<(), String> {
+    let dir = backup_dir();
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let st = std::process::Command::new("icacls.exe")
+            .arg(&dir)
+            .args(["/inheritance:r", "/grant:r", "*S-1-5-18:(OI)(CI)F", "*S-1-5-32-544:(OI)(CI)F", "/grant:r", "*S-1-5-32-545:(OI)(CI)RX"])
+            .creation_flags(0x0800_0000)
+            .output()
+            .map_err(|e| e.to_string())?;
+        if !st.status.success() {
+            return Err("Could not lock the folder that holds the saved DNS setting, so nothing was changed.".into());
+        }
+    }
+    Ok(())
 }
 
 /// The adapter that carries the default route and its DNS servers. `servers` is what Windows uses now (handed out by the
@@ -17,6 +43,9 @@ fn backup_path() -> PathBuf {
 pub struct Current {
     pub index: u32,
     pub name: String,
+    pub guid: String,
+    /// Why Lathe will not change DNS on this PC, if so.
+    pub blocker: Option<&'static str>,
     pub servers: Vec<String>,
     pub typed: Vec<String>,
 }
@@ -27,7 +56,10 @@ $a = Get-NetAdapter -InterfaceIndex $r.ifIndex -ErrorAction Stop
 $d = Get-DnsClientServerAddress -InterfaceIndex $r.ifIndex -AddressFamily IPv4 -ErrorAction Stop
 $ns = (Get-ItemProperty -Path ("HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces\" + $a.InterfaceGuid) -Name NameServer -ErrorAction SilentlyContinue).NameServer
 $typed = @(([string]$ns) -split '[,\s]+' | Where-Object { $_ })
-[pscustomobject]@{ index = [int]$r.ifIndex; name = [string]$a.Name; servers = @($d.ServerAddresses); typed = $typed } | ConvertTo-Json -Compress
+$dom = $false; try { $dom = [bool](Get-CimInstance Win32_ComputerSystem -ErrorAction Stop).PartOfDomain } catch { $dom = $true }
+$vpn = $false; try { $vpn = [bool](@(Get-NetAdapter -ErrorAction Stop | Where-Object { $_.Status -eq 'Up' -and $_.InterfaceDescription -match 'VPN|TAP-Windows|WireGuard|Wintun|Tailscale|OpenVPN|ZeroTier|AnyConnect|Fortinet|Juniper|PANGP|GlobalProtect|NordLynx|Proton' }).Count) } catch { $vpn = $true }
+$suf = ''; try { $suf = [string](Get-DnsClient -InterfaceIndex $r.ifIndex -ErrorAction Stop).ConnectionSpecificSuffix } catch { $suf = 'unknown' }
+[pscustomobject]@{ index = [int]$r.ifIndex; name = [string]$a.Name; guid = [string]$a.InterfaceGuid; servers = @($d.ServerAddresses); typed = $typed; domain = $dom; vpn = $vpn; suffix = $suf } | ConvertTo-Json -Compress
 "#;
 
 pub fn read_current() -> Result<Current, String> {
@@ -42,7 +74,9 @@ pub fn read_current() -> Result<Current, String> {
             _ => vec![],
         }
     };
-    Ok(Current { index, name, servers: list("servers"), typed: list("typed") })
+    let guid = v["guid"].as_str().unwrap_or("").to_string();
+    let blocker = dns::blocker(v["domain"].as_bool().unwrap_or(true), v["vpn"].as_bool().unwrap_or(true), v["suffix"].as_str().unwrap_or("unknown"));
+    Ok(Current { index, name, guid, blocker, servers: list("servers"), typed: list("typed") })
 }
 
 /// Times `ROUNDS` lookups of every test name against one server.
@@ -64,6 +98,9 @@ fn time_server(server: &str) -> Result<Vec<Option<f64>>, String> {
 /// Times the current server and every candidate, and says whether one is clearly faster.
 pub fn measure() -> Result<(Current, Verdict, Vec<Timing>), String> {
     let cur = read_current()?;
+    if let Some(why) = cur.blocker {
+        return Err(why.into());
+    }
     let current_server = cur.servers.first().cloned().ok_or("This PC gets its DNS server automatically from the router, and Windows did not say which. Nothing to compare.")?;
     let current = time_server(&current_server)?;
     let mut tried = Vec::new();
@@ -76,12 +113,17 @@ pub fn measure() -> Result<(Current, Verdict, Vec<Timing>), String> {
 
 fn save_backup(b: &DnsBackup) -> Result<(), String> {
     let p = backup_path();
-    if let Some(dir) = p.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    }
     let tmp = p.with_extension("json.tmp");
     std::fs::write(&tmp, serde_json::to_string_pretty(b).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
     std::fs::rename(&tmp, p).map_err(|e| e.to_string())
+}
+
+/// The name and GUID of the adapter Windows now has at an index.
+fn adapter_at(index: u32) -> Result<(String, String), String> {
+    let out = crate::powershell::run(&format!("$a = Get-NetAdapter -InterfaceIndex {index} -ErrorAction Stop; [pscustomobject]@{{ name = [string]$a.Name; guid = [string]$a.InterfaceGuid }} | ConvertTo-Json -Compress"))
+        .map_err(|_| "That network adapter is not there any more, so nothing was changed.".to_string())?;
+    let v: serde_json::Value = serde_json::from_str(&out).map_err(|_| "Windows did not describe the network adapter.".to_string())?;
+    Ok((v["name"].as_str().unwrap_or("").to_string(), v["guid"].as_str().unwrap_or("").to_string()))
 }
 
 pub fn saved_backup() -> Option<DnsBackup> {
@@ -109,7 +151,11 @@ pub fn apply(candidate_id: &str) -> Result<(), String> {
         return Err("A saved DNS setting from an earlier change is still waiting. Put it back first.".into());
     }
     let cur = read_current()?;
-    let backup = DnsBackup { interface_index: cur.index, interface_name: cur.name.clone(), servers: cur.typed.clone(), taken: crate::now_local() };
+    if let Some(why) = cur.blocker {
+        return Err(why.into());
+    }
+    secure_dir()?;
+    let backup = DnsBackup { interface_index: cur.index, interface_name: cur.name.clone(), interface_guid: cur.guid.clone(), servers: cur.typed.clone(), taken: crate::now_local() };
     if !backup.is_sound() {
         return Err("The current DNS setting could not be read safely, so nothing was changed.".into());
     }
@@ -125,6 +171,11 @@ pub fn apply(candidate_id: &str) -> Result<(), String> {
 /// Puts the saved setting back (an empty list means automatic, from the router) and removes the backup. Uses only what the saved file says, after checking it.
 pub fn restore() -> Result<(), String> {
     let b = saved_backup().ok_or("There is no saved DNS setting to put back.")?;
+    // Windows may have renumbered its adapters since the backup: only write to the adapter it was taken from.
+    let now = adapter_at(b.interface_index)?;
+    if !dns::same_adapter(&b, &now.0, &now.1) {
+        return Err("The network adapter this setting was saved from is not at the same place any more, so nothing was changed. Set the DNS servers back by hand in Windows network settings.".into());
+    }
     set_servers(b.interface_index, &b.servers)?;
     let _ = std::fs::remove_file(backup_path());
     Ok(())

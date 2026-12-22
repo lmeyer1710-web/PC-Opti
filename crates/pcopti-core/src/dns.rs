@@ -97,6 +97,8 @@ pub fn decide(current: &[Option<f64>], tried: &[Timing]) -> Verdict {
 pub struct DnsBackup {
     pub interface_index: u32,
     pub interface_name: String,
+    /// The adapter's GUID: restoring refuses to write to any adapter that does not still have this GUID and name.
+    pub interface_guid: String,
     /// Empty means "obtain automatically" (DHCP).
     pub servers: Vec<String>,
     pub taken: String,
@@ -107,6 +109,30 @@ pub fn valid_address(s: &str) -> bool {
     s.parse::<std::net::IpAddr>().is_ok()
 }
 
+fn is_guid(s: &str) -> bool {
+    let p: Vec<&str> = s.trim_matches(|c| c == '{' || c == '}').split('-').collect();
+    p.len() == 5 && [8, 4, 4, 4, 12].iter().zip(&p).all(|(n, x)| x.len() == *n && x.chars().all(|c| c.is_ascii_hexdigit()))
+}
+
+/// Whether the adapter that Windows now reports at the saved index is the one the backup was taken from.
+pub fn same_adapter(b: &DnsBackup, now_name: &str, now_guid: &str) -> bool {
+    b.interface_name == now_name && b.interface_guid.trim_matches(|c| c == '{' || c == '}').eq_ignore_ascii_case(now_guid.trim_matches(|c| c == '{' || c == '}'))
+}
+
+/// What on this PC makes public DNS the wrong choice: names that only an office, school or VPN server knows would stop
+/// working. Returns the reason to show, or None when it is fine to measure and change.
+pub fn blocker(domain_joined: bool, vpn_up: bool, connection_suffix: &str) -> Option<&'static str> {
+    if domain_joined {
+        Some("This PC is joined to a work or school domain, where its own DNS server resolves internal names. Lathe will not change it.")
+    } else if vpn_up {
+        Some("A VPN adapter is active. Its DNS settings matter for the VPN, so Lathe will not change DNS while it is on.")
+    } else if !connection_suffix.trim().is_empty() {
+        Some("This connection has its own DNS suffix, which usually means a managed network. Lathe will not change it.")
+    } else {
+        None
+    }
+}
+
 impl DnsBackup {
     /// A backup read from disk is only used if every part is sound.
     pub fn is_sound(&self) -> bool {
@@ -115,6 +141,7 @@ impl DnsBackup {
             && self.servers.iter().all(|s| valid_address(s))
             && self.interface_name.chars().count() <= 200
             && !self.interface_name.chars().any(|c| c.is_control())
+            && is_guid(&self.interface_guid)
     }
 }
 
@@ -183,12 +210,29 @@ mod tests {
 
     #[test]
     fn a_backup_is_only_used_if_sound() {
-        let ok = DnsBackup { interface_index: 12, interface_name: "Ethernet".into(), servers: vec!["192.168.1.1".into(), "fe80::1".into()], taken: "x".into() };
+        let ok = DnsBackup { interface_index: 12, interface_name: "Ethernet".into(), interface_guid: "{3F2504E0-4F89-11D3-9A0C-0305E82C3301}".into(), servers: vec!["192.168.1.1".into(), "fe80::1".into()], taken: "x".into() };
         assert!(ok.is_sound());
         assert!(DnsBackup { servers: vec![], ..ok.clone() }.is_sound(), "automatic is a valid previous setting");
         assert!(!DnsBackup { servers: vec!["1.1.1.1; calc".into()], ..ok.clone() }.is_sound());
         assert!(!DnsBackup { interface_index: 0, ..ok.clone() }.is_sound());
-        assert!(!DnsBackup { interface_name: "a\nb".into(), ..ok }.is_sound());
+        assert!(!DnsBackup { interface_name: "a\nb".into(), ..ok.clone() }.is_sound());
+        assert!(!DnsBackup { interface_guid: "not a guid".into(), ..ok }.is_sound());
+    }
+
+    #[test]
+    fn a_backup_is_only_restored_to_the_same_adapter() {
+        let b = DnsBackup { interface_index: 12, interface_name: "Ethernet".into(), interface_guid: "{3F2504E0-4F89-11D3-9A0C-0305E82C3301}".into(), servers: vec![], taken: "x".into() };
+        assert!(same_adapter(&b, "Ethernet", "3f2504e0-4f89-11d3-9a0c-0305e82c3301"));
+        assert!(!same_adapter(&b, "Wi-Fi", "3f2504e0-4f89-11d3-9a0c-0305e82c3301"), "index now points at another adapter");
+        assert!(!same_adapter(&b, "Ethernet", "00000000-4f89-11d3-9a0c-0305e82c3301"));
+    }
+
+    #[test]
+    fn domains_vpns_and_managed_suffixes_block_the_change() {
+        assert!(blocker(true, false, "").is_some());
+        assert!(blocker(false, true, "").is_some());
+        assert!(blocker(false, false, "corp.example.com").is_some());
+        assert!(blocker(false, false, "  ").is_none());
     }
 
     #[test]
