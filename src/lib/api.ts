@@ -8,7 +8,7 @@ import { scenarioParam } from "@/lib/nav"
 export type Risk = "low" | "medium" | "high"
 export type TweakStatus = "applied" | "not-applied" | "unavailable"
 export type Category = "Power" | "GPU / NVIDIA" | "CPU / AMD" | "Network" | "Windows services" | "Visual effects"
-export type ChangeKind = "registry" | "service" | "powercfg" | "nvidia" | "setting"
+export type ChangeKind = "registry" | "service" | "powercfg" | "nvidia" | "setting" | "startup"
 
 export interface Change {
   kind: ChangeKind
