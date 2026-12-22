@@ -14,6 +14,7 @@ pub mod procs;
 pub mod restore;
 pub mod retention;
 pub mod secret;
+pub mod selfcost;
 pub mod shader_cache;
 pub mod system;
 pub mod updater;
