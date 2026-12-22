@@ -5,6 +5,7 @@ import { Metric } from "@/components/Metric"
 import { PageHeader } from "@/components/PageHeader"
 import { RadarDisplay } from "@/components/RadarDisplay"
 import { Reveal } from "@/components/Reveal"
+import { isTauri } from "@/lib/api"
 import { scenarioParam } from "@/lib/nav"
 import { getSavedSensitivity, LEARN_SECONDS, radarApi, useRadar, type Movement, type RadarSnapshot } from "@/lib/wifi"
 
@@ -38,6 +39,7 @@ export function Radar() {
         actions={<Button variant="default" onClick={calibrate} disabled={snap.status !== "ok"}>Recalibrate</Button>}
       />
 
+      {!isTauri() && <Alert color="orange" variant="light" title="Sample data">This is a made-up room, shown because the app is running in a browser. The real radar reads your PC's Wi-Fi.</Alert>}
       {snap.status !== "ok" && <Alert color="orange" title="Wi-Fi can't be read">{snap.statusNote}</Alert>}
 
       <Group align="flex-start" gap="xl" wrap="nowrap">
