@@ -14,7 +14,6 @@ use std::sync::Mutex;
 
 struct Session {
     file: FactFile,
-    #[allow(dead_code)]
     report: Report,
     input: Option<AiInput>,
     now: scan::Time,
@@ -315,4 +314,71 @@ pub async fn scan_left_alone() -> Result<Vec<LeftAlone>, String> {
         Ok(out)
     })
     .await
+}
+
+// ---------------------------------------------------------------- support report and crash groups
+
+/// The redacted support report for the last scan, as text for a preview. Nothing is sent anywhere.
+#[tauri::command]
+pub fn scan_support_report() -> Result<String, String> {
+    let s = SESSION.lock().unwrap();
+    let s = s.as_ref().ok_or("There is no scan to report on. Run a scan first.")?;
+    let view = scan::view(&s.file, &s.report, s.input.as_ref(), s.now, String::new());
+    // Names that are personal on this PC and must not appear anywhere in the report.
+    let private: Vec<String> = ["USERNAME", "COMPUTERNAME", "USERDOMAIN"].iter().filter_map(|k| std::env::var(k).ok()).collect();
+    Ok(scan::support_report(&view, env!("CARGO_PKG_VERSION"), &private))
+}
+
+/// Saves the report text into the person's Downloads folder and returns where. Only text the screen already showed.
+#[tauri::command]
+pub fn save_support_report(text: String) -> Result<String, String> {
+    let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).ok_or("Could not find your user folder.")?;
+    let dir = std::path::PathBuf::from(home).join("Downloads");
+    std::fs::create_dir_all(&dir).map_err(|e| format!("Could not open Downloads: {e}"))?;
+    let name = format!("Lathe-support-report-{}.txt", pcopti_win::now_local().replace([' ', ':'], "-"));
+    let path = dir.join(name);
+    std::fs::write(&path, text).map_err(|e| format!("Could not save the report: {e}"))?;
+    Ok(path.display().to_string())
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CrashGroupView {
+    program: String,
+    is_game: bool,
+    count: usize,
+    first: String,
+    last: String,
+    module_note: Option<String>,
+    exception_note: Option<String>,
+    driver_resets: usize,
+}
+
+/// Program crashes of the last 30 days from the last scan, grouped by program and module: games first, then the
+/// newest. The notes are hedged sentences meant to be shown as written.
+#[tauri::command]
+pub async fn scan_crash_groups() -> Result<Vec<CrashGroupView>, String> {
+    let (file, now) = {
+        let s = SESSION.lock().unwrap();
+        let s = s.as_ref().ok_or("There is no scan to explain. Run a scan first.")?;
+        (s.file.clone(), s.now)
+    };
+    // A failure to list games just means no program is marked as a game.
+    let games: Vec<String> = crate::blocking(|| Ok(pcopti_win::games::scan().unwrap_or_default())).await?.into_iter().map(|g| g.exe).filter(|e| !e.is_empty()).collect();
+    let facts = scan::Facts::new(&file, now);
+    let mut groups = scan::app_crash_groups(&facts, 30, &games);
+    groups.sort_by(|a, b| b.is_game.cmp(&a.is_game).then(b.last.cmp(&a.last)));
+    Ok(groups
+        .into_iter()
+        .map(|g| CrashGroupView {
+            program: g.app,
+            is_game: g.is_game,
+            count: g.count,
+            first: scan::fmt_time(g.first),
+            last: scan::fmt_time(g.last),
+            module_note: Some(g.module_text).filter(|t| !t.is_empty()),
+            exception_note: Some(g.exception_text).filter(|t| !t.is_empty()),
+            driver_resets: g.near_gpu_reset,
+        })
+        .collect())
 }
