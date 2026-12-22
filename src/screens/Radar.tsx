@@ -22,10 +22,14 @@ const contextLine = (s: RadarSnapshot | null): string => {
 }
 
 export function Radar() {
-  const { snap } = useRadar(scenarioParam())
+  const { snap: last, error } = useRadar(scenarioParam())
   const [sens, setSens] = useState(getSavedSensitivity)
   const [open, { toggle }] = useDisclosure(false)
 
+  // A failed look must never leave the last reading on screen as if it were current.
+  const snap: RadarSnapshot | null = last && error
+    ? { ...last, status: "error", statusNote: "Windows could not be asked about Wi-Fi just now. The radar will try again.", connected: null, nearby: [], movement: "unavailable", movementLevel: 0, learnLeft: 0 }
+    : last
   const calibrate = () => { void radarApi.calibrate() }
   if (!snap) return null
   const learning = snap.movement === "learning"
@@ -39,7 +43,7 @@ export function Radar() {
         actions={<Button variant="default" onClick={calibrate} disabled={snap.status !== "ok"}>Recalibrate</Button>}
       />
 
-      {!isTauri() && <Alert color="orange" variant="light" title="Sample data">This is a made-up room, shown because the app is running in a browser. The real radar reads your PC's Wi-Fi.</Alert>}
+      {!isTauri() && <Alert color="orange" variant="light" title="Sample room, not your Wi-Fi">This is a made-up room, shown because the app is running in a browser. The desktop app reads your PC's Wi-Fi.</Alert>}
       {snap.status !== "ok" && <Alert color="orange" title="Wi-Fi can't be read">{snap.statusNote}</Alert>}
 
       <Group align="flex-start" gap="xl" wrap="nowrap">
@@ -73,7 +77,7 @@ export function Radar() {
           <Stack gap={4}>
             <Group justify="space-between">
               <Text size="sm">Sensitivity</Text>
-              <Text size="sm" c="dimmed">Higher catches smaller movement, and false alarms get likelier.</Text>
+              <Text size="sm" c="dimmed">Higher catches smaller movement. High can false-alarm on a noisy link.</Text>
             </Group>
             <Slider
               min={1} max={5} step={1} value={sens} onChange={setSens} onChangeEnd={(v) => { void radarApi.setSensitivity(v) }}

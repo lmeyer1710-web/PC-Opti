@@ -61,6 +61,26 @@ describe("WiFi radar", () => {
   })
 })
 
+describe("when a look fails", () => {
+  it("drops the old reading instead of calling the room still", async () => {
+    const spy = vi.spyOn(wifi.radarApi, "sample").mockResolvedValueOnce({ ...base, movement: "still" }).mockRejectedValue(new Error("boom"))
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    render(<Radar />)
+    expect(await screen.findByText("Still")).toBeTruthy()
+    await vi.advanceTimersByTimeAsync(1100)
+    expect(await screen.findByText("No signal")).toBeTruthy()
+    expect(screen.queryByText("Still")).toBeNull()
+    expect(screen.getByText(/Windows could not be asked about Wi-Fi/)).toBeTruthy()
+    expect(spy).toHaveBeenCalledTimes(2)
+    vi.useRealTimers()
+  })
+  it("says the sample room is not the real Wi-Fi", async () => {
+    show({ movement: "still" })
+    render(<Radar />)
+    expect(await screen.findByText("Sample room, not your Wi-Fi")).toBeTruthy()
+  })
+})
+
 describe("sample room", () => {
   it("learns first, then alternates quiet and a walk-by, and is never still while learning", () => {
     expect(wifi.mockSnapshot(5, 3).movement).toBe("learning")
