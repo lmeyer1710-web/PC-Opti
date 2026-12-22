@@ -32,11 +32,14 @@ class BrowserEngine implements SonarEngine {
   private osc: OscillatorNode | null = null
   private node: ScriptProcessorNode | null = null
   private volume: number
+  /** Set by stop(), including while the permission prompt is still open, so a late "yes" starts nothing. */
+  private stopped = false
 
   constructor(volume: number) { this.volume = Math.min(MAX_VOLUME, Math.max(0, volume)) }
 
   async start(onFrames: (f: SonarFrame[]) => void) {
     if (!navigator.mediaDevices?.getUserMedia || typeof AudioContext === "undefined") throw new SonarError("unsupported", "This window can't use the microphone.")
+    if (this.stopped) throw new SonarError("unsupported", "Stopped before it started.")
     try {
       // Voice processing would cancel the very tone we are listening for.
       this.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false }, video: false })
@@ -45,6 +48,7 @@ class BrowserEngine implements SonarEngine {
       if (name === "NotAllowedError" || name === "SecurityError") throw new SonarError("denied", "Microphone access was refused.")
       throw new SonarError("no-mic", "No microphone was found.")
     }
+    if (this.stopped) { this.stream.getTracks().forEach((t) => t.stop()); this.stream = null; throw new SonarError("unsupported", "Stopped before it started.") }
     const ctx = new AudioContext({ sampleRate: 48000 })
     this.ctx = ctx
     if (ctx.sampleRate < 44000) { this.stop(); throw new SonarError("too-slow", "This sound setup can't play a tone this high.") }
@@ -64,6 +68,7 @@ class BrowserEngine implements SonarEngine {
     const mute = ctx.createGain()
     mute.gain.value = 0
     src.connect(node).connect(mute).connect(ctx.destination)
+    if (this.stopped) { this.stop(); throw new SonarError("unsupported", "Stopped before it started.") }
     osc.start()
     gain.gain.setValueAtTime(0, ctx.currentTime)
     gain.gain.linearRampToValueAtTime(this.volume, ctx.currentTime + FADE_SECONDS)
@@ -76,6 +81,7 @@ class BrowserEngine implements SonarEngine {
   }
 
   stop() {
+    this.stopped = true
     if (this.node) this.node.onaudioprocess = null
     this.stream?.getTracks().forEach((t) => t.stop())
     const { ctx, gain, osc } = this
