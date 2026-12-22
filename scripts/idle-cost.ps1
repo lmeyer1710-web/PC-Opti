@@ -15,13 +15,22 @@ param(
 $ErrorActionPreference = 'Stop'
 
 function Get-Family([int]$Root) {
-  $all = @(Get-CimInstance Win32_Process -Property ProcessId, ParentProcessId)
+  $all = @(Get-CimInstance Win32_Process -Property ProcessId, ParentProcessId, CreationDate)
+  $made = @{}
+  foreach ($p in $all) { $made[[int]$p.ProcessId] = $p.CreationDate }
   $ids = New-Object 'System.Collections.Generic.HashSet[int]'
   [void]$ids.Add($Root)
   do {
     $grew = $false
     foreach ($p in $all) {
-      if ($ids.Contains([int]$p.ParentProcessId) -and $ids.Add([int]$p.ProcessId)) { $grew = $true }
+      $parent = [int]$p.ParentProcessId
+      if (-not $ids.Contains($parent) -or $ids.Contains([int]$p.ProcessId)) { continue }
+      # Windows reuses process ids: a process whose recorded parent died and whose id was handed to someone
+      # else points at the wrong tree. A real child is never older than its parent.
+      if ($p.CreationDate -and $made[$parent] -and $p.CreationDate -lt $made[$parent]) { continue }
+      # And nothing that started before the app itself can be part of it.
+      if ($p.CreationDate -and $made[$Root] -and $p.CreationDate -lt $made[$Root]) { continue }
+      [void]$ids.Add([int]$p.ProcessId); $grew = $true
     }
   } while ($grew)
   $ids
