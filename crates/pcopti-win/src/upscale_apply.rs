@@ -295,16 +295,21 @@ pub fn apply(games: &[pcopti_core::games::FoundGame], game_id: &str, file: &str,
     Ok(stored)
 }
 
-/// After a new swap of a file, the older backups of that same file that are still waiting are no longer shown in the
-/// Restore list. Their files stay where they are.
+/// After a new swap of a file, the in-between backups of that same file are no longer shown in the Restore list.
+/// The oldest one stays visible: it holds the game's own original file, so "restore the original" is always one click.
+/// Nothing is deleted; every file stays where it is.
 fn supersede_older(root: &Path, new: &StoredBackup) {
-    for old in list(root) {
-        if old.id != new.id && !old.restored && !old.superseded && old.manifest.game_id == new.manifest.game_id && old.manifest.rel_path == new.manifest.rel_path {
-            let mut done = old.clone();
-            done.superseded = true;
-            if let Some(dir) = Path::new(&old.manifest.backup_file).parent() {
-                let _ = serde_json::to_string_pretty(&done).map(|t| std::fs::write(dir.join(MANIFEST), t));
-            }
+    // `list` is newest first, so the last match is the oldest.
+    let same: Vec<StoredBackup> = list(root)
+        .into_iter()
+        .filter(|o| o.id != new.id && !o.restored && o.manifest.game_id == new.manifest.game_id && o.manifest.rel_path == new.manifest.rel_path)
+        .collect();
+    let Some((_oldest, middle)) = same.split_last() else { return };
+    for old in middle.iter().filter(|o| !o.superseded) {
+        let mut done = old.clone();
+        done.superseded = true;
+        if let Some(dir) = Path::new(&old.manifest.backup_file).parent() {
+            let _ = serde_json::to_string_pretty(&done).map(|t| std::fs::write(dir.join(MANIFEST), t));
         }
     }
 }
@@ -512,21 +517,27 @@ mod tests {
     }
 
     #[test]
-    fn applying_again_hides_the_older_backup_of_the_same_file_but_keeps_its_files() {
+    fn applying_again_hides_only_the_in_between_backups_and_keeps_the_original_and_all_files() {
         let r = rig("supersede");
         let first = swap(&input(&r, &sha(b"new dll"), &sha(b"old dll"))).unwrap();
-        // Steam put the original back; Lathe swaps again.
-        std::fs::write(r.game.join("bin/nvngx_dlss.dll"), b"old dll").unwrap();
         let (new_sha, old_sha) = (sha(b"new dll"), sha(b"old dll"));
-        let mut again = input(&r, &new_sha, &old_sha);
-        again.time = "2026-12-22T07:00:00Z";
-        let second = swap(&again).unwrap();
-        supersede_older(&r.backups, &second);
+        let mut ids = vec![first.id.clone()];
+        for t in ["2026-12-22T07:00:00Z", "2026-12-22T08:00:00Z"] {
+            // Steam put the original back; Lathe swaps again.
+            std::fs::write(r.game.join("bin/nvngx_dlss.dll"), b"old dll").unwrap();
+            let mut again = input(&r, &new_sha, &old_sha);
+            again.time = t;
+            let next = swap(&again).unwrap();
+            supersede_older(&r.backups, &next);
+            ids.push(next.id);
+        }
         let all = list(&r.backups);
-        assert_eq!(all.len(), 2);
-        assert!(all.iter().find(|b| b.id == first.id).unwrap().superseded);
-        assert!(!all.iter().find(|b| b.id == second.id).unwrap().superseded);
-        assert!(Path::new(&first.manifest.backup_file).is_file(), "nothing is deleted");
+        assert_eq!(all.len(), 3);
+        let hidden = |id: &str| all.iter().find(|b| b.id == id).unwrap().superseded;
+        assert!(!hidden(&ids[0]), "the oldest backup (the game's original) stays visible");
+        assert!(hidden(&ids[1]), "the one in between is hidden");
+        assert!(!hidden(&ids[2]), "the newest is visible");
+        assert!(all.iter().all(|b| Path::new(&b.manifest.backup_file).is_file()), "nothing is deleted");
         std::fs::remove_dir_all(&r.root).unwrap();
     }
 }
