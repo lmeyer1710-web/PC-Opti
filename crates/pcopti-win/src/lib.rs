@@ -1,6 +1,7 @@
 //! Windows-only parts of PC-Opti. On other systems every function returns an error
 //! saying so, so the app still builds and the UI falls back to sample data.
 
+pub mod apply_probe;
 pub mod collector;
 pub mod fans;
 pub mod games;

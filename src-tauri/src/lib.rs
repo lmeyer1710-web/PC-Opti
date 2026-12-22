@@ -424,6 +424,7 @@ pub fn run() {
             scan::scan_collect,
             scan::scan_claude,
             scan::scan_cancel,
+            scan::scan_apply_fixes,
             fan_status,
             fan_setup,
             fan_start_test,

@@ -4,6 +4,8 @@
 //! on disk) so the Claude step can use them after the person has seen what would be sent.
 
 use pcopti_ai::{analyse, Analysis, AnthropicTransport, Model};
+use pcopti_core::journal::Journal;
+use pcopti_core::scan::apply::{self as fixes, Outcome};
 use pcopti_core::scan::{self, AiInput, FactFile, Report, ScanReportView};
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -112,4 +114,70 @@ pub async fn scan_claude() -> Result<ClaudeAnswer, String> {
 #[tauri::command]
 pub fn scan_cancel() {
     pcopti_win::collector::cancel();
+}
+
+/// Applying fixes is built but not switched on: the screen does not offer it, and this refuses to run unless the
+/// person starting the app sets `PCOPTI_APPLY_FIXES=1`, so it can be tried on a real PC without a new build.
+fn apply_enabled() -> bool {
+    std::env::var("PCOPTI_APPLY_FIXES").is_ok_and(|v| v == "1")
+}
+
+#[derive(Serialize)]
+pub struct FixResult {
+    fix: String,
+    /// applied | waiting | asked | skipped | failed
+    result: &'static str,
+    message: String,
+}
+
+fn describe(o: Outcome) -> (&'static str, String) {
+    match o {
+        Outcome::Applied { restart } => ("applied", if restart { "Changed and logged. A restart may be needed for it to take effect.".into() } else { "Changed and logged.".into() }),
+        Outcome::Waiting(why) => ("waiting", why.into()),
+        Outcome::Asked(why) => ("asked", why.into()),
+        Outcome::Skipped(why) => ("skipped", why.into()),
+        Outcome::Failed(why) => ("failed", why),
+    }
+}
+
+/// Applies the automatic fixes of the last scan, if the rules still allow them. The rules are run again on the
+/// kept facts, so a scan older than the freshness limit allows nothing. One restore point, every change in the
+/// undo log. Not offered by the screen yet.
+#[tauri::command]
+pub async fn scan_apply_fixes() -> Result<Vec<FixResult>, String> {
+    if !apply_enabled() {
+        return Err("Automatic fixes are not switched on in this version.".into());
+    }
+    let file = {
+        let s = SESSION.lock().unwrap();
+        s.as_ref().ok_or("There is no scan. Run a scan first.")?.file.clone()
+    };
+    crate::blocking(move || {
+        let _guard = crate::WRITE_LOCK.lock().map_err(|_| "Another change is running".to_string())?;
+        // The rules decide again now: facts that have aged out of the freshness window allow nothing.
+        let report = scan::evaluate(&file, now_secs());
+        if report.automatic_fixes.is_empty() {
+            return Ok(Vec::new());
+        }
+        let env = pcopti_win::apply_probe::environment(!crate::watcher::status().running.is_empty());
+        let path = crate::journal_path();
+        // A log that cannot be read is an error, never an empty log.
+        let mut journal = Journal::try_load(&path)?;
+        let mut reg = pcopti_win::winreg_impl::WinRegistry;
+        if journal.settle(&reg)? {
+            journal.save(&path)?;
+        }
+        let out = fixes::run(
+            &report.automatic_fixes,
+            &env,
+            &mut reg,
+            &mut journal,
+            &pcopti_win::now_local(),
+            &mut |j| j.save(&path),
+            &mut || pcopti_win::restore::create("PC-Opti: automatic fixes from a scan"),
+        );
+        journal.save(&path)?;
+        Ok(out.into_iter().map(|(fix, o)| { let (result, message) = describe(o); FixResult { fix, result, message } }).collect())
+    })
+    .await
 }
