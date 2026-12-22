@@ -116,6 +116,33 @@ async fn revert_registry_tweak(id: String) -> Result<usize, String> {
     .await
 }
 
+/// Values that hold a tweak's setting although Lathe has no record of setting them. The screen shows these and
+/// says "Lathe didn't set this, so there is nothing to undo"; a reset is offered only where `default` is set.
+#[tauri::command]
+async fn get_unlogged_tweak(id: String) -> Result<Vec<journal::Unlogged>, String> {
+    blocking(move || {
+        let j = Journal::try_load(&journal_path())?;
+        journal::unlogged(&WinRegistry, &j, &id)
+    })
+    .await
+}
+
+/// Puts the unlogged values of one tweak back to the Windows default, where that default is known. The screen
+/// must first confirm, naming each value that will be replaced. The change is logged and can be undone.
+#[tauri::command]
+async fn reset_tweak_to_default(id: String) -> Result<usize, String> {
+    blocking(move || {
+        let _guard = WRITE_LOCK.lock().map_err(|_| "Another change is running".to_string())?;
+        let path = journal_path();
+        let mut j = Journal::try_load(&path)?;
+        let mut reg = WinRegistry;
+        let result = journal::reset_to_default(&mut reg, &mut j, &id, &pcopti_win::now_local(), &mut |j| j.save(&path));
+        j.save(&path)?;
+        result
+    })
+    .await
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct LogRow {
@@ -462,6 +489,28 @@ async fn open_game_folder(id: String) -> Result<(), String> {
     blocking(move || pcopti_win::launch::open_folder(&scanned_game(&id)?)).await
 }
 
+/// What Lathe's own data files take on disk.
+#[tauri::command]
+async fn get_data_sizes() -> Result<Vec<pcopti_core::retention::Row>, String> {
+    blocking(|| Ok(pcopti_win::retention::report(&journal_path().parent().map(PathBuf::from).unwrap_or_default()))).await
+}
+
+/// How many old log lines and scan snapshots "older than N days" (30, 90, 180 or 365) would remove. Writes nothing.
+#[tauri::command]
+async fn preview_trim(days: u32) -> Result<pcopti_core::retention::Preview, String> {
+    blocking(move || pcopti_win::retention::preview(&journal_path().parent().map(PathBuf::from).unwrap_or_default(), days)).await
+}
+
+/// Removes them, after the screen showed the numbers. Undoable changes and "PC was fine here" snapshots stay.
+#[tauri::command]
+async fn trim_old_data(days: u32) -> Result<pcopti_core::retention::Preview, String> {
+    blocking(move || {
+        let _g = WRITE_LOCK.lock().map_err(|_| "Lathe is busy. Try again.".to_string())?;
+        pcopti_win::retention::trim(&journal_path().parent().map(PathBuf::from).unwrap_or_default(), days)
+    })
+    .await
+}
+
 fn icon_cache_file(g: &FoundGame) -> PathBuf {
     // The exe's size and time are part of the key, so a game update with a new icon is re-read.
     let stamp = std::fs::metadata(std::path::Path::new(&g.install_dir).join(&g.exe))
@@ -625,8 +674,11 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            get_unlogged_tweak, reset_tweak_to_default,
+            history::get_timeline, history::get_since_fine, history::get_reset_tweaks, history::get_history_snapshots, history::mark_fine, history::clear_fine,
             history::get_timeline, history::get_whats_new, history::get_since_fine, history::get_reset_tweaks, history::get_history_snapshots, history::mark_fine, history::clear_fine,
             app_version,
+            get_data_sizes, preview_trim, trim_old_data,
             get_gpu_preferences,
             tray::get_tray_enabled, tray::set_tray_enabled, tray::set_tray_status,
             is_elevated,
