@@ -1,3 +1,5 @@
+import { when } from "@/lib/format"
+import { RowAction } from "@/components/RowAction"
 import { notifications } from "@mantine/notifications"
 import { useEffect, useState } from "react"
 import { Button, Stack, Table, Tabs, Text } from "@mantine/core"
@@ -25,7 +27,7 @@ export function RestoreLog() {
     <Stack gap="lg" maw={1100}>
       <PageHeader
         title="Restore & log"
-        context={points[0] ? `Latest restore point ${points[0].created.slice(5, 16).replace("-", "/")}` : "No restore points yet"}
+        context={points[0] ? `Latest restore point ${when(points[0].created)}` : "No restore points yet"}
         actions={<Button onClick={create} loading={busy}>Create restore point</Button>}
       />
       <Tabs defaultValue="log">
@@ -47,13 +49,13 @@ export function RestoreLog() {
             <Table.Tbody>
               {log.map((l) => (
                 <Table.Tr key={l.id} opacity={l.reverted ? 0.5 : 1}>
-                  <Table.Td c="dimmed">{l.time.slice(5, 16)}</Table.Td>
+                  <Table.Td c="dimmed">{when(l.time)}</Table.Td>
                   <Table.Td>
                     <Text size="sm" truncate="end" title={`${kindLabel[l.area]}: ${l.target}`}>{shortTarget(l.target)}</Text>
                   </Table.Td>
                   <Table.Td><Text size="sm" truncate="end"><Text span c="dimmed">{l.from}</Text> → {l.to}</Text></Table.Td>
                   <Table.Td ta="right">
-                    {l.reverted ? <Text size="sm" c="dimmed">Reverted</Text> : <Button size="xs" variant="subtle" color="gray" onClick={() => revert(l.id)}>Revert</Button>}
+                    {l.reverted ? <Text size="sm" c="dimmed">Reverted</Text> : <RowAction onClick={() => revert(l.id)}>Revert</RowAction>}
                   </Table.Td>
                 </Table.Tr>
               ))}
@@ -74,10 +76,10 @@ export function RestoreLog() {
             <Table.Tbody>
               {points.map((p) => (
                 <Table.Tr key={p.id}>
-                  <Table.Td c="dimmed">{p.created.slice(0, 16)}</Table.Td>
+                  <Table.Td c="dimmed">{when(p.created)}</Table.Td>
                   <Table.Td>{p.description}</Table.Td>
                   <Table.Td ta="right" c="dimmed">{p.sizeMb > 0 ? `${p.sizeMb} MB` : ""}</Table.Td>
-                  <Table.Td ta="right"><Button size="xs" variant="subtle" color="red" onClick={() => setRestoring(p)}>Restore</Button></Table.Td>
+                  <Table.Td ta="right"><RowAction destructive onClick={() => setRestoring(p)}>Restore</RowAction></Table.Td>
                 </Table.Tr>
               ))}
             </Table.Tbody>
@@ -89,7 +91,7 @@ export function RestoreLog() {
         opened={!!restoring}
         onClose={() => setRestoring(null)}
         title="Restore this PC?"
-        description={`Windows restarts and returns system settings to ${restoring?.created.slice(0, 16)} (${restoring?.description}). Your files are not touched; programs installed since then are removed.`}
+        description={`Windows restarts and returns system settings to ${when(restoring?.created ?? "")} (${restoring?.description}). Your files are not touched; programs installed since then are removed.`}
         changes={[]}
         restorePointOption={false}
         danger

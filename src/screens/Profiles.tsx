@@ -1,3 +1,4 @@
+import { day } from "@/lib/format"
 import { useEffect, useState } from "react"
 import { Avatar, Button, Grid, Group, NavLink, Stack, Switch, Text, Title } from "@mantine/core"
 import { PageHeader } from "@/components/PageHeader"
@@ -105,7 +106,7 @@ export function Profiles() {
                   <GameIcon id={game.id} name={game.name} size={48} />
                   <Stack gap={2}>
                     <Title order={2}>{game.name}</Title>
-                    <Text size="sm" c="dimmed">{game.store}{game.lastPlayed ? ` · Last played ${game.lastPlayed.slice(0, 10)}` : ""}</Text>
+                    <Text size="sm" c="dimmed">{game.store}{game.lastPlayed ? ` · Last played ${day(game.lastPlayed)}` : ""}</Text>
                   </Stack>
                 </Group>
                 <Button variant="default" onClick={launch} loading={launching} disabled={running.includes(game.id)}>Launch</Button>

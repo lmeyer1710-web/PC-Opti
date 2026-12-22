@@ -1,3 +1,4 @@
+import { day, when } from "@/lib/format"
 import { useEffect, useMemo, useState } from "react"
 import { Button, Group, Modal, Progress, Select, Stack, Table, Text, TextInput, Tooltip } from "@mantine/core"
 import { Metric } from "@/components/Metric"
@@ -42,7 +43,7 @@ export function Benchmarks() {
     <Stack gap="xl" maw={1100}>
       <PageHeader
         title="Benchmarks"
-        context={baseline && `${list.length} runs · compared with the baseline from ${baseline.when.slice(5, 10).replace("-", "/")}`}
+        context={baseline && `${list.length} runs · compared with the baseline from ${day(baseline.when)}`}
         actions={<>
           <Select aria-label="Game" w={200} data={games} value={game} onChange={(g) => { if (g) { setGame(g); setSel(null) } }} allowDeselect={false} />
           <Button onClick={() => setRecording(true)}>Record a run</Button>
@@ -81,7 +82,7 @@ export function Benchmarks() {
             const d = r.id === baseline?.id ? undefined : pct(r.low1Fps, baseline?.low1Fps)
             return (
               <Table.Tr key={r.id} onClick={() => setSel(r.id)} bg={r.id === current?.id ? "var(--mantine-color-dark-6)" : undefined} style={{ cursor: "pointer" }} aria-selected={r.id === current?.id}>
-                <Table.Td c="dimmed">{r.when.slice(5).replace("-", "/")}</Table.Td>
+                <Table.Td c="dimmed">{when(r.when)}</Table.Td>
                 <Table.Td>
                   <Tooltip label={r.tweaks.length ? r.tweaks.map((id) => names[id] ?? id).join(", ") : "No tweaks applied"}>
                     <Text size="sm" span>{r.label === "baseline" ? "Baseline" : r.label}</Text>

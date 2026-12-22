@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react"
-import { Anchor, AppShell, Badge, Group, NavLink, Stack, Text, Tooltip } from "@mantine/core"
+import { Anchor, AppShell, Badge, Divider, Group, NavLink, Stack, Text, Tooltip } from "@mantine/core"
 import { notifications } from "@mantine/notifications"
+import { Fragment } from "react"
 import { api, onActivity, startUpdateEvents, startWatcherEvents, usingMockData } from "@/lib/api"
 import { ChangelogModal } from "@/components/ChangelogModal"
 import { go, type ScreenId } from "@/lib/nav"
@@ -23,6 +24,9 @@ const screens: { id: ScreenId; label: string; el: () => React.JSX.Element | null
   { id: "restore", label: "Restore & log", el: RestoreLog },
   { id: "settings", label: "Settings", el: SettingsScreen },
 ]
+
+// Grouped by job: check, tune, measure, then the app itself.
+const groups: ScreenId[][] = [["overview", "health"], ["optimizations", "profiles", "fans"], ["benchmarks"], ["restore", "settings"]]
 
 const fromHash = (): ScreenId => {
   const h = window.location.hash.replace("#/", "").split("?")[0]
@@ -70,8 +74,14 @@ export function App() {
         </AppShell.Section>
         <AppShell.Section grow>
           <Stack gap={2}>
-            {screens.map((s) => (
-              <NavLink key={s.id} label={s.label} active={s.id === screen} onClick={() => go(s.id)} variant="light" />
+            {groups.map((ids, i) => (
+              <Fragment key={i}>
+                {i > 0 && <Divider my="xs" />}
+                {ids.map((id) => {
+                  const s = screens.find((x) => x.id === id)!
+                  return <NavLink key={s.id} label={s.label} active={s.id === screen} onClick={() => go(s.id)} variant="light" />
+                })}
+              </Fragment>
             ))}
           </Stack>
         </AppShell.Section>

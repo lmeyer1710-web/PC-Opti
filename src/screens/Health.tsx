@@ -1,3 +1,4 @@
+import { RowAction } from "@/components/RowAction"
 import { useEffect, useRef, useState } from "react"
 import { Alert, Anchor, Button, Collapse, Popover, Stack, Table, Text } from "@mantine/core"
 import { useDisclosure } from "@mantine/hooks"
@@ -144,11 +145,11 @@ function QuickCheck({ onFullScan }: { onFullScan?: () => void }) {
                 </Table.Td>
                 <Table.Td w="18%"><SeverityBadge severity={f.severity} /></Table.Td>
                 <Table.Td ta="right">
-                  {f.fixKind === "auto" && <Button size="xs" variant="default" onClick={() => setFixing([f])}>Fix</Button>}
-                  {f.fixKind === "bios" && <Button size="xs" variant="subtle" onClick={() => setBios(f)}>BIOS steps</Button>}
+                  {f.fixKind === "auto" && <RowAction onClick={() => setFixing([f])}>Fix</RowAction>}
+                  {f.fixKind === "bios" && <RowAction onClick={() => setBios(f)}>BIOS steps</RowAction>}
                   {f.fixKind === "manual" && (
                     <Popover width={300} position="bottom-end">
-                      <Popover.Target><Button size="xs" variant="subtle">How to fix</Button></Popover.Target>
+                      <Popover.Target><Button size="xs" variant="default">How to fix</Button></Popover.Target>
                       <Popover.Dropdown><Text size="sm">{f.fix}</Text></Popover.Dropdown>
                     </Popover>
                   )}

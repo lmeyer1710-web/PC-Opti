@@ -29,6 +29,9 @@ The UI is built from **stock Mantine components**. This file sets the rules for 
 - At most **one filled (primary) button per screen**. Everything else is `default`, `subtle` or an `Anchor`.
 - Each screen shows its **3–5 most important numbers**. Everything else goes behind an expanding row, a `Collapse` link, a tooltip, or another screen that you reach by clicking the number it relates to.
 - Hierarchy comes from size, weight and space, not containers. No cards or boxes around sections. Use table row borders and `Divider` only where they separate things you act on.
+- Navigation is grouped by job with a divider between groups: check, tune, measure, then the app itself. No group labels.
+- A screen with a long list that needs selecting shows its primary action in a bar fixed to the bottom once something is selected, so it is never scrolled away. That bar then holds the screen's one primary button.
+- Dates are written one way: `18 Dec` or `18 Dec, 02:10` (`src/lib/format.ts`).
 - Content is capped at 1100px wide (720px for Settings).
 
 ## 4. Writing
@@ -71,6 +74,7 @@ Each automatic fix then appears on Health check under "Fixed automatically" with
 | `TrendChart` | A quiet line chart: thin lines, horizontal grid, no dots, no animation |
 | `ChangeList` | The exact settings an action touches; long registry paths shorten, and the full path shows on hover |
 | `ChangeDialog` | Confirmation for anything that writes |
+| `RowAction` | The one look for an action at the end of a table row: a small bordered button, red-tinted only for restoring the whole system |
 | `SettingRow` | A label, an optional hint, and a control |
 | `SeverityBadge`, `RiskBadge` | Plain-word status |
 | `FindingBadge`, `OpinionBadge`, `VerdictBadge` | Scan states. A rule finding has a filled dot; Claude's opinion is outlined with no dot |

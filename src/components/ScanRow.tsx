@@ -1,5 +1,6 @@
+import { RowAction } from "@/components/RowAction"
 import { Fragment, type ReactNode } from "react"
-import { Button, Checkbox, Group, List, Stack, Table, Text, Title, UnstyledButton } from "@mantine/core"
+import { Checkbox, Group, List, Stack, Table, Text, Title, UnstyledButton } from "@mantine/core"
 import { ChevronDown, ChevronRight } from "lucide-react"
 
 export interface RowPart { head: string; items: string[] }
@@ -40,7 +41,7 @@ export function ScanRow({ row, open, onToggle }: { row: RowModel; open: boolean;
         </Table.Td>
         <Table.Td w={170}>{row.badge}</Table.Td>
         <Table.Td w={130} ta="right">
-          {row.action && <Button size="xs" variant="subtle" aria-label={row.action.aria} onClick={row.action.onClick}>{row.action.label}</Button>}
+          {row.action && <RowAction aria-label={row.action.aria} onClick={row.action.onClick}>{row.action.label}</RowAction>}
         </Table.Td>
       </Table.Tr>
       {open && (
