@@ -469,7 +469,6 @@ const health: HealthFinding[] = [
       { kind: "registry", target: "HKLM\\...\\Run\\SignalRgb", from: "Enabled", to: "Disabled" },
       { kind: "registry", target: "HKCU\\...\\Run\\Spotify", from: "Enabled", to: "Disabled" },
     ] },
-  { id: "hvci", area: "Windows", check: "Memory Integrity", severity: "info", detail: "On. Protects against bad drivers; can cost 1-5% FPS.", fix: "Microsoft recommends leaving it on; turning it off is your call.", fixKind: "manual" },
   { id: "wifi", area: "Network", check: "Connection", severity: "ok", detail: "Wired, 2.5 Gbps. Router 1 ms, internet 14 ms, no loss.", fix: "" },
 ]
 
