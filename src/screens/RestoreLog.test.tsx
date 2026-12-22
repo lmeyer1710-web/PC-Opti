@@ -1,4 +1,4 @@
-import { screen } from "@testing-library/react"
+import { fireEvent, screen } from "@testing-library/react"
 import { describe, expect, it } from "vitest"
 import { render } from "@/test/render"
 import { RestoreLog } from "./RestoreLog"
@@ -8,5 +8,13 @@ describe("Restore & log", () => {
     render(<RestoreLog />)
     expect(await screen.findByText("Hardware-accelerated GPU scheduling")).toBeTruthy()
     expect(screen.getByText(/Mouse.MouseSpeed/)).toBeTruthy()
+  })
+  it("opens the normal change dialog from Reapply instead of changing anything", async () => {
+    render(<RestoreLog />)
+    fireEvent.click(await screen.findByRole("tab", { name: "Timeline" }))
+    expect(await screen.findByText("Sample data, not from this PC")).toBeTruthy()
+    fireEvent.click(await screen.findByRole("button", { name: "Reapply" }))
+    expect(await screen.findByText("Reapply Hardware-accelerated GPU scheduling")).toBeTruthy()
+    expect(screen.getByLabelText("Create restore point first")).toBeTruthy()
   })
 })

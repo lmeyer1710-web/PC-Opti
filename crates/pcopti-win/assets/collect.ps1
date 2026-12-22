@@ -473,6 +473,13 @@ $Collectors['crash.config'] = {
   } catch { Add-Fact 'crash.config.page_files' $null (Get-FailState $_) $src 'send' }
 }
 
+# How long each Windows start took, from Windows' own startup timing (milliseconds). Only the times are read.
+$Collectors['boot'] = {
+  Add-EventGroup 'boot.time' 'Microsoft-Windows-Diagnostics-Performance/Operational' 'Microsoft-Windows-Diagnostics-Performance' 100 'send' {
+    param($d) Select-Fields $d 'BootTime', 'MainPathBootTime', 'BootPostBootTime'
+  }
+}
+
 $Collectors['wifi.adapters'] = {
   $src = 'cim:MSFT_NetAdapter'
   try { $all = @(Get-NetAdapter) }
@@ -638,6 +645,37 @@ $Collectors['net.context'] = {
   }
 }
 
+# What an NVIDIA card says about slowing itself down, at the moment of the scan. Read through nvidia-smi, which
+# ships with the driver. This is one snapshot, not a history; the rule says so. Other makes are "unsupported".
+$Collectors['gpu.throttle'] = {
+  $src = 'api:nvidia-smi'
+  $smi = $null
+  foreach ($c in @((Join-Path $WinDir 'System32\nvidia-smi.exe'), (Join-Path $env:ProgramFiles 'NVIDIA Corporation\NVSMI\nvidia-smi.exe'))) {
+    if ($c -and (Test-Path -LiteralPath $c)) { $smi = $c; break }
+  }
+  if ($null -eq $smi) { Add-Fact 'gpu.throttle#nvidia-1' $null 'unsupported' $src 'send' $null 'no_nvidia_smi'; return }
+  # Newer drivers call the fields clocks_event_reasons, older ones clocks_throttle_reasons.
+  $lines = $null
+  foreach ($prefix in 'clocks_event_reasons', 'clocks_throttle_reasons') {
+    $fields = ('index', "$prefix.gpu_idle", "$prefix.sw_power_cap", "$prefix.hw_thermal_slowdown", "$prefix.sw_thermal_slowdown", "$prefix.hw_power_brake_slowdown", "$prefix.applications_clocks_setting") -join ','
+    $out = & $smi "--query-gpu=$fields" '--format=csv,noheader,nounits' 2>$null
+    if ($LASTEXITCODE -eq 0 -and $out) { $lines = @($out); break }
+  }
+  if ($null -eq $lines) { Add-Fact 'gpu.throttle#nvidia-1' $null 'error' $src 'send' $null 'query_failed'; return }
+  # One reason code for each column, in the order of the query above. Only an exact "Active" counts.
+  $codes = 'idle', 'power_cap', 'thermal_hw', 'thermal_sw', 'power_brake', 'app_clocks'
+  foreach ($line in $lines) {
+    $col = @(([string]$line).Split(',') | ForEach-Object { $_.Trim() })
+    if ($col.Count -ne 7 -or $col[0] -notmatch '^\d{1,2}$') { continue }
+    $id = 'gpu.throttle#nvidia-' + ([int]$col[0] + 1)
+    $answers = @($col[1..6] | Where-Object { $_ -eq 'Active' -or $_ -eq 'Not Active' })
+    if ($answers.Count -eq 0) { Add-Fact $id $null 'unsupported' $src 'send' $null 'not_reported'; continue }
+    $active = New-Object Collections.ArrayList
+    for ($i = 0; $i -lt 6; $i++) { if ($col[$i + 1] -eq 'Active') { [void]$active.Add($codes[$i]) } }
+    Add-Fact $id ([string[]]$active.ToArray()) 'ok' $src 'send' (Format-Utc ([datetime]::UtcNow))
+  }
+}
+
 # ---------------------------------------------------------------------------------------------
 # Main part
 # ---------------------------------------------------------------------------------------------
@@ -718,8 +756,10 @@ $Owns = @{
   'crash.events' = @('crash.unclean_restart', 'crash.bugcheck', 'crash.suspected_driver', 'crash.dump_problem', 'hw.thermal_shutdown', 'crash.unexpected_shutdown', 'crash.planned_shutdown', 'crash.dump_setup_failed', 'crash.dump_write_failed', 'hw.whea#*', 'gpu.timeout', 'gpu.driver_event#*', 'app.crash', 'app.hang', 'disk.event#*')
   'crash.files' = @('crash.dump_count', 'crash.dump#*', 'crash.full_dump_present', 'gpu.live_report_count')
   'crash.config' = @('crash.config.*', 'gpu.config.*', 'driver.verifier.drivers')
+  'boot' = @('boot.time')
   'wifi.adapters' = @('wifi.adapter_count', 'wifi.adapter.*', 'net.virtual_adapters')
   'wifi.events' = @('wifi.connected', 'wifi.connect_failed', 'wifi.disconnected', 'wifi.security_event#*', 'wifi.excluded_other_interface', 'wifi.limited_connectivity', 'wifi.adapter_reset', 'wifi.driver_installed')
+  'gpu.throttle' = @('gpu.throttle#*')
   'net.context' = @('power.*', 'net.dhcp_problem', 'net.dns_timeout', 'svc.start#*', 'wifi.power_plan_saving#*')
 }
 
