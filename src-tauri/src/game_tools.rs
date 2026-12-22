@@ -12,7 +12,7 @@ fn path() -> PathBuf {
 
 fn store() -> &'static Mutex<ToolStore> {
     static STORE: OnceLock<Mutex<ToolStore>> = OnceLock::new();
-    STORE.get_or_init(|| Mutex::new(std::fs::read_to_string(path()).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()))
+    STORE.get_or_init(|| Mutex::new(std::fs::read_to_string(path()).ok().and_then(|s| serde_json::from_str::<ToolStore>(&s).ok()).unwrap_or_default().sanitized()))
 }
 
 fn save(s: &ToolStore) -> Result<(), String> {
@@ -56,6 +56,9 @@ pub fn remove(id: &str) -> Result<(), String> {
 /// Starts a saved tool for a game. The game is checked again for anti-cheat at this moment.
 pub fn launch(id: &str, game: &FoundGame) -> Result<(), String> {
     let tool = lock().get(id).cloned().ok_or("That tool is not on the list.")?;
+    if !tool.is_sound() {
+        return Err("That tool's entry is not valid, so Lathe will not start it.".into());
+    }
     if tool.game_id != game.id {
         return Err("That tool belongs to another game.".into());
     }

@@ -39,7 +39,32 @@ fn valid_path(p: &str) -> bool {
         && !p.contains('/')
 }
 
+impl GameTool {
+    /// The same rules `add` applies, for a tool read back from the file (which a person may have edited by hand).
+    pub fn is_sound(&self) -> bool {
+        let n = self.name.chars().count();
+        n > 0 && n <= 60 && plain(&self.name) && self.name == self.name.trim()
+            && valid_path(&self.path)
+            && self.args.chars().count() <= 300 && plain(&self.args)
+            && !self.game_id.is_empty()
+            && self.id.strip_prefix("tool-").is_some_and(|d| d.parse::<u64>().is_ok())
+    }
+}
+
 impl ToolStore {
+    /// What is left of a stored list after every tool is checked again: unsound tools, repeated ids, repeats of the
+    /// same path and arguments for a game, and anything beyond the per-game limit are dropped.
+    pub fn sanitized(self) -> ToolStore {
+        let mut out = ToolStore::default();
+        for t in self.tools {
+            let dup = out.tools.iter().any(|o| o.id == t.id || (o.game_id == t.game_id && o.path.eq_ignore_ascii_case(&t.path) && o.args == t.args));
+            if t.is_sound() && !dup && out.for_game(&t.game_id).len() < MAX_PER_GAME {
+                out.tools.push(t);
+            }
+        }
+        out
+    }
+
     pub fn for_game(&self, game_id: &str) -> Vec<&GameTool> {
         self.tools.iter().filter(|t| t.game_id == game_id).collect()
     }
@@ -129,6 +154,24 @@ mod tests {
         assert!(add(&mut s, "g", "x", "C:\\t.exe", "line\nbreak").is_err());
         assert!(add(&mut s, "g", "x", "C:\\t.exe", &"a".repeat(301)).is_err());
         assert!(add(&mut s, "g", "x", "C:\\t.exe", &"a".repeat(300)).is_ok());
+    }
+
+    #[test]
+    fn a_hand_edited_store_keeps_only_sound_tools() {
+        let t = |id: &str, path: &str, args: &str| GameTool { id: id.into(), game_id: "g".into(), name: "x".into(), path: path.into(), args: args.into() };
+        let store = ToolStore { tools: vec![
+            t("tool-1", "C:\\ok\\a.exe", ""),
+            t("tool-2", "\\\\server\\share\\a.exe", ""),
+            t("tool-3", "C:\\ok\\run.bat", ""),
+            t("tool-4", "C:\\ok\\b.exe", "a\nb"),
+            t("tool-5", "C:\\ok\\..\\c.exe", ""),
+            t("tool-1", "C:\\ok\\d.exe", ""),
+            t("evil", "C:\\ok\\e.exe", ""),
+            t("tool-6", "c:\\OK\\A.exe", ""),
+        ] };
+        let kept = store.sanitized();
+        assert_eq!(kept.tools.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), vec!["tool-1"]);
+        assert!(!t("tool-9", "\\\\s\\h\\a.exe", "").is_sound());
     }
 
     #[test]
