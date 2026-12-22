@@ -9,6 +9,9 @@ import { sampleBackups, sampleUpgrades, type GameUpgrade, type UpgradeBackup } f
 import { scenarioParam } from "@/lib/nav"
 import { sampleGameSaves, sampleSaveStatus, sampleTools, type GameSaves, type GameTool, type SaveBackup, type SaveListStatus } from "@/lib/gameExtras"
 
+export { toAppError } from "@/lib/appError"
+export type { AppError, ErrorCode } from "@/lib/appError"
+
 export type Risk = "low" | "medium" | "high"
 export type TweakStatus = "applied" | "not-applied" | "unavailable"
 export type Category = "Power" | "GPU / NVIDIA" | "CPU / AMD" | "Network" | "Windows services" | "Visual effects"

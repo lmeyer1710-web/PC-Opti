@@ -97,6 +97,9 @@ def main():
          "12 of 14 reported by the driver, and the adapter reset itself", "Same drops with no second sign")
     scan("rules/wifi.driver-drops/near-miss-2", [drops([(12 * i + 5, USER) for i in range(12)] + [(30.5, DRIVER), (60.5, DRIVER)]), reset([5, 17, 29])], [],
          "Adapter resets, but only 2 of 14 drops reported by the driver")
+    scan("rules/hw.whea-corrected/fires-mixed-ids", [whea(17, [10]), whea(19, [20]), whea(47, [50])], [("hw.whea-corrected", ["hw.whea#17", "hw.whea#19", "hw.whea#47"])],
+         "One each of 17, 19 and 47 is three corrected errors in a week")
+    scan("rules/hw.whea-corrected/near-miss-2", [whea(19, [10]), whea(47, [20])], [], "Two corrected errors (19 and 47): below the threshold")
     for n in (20, 46): scan(f"rules/hw.whea-fatal/fires-{n}", [whea(n, [40])], [("hw.whea-fatal", [f"hw.whea#{n}@0"])], f"WHEA {n} is fatal too")
     rule("wifi.after-sleep", [drops(after), resumes(awake)], [drops(later), resumes(awake)], ["wifi.disconnected", "power.resume"],
          "8 of 10 within 2 minutes of waking", "Same drops, 5 hours after waking")
@@ -219,7 +222,7 @@ def check():
             "crash.bugcheck": recs("crash.bugcheck") or [1 for _, x in k41 if x.get("BugcheckCode", "0") != "0"], "crash.power-loss": len(loss) >= 2, "crash.freeze": len(froze) >= 2,
             "disk.health": any((k.startswith("disk.health#") and v["value"] in ("Warning", "Unhealthy")) or (k.startswith("disk.media_errors#") and (v["value"] or 0) > 0) or (k.startswith("disk.wear#") and (v["value"] or 0) >= 90) for k, v in F.items()),
             "crash.no-evidence": val("crash.config.dump_type") == 0, "hw.whea-fatal": any(recs(f"hw.whea#{n}") for n in (18, 20, 46)),
-            "hw.whea-corrected": len([a for a, _ in recs("hw.whea#17", 7) if not timedelta(0) <= (NOW - a) - boot <= H / 60]) >= 3,
+            "hw.whea-corrected": len([a for n in (17, 19, 47) for a, _ in recs(f"hw.whea#{n}", 7) if not timedelta(0) <= (NOW - a) - boot <= H / 60]) >= 3,
             "gpu.hang": len(recs("gpu.timeout", 7)) >= 3, "gpu.throttle": any(k.startswith("gpu.throttle#") and v["state"] == "ok" and set(v["value"]) & {"thermal_hw", "thermal_sw", "power_brake"} for k, v in F.items()), "gpu.tdr-override": val("gpu.config.tdr_delay") is not None,
             "wifi.driver-drops": most([1 for _, x in dr if x["ReasonCode"] in ("229378", "229387", "229388", "229391")]) and bool(rose() or recs("wifi.adapter_reset")), "wifi.after-sleep": most(slept),
             "wifi.power-saving": val("wifi.adapter.power_off_allowed#adapter-1") == "Enabled" and most(slept), "wifi.new-driver": rose(),
