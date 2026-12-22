@@ -190,3 +190,19 @@ fn nothing_about_a_local_only_fact_is_sent_anywhere() {
         }
     }
 }
+
+#[test]
+fn hostile_fields_in_a_facts_file_never_reach_the_ai_input() {
+    let (mut file, exp) = load("pcs/gpu-and-disk.json");
+    let now = parse_time(exp["now"].as_str().unwrap()).unwrap();
+    let mut hostile = json!({"id": "wifi.disconnected", "state": "ok", "source": "test:invented", "readAt": "2026-12-22T12:00:00Z", "observedAt": null, "privacy": "send", "policy": null, "note": null});
+    hostile["value"] = json!({"count": 1, "truncated": false, "first": null, "last": null, "UserProfile": "C:\\Users\\Louis",
+        "records": [{"at": "2026-12-21T22:05:10Z", "eventId": 8003, "data": {"ReasonCode": "3", "SSID": "LouisHomeWiFi", "Owner": "Louis Meyer"}}]});
+    file.facts.push(serde_json::from_value(hostile).unwrap());
+    let report = evaluate(&file, now);
+    let text = build_input(&file, &report, now, &catalog(), "").unwrap().to_json();
+    for gone in ["LouisHomeWiFi", "Louis Meyer", "UserProfile", "C:\\\\Users"] {
+        assert!(!text.contains(gone), "{gone} reached the AI input");
+    }
+    assert!(text.contains("wifi.disconnected") && text.contains("ReasonCode"));
+}
