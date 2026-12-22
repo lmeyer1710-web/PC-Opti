@@ -83,7 +83,12 @@ fn stamp(taken_at: &str) -> Result<String, String> {
     Ok(format!("{}-{}", &d[..8], &d[8..14]))
 }
 
+/// Shown next to backup and restore: copies are new files, so their "modified" dates are the time of the copy.
+pub const TIMES_NOTE: &str = "Copied files get the date of the copy as their modified time. Their contents are identical.";
+
 /// A source must be a full path with real folders in it: not a drive root, not a whole profile, no `..`.
+/// This checks only the shape (at least three folders deep). A broad folder such as Documents passes it, so the
+/// caller must take sources from the save locator, which refuses those, and never from free text.
 pub fn check_source(p: &Path) -> Result<(), String> {
     if !p.is_absolute() {
         return Err(format!("{} is not a full path", p.display()));
@@ -179,8 +184,15 @@ fn hash_file(p: &Path) -> Result<String, String> {
     Ok(h.finalize().iter().map(|b| format!("{b:02x}")).collect())
 }
 
+/// Whether `child` is `parent` or below it. Windows paths are not case-sensitive, so neither is this; a link in
+/// either path is resolved first when it can be, so a junction cannot hide an overlap.
 fn inside(child: &Path, parent: &Path) -> bool {
-    child.starts_with(parent)
+    fn parts(p: &Path) -> Vec<String> {
+        let p = fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+        p.components().filter(|c| !matches!(c, Component::RootDir | Component::CurDir)).map(|c| c.as_os_str().to_string_lossy().to_lowercase().trim_start_matches("\\\\?\\").to_string()).collect()
+    }
+    let (c, p) = (parts(child), parts(parent));
+    c.len() >= p.len() && c[..p.len()] == p[..]
 }
 
 /// Where a source's file sits on disk.
@@ -201,7 +213,11 @@ fn backup_kind(game: &str, sources: &[PathBuf], dest_root: &Path, taken_at: &str
             return Err(format!("The backup folder and {} overlap, so nothing was copied.", s.display()));
         }
     }
-    preview(sources)?;
+    let seen = preview(sources)?;
+    if seen.files == 0 {
+        let why = if seen.skipped_links > 0 { "it is a link, which Lathe does not follow" } else { "nothing was found there" };
+        return Err(format!("Nothing was backed up: {why}."));
+    }
     let name = if kind == "manual" { stamp(taken_at)? } else { format!("{}-{kind}", stamp(taken_at)?) };
     let dir = dest_root.join(slug(game)).join(&name);
     if dir.exists() {
@@ -298,6 +314,9 @@ pub fn restore(dest_root: &Path, game: &str, dir_name: &str, current_sources: &[
     }
     for t in &targets {
         check_source(t)?;
+        if is_link(t) {
+            return Err(format!("{} is a link, so Lathe did not write into it and nothing was restored.", t.display()));
+        }
     }
     for f in &note.files {
         if f.source >= targets.len() || !safe_rel(&f.rel) {
@@ -310,7 +329,13 @@ pub fn restore(dest_root: &Path, game: &str, dir_name: &str, current_sources: &[
     }
     // Keep what is there now, so this restore can itself be undone.
     let existing: Vec<PathBuf> = current_sources.iter().filter(|c| fs::symlink_metadata(c).is_ok()).cloned().collect();
-    let safety = if existing.is_empty() { None } else { Some(backup_kind(game, &existing, dest_root, now, "before-restore")?).map(|_| format!("{}-before-restore", stamp(now).unwrap_or_default())) };
+    let has_files = preview(&existing).map(|p| p.files > 0).unwrap_or(false);
+    let safety = if existing.is_empty() || (!has_files && preview(&existing).is_ok()) {
+        None
+    } else {
+        backup_kind(game, &existing, dest_root, now, "before-restore").map_err(|e| format!("The saves in the game's folder now could not be kept first ({e}), so nothing was restored."))?;
+        Some(format!("{}-before-restore", stamp(now).unwrap_or_default()))
+    };
     for f in &note.files {
         let target_source = targets[f.source];
         let to = on_disk(target_source, &f.rel);
@@ -546,5 +571,48 @@ mod tests {
         let r = backup("My Game", &[d.saves.clone()], &d.backups, "garbage");
         assert!(r.is_err());
         assert_eq!(fs::read_dir(d.backups.join("my-game")).unwrap().count(), before);
+    }
+
+    #[test]
+    fn the_overlap_check_ignores_case_and_a_folder_of_the_same_name() {
+        let d = Dirs::new();
+        let upper = PathBuf::from(d.saves.to_string_lossy().to_uppercase());
+        // On a case-sensitive disk the upper-case path does not exist; the comparison still treats it as the same folder.
+        assert!(inside(&upper.join("backups"), &d.saves));
+        assert!(inside(&d.saves, &upper));
+        assert!(!inside(&d.backups, &d.saves));
+    }
+
+    #[test]
+    fn a_save_folder_that_is_only_a_link_is_an_error_not_an_empty_backup() {
+        let d = Dirs::new();
+        let missing = d.root.join("nowhere/at/all");
+        let e = backup("g", &[missing], &d.backups, T1).unwrap_err();
+        assert!(e.contains("Nothing was backed up"), "{e}");
+        #[cfg(unix)]
+        {
+            let link = d.root.join("linked/save/dir");
+            fs::create_dir_all(link.parent().unwrap()).unwrap();
+            std::os::unix::fs::symlink(&d.saves, &link).unwrap();
+            let e = backup("g", &[link.clone()], &d.backups, T1).unwrap_err();
+            assert!(e.contains("link"), "{e}");
+            backup("g", &[d.saves.clone()], &d.backups, T1).unwrap();
+            // The save folder is later swapped for a link to somewhere else: restore must not write through it.
+            let moved = d.root.join("moved-saves");
+            fs::rename(&d.saves, &moved).unwrap();
+            std::os::unix::fs::symlink(&moved, &d.saves).unwrap();
+            let e = restore(&d.backups, "g", "20261222-070000", &[d.saves.clone()], T2).unwrap_err();
+            assert!(e.contains("link"), "{e}");
+        }
+    }
+
+    #[test]
+    fn a_broad_but_deep_enough_folder_passes_the_shape_check_so_the_caller_must_use_the_locator() {
+        assert!(check_source(Path::new("/home/user/Documents")).is_ok(), "documented limit: shape only");
+    }
+
+    #[test]
+    fn the_copy_note_says_modified_times_change() {
+        assert!(TIMES_NOTE.contains("modified"));
     }
 }
