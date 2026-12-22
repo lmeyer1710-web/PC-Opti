@@ -38,6 +38,7 @@ pub struct PageFile {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PageFileView {
+    /// The RAM Windows can use (some installed RAM is reserved), so the screen says "RAM Windows can use".
     pub ram_bytes: u64,
     pub commit_used: u64,
     pub commit_limit: u64,
