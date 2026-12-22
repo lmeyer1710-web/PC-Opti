@@ -280,6 +280,12 @@ async fn get_power_plan() -> Result<pcopti_core::power_plan::PowerPlanView, Stri
     blocking(pcopti_win::power_plan::read).await
 }
 
+/// How full the graphics card's memory is across the whole PC. Read-only; never one program's counter.
+#[tauri::command]
+async fn get_vram() -> Result<pcopti_core::vram::VramView, String> {
+    blocking(pcopti_win::vram::read).await
+}
+
 /// The scanned games, scanning once if that has not happened yet.
 fn games_scanned() -> Result<Vec<FoundGame>, String> {
     if scanned().lock().unwrap_or_else(|e| e.into_inner()).is_none() {
@@ -600,6 +606,7 @@ pub fn run() {
             get_shader_cache,
             get_game_upgrades,
             get_power_plan,
+            get_vram,
             get_upgrade_backups,
             apply_upgrade,
             restore_upgrade,
