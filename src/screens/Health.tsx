@@ -9,13 +9,12 @@ import { PageHeader } from "@/components/PageHeader"
 import { SeverityBadge } from "@/components/Severity"
 import { api, isTauri, type HealthFinding, type Severity } from "@/lib/api"
 import { ClaudePreview } from "@/components/ClaudePreview"
-import { PreviewNotice } from "@/components/PreviewNotice"
 import { ScanOptions } from "@/components/ScanOptions"
 import { ScanProgress } from "@/components/ScanProgress"
 import { ScanResults } from "@/components/ScanResults"
 import { StepsDialog } from "@/components/StepsDialog"
 import { focusParam, go } from "@/lib/nav"
-import { getAutoFixLevel, setAutoFixLevel, stepNames, type AutoFixLevel, type Opinion, type ScanFinding, type ScanOptions as Options, type ScanReport } from "@/lib/scan"
+import { stepNames, type AutoFixLevel, type Opinion, type ScanFinding, type ScanOptions as Options, type ScanReport } from "@/lib/scan"
 
 const order: Severity[] = ["problem", "warn", "info"]
 
@@ -23,11 +22,14 @@ type Mode = "quick" | "options" | "scanning" | "results"
 
 export function Health() {
   const [mode, setMode] = useState<Mode>("quick")
-  const previewOnly = isTauri()
-  const [keySaved, setKeySaved] = useState<boolean | null>(previewOnly ? null : true)
-  useEffect(() => { if (previewOnly) api.getClaudeKeyStatus().then(setKeySaved, () => setKeySaved(false)) }, [previewOnly])
-  const [savedLevel, setLevel] = useState<AutoFixLevel>(getAutoFixLevel)
-  const level: AutoFixLevel = isTauri() ? "off" : savedLevel
+  const desktop = isTauri()
+  // In the desktop app the key is really stored, so its state has to be asked for; the browser sample always has one.
+  const [keySaved, setKeySaved] = useState<boolean | null>(desktop ? null : true)
+  useEffect(() => { if (desktop) api.getClaudeKeyStatus().then(setKeySaved, () => setKeySaved(false)) }, [desktop])
+  // The saved choice lives in the app itself on the desktop, so it is asked for there.
+  const [level, setLevel] = useState<AutoFixLevel | null>(null)
+  // Until the saved choice is known nothing is shown as chosen; if it cannot be read, the safe choice is shown.
+  useEffect(() => { api.getScanLevel().then(setLevel, () => setLevel("ask")) }, [])
   const [report, setReport] = useState<ScanReport | null>(null)
   const [scan, setScan] = useState<{ steps: string[]; current: number; waiting?: string } | null>(null)
   const [preview, setPreview] = useState<{ text: string; answer: (send: boolean) => void } | null>(null)
@@ -36,7 +38,7 @@ export function Health() {
   const abort = useRef<AbortController | null>(null)
   const lastOptions = useRef<Options | null>(null)
 
-  const changeLevel = (l: AutoFixLevel) => { setLevel(l); setAutoFixLevel(l) }
+  const changeLevel = (l: AutoFixLevel) => { setLevel(l); api.setScanLevel(l).catch((e) => notifications.show({ color: "red", message: String(e) })) }
   const startScan = async (o: Options) => {
     lastOptions.current = o
     abort.current = new AbortController()
@@ -59,10 +61,9 @@ export function Health() {
   if (mode !== "quick") {
     return (
       <Stack gap="xl" maw={1100}>
-        {previewOnly && (mode === "results" || mode === "options") && <PreviewNotice />}
         {mode === "results" && report ? (
           <ScanResults
-            report={report} level={level}
+            report={report} level={level ?? "ask"}
             onReview={setReviewing}
             onRescan={() => setMode("options")}
             onUndo={async (id) => setReport(await api.undoScanFix(id))}
@@ -77,7 +78,7 @@ export function Health() {
         ) : (
           <>
             <PageHeader title="Health check" context={mode === "scanning" ? (scan && scan.steps[scan.current] === "Safe fixes" ? "Applying safe fixes. Each one is logged." : "Scanning. You can keep using your PC.") : "A full scan looks for what's behind crashes, Wi-Fi drops and wrong settings."} actions={<Button variant="default" onClick={() => (mode === "scanning" ? cancelScan() : setMode("quick"))}>{mode === "scanning" ? "Cancel" : "Back to quick check"}</Button>} />
-            {mode === "options" && keySaved !== null && <ScanOptions key={String(keySaved)} level={level} onLevelChange={changeLevel} onStart={startScan} claudeAvailable={keySaved} previewOnly={previewOnly} />}
+            {mode === "options" && keySaved !== null && level !== null && <ScanOptions key={String(keySaved)} level={level} onLevelChange={changeLevel} onStart={startScan} claudeAvailable={keySaved} />}
             {mode === "scanning" && scan && <ScanProgress steps={scan.steps} current={scan.current} waiting={scan.waiting} onCancel={cancelScan} />}
           </>
         )}
@@ -87,7 +88,8 @@ export function Health() {
           opened={!!reviewing}
           onClose={() => setReviewing(null)}
           title={`Review ${reviewing?.length === 1 ? "1 fix" : `${reviewing?.length ?? 0} fixes`}`}
-          description="These are all the settings that will change. Each one is logged and can be undone."
+          description={`These are all the settings that will change. Each one is logged and can be undone.${isTauri() ? " A restore point is made first." : ""}${reviewing?.some((f) => f.restart) ? " Some changes only take effect after you restart Windows." : ""}`}
+          restorePointOption={!isTauri()}
           changes={reviewing?.flatMap((f) => f.changes) ?? []}
           confirmLabel={`Apply ${reviewing?.length === 1 ? "1 fix" : `${reviewing?.length ?? 0} fixes`}`}
           onConfirm={async (opts) => { setReport(await api.applyScanFixes((reviewing ?? []).map((f) => f.id), opts)) }}

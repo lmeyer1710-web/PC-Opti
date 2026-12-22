@@ -13,7 +13,9 @@ interface Props {
 export function TrendChart({ data, series, unit, height = 220, yDomain, label }: Props) {
   return (
     <LineChart
+      role="img"
       aria-label={label}
+      lineChartProps={{ accessibilityLayer: false }}
       h={height}
       data={data}
       dataKey="i"

@@ -5,6 +5,7 @@ import { Fragment } from "react"
 import { api, onActivity, startUpdateEvents, startWatcherEvents, usingMockData } from "@/lib/api"
 import { Reveal } from "@/components/Reveal"
 import { ChangelogModal } from "@/components/ChangelogModal"
+import { WelcomeDialog } from "@/components/WelcomeDialog"
 import { go, type ScreenId } from "@/lib/nav"
 import { Overview } from "@/screens/Overview"
 import { Health } from "@/screens/Health"
@@ -70,6 +71,7 @@ export function App() {
   return (
     <>
     <ChangelogModal />
+    <WelcomeDialog />
     <AppShell navbar={{ width: 216, breakpoint: 0 }} padding="xl">
       <AppShell.Navbar p="sm">
         <AppShell.Section>
@@ -82,7 +84,7 @@ export function App() {
                 {i > 0 && <Divider my="xs" />}
                 {ids.map((id) => {
                   const s = screens.find((x) => x.id === id)!
-                  return <NavLink key={s.id} label={s.label} active={s.id === screen} onClick={() => go(s.id)} variant="light" />
+                  return <NavLink key={s.id} label={s.label} href={`#/${s.id}`} aria-current={s.id === screen ? "page" : undefined} active={s.id === screen} variant="light" />
                 })}
               </Fragment>
             ))}

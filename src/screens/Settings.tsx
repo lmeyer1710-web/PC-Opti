@@ -2,9 +2,10 @@ import { useEffect, useRef, useState } from "react"
 import { Button, Divider, Group, List, Modal, NativeSelect, NumberInput, PasswordInput, SegmentedControl, Stack, Switch, Text, Title } from "@mantine/core"
 import { PageHeader } from "@/components/PageHeader"
 import { SettingRow } from "@/components/SettingRow"
-import { api, isTauri, type Settings, type UpdateStatus } from "@/lib/api"
+import { api, type Settings, type UpdateStatus } from "@/lib/api"
 import { getMotionSetting, setMotionSetting } from "@/lib/motion"
-import { getAutoFixLevel, LEVEL_HINT, setAutoFixLevel, type AutoFixLevel } from "@/lib/scan"
+import { notifications } from "@mantine/notifications"
+import { LEVEL_HINT, type AutoFixLevel } from "@/lib/scan"
 
 /** Settings save themselves; a notification confirms each save. */
 export function SettingsScreen() {
@@ -13,13 +14,14 @@ export function SettingsScreen() {
   const [u, setU] = useState<UpdateStatus | null>(null)
   const [checking, setChecking] = useState(false)
   const [motionOn, setMotionOn] = useState(getMotionSetting)
-  const [level, setLevel] = useState<AutoFixLevel>(getAutoFixLevel)
+  const [level, setLevel] = useState<AutoFixLevel | null>(null)
   const [left, setLeft] = useState<{ id: string; title: string }[] | null>(null)
   const [keySaved, setKeySaved] = useState<boolean | null>(null)
   const [keyDraft, setKeyDraft] = useState("")
   const [keyError, setKeyError] = useState<string | null>(null)
   useEffect(() => {
     api.getSettings().then(setS); api.getUpdateStatus().then(setU)
+    api.getScanLevel().then(setLevel, () => setLevel("ask"))
     api.getClaudeKeyStatus().then(setKeySaved).catch((e) => { setKeySaved(false); setKeyError(String(e)) })
   }, [])
   const saveKey = async () => {
@@ -64,12 +66,11 @@ export function SettingsScreen() {
           )}
         </SettingRow>
         <Divider />
-        {/* The desktop scan only reports for now, so there is nothing to automate or to leave alone. */}
-        {api.scanAvailable() && !isTauri() && (
+        {api.scanAvailable() && (
           <>
-            <SettingRow label="Automatic fixes" hint={LEVEL_HINT[level]} labelFor="level">
-              <NativeSelect id="level" w={220} value={level} onChange={(e) => { const v = e.currentTarget.value as AutoFixLevel; setLevel(v); setAutoFixLevel(v) }}
-                data={[{ value: "auto", label: "Fix automatically" }, { value: "tell", label: "Fix and tell me after" }, { value: "ask", label: "Ask first" }, { value: "off", label: "Off" }]} />
+            <SettingRow label="Automatic fixes" hint={level ? LEVEL_HINT[level] : "Loading…"} labelFor="level">
+              <NativeSelect id="level" w={220} disabled={level === null} value={level ?? ""} onChange={(e) => { const v = e.currentTarget.value as AutoFixLevel; setLevel(v); api.setScanLevel(v).catch((err) => notifications.show({ color: "red", message: String(err) })) }}
+                data={[...(level === null ? [{ value: "", label: "Loading…" }] : []), { value: "auto", label: "Fix automatically" }, { value: "tell", label: "Fix and tell me after" }, { value: "ask", label: "Ask first" }, { value: "off", label: "Off" }]} />
             </SettingRow>
             <Divider />
             <SettingRow label="Settings Lathe leaves alone" hint="Fixes you undid, or chose to leave as they are">
