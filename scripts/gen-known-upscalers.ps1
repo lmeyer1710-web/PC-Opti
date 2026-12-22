@@ -40,7 +40,7 @@ foreach ($s in $Sources) {
     $sha = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLower()
     $v = (Get-Item -LiteralPath $path).VersionInfo
     $ver = '{0}.{1}.{2}.{3}' -f $v.FileMajorPart, $v.FileMinorPart, $v.FileBuildPart, $v.FilePrivatePart
-    $known += [ordered]@{ kind = $Kinds[$name]; version = $ver; sha256 = $sha }
+    $known += [ordered]@{ kind = $Kinds[$name]; version = $ver; sha256 = $sha; source = "$($s.Url)/blob/$($s.Tag)/$($s.Dir)/$name"; added = (Get-Date -Format 'yyyy-MM-dd') }
     $sources += [ordered]@{ file = $name; version = $ver; sha256 = $sha; signer = $org; thumbprint = $sig.SignerCertificate.Thumbprint; repository = $s.Url; tag = $s.Tag; commit = $commit; path = "$($s.Dir)/$name" }
     Write-Host "ok  $name $ver $org"
   }

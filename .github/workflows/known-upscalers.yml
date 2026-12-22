@@ -11,6 +11,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: known-upscalers
+  cancel-in-progress: true
+
 jobs:
   build-list:
     runs-on: windows-latest
