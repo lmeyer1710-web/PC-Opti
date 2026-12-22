@@ -3,6 +3,7 @@
 // queries, restore points and health checks). This file only exposes them to the UI.
 
 mod history;
+mod saves;
 mod scan;
 use pcopti_core::games::{self, FoundGame};
 use pcopti_core::journal::{self, Journal};
@@ -450,6 +451,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            saves::saves_status, saves::saves_download, saves::saves_for_game, saves::saves_backup, saves::saves_restore,
             history::get_timeline, history::get_since_fine, history::get_reset_tweaks, history::get_history_snapshots, history::mark_fine, history::clear_fine,
             app_version,
             is_elevated,
