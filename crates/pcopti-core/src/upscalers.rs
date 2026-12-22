@@ -18,7 +18,8 @@ pub enum Kind {
     DlssSuperResolution,
     DlssFrameGeneration,
     DlssRayReconstruction,
-    Fsr,
+    FsrDx12,
+    FsrVk,
     Xess,
 }
 
@@ -28,7 +29,8 @@ pub fn kind_of(file_name: &str) -> Option<Kind> {
         "nvngx_dlss.dll" => Some(Kind::DlssSuperResolution),
         "nvngx_dlssg.dll" => Some(Kind::DlssFrameGeneration),
         "nvngx_dlssd.dll" => Some(Kind::DlssRayReconstruction),
-        "amd_fidelityfx_dx12.dll" | "amd_fidelityfx_vk.dll" => Some(Kind::Fsr),
+        "amd_fidelityfx_dx12.dll" => Some(Kind::FsrDx12),
+        "amd_fidelityfx_vk.dll" => Some(Kind::FsrVk),
         "libxess.dll" => Some(Kind::Xess),
         _ => None,
     }
@@ -92,15 +94,23 @@ impl PartialOrd for Version {
     }
 }
 
-/// File and folder names (lower case, no path) whose presence in a game's folder means it has online anti-cheat.
-const ONLINE_MARKERS: [&str; 7] = [
-    "easyanticheat", "easyanticheat_eos_setup.exe", "beservice.exe", "battleye", "vgc.exe", "faceit", "ricochet",
+/// Start of a file or folder name (lower case) that marks online anti-cheat. Matching by start catches variants
+/// such as `EasyAntiCheat_EOS`, `BEService_x64.exe` and `BEClient_x64.dll`. A harmless file that starts the same
+/// way only makes Lathe leave that game alone, which is the safe direction.
+const ONLINE_PREFIXES: [&str; 13] = [
+    "easyanticheat", "beservice", "beclient", "battleye", "xigncode", "gameguard", "pnkbstr", "start_protected_game", "faceit",
+    "ricochet", "nprotect", "equ8", "anybrain",
 ];
+/// Whole names that mark it too.
+const ONLINE_NAMES: [&str; 3] = ["vgc.exe", "vgk.sys", "vanguard"];
 
 /// Whether a game folder holds anti-cheat markers. `names` is every file and folder name found in the game's
-/// folder (two levels deep is enough); matching is by whole name, ignoring case. Such a game is left alone.
+/// folder (two levels deep is enough), ignoring case. Such a game is left alone.
 pub fn is_online_game<S: AsRef<str>>(names: &[S]) -> bool {
-    names.iter().any(|n| ONLINE_MARKERS.contains(&n.as_ref().to_ascii_lowercase().as_str()))
+    names.iter().any(|n| {
+        let n = n.as_ref().to_ascii_lowercase();
+        ONLINE_NAMES.contains(&n.as_str()) || ONLINE_PREFIXES.iter().any(|p| n.starts_with(p))
+    })
 }
 
 /// One entry of the known-file list that ships with the app.
@@ -307,7 +317,8 @@ mod tests {
     fn file_names_map_to_kinds_ignoring_case() {
         assert_eq!(kind_of("NVNGX_DLSS.dll"), Some(Kind::DlssSuperResolution));
         assert_eq!(kind_of("libxess.dll"), Some(Kind::Xess));
-        assert_eq!(kind_of("amd_fidelityfx_vk.dll"), Some(Kind::Fsr));
+        assert_eq!(kind_of("amd_fidelityfx_vk.dll"), Some(Kind::FsrVk));
+        assert_ne!(kind_of("amd_fidelityfx_vk.dll"), kind_of("amd_fidelityfx_dx12.dll"), "a Vulkan file must never replace a DX12 one");
         assert_eq!(kind_of("nvngx_dlss.dll.bak"), None);
         assert_eq!(kind_of("game.exe"), None);
     }
@@ -326,7 +337,10 @@ mod tests {
     fn anticheat_markers_make_a_game_online() {
         assert!(is_online_game(&["Game.exe", "EasyAntiCheat", "data"]));
         assert!(is_online_game(&["BEService.exe"]));
-        assert!(!is_online_game(&["Game.exe", "nvngx_dlss.dll", "easyanticheat-notes.txt"]));
+        for n in ["EasyAntiCheat_EOS", "EasyAntiCheat_launcher.exe", "start_protected_game.exe", "BEService_x64.exe", "BEClient_x64.dll", "PnkBstrA.exe", "XIGNCODE", "GameGuard", "VGC.exe", "easyanticheat-notes.txt"] {
+            assert!(is_online_game(&[n]), "{n}");
+        }
+        assert!(!is_online_game(&["Game.exe", "nvngx_dlss.dll", "readme.txt", "data"]));
         let none: [&str; 0] = [];
         assert!(!is_online_game(&none));
     }
