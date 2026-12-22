@@ -13,6 +13,7 @@ export function PcSpeed() {
   const [label, setLabel] = useState("Baseline")
   const [progress, setProgress] = useState<SpeedProgress | null>(null)
   const [running, setRunning] = useState(false)
+  const [stopping, setStopping] = useState(false)
   const [show, setShow] = useState<string | null>(null)
   const [against, setAgainst] = useState<string | null>(null)
 
@@ -27,8 +28,11 @@ export function PcSpeed() {
       await api.runSpeedTest(label.trim() || "Test", applied, setProgress)
       await load()
     } catch (e) {
-      notifications.show({ color: "red", title: "The test did not finish", message: e instanceof Error ? e.message : String(e) })
-    } finally { setRunning(false); setProgress(null) }
+      const msg = e instanceof Error ? e.message : String(e)
+      // A stop the user asked for is not a failure.
+      if (msg.startsWith("Stopped")) notifications.show({ title: "Test stopped", message: msg })
+      else notifications.show({ color: "red", title: "The test did not finish", message: msg })
+    } finally { setRunning(false); setStopping(false); setProgress(null) }
   }
 
   const current = runs?.find((r) => r.id === show)
@@ -48,7 +52,7 @@ export function PcSpeed() {
         <Stack gap="xs" maw={520}>
           <Group justify="space-between">
             <Text size="sm">{progress && progress.pass === 0 ? "Warming up (this pass is thrown away)" : stageText[progress?.stage ?? ""] ?? "Running"}{progress && progress.pass > 0 ? `, pass ${progress.pass} of ${progress.passes}` : ""}</Text>
-            <Button variant="default" size="compact-sm" onClick={() => api.abortSpeedTest()}>Abort</Button>
+            <Button variant="default" size="compact-sm" disabled={stopping} onClick={() => { setStopping(true); api.abortSpeedTest() }}>{stopping ? "Stopping..." : "Abort"}</Button>
           </Group>
           <Progress value={progress ? (done / ((progress.passes + 1) * 4)) * 100 : 0} size="sm" aria-label="Test progress" />
         </Stack>

@@ -27,6 +27,7 @@ describe("PcSpeed", () => {
     const abort = await screen.findByRole("button", { name: "Abort" })
     expect(document.querySelectorAll(".mantine-Button-root:not([data-variant])").length).toBe(0)
     fireEvent.click(abort)
+    expect(await screen.findByRole("button", { name: "Stopping..." })).toBeTruthy()
     await waitFor(() => expect(screen.getByRole("button", { name: "Run test" })).toBeTruthy(), { timeout: 4000 })
     expect(document.querySelectorAll(".mantine-Button-root:not([data-variant])").length).toBe(1)
   })
