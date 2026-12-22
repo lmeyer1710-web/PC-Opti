@@ -10,6 +10,9 @@ export interface StressState {
   mode: "walk" | "drive"
   cars: number
   pedestrians: number
+  /** Temperatures from this PC's sensors, or null when they can't be read (and always null in a browser). Never made up. */
+  cpuTemp: number | null
+  gpuTemp: number | null
 }
 
 export interface StressControls {
@@ -20,7 +23,7 @@ export interface StressControls {
 type Listener = (s: StressState) => void
 
 class Store {
-  private state: StressState = { level: 5, auto: true, frameMs: 0, mode: "walk", cars: 0, pedestrians: 0 }
+  private state: StressState = { level: 5, auto: true, frameMs: 0, mode: "walk", cars: 0, pedestrians: 0, cpuTemp: null, gpuTemp: null }
   private listeners = new Set<Listener>()
   controls: StressControls = { setLevel() {}, setAuto() {} }
 
@@ -28,7 +31,7 @@ class Store {
   /** Called by the game each frame. Listeners hear about it only when something changed. */
   publish(next: StressState) {
     const a = this.state
-    if (a.level === next.level && a.auto === next.auto && a.frameMs === next.frameMs && a.mode === next.mode && a.cars === next.cars && a.pedestrians === next.pedestrians) return
+    if (a.level === next.level && a.auto === next.auto && a.frameMs === next.frameMs && a.mode === next.mode && a.cars === next.cars && a.pedestrians === next.pedestrians && a.cpuTemp === next.cpuTemp && a.gpuTemp === next.gpuTemp) return
     this.state = next
     this.listeners.forEach((l) => l(next))
   }

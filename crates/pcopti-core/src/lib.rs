@@ -5,6 +5,7 @@
 //! trait; the app implements it with the real registry and the tests with memory.
 
 pub mod conflicts;
+pub mod driver_view;
 pub mod disk_report;
 pub mod games;
 pub mod history;
@@ -18,6 +19,7 @@ pub mod restore_frequency;
 pub mod scan;
 pub mod selfcost;
 pub mod shader_cache;
+pub mod tray;
 pub mod tweaks;
 pub mod updates;
 pub mod upscaler_view;

@@ -3,6 +3,7 @@
 // queries, restore points and health checks). This file only exposes them to the UI.
 
 mod history;
+mod tray;
 mod scan;
 use pcopti_core::games::{self, FoundGame};
 use pcopti_core::journal::{self, Journal};
@@ -414,6 +415,12 @@ async fn launch_game(id: String) -> Result<(), String> {
     blocking(move || pcopti_win::launch::launch(&scanned_game(&id)?)).await
 }
 
+/// The installed graphics driver and BIOS, with the maker's page for each. Read-only; Lathe installs nothing.
+#[tauri::command]
+async fn get_driver_info() -> Result<pcopti_core::driver_view::DriverView, String> {
+    blocking(pcopti_win::driver_info::read).await
+}
+
 /// How much room each installed game takes, biggest first. Read-only; there is no delete command.
 #[tauri::command]
 async fn get_disk_report() -> Result<pcopti_core::disk_report::DiskReport, String> {
@@ -592,6 +599,7 @@ pub fn run() {
     tauri::Builder::default()
         .setup(|app| {
             // The updater reads its saved state first, before anything else writes to the data folder.
+            tray::start(app.handle());
             updater::start(app.handle().clone());
             // An earlier restore point call may have been killed before it put its setting back.
             std::thread::spawn(|| { let _ = restore::repair(); });
@@ -601,6 +609,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             history::get_timeline, history::get_since_fine, history::get_reset_tweaks, history::get_history_snapshots, history::mark_fine, history::clear_fine,
             app_version,
+            tray::get_tray_enabled, tray::set_tray_enabled, tray::set_tray_status,
             is_elevated,
             get_system_info,
             get_health,
@@ -641,6 +650,7 @@ pub fn run() {
             get_conflict_warning,
             restore_upgrade,
             launch_game,
+            get_driver_info,
             get_disk_report,
             open_game_folder,
             game_icon,
