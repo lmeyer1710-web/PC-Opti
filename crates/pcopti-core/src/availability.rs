@@ -28,6 +28,17 @@ impl WindowsInfo {
             elevated,
         }
     }
+    /// Reads the build and edition from the registry. Anything that cannot be read stays `None`, which the
+    /// checks answer with "not measured" and never with a guess.
+    pub fn read(reg: &dyn crate::registry::Registry, elevated: bool) -> Self {
+        use crate::registry::{Hive, RegValue};
+        const CV: &str = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion";
+        let text = |name: &str| match reg.get(Hive::Hklm, CV, name) {
+            Ok(Some(RegValue::Str(s))) => Some(s),
+            _ => None,
+        };
+        WindowsInfo::from_facts(text("CurrentBuildNumber").as_deref(), text("EditionID").as_deref(), elevated)
+    }
     fn is_home(&self) -> Option<bool> {
         // Windows' own edition id for Home is "Core" ("CoreN", "CoreSingleLanguage"); some sources say "Home".
         self.edition.as_ref().map(|e| {
@@ -125,6 +136,20 @@ mod tests {
     // German UI: the edition and display names are German, the build number is not. Lathe never reads
     // display text to decide, only the number and the edition id.
     fn win11_de() -> WindowsInfo { WindowsInfo::from_facts(Some("22631.4460"), Some("Professional"), false) }
+
+    #[test]
+    fn the_registry_reading_gives_build_and_edition_and_a_missing_one_stays_unknown() {
+        use crate::registry::{Hive, MemoryRegistry, RegValue, Registry};
+        let cv = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion";
+        let mut reg = MemoryRegistry::default();
+        reg.set(Hive::Hklm, cv, "CurrentBuildNumber", &RegValue::Str("26100".into())).unwrap();
+        reg.set(Hive::Hklm, cv, "EditionID", &RegValue::Str("Core".into())).unwrap();
+        let w = WindowsInfo::read(&reg, false);
+        assert_eq!((w.build, w.edition.as_deref(), w.is_home()), (Some(26100), Some("Core"), Some(true)));
+        let empty = WindowsInfo::read(&MemoryRegistry::default(), true);
+        assert_eq!((empty.build, empty.edition.clone()), (None, None));
+        assert!(matches!(check("hags", &empty), Availability::NotMeasured(_)));
+    }
 
     #[test]
     fn build_number_is_read_before_the_dot() {
