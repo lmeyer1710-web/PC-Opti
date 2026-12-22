@@ -16,6 +16,7 @@ pub mod powershell;
 pub mod procs;
 pub mod restore;
 pub mod saves;
+pub mod retention;
 pub mod secret;
 pub mod selfcost;
 pub mod shader_cache;

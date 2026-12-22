@@ -22,6 +22,7 @@ pub mod registry;
 pub mod restore_frequency;
 pub mod saves;
 pub mod saves_manifest;
+pub mod retention;
 pub mod scan;
 pub mod selfcost;
 pub mod shader_cache;
