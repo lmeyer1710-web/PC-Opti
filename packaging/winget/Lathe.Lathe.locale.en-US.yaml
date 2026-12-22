@@ -1,0 +1,10 @@
+PackageIdentifier: Lathe.Lathe
+PackageVersion: 0.0.0
+PackageLocale: en-US
+Publisher: Lathe contributors
+PackageName: Lathe
+License: MIT
+ShortDescription: Scans a Windows gaming PC, explains what is wrong and applies reversible fixes.
+PackageUrl: https://github.com/lmeyer1710-web/PC-Opti
+ManifestType: defaultLocale
+ManifestVersion: 1.9.0
