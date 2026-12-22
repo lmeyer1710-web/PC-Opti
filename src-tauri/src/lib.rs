@@ -361,6 +361,12 @@ async fn restore_upgrade(id: String) -> Result<(), String> {
     .await
 }
 
+/// Sizes of the driver shader caches and whether this Windows can get shaders ahead of time. Read-only.
+#[tauri::command]
+async fn get_shader_cache() -> Result<pcopti_core::shader_cache::ShaderCacheReport, String> {
+    blocking(|| Ok(pcopti_win::shader_cache::scan())).await
+}
+
 /// Starts a scanned game through its store, or its exe from its own folder.
 #[tauri::command]
 async fn launch_game(id: String) -> Result<(), String> {
@@ -545,6 +551,7 @@ pub fn run() {
             fan_apply,
             fan_remove,
             scan_games,
+            get_shader_cache,
             get_game_upgrades,
             get_upgrade_backups,
             apply_upgrade,
