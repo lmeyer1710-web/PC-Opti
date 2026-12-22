@@ -14,9 +14,6 @@ use std::path::{Path, PathBuf};
 pub struct StoredBackup {
     pub id: String,
     pub game_name: String,
-    /// Exe that starts the game, to tell whether it is running before a restore.
-    #[serde(default)]
-    pub game_exe: String,
     pub file: String,
     pub time: String,
     pub backed_up_version: String,
@@ -89,7 +86,6 @@ fn copy_checked(from: &Path, to: &Path, expect_sha: &str) -> Result<(), String> 
 pub struct SwapInput<'a> {
     pub game_id: &'a str,
     pub game_name: &'a str,
-    pub game_exe: &'a str,
     pub install_dir: &'a Path,
     pub rel_path: &'a str,
     pub source: &'a Path,
@@ -107,6 +103,8 @@ pub fn swap(i: &SwapInput) -> Result<StoredBackup, String> {
         return Err("The file is outside the game's folder, so Lathe leaves it alone.".into());
     }
     let target = i.install_dir.join(i.rel_path);
+    // Known limit: the link check and the rename are separate steps, so a folder swapped for a junction in between
+    // is not caught. That needs write access to the game's folder, which is already enough to replace the file.
     if goes_through_link(i.install_dir, &target) {
         return Err("The file is behind a link or outside the game's folder, so Lathe leaves it alone.".into());
     }
@@ -135,7 +133,6 @@ pub fn swap(i: &SwapInput) -> Result<StoredBackup, String> {
     let stored = StoredBackup {
         id,
         game_name: i.game_name.to_string(),
-        game_exe: i.game_exe.to_string(),
         file: file_name,
         time: i.time.to_string(),
         backed_up_version: i.from_version.to_string(),
@@ -165,34 +162,61 @@ pub fn swap(i: &SwapInput) -> Result<StoredBackup, String> {
 }
 
 /// Why a backup cannot be restored right now, as plain words, or `None` when it can.
-pub fn restore_blocker(b: &StoredBackup, game_running: bool) -> Option<String> {
+///
+/// The backup note is a plain file in a folder the user can write to, so nothing in it is trusted for where to
+/// write or for whether the game runs. The game, its folder and its exe come from the fresh scan (`games`); the
+/// target must be exactly that folder plus a plain relative path, and the backup must be exactly where Lathe
+/// would have put it. Only the hashes and the version text come from the note.
+pub fn restore_blocker(b: &StoredBackup, games: &[pcopti_core::games::FoundGame], running_exes: &std::collections::HashSet<String>, backup_root: &Path) -> Option<String> {
     if b.restored {
         return Some("Already restored.".into());
     }
-    let current = match sha256_of(Path::new(&b.target_path)) {
+    let Some(game) = games.iter().find(|g| g.id == b.manifest.game_id) else {
+        return Some("This game is not in the scan any more, so Lathe cannot tell where its file belongs. Scan your games again.".into());
+    };
+    let rel = Path::new(&b.manifest.rel_path);
+    if b.manifest.rel_path.is_empty() || !rel.components().all(|c| matches!(c, std::path::Component::Normal(_))) {
+        return Some("This backup note is not valid, so it was ignored.".into());
+    }
+    let install = Path::new(&game.install_dir);
+    let target = install.join(rel);
+    if Path::new(&b.target_path) != target {
+        return Some("This backup note does not match the game's folder, so it was ignored.".into());
+    }
+    let id_ok = !b.id.is_empty() && b.id == pcopti_core::upscalers::safe_dir_name(&b.id);
+    let file_name = target.file_name().map(|n| n.to_os_string()).unwrap_or_default();
+    let expected_backup = backup_root.join(pcopti_core::upscalers::safe_dir_name(&game.id)).join(&b.id).join(&file_name);
+    if !id_ok || Path::new(&b.manifest.backup_file) != expected_backup {
+        return Some("This backup note does not point into Lathe's backup folder, so it was ignored.".into());
+    }
+    if goes_through_link(install, &target) || goes_through_link(backup_root, &expected_backup) {
+        return Some("The file is behind a link, so Lathe leaves it alone.".into());
+    }
+    if game.exe.is_empty() {
+        return Some("Lathe could not tell which program starts this game, so it cannot check that the game is closed.".into());
+    }
+    let running = running_exes.contains(&game.exe.to_ascii_lowercase());
+    let current = match sha256_of(&target) {
         Ok(h) => h,
         Err(_) => return Some("The file is missing, so there is nothing to put back over.".into()),
     };
-    match plan_undo(&b.manifest, &current, game_running) {
+    match plan_undo(&b.manifest, &current, running) {
         Ok(()) => None,
         Err(UndoRefusal::ChangedSince) => Some("The game updated this file since.".into()),
         Err(UndoRefusal::GameRunning) => Some("Close the game first.".into()),
     }
 }
 
-/// Puts the backed-up file back, if it is still the file Lathe wrote.
-pub fn restore(b: &StoredBackup, game_running: bool, backup_root: &Path) -> Result<(), String> {
-    if let Some(why) = restore_blocker(b, game_running) {
+/// Puts the backed-up file back, if it is still the file Lathe wrote and every check above passes.
+pub fn restore(b: &StoredBackup, games: &[pcopti_core::games::FoundGame], running_exes: &std::collections::HashSet<String>, backup_root: &Path) -> Result<(), String> {
+    if let Some(why) = restore_blocker(b, games, running_exes, backup_root) {
         return Err(why);
     }
-    let backup = Path::new(&b.manifest.backup_file);
-    if !backup.starts_with(backup_root) {
-        return Err("This backup note does not point into Lathe's backup folder, so it was ignored.".into());
-    }
-    copy_checked(backup, Path::new(&b.target_path), &b.manifest.original_sha256)?;
+    // The backup is hashed as it is copied; a changed backup file is refused there.
+    copy_checked(Path::new(&b.manifest.backup_file), Path::new(&b.target_path), &b.manifest.original_sha256)?;
     let mut done = b.clone();
     done.restored = true;
-    if let Some(dir) = backup.parent() {
+    if let Some(dir) = Path::new(&b.manifest.backup_file).parent() {
         let _ = serde_json::to_string_pretty(&done).map(|t| std::fs::write(dir.join(MANIFEST), t));
     }
     Ok(())
@@ -228,7 +252,6 @@ pub fn apply(games: &[pcopti_core::games::FoundGame], game_id: &str, file: &str,
     swap(&SwapInput {
         game_id,
         game_name: &game.name,
-        game_exe: &game.exe,
         install_dir: Path::new(&game.install_dir),
         rel_path: &plan.rel_path,
         source: Path::new(&plan.source_path),
@@ -274,7 +297,14 @@ mod tests {
         Rig { backups: root.join("backups"), bdir: root.join("backups").join("Steam_Game_1"), root, game, source }
     }
     fn input<'a>(r: &'a Rig, src_sha: &'a str, tgt_sha: &'a str) -> SwapInput<'a> {
-        SwapInput { game_id: "Steam:Game 1", game_name: "Game 1", game_exe: "game.exe", install_dir: &r.game, rel_path: "bin/nvngx_dlss.dll", source: &r.source, expect_source_sha: src_sha, expect_target_sha: tgt_sha, from_version: "3.7.0.0", backup_dir: &r.bdir, time: "2026-12-22T06:00:00Z" }
+        SwapInput { game_id: "Steam:Game 1", game_name: "Game 1", install_dir: &r.game, rel_path: "bin/nvngx_dlss.dll", source: &r.source, expect_source_sha: src_sha, expect_target_sha: tgt_sha, from_version: "3.7.0.0", backup_dir: &r.bdir, time: "2026-12-22T06:00:00Z" }
+    }
+
+    fn found(r: &Rig, exe: &str) -> Vec<pcopti_core::games::FoundGame> {
+        vec![pcopti_core::games::FoundGame { id: "Steam:Game 1".into(), name: "Game 1".into(), store: "Steam".into(), exe: exe.into(), install_dir: r.game.to_string_lossy().into_owned(), last_played: 0, launch_uri: String::new() }]
+    }
+    fn none() -> std::collections::HashSet<String> {
+        Default::default()
     }
 
     #[test]
@@ -285,11 +315,12 @@ mod tests {
         assert_eq!(std::fs::read(&b.manifest.backup_file).unwrap(), b"old dll");
         assert!(b.id.starts_with("Steam_Game_1-"));
         assert_eq!(list(&r.backups).len(), 1);
-        assert_eq!(restore_blocker(&b, false), None);
-        restore(&b, false, &r.backups).unwrap();
+        let games = found(&r, "game.exe");
+        assert_eq!(restore_blocker(&b, &games, &none(), &r.backups), None);
+        restore(&b, &games, &none(), &r.backups).unwrap();
         assert_eq!(std::fs::read(r.game.join("bin/nvngx_dlss.dll")).unwrap(), b"old dll");
         assert!(list(&r.backups)[0].restored);
-        assert_eq!(restore_blocker(&list(&r.backups)[0], false).as_deref(), Some("Already restored."));
+        assert_eq!(restore_blocker(&list(&r.backups)[0], &games, &none(), &r.backups).as_deref(), Some("Already restored."));
         std::fs::remove_dir_all(&r.root).unwrap();
     }
 
@@ -304,25 +335,64 @@ mod tests {
     }
 
     #[test]
-    fn restore_refuses_when_the_game_updated_the_file_or_is_running() {
+    fn restore_refuses_when_the_game_updated_the_file_or_is_running_or_unknown() {
         let r = rig("updated");
         let b = swap(&input(&r, &sha(b"new dll"), &sha(b"old dll"))).unwrap();
-        assert_eq!(restore_blocker(&b, true).as_deref(), Some("Close the game first."));
+        let running: std::collections::HashSet<String> = ["game.exe".to_string()].into();
+        assert_eq!(restore_blocker(&b, &found(&r, "Game.EXE"), &running, &r.backups).as_deref(), Some("Close the game first."));
+        assert!(restore_blocker(&b, &found(&r, ""), &none(), &r.backups).unwrap().contains("which program"), "an unknown exe is never 'not running'");
+        assert!(restore_blocker(&b, &[], &none(), &r.backups).unwrap().contains("not in the scan"));
         std::fs::write(r.game.join("bin/nvngx_dlss.dll"), b"patched by the game").unwrap();
-        assert_eq!(restore_blocker(&b, false).as_deref(), Some("The game updated this file since."));
-        assert!(restore(&b, false, &r.backups).is_err());
+        assert_eq!(restore_blocker(&b, &found(&r, "game.exe"), &none(), &r.backups).as_deref(), Some("The game updated this file since."));
+        assert!(restore(&b, &found(&r, "game.exe"), &none(), &r.backups).is_err());
         assert_eq!(std::fs::read(r.game.join("bin/nvngx_dlss.dll")).unwrap(), b"patched by the game");
         std::fs::remove_dir_all(&r.root).unwrap();
     }
 
     #[test]
-    fn a_backup_note_pointing_outside_the_backup_folder_is_not_trusted() {
-        let r = rig("outside");
-        let mut b = swap(&input(&r, &sha(b"new dll"), &sha(b"old dll"))).unwrap();
-        let evil = r.root.join("evil.dll");
+    fn an_edited_backup_note_cannot_point_the_restore_anywhere_else() {
+        let r = rig("edited");
+        let b = swap(&input(&r, &sha(b"new dll"), &sha(b"old dll"))).unwrap();
+        let games = found(&r, "game.exe");
+        let evil = r.root.join("evil.bin");
         std::fs::write(&evil, b"old dll").unwrap();
-        b.manifest.backup_file = evil.to_string_lossy().into_owned();
-        assert!(restore(&b, false, &r.backups).unwrap_err().contains("ignored"));
+        let victim = r.root.join("victim.txt");
+        std::fs::write(&victim, b"new dll").unwrap();
+        // 1. A backup path that climbs out with "..": the form the tester used.
+        let mut x = b.clone();
+        x.manifest.backup_file = format!("{}/../../../evil.bin", Path::new(&b.manifest.backup_file).parent().unwrap().display());
+        assert!(restore(&x, &games, &none(), &r.backups).is_err());
+        // 2. A backup outside the backup folder.
+        let mut x = b.clone();
+        x.manifest.backup_file = evil.to_string_lossy().into_owned();
+        assert!(restore(&x, &games, &none(), &r.backups).is_err());
+        // 3. A target that is not the game's folder plus the relative path.
+        let mut x = b.clone();
+        x.target_path = victim.to_string_lossy().into_owned();
+        assert!(restore(&x, &games, &none(), &r.backups).is_err());
+        assert_eq!(std::fs::read(&victim).unwrap(), b"new dll");
+        // 4. A relative path that climbs out, with a matching target text.
+        let mut x = b.clone();
+        x.manifest.rel_path = "../victim.txt".into();
+        x.target_path = r.game.join("../victim.txt").to_string_lossy().into_owned();
+        assert!(restore(&x, &games, &none(), &r.backups).is_err());
+        assert_eq!(std::fs::read(&victim).unwrap(), b"new dll");
+        // 5. An id that is a path.
+        let mut x = b.clone();
+        x.id = "../x".into();
+        assert!(restore(&x, &games, &none(), &r.backups).is_err());
+        // The untouched note still works.
+        restore(&b, &games, &none(), &r.backups).unwrap();
+        std::fs::remove_dir_all(&r.root).unwrap();
+    }
+
+    #[test]
+    fn a_backup_whose_bytes_changed_is_not_restored() {
+        let r = rig("badbackup");
+        let b = swap(&input(&r, &sha(b"new dll"), &sha(b"old dll"))).unwrap();
+        std::fs::write(&b.manifest.backup_file, b"tampered").unwrap();
+        assert!(restore(&b, &found(&r, "game.exe"), &none(), &r.backups).is_err());
+        assert_eq!(std::fs::read(r.game.join("bin/nvngx_dlss.dll")).unwrap(), b"new dll");
         std::fs::remove_dir_all(&r.root).unwrap();
     }
 
