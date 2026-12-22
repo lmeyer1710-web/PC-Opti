@@ -21,7 +21,7 @@ fn report(rel: &str) -> Value {
 #[test]
 fn the_shape_matches_the_screen() {
     let v = report("pcs/two-faults.json");
-    for k in ["scannedAt", "findings", "opinions", "claude", "unchecked", "changes", "passed", "wifiDrops", "blueScreens", "outcomes", "sentText", "gameRunning"] {
+    for k in ["scannedAt", "findings", "opinions", "claude", "unchecked", "changes", "passed", "notEvaluated", "wifiDrops", "blueScreens", "outcomes", "sentText", "gameRunning"] {
         assert!(v.get(k).is_some(), "missing {k}");
     }
     let f = &v["findings"][0];
@@ -47,8 +47,34 @@ fn unread_facts_are_listed_with_a_reason_and_never_passed() {
 fn a_healthy_pc_has_no_findings_and_counts_its_passed_checks() {
     let v = report("pcs/healthy-laptop.json");
     assert!(v["findings"].as_array().unwrap().is_empty());
-    assert!(v["passed"].as_u64().unwrap() > 20);
+    assert!(v["passed"].as_u64().unwrap() > 10, "rules really looked at these: {}", v["passed"]);
     assert_eq!(v["blueScreens"], 0);
+}
+
+#[test]
+fn a_read_fact_that_no_rule_looks_at_is_never_counted_as_passed() {
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/pcs/healthy-laptop.json");
+    let exp: Value = serde_json::from_str(&std::fs::read_to_string(p.with_extension("expect.json")).unwrap()).unwrap();
+    let now = parse_time(exp["now"].as_str().unwrap()).unwrap();
+    let mut raw: Value = serde_json::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap();
+    let counts = |raw: &Value| {
+        let file: FactFile = serde_json::from_value(raw.clone()).unwrap();
+        let r = evaluate(&file, now);
+        let v = serde_json::to_value(view(&file, &r, None, now, String::new())).unwrap();
+        (v["passed"].as_u64().unwrap(), v["notEvaluated"].as_u64().unwrap(), r)
+    };
+    let (passed, not_eval, _) = counts(&raw);
+    // Three more read facts that no rule has ever heard of.
+    let template = raw["facts"].as_array().unwrap().iter().find(|f| f["state"] == "ok" || f["state"].is_string()).unwrap().clone();
+    for n in 0..3 {
+        let mut extra = template.clone();
+        extra["id"] = format!("zz.no_rule_reads_this#{n}").into();
+        raw["facts"].as_array_mut().unwrap().push(extra);
+    }
+    let (passed2, not_eval2, r) = counts(&raw);
+    assert_eq!(passed2, passed, "facts without a rule must not raise the passed count");
+    assert_eq!(not_eval2, not_eval + 3, "they are listed as collected, not evaluated");
+    assert!(!r.evaluated.iter().any(|id| id.starts_with("zz.no_rule")));
 }
 
 #[test]

@@ -33,10 +33,19 @@ pub struct Report {
     pub automatic_fixes: Vec<String>,
     /// Sorted ids of facts that were needed but not read. These are "not checked", never "passed".
     pub not_checked: Vec<String>,
+    /// Sorted ids of facts that at least one rule looked at. A fact that was read but is not here was collected
+    /// and never judged, so it must not be counted as a passed check.
+    pub evaluated: Vec<String>,
 }
 
 /// Run every rule on one scan. `now` is when the scan is judged, in seconds since 1970 UTC.
 pub fn evaluate(file: &FactFile, now: Time) -> Report {
+    evaluate_touching(file, now).0
+}
+
+/// Like [`evaluate`], and also the ids of the facts the rules looked at (not the ones only listed as not
+/// checked afterwards). The coverage test uses it to keep `coverage::EVALUATED` true.
+pub fn evaluate_touching(file: &FactFile, now: Time) -> (Report, Vec<String>) {
     let f = Facts::new(file, now);
     let mut findings = Vec::new();
     for rule in [
@@ -48,7 +57,11 @@ pub fn evaluate(file: &FactFile, now: Time) -> Report {
             findings.push(x);
         }
     }
-    Report { automatic_fixes: automatic_fixes(&f, &findings), not_checked: not_checked(&f), findings }
+    let fixes = automatic_fixes(&f, &findings);
+    let not_checked = not_checked(&f);
+    // Taken last, so the facts that the fix test and the not-checked list looked at count as looked at too.
+    let touched = f.touched();
+    (Report { automatic_fixes: fixes, not_checked, findings, evaluated: touched.clone() }, touched)
 }
 
 fn finding(rule: &'static str, evidence: Vec<String>) -> Option<Finding> {
@@ -417,7 +430,7 @@ const REQUIRED_WIFI: &[&str] = &[
 
 fn not_checked(f: &Facts) -> Vec<String> {
     let wifi = f.number("wifi.adapter_count") != Some(0);
-    let mut out: Vec<String> = f.ids().filter(|id| f.get(id).is_some_and(|x| !x.state.is_read())).map(|s| s.to_string()).collect();
+    let mut out: Vec<String> = f.unread_ids();
     for id in REQUIRED.iter().chain(if wifi { REQUIRED_WIFI } else { &[] }.iter()) {
         if f.get(id).is_none() {
             out.push(id.to_string());

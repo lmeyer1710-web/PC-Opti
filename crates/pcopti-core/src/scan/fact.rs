@@ -99,15 +99,30 @@ pub struct Record {
 pub struct Facts<'a> {
     by_id: HashMap<&'a str, &'a Fact>,
     pub now: Time,
+    /// Ids that were looked up with `get` (and so with `value`, `records` and the rest). Lets a test see which
+    /// facts the rules really read.
+    touched: std::cell::RefCell<std::collections::BTreeSet<&'a str>>,
 }
 
 impl<'a> Facts<'a> {
     pub fn new(file: &'a FactFile, now: Time) -> Facts<'a> {
-        Facts { by_id: file.facts.iter().map(|f| (f.id.as_str(), f)).collect(), now }
+        Facts { by_id: file.facts.iter().map(|f| (f.id.as_str(), f)).collect(), now, touched: Default::default() }
     }
 
     pub fn get(&self, id: &str) -> Option<&'a Fact> {
-        self.by_id.get(id).copied()
+        let (key, fact) = self.by_id.get_key_value(id)?;
+        self.touched.borrow_mut().insert(key);
+        Some(*fact)
+    }
+
+    /// Ids of facts that were not read. Does not count as looking at them: it is how the report lists what it could not check.
+    pub fn unread_ids(&self) -> Vec<String> {
+        self.by_id.iter().filter(|(_, x)| !x.state.is_read()).map(|(id, _)| id.to_string()).collect()
+    }
+
+    /// The ids of every fact looked up so far, sorted.
+    pub fn touched(&self) -> Vec<String> {
+        self.touched.borrow().iter().map(|s| s.to_string()).collect()
     }
 
     pub fn ids(&self) -> impl Iterator<Item = &&'a str> {
