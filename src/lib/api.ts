@@ -236,6 +236,45 @@ async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> 
   return invoke<T>(cmd, args)
 }
 
+const PREVIEW_ONLY = "The full scan only reports for now; it doesn't change anything yet."
+const abortError = () => new DOMException("Scan cancelled", "AbortError")
+
+async function invokeText<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
+  try { return await call<T>(cmd, args) } catch (e) { throw e instanceof Error ? e : new Error(String(e)) }
+}
+
+/** Desktop app: the read-only collector, then (if allowed) Claude's opinions. Applies nothing. */
+async function runRealScan(o: ScanOptions, hooks: ScanHooks): Promise<ScanReport> {
+  const names = stepNames(o)
+  const claudeIdx = names.indexOf("Claude")
+  const lastCollect = claudeIdx >= 0 ? claudeIdx - 1 : names.length - 1
+  let i = 0
+  hooks.onStep(0, names.length, names[0])
+  const timer = setInterval(() => {
+    if (i < lastCollect) { i++; hooks.onStep(i, names.length, names[i]) }
+  }, 4000)
+  let res: { report: ScanReport; sentText: string | null; claudeStatus: ScanReport["claude"] }
+  try {
+    res = await invokeText("scan_collect", { options: o })
+  } finally { clearInterval(timer) }
+  if (hooks.signal?.aborted) throw abortError()
+  const report = res.report
+  report.claude = "off"
+  if (o.ai && res.claudeStatus === "nokey") report.claude = "nokey"
+  else if (o.ai && res.sentText != null) {
+    if (claudeIdx >= 0) hooks.onStep(claudeIdx, names.length, names[claudeIdx])
+    const agreed = await hooks.confirmSend(res.sentText)
+    if (hooks.signal?.aborted) throw abortError()
+    if (agreed) {
+      const r = await invokeText<{ opinions: ScanReport["opinions"]; claude: ScanReport["claude"]; note: string | null }>("scan_claude")
+      if (hooks.signal?.aborted) throw abortError()
+      report.opinions = r.opinions
+      report.claude = r.claude
+    }
+  }
+  return report
+}
+
 interface RealTweak { id: string; status: "applied" | "not-applied"; changes: Change[] }
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
@@ -573,10 +612,10 @@ export const api = {
     f.fix = ""
     if (!opts.quiet) emit(`Fixed: ${f.check}`, "restore")
   },
-  /** The full scan is a sample until the collector is wired in; it is hidden in the desktop app. */
-  scanAvailable(): boolean { return !isTauri() },
+  /** The full scan is a sample in the browser; in the desktop app it is a real, read-only preview. */
+  scanAvailable(): boolean { return true },
   async runScan(o: ScanOptions, hooks: ScanHooks): Promise<ScanReport> {
-    if (isTauri()) throw new Error("The full scan isn't built into the app yet.")
+    if (isTauri()) return runRealScan({ ...o, level: "off" }, hooks)
     const scenario = scenarioParam() as Scenario
     const names = stepNames(o)
     let claude = o.ai ? (scenario === "nokey" ? "nokey" : scenario === "failed" ? "failed" : "ok") : "off"
@@ -602,6 +641,7 @@ export const api = {
     return structuredClone(scanState)
   },
   async applyScanFixes(ids: string[], opts: ApplyOptions): Promise<ScanReport> {
+    if (isTauri()) throw new Error(PREVIEW_ONLY)
     if (!scanState) throw new Error("No scan to apply.")
     const list = scanState.findings.filter((f) => ids.includes(f.id) && f.state !== "fixed" && f.state !== "fixed-auto")
     const total = list.length + (opts.createRestorePoint ? 1 : 0)
@@ -617,6 +657,7 @@ export const api = {
   },
   /** Undo one fix. Undoing an automatic one also puts it on the list PC-Opti leaves alone. */
   async undoScanFix(id: string): Promise<ScanReport> {
+    if (isTauri()) throw new Error(PREVIEW_ONLY)
     if (!scanState) throw new Error("No scan to undo.")
     const f = scanState.findings.find((x) => x.id === id)
     if (f && (f.state === "fixed" || f.state === "fixed-auto")) {
@@ -631,6 +672,7 @@ export const api = {
   },
   /** Mock only: the game closed, so the waiting fixes apply. */
   async resumeScanFixes(): Promise<ScanReport> {
+    if (isTauri()) throw new Error(PREVIEW_ONLY)
     if (!scanState) throw new Error("No scan.")
     scanState.gameRunning = false
     for (const f of scanState.findings) if (f.state === "waiting") { f.state = "fixed-auto"; for (const c of f.changes) logChange(c.kind, c.target, c.from, c.to) }

@@ -5,8 +5,9 @@ import { notifications } from "@mantine/notifications"
 import { ChangeDialog } from "@/components/ChangeDialog"
 import { PageHeader } from "@/components/PageHeader"
 import { SeverityBadge } from "@/components/Severity"
-import { api, type HealthFinding, type Severity } from "@/lib/api"
+import { api, isTauri, type HealthFinding, type Severity } from "@/lib/api"
 import { ClaudePreview } from "@/components/ClaudePreview"
+import { PreviewNotice } from "@/components/PreviewNotice"
 import { ScanOptions } from "@/components/ScanOptions"
 import { ScanProgress } from "@/components/ScanProgress"
 import { ScanResults } from "@/components/ScanResults"
@@ -20,7 +21,11 @@ type Mode = "quick" | "options" | "scanning" | "results"
 
 export function Health() {
   const [mode, setMode] = useState<Mode>("quick")
-  const [level, setLevel] = useState<AutoFixLevel>(getAutoFixLevel)
+  const previewOnly = isTauri()
+  const [keySaved, setKeySaved] = useState<boolean | null>(previewOnly ? null : true)
+  useEffect(() => { if (previewOnly) api.getClaudeKeyStatus().then(setKeySaved, () => setKeySaved(false)) }, [previewOnly])
+  const [savedLevel, setLevel] = useState<AutoFixLevel>(getAutoFixLevel)
+  const level: AutoFixLevel = isTauri() ? "off" : savedLevel
   const [report, setReport] = useState<ScanReport | null>(null)
   const [scan, setScan] = useState<{ steps: string[]; current: number; waiting?: string } | null>(null)
   const [preview, setPreview] = useState<{ text: string; answer: (send: boolean) => void } | null>(null)
@@ -52,6 +57,7 @@ export function Health() {
   if (mode !== "quick") {
     return (
       <Stack gap="xl" maw={1100}>
+        {previewOnly && (mode === "results" || mode === "options") && <PreviewNotice />}
         {mode === "results" && report ? (
           <ScanResults
             report={report} level={level}
@@ -69,7 +75,7 @@ export function Health() {
         ) : (
           <>
             <PageHeader title="Health check" context={mode === "scanning" ? (scan && scan.steps[scan.current] === "Safe fixes" ? "Applying safe fixes. Each one is logged." : "Scanning. You can keep using your PC.") : "A full scan looks for what's behind crashes, Wi-Fi drops and wrong settings."} actions={<Button variant="default" onClick={() => (mode === "scanning" ? cancelScan() : setMode("quick"))}>{mode === "scanning" ? "Cancel" : "Back to quick check"}</Button>} />
-            {mode === "options" && <ScanOptions level={level} onLevelChange={changeLevel} onStart={startScan} />}
+            {mode === "options" && keySaved !== null && <ScanOptions key={String(keySaved)} level={level} onLevelChange={changeLevel} onStart={startScan} claudeAvailable={keySaved} previewOnly={previewOnly} />}
             {mode === "scanning" && scan && <ScanProgress steps={scan.steps} current={scan.current} waiting={scan.waiting} onCancel={cancelScan} />}
           </>
         )}

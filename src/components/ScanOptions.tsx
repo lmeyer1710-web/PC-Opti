@@ -9,10 +9,12 @@ interface Props {
   onLevelChange: (l: AutoFixLevel) => void
   onStart: (o: Options) => void
   claudeAvailable?: boolean
+  /** The scan only reports: the automatic-fix controls are hidden and the level is always "off". */
+  previewOnly?: boolean
 }
 
 /** Before a scan: what is going wrong (optional), the three switches, and the one button. */
-export function ScanOptions({ level, onLevelChange, onStart, claudeAvailable = true }: Props) {
+export function ScanOptions({ level, onLevelChange, onStart, claudeAvailable = true, previewOnly = false }: Props) {
   const [symptoms, setSymptoms] = useState<string[]>([])
   const [since, setSince] = useState("Not sure")
   const [note, setNote] = useState("")
@@ -38,18 +40,20 @@ export function ScanOptions({ level, onLevelChange, onStart, claudeAvailable = t
           <Switch id="deep" checked={deep} onChange={(e) => setDeep(e.currentTarget.checked)} />
         </SettingRow>
         <Divider />
+        {!previewOnly && <>
         <SettingRow label="Fix high-confidence problems automatically" hint="Only settings with a documented right value. Each one can be undone." labelFor="auto">
           <Switch id="auto" checked={auto} onChange={(e) => onLevelChange(e.currentTarget.checked ? "auto" : "ask")} />
         </SettingRow>
         <Divider />
+        </>}
         <SettingRow label="Ask Claude what's behind the problems" hint={claudeAvailable ? "You see exactly what gets sent before it goes." : "Add a Claude API key in Settings to turn this on."} labelFor="ai">
           <Switch id="ai" checked={ai && claudeAvailable} disabled={!claudeAvailable} onChange={(e) => setAi(e.currentTarget.checked)} />
         </SettingRow>
         <Divider />
       </Stack>
       <Group gap="md">
-        <Button onClick={() => onStart({ symptoms, since, note, deep, ai: ai && claudeAvailable, level })}>Start full scan</Button>
-        <Text size="sm" c="dimmed">Only reads. Changes happen only as set under Automatic fixes.</Text>
+        <Button onClick={() => onStart({ symptoms, since, note, deep, ai: ai && claudeAvailable, level: previewOnly ? "off" : level })}>Start full scan</Button>
+        <Text size="sm" c="dimmed">{previewOnly ? "Only reads." : "Only reads. Changes happen only as set under Automatic fixes."}</Text>
       </Group>
     </Stack>
   )
