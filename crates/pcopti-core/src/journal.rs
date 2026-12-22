@@ -15,6 +15,10 @@ pub struct JournalEntry {
     pub before: Option<RegValue>,
     pub after: RegValue,
     pub reverted: bool,
+    /// Saved to disk just before the value is written and cleared once it was. An entry still
+    /// pending after a restart means the PC stopped in between; [`Journal::settle`] finds out which way.
+    #[serde(default)]
+    pub pending: bool,
 }
 
 impl JournalEntry {
@@ -94,6 +98,7 @@ pub fn apply_saving(reg: &mut dyn Registry, journal: &mut Journal, ids: &[String
                     before,
                     after: after.clone(),
                     reverted: false,
+                    pending: true,
                 },
             );
             if let Err(e) = save(journal) {
@@ -108,22 +113,119 @@ pub fn apply_saving(reg: &mut dyn Registry, journal: &mut Journal, ids: &[String
                     Err(e2) => Err(format!("{e}; the change log could not be cleaned up afterwards: {e2}")),
                 };
             }
+            // The value is written: the entry stops being pending. If this save fails the entry is only
+            // pending on disk, which `settle` sorts out after a restart, and the caller's final save retries.
+            journal.entries[0].pending = false;
+            let _ = save(journal);
             written += 1;
         }
     }
     Ok(written)
 }
 
+impl Journal {
+    /// Sorts out entries that were still pending when the app last stopped, by looking at the registry:
+    /// a value that holds the new value was written, so the entry stands; one that still holds the old
+    /// value was never written, so the entry is dropped; anything else is dropped too, since nothing
+    /// PC-Opti wrote is left to undo. Returns whether anything changed, so the caller can save.
+    /// Only call this while no change is running.
+    pub fn settle(&mut self, reg: &dyn Registry) -> Result<bool, String> {
+        let mut changed = false;
+        let mut out = Vec::with_capacity(self.entries.len());
+        for e in &self.entries {
+            if !e.pending {
+                out.push(e.clone());
+                continue;
+            }
+            changed = true;
+            // If the registry cannot be read nothing is decided, and the log stays as it was.
+            if reg.get(e.hive, &e.path, &e.name)?.as_ref() == Some(&e.after) {
+                let mut done = e.clone();
+                done.pending = false;
+                out.push(done);
+            }
+        }
+        self.entries = out;
+        Ok(changed)
+    }
+}
+
 /// Puts one journal entry's value back: the old value, or deletes it if there was none.
+///
+/// It only touches what PC-Opti left there. A value that was changed after PC-Opti set it is left alone
+/// with an error, an entry whose value was changed again by a newer entry is just closed, and for a
+/// "Key=Value;" setting only PC-Opti's own pair is put back.
 pub fn revert(reg: &mut dyn Registry, journal: &mut Journal, entry_id: &str) -> Result<(), String> {
-    let e = journal.entries.iter_mut().find(|e| e.id == entry_id).ok_or("No such change in the log")?;
-    if e.reverted {
+    let pos = journal.entries.iter().position(|e| e.id == entry_id).ok_or("No such change in the log")?;
+    if journal.entries[pos].reverted {
         return Ok(());
     }
+    // Later changes to the same value are in front of this one (newest first).
+    let newer: Vec<bool> = {
+        let e = &journal.entries[pos];
+        journal.entries[..pos]
+            .iter()
+            .filter(|n| n.hive == e.hive && n.path.eq_ignore_ascii_case(&e.path) && n.name.eq_ignore_ascii_case(&e.name))
+            .map(|n| n.reverted)
+            .collect()
+    };
+    if newer.iter().any(|&reverted| !reverted) {
+        return Err(format!("{} was changed again later. Undo the newer change first", journal.entries[pos].target()));
+    }
+    let e = &mut journal.entries[pos];
     // The journal file is user-writable, so only ever write to a place a known tweak owns.
-    let known = find(&e.tweak_id).is_some_and(|d| d.ops.iter().any(|op| op.hive == e.hive && op.path.eq_ignore_ascii_case(&e.path) && op.name.eq_ignore_ascii_case(&e.name)));
-    if !known {
+    let op = find(&e.tweak_id).and_then(|d| d.ops.into_iter().find(|op| op.hive == e.hive && op.path.eq_ignore_ascii_case(&e.path) && op.name.eq_ignore_ascii_case(&e.name)));
+    let Some(op) = op else {
         return Err(format!("{} is not a registry value PC-Opti changes, so it was not touched", e.target()));
+    };
+    if !newer.is_empty() {
+        // A newer change was made on top and has already been undone, so the value is back to what that
+        // one found, which includes whatever happened in between. Putting this older value back would
+        // overwrite it.
+        e.reverted = true;
+        return Ok(());
+    }
+    // "Key=Value;" settings: only our pair is ours; other pairs in the string belong to Windows or other tools.
+    if op.kv {
+        let current = reg.get(e.hive, &e.path, &e.name)?;
+        let key = match &op.value {
+            RegValue::Str(pair) => pair.split_once('=').map_or(pair.as_str(), |(k, _)| k).to_string(),
+            _ => return Err(format!("{} cannot be undone", e.target())),
+        };
+        let cur_text = match &current {
+            Some(RegValue::Str(s)) => s.clone(),
+            None => {
+                e.reverted = true;
+                return Ok(());
+            }
+            Some(other) => return Err(format!("{} was changed after PC-Opti set it (it is now {}), so it was left alone", e.target(), other)),
+        };
+        let our_value = match &op.value {
+            RegValue::Str(p) => p.split_once('=').map(|(_, v)| v.to_string()).unwrap_or_default(),
+            _ => String::new(),
+        };
+        match crate::tweaks::get_kv(&cur_text, &key) {
+            // Our pair is gone already.
+            None => {}
+            Some(v) if v == our_value => {
+                let old = match &e.before {
+                    Some(RegValue::Str(b)) => crate::tweaks::get_kv(b, &key),
+                    _ => None,
+                };
+                let rest = match old {
+                    Some(v) => crate::tweaks::set_kv(&cur_text, &key, &v),
+                    None => remove_kv(&cur_text, &key),
+                };
+                if rest.is_empty() && e.before.is_none() {
+                    reg.delete(e.hive, &e.path, &e.name)?;
+                } else {
+                    reg.set(e.hive, &e.path, &e.name, &RegValue::Str(rest))?;
+                }
+            }
+            Some(_) => return Err(format!("{} was changed after PC-Opti set it, so it was left alone", e.target())),
+        }
+        e.reverted = true;
+        return Ok(());
     }
     // Only undo what PC-Opti itself left there. If the value is already what it was before (the PC
     // crashed before the write, or someone put it back), there is nothing to undo. If it is something
@@ -209,6 +311,7 @@ mod tests {
             before: Some(RegValue::Dword(1)),
             after: RegValue::Dword(0),
             reverted: false,
+            pending: false,
         });
         assert!(revert(&mut reg, &mut j, "jX").is_err());
         assert!(reg.values.is_empty());

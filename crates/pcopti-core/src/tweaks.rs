@@ -40,6 +40,14 @@ pub struct TweakDef {
     pub ops: Vec<RegOp>,
 }
 
+/// The value of `key` inside "A=1;B=2;" text, if the pair is there.
+pub fn get_kv(current: &str, key: &str) -> Option<String> {
+    current.split(';').map(str::trim).filter(|p| !p.is_empty()).find_map(|p| {
+        let (k, v) = p.split_once('=').unwrap_or((p, ""));
+        k.eq_ignore_ascii_case(key).then(|| v.to_string())
+    })
+}
+
 /// Sets `key` to `value` inside "A=1;B=2;" text, keeping every other pair and their order.
 pub fn set_kv(current: &str, key: &str, value: &str) -> String {
     let mut found = false;

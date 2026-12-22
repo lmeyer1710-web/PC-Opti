@@ -79,7 +79,8 @@ fn r1_the_log_is_on_disk_before_every_write() {
     let d = disk.clone();
     let n = apply_saving(&mut reg, &mut j, &["mmcss".to_string()], NOW, &mut |j| { d.borrow_mut().push(j.entries.len()); Ok(()) }).unwrap();
     assert_eq!(n, 4);
-    assert_eq!(*disk.borrow(), vec![1, 2, 3, 4]);
+    // Each write saves twice: pending before it, settled after it.
+    assert_eq!(*disk.borrow(), vec![1, 1, 2, 2, 3, 3, 4, 4]);
 }
 
 #[test]
@@ -112,8 +113,8 @@ fn r1_the_watcher_saves_its_list_with_the_log() {
         Ok(())
     });
     assert_eq!(r.applied, vec!["dvr".to_string()]);
-    // Two values: before each write the log and the owned list agree on how many entries exist.
-    assert_eq!(seen, vec![(1, 1), (2, 2)]);
+    // Two values, each saved before the write and again after it, with the log and the owned list agreeing.
+    assert_eq!(seen, vec![(1, 1), (1, 1), (2, 2), (2, 2)]);
     assert_eq!(owned.entries["dvr"].len(), 2);
 }
 

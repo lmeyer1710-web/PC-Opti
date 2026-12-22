@@ -188,7 +188,6 @@ export interface Settings {
   gameWatcher: boolean
   /** Install updates without asking. */
   autoUpdate: boolean
-  claudeKey: string
 }
 
 export interface UpdateStatus {
@@ -386,7 +385,9 @@ let log: LogEntry[] = [
   { id: "l1", time: "2026-12-16 18:04:59", area: "registry", target: "HKCU\\Control Panel\\Mouse\\MouseThreshold1", from: "6", to: "0", reverted: false },
 ]
 
-let settings: Settings = { startWithWindows: true, restorePointFirst: true, refreshMs: 1000, tempUnit: "C", gameWatcher: true, autoUpdate: false, claudeKey: "" }
+let settings: Settings = { startWithWindows: true, restorePointFirst: true, refreshMs: 1000, tempUnit: "C", gameWatcher: true, autoUpdate: false }
+/** Browser preview only: the real key lives in Windows Credential Manager and never reaches the UI. */
+let mockKeySaved = false
 
 const health: HealthFinding[] = [
   { id: "refresh", area: "Display", check: "Refresh rate", severity: "problem", detail: "Display 1 runs at 60 Hz but supports 165 Hz at 2560x1440.", fix: "Switch the display to 165 Hz.", fixKind: "auto",
@@ -762,6 +763,21 @@ export const api = {
     if (isTauri()) return call("fan_remove")
     mockFan.status.service = { installed: false, running: false, cpu: null, gpu: null, fans: [] }
     emit("Automatic fan control is off; fans are back on BIOS control", "fans")
+  },
+
+  /** Whether a Claude API key is saved. The key itself can never be read back. */
+  async getClaudeKeyStatus(): Promise<boolean> {
+    return isTauri() ? call<boolean>("claude_key_status") : mockKeySaved
+  },
+  async saveClaudeKey(key: string): Promise<void> {
+    if (isTauri()) await call("claude_key_save", { key })
+    else mockKeySaved = key.trim().length > 0
+    emit("Claude API key saved")
+  },
+  async clearClaudeKey(): Promise<void> {
+    if (isTauri()) await call("claude_key_clear")
+    else mockKeySaved = false
+    emit("Claude API key removed")
   },
 
   async getSettings(): Promise<Settings> {

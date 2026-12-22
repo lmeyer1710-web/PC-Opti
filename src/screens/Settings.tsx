@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react"
-import { Button, Divider, Group, NumberInput, PasswordInput, SegmentedControl, Stack, Switch } from "@mantine/core"
+import { Button, Divider, Group, NumberInput, PasswordInput, SegmentedControl, Stack, Switch, Text } from "@mantine/core"
 import { PageHeader } from "@/components/PageHeader"
 import { SettingRow } from "@/components/SettingRow"
 import { api, type Settings, type UpdateStatus } from "@/lib/api"
@@ -10,7 +10,21 @@ export function SettingsScreen() {
   const timer = useRef<number | undefined>(undefined)
   const [u, setU] = useState<UpdateStatus | null>(null)
   const [checking, setChecking] = useState(false)
-  useEffect(() => { api.getSettings().then(setS); api.getUpdateStatus().then(setU) }, [])
+  const [keySaved, setKeySaved] = useState<boolean | null>(null)
+  const [keyDraft, setKeyDraft] = useState("")
+  const [keyError, setKeyError] = useState<string | null>(null)
+  useEffect(() => {
+    api.getSettings().then(setS); api.getUpdateStatus().then(setU)
+    api.getClaudeKeyStatus().then(setKeySaved).catch(() => setKeySaved(false))
+  }, [])
+  const saveKey = async () => {
+    setKeyError(null)
+    try { await api.saveClaudeKey(keyDraft); setKeyDraft(""); setKeySaved(true) } catch (e) { setKeyError(String(e)) }
+  }
+  const removeKey = async () => {
+    setKeyError(null)
+    try { await api.clearClaudeKey(); setKeySaved(false) } catch (e) { setKeyError(String(e)) }
+  }
   const check = async (install: boolean) => {
     setChecking(true)
     try { setU(await api.checkForUpdates(install)) } finally { setChecking(false) }
@@ -60,8 +74,18 @@ export function SettingsScreen() {
           <NumberInput id="refresh" w={120} suffix=" ms" min={250} max={5000} step={250} value={s.refreshMs} onChange={(v) => up({ refreshMs: Number(v) || 1000 })} />
         </SettingRow>
         <Divider />
-        <SettingRow label="Claude API key" hint="Stored encrypted for your Windows account" labelFor="key">
-          <PasswordInput id="key" w={280} placeholder="sk-ant-…" value={s.claudeKey} onChange={(e) => up({ claudeKey: e.currentTarget.value })} />
+        <SettingRow label="Claude API key" hint={keyError ?? "Kept in Windows Credential Manager for your account. It can't be shown again."} labelFor="key">
+          {keySaved ? (
+            <Group gap="sm" wrap="nowrap">
+              <Text size="sm" c="dimmed">Saved</Text>
+              <Button variant="default" onClick={removeKey}>Remove</Button>
+            </Group>
+          ) : (
+            <Group gap="sm" wrap="nowrap">
+              <PasswordInput id="key" w={240} placeholder="sk-ant-…" value={keyDraft} onChange={(e) => setKeyDraft(e.currentTarget.value)} />
+              <Button variant="default" disabled={!keyDraft.trim() || keySaved === null} onClick={saveKey}>Save</Button>
+            </Group>
+          )}
         </SettingRow>
       </Stack>
     </Stack>
