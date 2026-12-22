@@ -30,6 +30,31 @@ describe("Settings automatic-fix controls", () => {
   })
 })
 
+describe("Settings automatic-fix level while loading and on failure", () => {
+  const desktop = async () => {
+    const base = await api.getSettings()
+    ;(window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {}
+    vi.spyOn(api, "getSettings").mockResolvedValue(base)
+    vi.spyOn(api, "getUpdateStatus").mockResolvedValue({ current: "0.7.0", canInstall: false, message: "" } as never)
+    vi.spyOn(api, "getClaudeKeyStatus").mockResolvedValue(false)
+  }
+  it("is disabled and shows no choice until the saved level is known", async () => {
+    await desktop()
+    vi.spyOn(api, "getScanLevel").mockReturnValue(new Promise(() => undefined))
+    render(<SettingsScreen />)
+    const select = (await screen.findByLabelText("Automatic fixes")) as HTMLSelectElement
+    expect(select.disabled).toBe(true)
+    expect(select.value).not.toBe("auto")
+  })
+  it("shows Ask first when the saved level cannot be read", async () => {
+    await desktop()
+    vi.spyOn(api, "getScanLevel").mockRejectedValue(new Error("unreadable"))
+    render(<SettingsScreen />)
+    await waitFor(() => expect((screen.getByLabelText("Automatic fixes") as HTMLSelectElement).value).toBe("ask"))
+    expect((screen.getByLabelText("Automatic fixes") as HTMLSelectElement).disabled).toBe(false)
+  })
+})
+
 describe("Settings sections", () => {
   it("groups the rows under Scanning, Updates and This PC", async () => {
     render(<SettingsScreen />)

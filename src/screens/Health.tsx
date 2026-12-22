@@ -27,8 +27,9 @@ export function Health() {
   const [keySaved, setKeySaved] = useState<boolean | null>(desktop ? null : true)
   useEffect(() => { if (desktop) api.getClaudeKeyStatus().then(setKeySaved, () => setKeySaved(false)) }, [desktop])
   // The saved choice lives in the app itself on the desktop, so it is asked for there.
-  const [level, setLevel] = useState<AutoFixLevel>("auto")
-  useEffect(() => { api.getScanLevel().then(setLevel, () => undefined) }, [])
+  const [level, setLevel] = useState<AutoFixLevel | null>(null)
+  // Until the saved choice is known nothing is shown as chosen; if it cannot be read, the safe choice is shown.
+  useEffect(() => { api.getScanLevel().then(setLevel, () => setLevel("ask")) }, [])
   const [report, setReport] = useState<ScanReport | null>(null)
   const [scan, setScan] = useState<{ steps: string[]; current: number; waiting?: string } | null>(null)
   const [preview, setPreview] = useState<{ text: string; answer: (send: boolean) => void } | null>(null)
@@ -62,7 +63,7 @@ export function Health() {
       <Stack gap="xl" maw={1100}>
         {mode === "results" && report ? (
           <ScanResults
-            report={report} level={level}
+            report={report} level={level ?? "ask"}
             onReview={setReviewing}
             onRescan={() => setMode("options")}
             onUndo={async (id) => setReport(await api.undoScanFix(id))}
@@ -77,7 +78,7 @@ export function Health() {
         ) : (
           <>
             <PageHeader title="Health check" context={mode === "scanning" ? (scan && scan.steps[scan.current] === "Safe fixes" ? "Applying safe fixes. Each one is logged." : "Scanning. You can keep using your PC.") : "A full scan looks for what's behind crashes, Wi-Fi drops and wrong settings."} actions={<Button variant="default" onClick={() => (mode === "scanning" ? cancelScan() : setMode("quick"))}>{mode === "scanning" ? "Cancel" : "Back to quick check"}</Button>} />
-            {mode === "options" && keySaved !== null && <ScanOptions key={String(keySaved)} level={level} onLevelChange={changeLevel} onStart={startScan} claudeAvailable={keySaved} />}
+            {mode === "options" && keySaved !== null && level !== null && <ScanOptions key={String(keySaved)} level={level} onLevelChange={changeLevel} onStart={startScan} claudeAvailable={keySaved} />}
             {mode === "scanning" && scan && <ScanProgress steps={scan.steps} current={scan.current} waiting={scan.waiting} onCancel={cancelScan} />}
           </>
         )}

@@ -202,7 +202,7 @@ pub fn decide(fix_id: &str, env: &Environment, journal: &Journal, reg: &dyn Regi
         return Decision::Skip("You undid this earlier, so PC-Opti leaves it alone.");
     }
     if !past.is_empty() {
-        return Decision::Ask("PC-Opti fixed this before and it came back. Something else may keep changing it.");
+        return Decision::Ask("PC-Opti fixed this before and it came back. Something else may keep changing it, so pressing Fix again changes nothing: it only asks you the same question.");
     }
     // Condition 6 and 8: the PC must be calm and known to be.
     match env.restore_point_ready {
