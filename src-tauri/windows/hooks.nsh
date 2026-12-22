@@ -32,28 +32,15 @@
 ; --- Rename PC-Opti to Lathe ---
 ; The product used to be called PC-Opti and installed to %LOCALAPPDATA%\PC-Opti. A new Lathe install goes to
 ; %LOCALAPPDATA%\Lathe, so before installing, remove an older per-user PC-Opti install; otherwise the PC would end up
-; with two copies. The install is found by its display name rather than by a registry key name, because the key name
-; is Tauri's choice. The user's settings and data live under %APPDATA% and are not touched by the silent uninstall.
+; with two copies. (The registry values hold the path in quotes, which the uninstaller's _?= option can't take, so the
+; default folder is used. An install the user moved elsewhere is left alone.) The user's settings and data live under
+; %APPDATA% and are not touched by the silent uninstall.
 !macro NSIS_HOOK_PREINSTALL
-  StrCpy $R2 0
-  pcopti_find_old:
-    EnumRegKey $R3 HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall" $R2
-    StrCmp $R3 "" pcopti_find_done
-    ReadRegStr $R4 HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\$R3" "DisplayName"
-    StrCmp $R4 "PC-Opti" 0 pcopti_next
-      ReadRegStr $R0 HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\$R3" "UninstallString"
-      ReadRegStr $R1 HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\$R3" "InstallLocation"
-      ${If} $R0 != ""
-      ${AndIf} $R1 != ""
-        DetailPrint "Removing the previous PC-Opti install in $R1"
-        ; _?= makes the uninstaller run in place and wait, instead of copying itself to a temp folder and returning at once.
-        ExecWait '$R0 /S _?=$R1'
-        Delete "$R1\uninstall.exe"
-        RMDir "$R1"
-      ${EndIf}
-      Goto pcopti_find_done
-    pcopti_next:
-    IntOp $R2 $R2 + 1
-    Goto pcopti_find_old
-  pcopti_find_done:
+  IfFileExists "$LOCALAPPDATA\PC-Opti\uninstall.exe" 0 pcopti_no_old_install
+    DetailPrint "Removing the previous PC-Opti install"
+    ; _?= makes the uninstaller run in place and wait, instead of copying itself to a temp folder and returning at once.
+    ExecWait '"$LOCALAPPDATA\PC-Opti\uninstall.exe" /S _?=$LOCALAPPDATA\PC-Opti'
+    Delete "$LOCALAPPDATA\PC-Opti\uninstall.exe"
+    RMDir "$LOCALAPPDATA\PC-Opti"
+  pcopti_no_old_install:
 !macroend
