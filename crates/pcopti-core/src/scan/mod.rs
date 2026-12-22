@@ -15,15 +15,17 @@ mod fact;
 pub mod known_issues;
 mod rules;
 mod severity;
+mod ignore;
 mod support;
 mod view;
 
 pub use fact::{parse_time, Fact, FactFile, FactState, Facts, Privacy, Record, Time};
 pub use ai_input::{build_input, fmt_time, AiInput, Catalog, CatalogItem};
 pub use diagnosis::{check, Checked, Confidence, Diagnosis, NextCheck, Problem};
-pub use view::{catalog, finding_title, manual_steps, opinions, view, CatalogItemFull, OpinionView, ScanReportView};
+pub use view::{catalog, finding_title, manual_steps, opinions, view, CatalogItemFull, FindingView, OpinionView, ScanReportView};
 pub use crashes::{app_crash_groups, CrashGroup};
 pub use rules::{evaluate, evaluate_touching, Finding, Report};
+pub use ignore::{Applied, IgnoreList, Ignored, IgnoredView, ReappearedView};
 pub use support::{redact, support_report};
 
 #[cfg(test)]
