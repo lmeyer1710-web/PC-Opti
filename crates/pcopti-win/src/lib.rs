@@ -5,6 +5,7 @@ pub mod apply_probe;
 pub mod collector;
 pub mod fans;
 pub mod games;
+pub mod gpu_pref;
 pub mod health;
 pub mod launch;
 pub mod powershell;

@@ -5,6 +5,7 @@
 //! trait; the app implements it with the real registry and the tests with memory.
 
 pub mod games;
+pub mod gpu_pref;
 pub mod history;
 pub mod journal;
 pub mod radar;
