@@ -4,7 +4,7 @@
 
 import { sampleCrashes, type CrashGroup } from "@/lib/crashes"
 import { sampleReset, sampleScans, sampleSinceFine, sampleTimeline, type ResetTweak, type ScanPoint, type SinceFine, type TimelineEvent } from "@/lib/history"
-import { getAutoFixLevel, sampleReport, setAutoFixLevel, stepNames, type AutoFixLevel, type ScanFinding, type ScanOptions, type ScanReport, type Scenario } from "@/lib/scan"
+import { getAutoFixLevel, sampleReport, setAutoFixLevel, stepNames, type AutoFixLevel, type IgnoredFinding, type ReappearedFinding, type ScanFinding, type ScanOptions, type ScanReport, type Scenario } from "@/lib/scan"
 import { sampleBackups, sampleUpgrades, type GameUpgrade, type UpgradeBackup } from "@/lib/upgrades"
 import { scenarioParam } from "@/lib/nav"
 
@@ -273,7 +273,7 @@ async function runRealScan(o: ScanOptions, hooks: ScanHooks): Promise<ScanReport
   }, 4000)
   const stop = () => { void call("scan_cancel").catch(() => undefined) }
   hooks.signal?.addEventListener("abort", stop, { once: true })
-  let res: { report: ScanReport; sentText: string | null; claudeStatus: ScanReport["claude"]; fixNotes?: string[] }
+  let res: { report: ScanReport; sentText: string | null; claudeStatus: ScanReport["claude"]; fixNotes?: string[]; ignored?: IgnoredFinding[]; reappeared?: ReappearedFinding[] }
   try {
     res = await invokeText("scan_collect", { options: o })
   } catch (e) {
@@ -284,6 +284,8 @@ async function runRealScan(o: ScanOptions, hooks: ScanHooks): Promise<ScanReport
   if (hooks.signal?.aborted) throw abortError()
   const report = res.report
   report.fixNotes = res.fixNotes ?? []
+  report.ignored = res.ignored ?? []
+  report.reappeared = res.reappeared ?? []
   report.claude = "off"
   if (o.ai && res.claudeStatus === "nokey") report.claude = "nokey"
   else if (o.ai && res.sentText != null) {
