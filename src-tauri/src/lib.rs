@@ -326,12 +326,19 @@ async fn apply_upgrade(game_id: String, file: String) -> Result<(), String> {
 #[serde(rename_all = "camelCase")]
 struct UpgradeBackup {
     id: String,
+    /// The game's id and the file name: what `apply_upgrade` takes to swap the same file again.
+    game_id: String,
     game_name: String,
     file: String,
     time: String,
     backed_up_version: String,
     can_restore: bool,
     note: Option<String>,
+    /// True when the swap is gone from the game (Steam's verify put the original back, or an update replaced it).
+    /// The screen then offers to apply it again instead of restore.
+    reverted: bool,
+    /// "backToOriginal", "replacedByGame", "inPlace" or "unknown".
+    state: &'static str,
 }
 
 /// Backups of replaced files, newest first, with whether each can be put back right now.
@@ -341,11 +348,21 @@ async fn get_upgrade_backups() -> Result<Vec<UpgradeBackup>, String> {
         let games = games_scanned()?;
         let root = pcopti_win::upscale_apply::backups_dir();
         let running = pcopti_win::procs::running_exes().unwrap_or_default();
+        use pcopti_core::upscalers::SwapState;
         Ok(pcopti_win::upscale_apply::list(&root)
             .into_iter()
+            .filter(|b| !b.superseded)
             .map(|b| {
                 let note = pcopti_win::upscale_apply::restore_blocker(&b, &games, &running, &root);
-                UpgradeBackup { id: b.id, game_name: b.game_name, file: b.file, time: b.time, backed_up_version: b.backed_up_version, can_restore: note.is_none(), note }
+                let st = pcopti_win::upscale_apply::swap_state(&b, &games, &root);
+                let state = match st {
+                    Some(SwapState::InPlace) => "inPlace",
+                    Some(SwapState::BackToOriginal) => "backToOriginal",
+                    Some(SwapState::ReplacedByGame) => "replacedByGame",
+                    _ => "unknown",
+                };
+                let reverted = st.is_some_and(|s| s.is_reverted());
+                UpgradeBackup { game_id: b.manifest.game_id.clone(), id: b.id, game_name: b.game_name, file: b.file, time: b.time, backed_up_version: b.backed_up_version, can_restore: note.is_none(), note, reverted, state }
             })
             .collect())
     })
