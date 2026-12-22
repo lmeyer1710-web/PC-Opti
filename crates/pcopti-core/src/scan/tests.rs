@@ -72,3 +72,32 @@ fn dumps_off_without_a_page_file_is_not_fixed_automatically() {
     assert_eq!(rules(&r), ["crash.no-evidence"]);
     assert!(r.automatic_fixes.is_empty());
 }
+
+fn probe(id: &str, value: serde_json::Value, state: &str) -> serde_json::Value {
+    json!({"id":id,"state":state,"value":value,"privacy":"send"})
+}
+
+#[test]
+fn router_or_internet_not_answering_is_an_upstream_finding_with_only_the_failed_probes() {
+    let both = run(&file(json!([probe("watch.router_ok", json!(false), "ok"), probe("watch.internet_ok", json!(false), "ok")])));
+    assert_eq!(both.findings[0].rule, "net.upstream-down");
+    assert_eq!(both.findings[0].evidence, ["watch.router_ok", "watch.internet_ok"]);
+    let only_internet = run(&file(json!([probe("watch.router_ok", json!(true), "ok"), probe("watch.internet_ok", json!(false), "ok")])));
+    assert_eq!(only_internet.findings[0].evidence, ["watch.internet_ok"]);
+}
+
+#[test]
+fn answering_probes_or_unread_probes_say_nothing() {
+    let ok = run(&file(json!([probe("watch.router_ok", json!(true), "ok"), probe("watch.internet_ok", json!(true), "ok")])));
+    assert!(!rules(&ok).contains(&"net.upstream-down"));
+    // A probe that could not be read is not "down".
+    let unread = run(&file(json!([probe("watch.router_ok", json!(null), "error"), probe("watch.internet_ok", json!(false), "timeout")])));
+    assert!(!rules(&unread).contains(&"net.upstream-down"));
+    assert!(!rules(&run(&file(json!([])))).contains(&"net.upstream-down"));
+}
+
+#[test]
+fn an_upstream_finding_never_allows_an_automatic_fix() {
+    let r = run(&file(json!([probe("watch.router_ok", json!(false), "ok")])));
+    assert!(r.automatic_fixes.is_empty());
+}

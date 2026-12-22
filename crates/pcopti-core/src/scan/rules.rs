@@ -41,7 +41,7 @@ pub fn evaluate(file: &FactFile, now: Time) -> Report {
     let mut findings = Vec::new();
     for rule in [
         crash_bugcheck, crash_power_loss, crash_freeze, crash_no_evidence, hw_whea_fatal, hw_whea_corrected, gpu_hang,
-        gpu_tdr_override, wifi_driver_drops, wifi_after_sleep, wifi_power_saving, wifi_new_driver, svc_disabled,
+        gpu_tdr_override, wifi_driver_drops, wifi_after_sleep, wifi_power_saving, wifi_new_driver, net_upstream_down, svc_disabled,
         boot_nondefault, driver_verifier_on, disk_errors, self_tweak_suspect,
     ] {
         if let Some(x) = rule(&f) {
@@ -238,6 +238,14 @@ fn wifi_power_saving(f: &Facts) -> Option<Finding> {
 
 fn wifi_new_driver(f: &Facts) -> Option<Finding> {
     if rate_rose(f, &drops(f)) { finding("wifi.new-driver", vec!["wifi.driver_installed@0".into(), "wifi.disconnected".into()]) } else { None }
+}
+
+/// Watch mode logs, at the moment of a Wi-Fi drop, whether the router and an outside address answered a probe.
+/// If either did not, the fault is upstream of the adapter and its settings. Needs a probe that was read:
+/// a missing or unreadable `watch.*` fact says nothing.
+fn net_upstream_down(f: &Facts) -> Option<Finding> {
+    let down: Vec<String> = ["watch.router_ok", "watch.internet_ok"].into_iter().filter(|id| f.flag(id) == Some(false)).map(|s| s.to_string()).collect();
+    if down.is_empty() { None } else { finding("net.upstream-down", down) }
 }
 
 // ---- settings ----

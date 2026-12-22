@@ -93,6 +93,7 @@ fn finding_text(rule: &str) -> (&'static str, &'static str) {
         "wifi.after-sleep" => ("warning", "Most Wi-Fi disconnects happened within two minutes after the PC woke up."),
         "wifi.power-saving" => ("notice", "Wi-Fi adapter power saving is on, and most disconnects happened right after waking."),
         "wifi.new-driver" => ("warning", "Wi-Fi disconnects became at least twice as frequent after the newest adapter driver was installed."),
+        "net.upstream-down" => ("warning", "When Wi-Fi dropped, the router or the internet did not answer a probe while the adapter was still connected."),
         "svc.disabled" => ("notice", "A Windows service is set to Disabled."),
         "boot.nondefault" => ("notice", "A boot option that Windows does not use by default (test signing) is on."),
         "driver.verifier-on" => ("notice", "Driver Verifier is checking one or more drivers."),
