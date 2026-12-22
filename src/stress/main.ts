@@ -7,6 +7,7 @@ import {
 import { generateCity, KIND, SIZE, TINTS } from "./city"
 import { LoadController, MAX_LEVEL, settingsFor } from "./load"
 import { World } from "./player"
+import { stressStore } from "./state"
 import { Traffic } from "./traffic"
 
 const $ = (id: string) => document.getElementById(id) as HTMLElement
@@ -180,6 +181,7 @@ addEventListener("pointermove", (e) => { if (drag) { yaw += e.movementX * 0.006;
 
 function setLevel(l: number) { load.set(l); applySettings() }
 function setAuto(a: boolean) { load.auto = a; $("auto").setAttribute("aria-pressed", String(a)) }
+stressStore.controls = { setLevel, setAuto }
 $("down").addEventListener("click", () => { setAuto(false); setLevel(load.level - 1) })
 $("up").addEventListener("click", () => { setAuto(false); setLevel(load.level + 1) })
 $("auto").addEventListener("click", () => setAuto(!load.auto))
@@ -247,7 +249,8 @@ function frame(now: number) {
 
   if (load.frameMs) shown = load.frameMs
   if (shown) stats.textContent = `${Math.round(1000 / shown)} fps · ${shown.toFixed(0)} ms · load level ${load.level} of ${MAX_LEVEL}${load.auto ? " (auto)" : ""} · ${world.mode === "drive" ? "driving" : "on foot"}`
-  ;(window as unknown as { __stress: unknown }).__stress = { level: load.level, frameMs: shown, auto: load.auto, mode: world.mode, cars: traffic.cars.length }
+  stressStore.publish({ level: load.level, auto: load.auto, frameMs: shown, mode: world.mode, cars: traffic.cars.length, pedestrians: 0 })
+  ;(window as unknown as { __stress: unknown }).__stress = stressStore.get()
   requestAnimationFrame(frame)
 }
 requestAnimationFrame(frame)
