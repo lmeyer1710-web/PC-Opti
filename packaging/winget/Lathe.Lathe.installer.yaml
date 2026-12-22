@@ -1,0 +1,13 @@
+PackageIdentifier: Lathe.Lathe
+PackageVersion: 0.0.0
+InstallerType: nullsoft
+Scope: user
+InstallerSwitches:
+  Silent: /S
+  SilentWithProgress: /S
+Installers:
+  - Architecture: x64
+    InstallerUrl: https://github.com/lmeyer1710-web/PC-Opti/releases/download/vX.Y.Z/Lathe_X.Y.Z_x64-setup.exe
+    InstallerSha256: 0000000000000000000000000000000000000000000000000000000000000000
+ManifestType: installer
+ManifestVersion: 1.9.0
