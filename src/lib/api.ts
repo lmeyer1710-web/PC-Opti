@@ -11,6 +11,7 @@ import { sampleReset, sampleScans, sampleSinceFine, sampleTimeline, type ResetTw
 import { getAutoFixLevel, sampleReport, setAutoFixLevel, stepNames, type AutoFixLevel, type IgnoredFinding, type ReappearedFinding, type ScanFinding, type ScanOptions, type ScanReport, type Scenario } from "@/lib/scan"
 import { sampleBackups, sampleUpgrades, type GameUpgrade, type UpgradeBackup } from "@/lib/upgrades"
 import { scenarioParam } from "@/lib/nav"
+import { SPEED_LABEL, sampleSpeed, type SavedSpeed, type SpeedProgress } from "@/lib/pcSpeed"
 import type { PendingRestart } from "@/lib/restart"
 import { sampleGameSaves, sampleSaveStatus, sampleTools, type GameSaves, type GameTool, type SaveBackup, type SaveListStatus } from "@/lib/gameExtras"
 
@@ -262,6 +263,8 @@ const SAMPLE_SUPPORT_REPORT = [
 let upgradeState: GameUpgrade[] = structuredClone(sampleUpgrades)
 let backupState: UpgradeBackup[] = structuredClone(sampleBackups)
 
+let speedState: SavedSpeed[] = structuredClone(sampleSpeed)
+let speedAbort = false
 let toolState: GameTool[] = structuredClone(sampleTools)
 let savesState: GameSaves = structuredClone(sampleGameSaves)
 
@@ -1039,6 +1042,29 @@ export const api = {
     emit("Game file restored")
   },
 
+  // PC speed test: real timings of the processor, memory and disk. The browser shows labelled samples and a pretend run.
+  async getSpeedRuns(): Promise<SavedSpeed[]> { return isTauri() ? call<SavedSpeed[]>("bench_list") : structuredClone(speedState) },
+  /** Runs a capture (about a minute). `onProgress` hears each stage; pass 0 is the warm-up that is thrown away. */
+  async runSpeedTest(label: string, tweaks: string[], onProgress: (p: SpeedProgress) => void): Promise<SavedSpeed> {
+    if (isTauri()) {
+      const { listen } = await import("@tauri-apps/api/event")
+      const off = await listen<SpeedProgress>("bench-progress", (e) => onProgress(e.payload))
+      try { return await call<SavedSpeed>("bench_run", { label, tweaks }) } finally { off() }
+    }
+    speedAbort = false
+    const stages = ["processor, one core", "processor, all cores", "memory", "disk"]
+    for (let pass = 0; pass <= 5; pass++) for (const stage of stages) {
+      if (speedAbort) throw new Error("Stopped. Nothing was saved.")
+      onProgress({ pass, passes: 5, stage })
+      await wait(60)
+    }
+    const base = speedState[speedState.length - 1].capture
+    const run: SavedSpeed = { id: `s${Date.now()}`, when: stamp(new Date()), label, tweaks, capture: { ...structuredClone(base), label: SPEED_LABEL, notes: [] } }
+    speedState = [...speedState, run]
+    return run
+  },
+  /** Stops a running test early. Nothing is saved. */
+  async abortSpeedTest(): Promise<void> { if (isTauri()) { await call("bench_abort"); return } speedAbort = true },
   /** Crashes grouped by program for the last scan. The browser shows labelled samples. */
   async getCrashGroups(): Promise<CrashGroup[]> {
     if (isTauri()) return call<CrashGroup[]>("scan_crash_groups")
