@@ -28,6 +28,7 @@ pub const PLAN: &[PlanItem] = &[
     PlanItem { area: "Crashes and restarts", reads: "Blue screens, restarts with no record, crash dumps (their headers only) and graphics driver resets.", admin: "unverified", collectors: &["crash.events", "crash.files", "crash.config"] },
     PlanItem { area: "Errors that repeat", reads: "Which Windows errors keep coming back on several days (counts only, no message text).", admin: "unverified", collectors: &["errors.recurring"] },
     PlanItem { area: "Drives", reads: "Each drive's own health report, wear and error counters, and the Windows drive's free space.", admin: "some", collectors: &["storage"] },
+    PlanItem { area: "Windows Security exclusions", reads: "Which folders Windows Security skips when it scans, only where they cover a game library (the last two parts of each folder name).", admin: "some", collectors: &["defender"] },
     PlanItem { area: "Battery", reads: "Design and full-charge capacity on a laptop.", admin: "unverified", collectors: &["battery"] },
     PlanItem { area: "Start-up times", reads: "How long recent Windows starts took, as Windows recorded it.", admin: "unverified", collectors: &["boot"] },
     PlanItem { area: "Wi-Fi", reads: "The adapter and its driver, power settings, and connects and drops with their reason codes (network names are replaced).", admin: "unverified", collectors: &["wifi.adapters", "wifi.events"] },
