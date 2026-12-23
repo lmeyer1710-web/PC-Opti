@@ -56,6 +56,14 @@ jobs:
           done <<< "$files"
           echo "ui=$ui" >> "$GITHUB_OUTPUT"; echo "rust=$rust" >> "$GITHUB_OUTPUT"
 
+  release-notes:
+    # Tiny: fails if the release notes in release.yml and the version files drift apart.
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - run: node scripts/check-release-notes.mjs
+
   ui:
     needs: changes
     if: needs.changes.outputs.ui == 'true'
