@@ -396,6 +396,17 @@ fn a_graphics_driver_a_year_old_is_info_and_microsoft_adapters_and_bad_dates_are
 }
 
 #[test]
+fn every_finding_shows_its_evidence_tier_in_how_lathe_decided() {
+    let r = run(&file(json!([{"id":"gpu.timeout","state":"ok","value":{"records":[
+        {"at":"2026-12-22T10:00:00Z","data":{}},{"at":"2026-12-22T09:00:00Z","data":{}},{"at":"2026-12-22T08:00:00Z","data":{}}]}}])));
+    assert_eq!(rules(&r), ["gpu.hang"]);
+    let f = file(json!([{"id":"gpu.timeout","state":"ok","value":{"records":[
+        {"at":"2026-12-22T10:00:00Z","data":{}},{"at":"2026-12-22T09:00:00Z","data":{}},{"at":"2026-12-22T08:00:00Z","data":{}}]}}]));
+    let view = crate::scan::view::view(&f, &r, None, parse_time(NOW).unwrap(), String::new());
+    assert_eq!(view.findings[0].work.evidence_tier, "measured");
+}
+
+#[test]
 fn game_folder_exclusions_show_only_when_listed_and_a_denied_read_says_nothing() {
     let ex = |v: serde_json::Value, state: &str| file(json!([{"id":"defender.exclusions","state":state,"value":v}]));
     let r = run(&ex(json!({"count": 2, "game_folders": ["steamapps\\common"]}), "ok"));
