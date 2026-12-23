@@ -458,6 +458,21 @@ fn a_graphics_driver_a_year_old_is_info_and_microsoft_adapters_and_bad_dates_are
     assert!(run_with(gpu("gpu-1", "AMD Radeon", "not a date")).findings.is_empty());
 }
 
+fn low_vm(days_ago: &[i64]) -> serde_json::Value {
+    let recs: Vec<serde_json::Value> = days_ago.iter().map(|d| json!({"at": fmt_time(parse_time(NOW).unwrap() - d * 86_400), "data": {}})).collect();
+    json!({"id":"mem.low_virtual","state":"ok","value":{"records":recs}})
+}
+
+#[test]
+fn low_virtual_memory_is_info_once_and_a_warning_when_repeated() {
+    assert!(run(&file(json!([low_vm(&[]), ]))).findings.is_empty(), "none is nothing");
+    assert!(run(&file(json!([low_vm(&[40])]))).findings.is_empty(), "older than 30 days is nothing");
+    assert_eq!(rules(&run(&file(json!([low_vm(&[2, 10])])))), ["memory.low-virtual"]);
+    let r = run(&file(json!([low_vm(&[1, 5, 20])])));
+    assert_eq!(rules(&r), ["memory.low-virtual-repeated"]);
+    assert!(r.findings[0].evidence.iter().all(|e| e.starts_with("mem.low_virtual@")), "no page-file fact in the file, so none in the evidence");
+}
+
 #[test]
 fn every_finding_shows_its_evidence_tier_in_how_lathe_decided() {
     let r = run(&file(json!([{"id":"gpu.timeout","state":"ok","value":{"records":[
