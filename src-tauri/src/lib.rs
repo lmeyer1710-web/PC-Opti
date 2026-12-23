@@ -757,7 +757,7 @@ async fn dns_restore() -> Result<(), String> {
 
 /// The tools the person added to a game's page.
 #[tauri::command]
-fn get_game_tools(game_id: String) -> Vec<pcopti_core::game_tools::GameTool> {
+fn get_game_tools(game_id: String) -> Vec<pcopti_core::game_tools::ToolView> {
     game_tools::list(&game_id)
 }
 
@@ -766,6 +766,11 @@ fn get_game_tools(game_id: String) -> Vec<pcopti_core::game_tools::GameTool> {
 fn add_game_tool(game_id: String, name: String, path: String, args: Option<String>) -> Result<pcopti_core::game_tools::GameTool, String> {
     scanned_game(&game_id)?;
     game_tools::add(&game_id, &name, &path, args.as_deref().unwrap_or(""))
+}
+
+#[tauri::command]
+fn update_game_tool(id: String, name: String, path: String, args: Option<String>) -> Result<pcopti_core::game_tools::GameTool, String> {
+    game_tools::edit(&id, &name, &path, args.as_deref().unwrap_or(""))
 }
 
 #[tauri::command]
@@ -1043,6 +1048,7 @@ pub fn run() {
             scan_games,
             get_game_tools,
             add_game_tool,
+            update_game_tool,
             remove_game_tool,
             launch_game_tool,
             get_shader_cache,
