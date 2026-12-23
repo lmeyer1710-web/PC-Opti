@@ -47,8 +47,8 @@ jobs:
 
             - **Games hub, Saves and Tools:** sections for game saves and for local tools you add per game. A tool path must now be a full path to an .exe on a drive; stream names like `C:\a.exe:x` and odd characters are refused. Tools on network drives are refused.
             - **Support report preview:** a dialog that shows the redacted report before you save it.
-            - **Save the scan report and export your data:** Markdown or HTML for the report, JSON or CSV for your data.
-            - **What was sent to the AI:** a local log of what Lathe sent, with smaller payloads and limits on how much of the event log is read.
+            - **Save the scan report and export your data (no screen yet):** Markdown or HTML for the report, JSON or CSV for your data.
+            - **What was sent to the AI (no screen yet):** a local log of what Lathe sent, with smaller payloads and limits on how much of the event log is read.
             - **New checks, no screen of their own yet:** the page file and commit limit, restore point before changes, battery wear, drive latency counters, startup list and startup on/off with undo (core only), and boot history. They feed the scan and the data; do not look for buttons.
             - **Mouse test:** a screen that reports your mouse's report rate, jitter and late reports.
             - **Time budget for the scan:** the collector stops at a total time budget and says which facts were not measured.
