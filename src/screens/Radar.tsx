@@ -2,6 +2,7 @@ import { useState } from "react"
 import { Alert, Anchor, Badge, Button, Collapse, Group, Progress, Slider, Stack, Table, Text, Tooltip } from "@mantine/core"
 import { useDisclosure } from "@mantine/hooks"
 import { Metric } from "@/components/Metric"
+import { NetworkLogSection } from "@/components/NetworkLogSection"
 import { PageHeader } from "@/components/PageHeader"
 import { RadarDisplay } from "@/components/RadarDisplay"
 import { Reveal } from "@/components/Reveal"
@@ -127,6 +128,8 @@ export function Radar() {
           </Table>
         </Reveal>
       )}
+
+      <NetworkLogSection />
     </Stack>
   )
 }
