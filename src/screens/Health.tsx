@@ -4,9 +4,11 @@ import { useEffect, useRef, useState } from "react"
 import { Alert, Anchor, Button, Collapse, Group, Popover, Stack, Table, Text } from "@mantine/core"
 import { useDisclosure } from "@mantine/hooks"
 import { notifications } from "@mantine/notifications"
+import { SupportReportDialog } from "@/components/SupportReportDialog"
 import { ChangeDialog } from "@/components/ChangeDialog"
 import { PageHeader } from "@/components/PageHeader"
 import { SeverityBadge } from "@/components/Severity"
+import type { CrashGroup } from "@/lib/crashes"
 import { api, isTauri, type HealthFinding, type Severity } from "@/lib/api"
 import { ClaudePreview } from "@/components/ClaudePreview"
 import { ScanOptions } from "@/components/ScanOptions"
@@ -30,11 +32,15 @@ export function Health() {
   const [level, setLevel] = useState<AutoFixLevel | null>(null)
   // Until the saved choice is known nothing is shown as chosen; if it cannot be read, the safe choice is shown.
   useEffect(() => { api.getScanLevel().then(setLevel, () => setLevel("ask")) }, [])
+  // Crash groups come from the same scan; if they cannot be read the section just stays out.
+  useEffect(() => { if (mode === "results") api.getCrashGroups().then(setCrashes, () => setCrashes([])) }, [mode])
   const [report, setReport] = useState<ScanReport | null>(null)
   const [scan, setScan] = useState<{ steps: string[]; current: number; waiting?: string } | null>(null)
   const [preview, setPreview] = useState<{ text: string; answer: (send: boolean) => void } | null>(null)
   const [reviewing, setReviewing] = useState<ScanFinding[] | null>(null)
+  const [crashes, setCrashes] = useState<CrashGroup[]>([])
   const [steps, setSteps] = useState<Opinion | null>(null)
+  const [support, setSupport] = useState<string | null>(null)
   const abort = useRef<AbortController | null>(null)
   const lastOptions = useRef<Options | null>(null)
 
@@ -63,7 +69,7 @@ export function Health() {
       <Stack gap="xl" maw={1100}>
         {mode === "results" && report ? (
           <ScanResults
-            report={report} level={level ?? "ask"}
+            report={report} level={level ?? "ask"} crashes={crashes}
             onReview={setReviewing}
             onRescan={() => setMode("options")}
             onUndo={async (id) => setReport(await api.undoScanFix(id))}
@@ -73,7 +79,7 @@ export function Health() {
             onOpenSettings={() => go("settings")}
             onResume={async () => setReport(await api.resumeScanFixes())}
             onSaveGood={() => notifications.show({ message: "Saved. Later scans will compare with today." })}
-            onCopyReport={() => notifications.show({ message: "Report copied, without names or addresses." })}
+            onShowReport={async () => { try { setSupport(await api.getSupportReport()) } catch (e) { notifications.show({ color: "red", title: "Couldn't build the report", message: String(e) }) } }}
           />
         ) : (
           <>
@@ -84,6 +90,13 @@ export function Health() {
         )}
         <ClaudePreview opened={!!preview} text={preview?.text ?? ""} onSend={() => preview?.answer(true)} onSkip={() => preview?.answer(false)} />
         <StepsDialog opinion={steps} onClose={() => setSteps(null)} />
+        <SupportReportDialog
+          opened={support !== null}
+          text={support ?? ""}
+          onClose={() => setSupport(null)}
+          onSave={async () => { try { const where = await api.saveSupportReport(support ?? ""); notifications.show({ message: `Saved to ${where}.` }) } catch (e) { notifications.show({ color: "red", title: "Couldn't save the report", message: String(e) }) } }}
+          onCopy={async () => { try { await navigator.clipboard.writeText(support ?? ""); notifications.show({ message: "Report copied." }) } catch { notifications.show({ color: "red", message: "Couldn't copy. Select the text and copy it by hand." }) } }}
+        />
         <ChangeDialog
           opened={!!reviewing}
           onClose={() => setReviewing(null)}
