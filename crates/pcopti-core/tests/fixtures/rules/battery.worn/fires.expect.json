@@ -1,0 +1,17 @@
+{
+ "invented": true,
+ "now": "2026-12-22T12:00:00Z",
+ "why": "Holds 68% of its design capacity",
+ "findings": [
+  {
+   "rule": "battery.worn",
+   "evidence": [
+    "battery.design_capacity",
+    "battery.full_capacity"
+   ]
+  }
+ ],
+ "automaticFixes": [],
+ "mustNotBlame": [],
+ "notChecked": []
+}
