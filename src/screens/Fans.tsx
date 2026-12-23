@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react"
 import { Alert, Button, DataList, Group, NumberInput, SegmentedControl, Stack, Table, Text, Title, Tooltip } from "@mantine/core"
 import { notifications } from "@mantine/notifications"
 import { ChangeDialog } from "@/components/ChangeDialog"
+import { ConflictNotice } from "@/components/ConflictNotice"
 import { Metric } from "@/components/Metric"
 import { PageHeader } from "@/components/PageHeader"
 import { SettingRow } from "@/components/SettingRow"
@@ -73,6 +74,7 @@ export function Fans() {
               : <Button loading={busy === "setup"} onClick={() => act("setup", api.fanSetup, "Fan control is ready.")}>Set up fan control</Button>
         }
       />
+      <ConflictNotice action="fans" />
 
       {!st.admin && <Alert color="orange" title="Administrator needed">Start Lathe as administrator. Windows only lets administrators control fans.</Alert>}
       {st.error && !st.testRunning && <Alert color="red" title="The last test didn't finish">{st.error}</Alert>}

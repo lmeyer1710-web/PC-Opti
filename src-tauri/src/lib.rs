@@ -19,6 +19,7 @@ use pcopti_win::restore::{self, RestorePoint};
 use pcopti_win::system::{self, SystemInfo};
 use pcopti_win::winreg_impl::{self, WinRegistry};
 mod updater;
+mod wake;
 mod watcher;
 
 use serde::Serialize;
@@ -54,6 +55,17 @@ async fn set_restore_point_first(enabled: bool) -> Result<(), String> {
         }
         s.restore_point_first = enabled;
         pcopti_core::atomic::write(&path, s.to_text()?.as_bytes())
+    })
+    .await
+}
+
+/// Puts Lathe's own settings file back to its defaults. Nothing in Windows is touched; a file from a newer Lathe is left as it is.
+#[tauri::command]
+async fn reset_app_settings() -> Result<(), String> {
+    blocking(|| {
+        let path = app_settings_path();
+        let fresh = pcopti_core::app_settings::reset(&std::fs::read_to_string(&path).unwrap_or_default())?;
+        pcopti_core::atomic::write(&path, fresh.to_text()?.as_bytes())
     })
     .await
 }
@@ -674,6 +686,22 @@ async fn launch_game(id: String) -> Result<(), String> {
     blocking(move || pcopti_win::launch::launch(&scanned_game(&id)?)).await
 }
 
+/// Times DNS lookups on this PC and says whether a faster server is worth offering. Changes nothing.
+#[tauri::command]
+async fn dns_measure() -> Result<serde_json::Value, String> {
+    blocking(|| {
+        let (cur, verdict, tried) = pcopti_win::dns::measure()?;
+        Ok(serde_json::json!({
+            "adapter": cur.name,
+            "currentServers": cur.servers,
+            "verdict": verdict,
+            "timings": tried,
+            "hasBackup": pcopti_win::dns::saved_backup().is_some(),
+        }))
+    })
+    .await
+}
+
 /// The Windows Settings pages Lathe can open. A fixed list, no changes are made on them.
 #[tauri::command]
 fn get_settings_shortcuts() -> &'static [pcopti_core::settings_links::SettingsPage] {
@@ -715,9 +743,21 @@ async fn get_disk_report() -> Result<pcopti_core::disk_report::DiskReport, Strin
     .await
 }
 
+/// Switches to one of Lathe's own DNS servers after saving the current setting.
+#[tauri::command]
+async fn dns_apply(candidate: String) -> Result<(), String> {
+    blocking(move || pcopti_win::dns::apply(&candidate)).await
+}
+
+/// Puts the saved DNS setting back.
+#[tauri::command]
+async fn dns_restore() -> Result<(), String> {
+    blocking(pcopti_win::dns::restore).await
+}
+
 /// The tools the person added to a game's page.
 #[tauri::command]
-fn get_game_tools(game_id: String) -> Vec<pcopti_core::game_tools::GameTool> {
+fn get_game_tools(game_id: String) -> Vec<pcopti_core::game_tools::ToolView> {
     game_tools::list(&game_id)
 }
 
@@ -726,6 +766,11 @@ fn get_game_tools(game_id: String) -> Vec<pcopti_core::game_tools::GameTool> {
 fn add_game_tool(game_id: String, name: String, path: String, args: Option<String>) -> Result<pcopti_core::game_tools::GameTool, String> {
     scanned_game(&game_id)?;
     game_tools::add(&game_id, &name, &path, args.as_deref().unwrap_or(""))
+}
+
+#[tauri::command]
+fn update_game_tool(id: String, name: String, path: String, args: Option<String>) -> Result<pcopti_core::game_tools::GameTool, String> {
+    game_tools::edit(&id, &name, &path, args.as_deref().unwrap_or(""))
 }
 
 #[tauri::command]
@@ -965,6 +1010,7 @@ pub fn run() {
             get_tweak_history,
             revert_log_entry,
             get_app_settings,
+            reset_app_settings,
             set_restore_point_first,
             get_start_with_windows,
             set_start_with_windows,
@@ -988,6 +1034,7 @@ pub fn run() {
             scan::scan_windows_support,
             scan::get_boot_history,
             monitors::get_monitors,
+            wake::get_wake_report,
             drivelat::drivelat_status, drivelat::drivelat_set_enabled, drivelat::drivelat_view, drivelat::drivelat_clear,
             scan::get_error_digest,
             fan_status,
@@ -1001,6 +1048,7 @@ pub fn run() {
             scan_games,
             get_game_tools,
             add_game_tool,
+            update_game_tool,
             remove_game_tool,
             launch_game_tool,
             get_shader_cache,
@@ -1014,6 +1062,9 @@ pub fn run() {
             get_conflict_warning,
             restore_upgrade,
             launch_game,
+            dns_measure,
+            dns_apply,
+            dns_restore,
             get_driver_info,
             get_disk_report,
             open_game_folder,
