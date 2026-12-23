@@ -43,10 +43,11 @@ jobs:
           $setup = Get-ChildItem src-tauri/target/release/bundle/nsis/*-setup.exe | Select-Object -First 1
           if (-not $setup) { throw "No setup .exe was built" }
           Start-Process $setup.FullName -ArgumentList "/S" -Wait
-          $app = Get-ChildItem "$env:LOCALAPPDATA\PC-Opti", "$env:ProgramFiles\PC-Opti" -Filter *.exe -ErrorAction SilentlyContinue |
+          $app = Get-ChildItem "$env:LOCALAPPDATA\Lathe", "$env:LOCALAPPDATA\PC-Opti", "$env:ProgramFiles\PC-Opti" -Filter *.exe -ErrorAction SilentlyContinue |
             Where-Object { $_.Name -notmatch 'uninstall' } | Select-Object -First 1
           if (-not $app) { throw "Installed app .exe not found" }
-          # The tray is off by default; the soak runs with it on, as a person who turned it on would.
+          # The tray is off by default; the soak runs with it on, as a person who turned it on would. The app's data
+          # (tray.json, the journal) is under %APPDATA%\PC-Opti; the program itself is installed under %LOCALAPPDATA%\Lathe.
           $data = Join-Path $env:APPDATA 'PC-Opti'
           New-Item -ItemType Directory -Force $data | Out-Null
           Set-Content -LiteralPath (Join-Path $data 'tray.json') -Value '{"enabled":true}'
