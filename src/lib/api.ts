@@ -11,6 +11,7 @@ import { sampleReset, sampleScans, sampleSinceFine, sampleTimeline, type ResetTw
 import { getAutoFixLevel, sampleReport, setAutoFixLevel, stepNames, type AutoFixLevel, type IgnoredFinding, type ReappearedFinding, type ScanFinding, type ScanOptions, type ScanReport, type Scenario } from "@/lib/scan"
 import { sampleBackups, sampleUpgrades, type GameUpgrade, type UpgradeBackup } from "@/lib/upgrades"
 import { scenarioParam } from "@/lib/nav"
+import type { SupportCard } from "@/lib/support"
 import { sampleStartup, type StartupItem, type StartupList } from "@/lib/startup"
 import { sampleDriveLatency, sampleDriveStatus, type DriveLatencyStatus, type DriveLatencyView } from "@/lib/driveLatency"
 import { SPEED_LABEL, sampleSpeed, type SavedSpeed, type SpeedProgress } from "@/lib/pcSpeed"
@@ -1113,6 +1114,11 @@ export const api = {
     return sampleCrashes.map((c) => ({ ...c }))
   },
 
+  /** Whether Microsoft still supports this PC's version of Windows, from the last scan. `null` in the browser or when there is nothing to say. */
+  async getWindowsSupport(): Promise<SupportCard | null> {
+    if (isTauri()) return call<SupportCard | null>("scan_windows_support")
+    return null
+  },
   /** Crashes and hangs per program per day for the last scan. Desktop only: the browser has no scan, so it is empty. */
   async getCrashTimeline(): Promise<ProblemDay[]> {
     return isTauri() ? call<ProblemDay[]>("scan_crash_timeline") : []
