@@ -11,6 +11,7 @@ import { sampleReset, sampleScans, sampleSinceFine, sampleTimeline, type ResetTw
 import { getAutoFixLevel, sampleReport, setAutoFixLevel, stepNames, type AutoFixLevel, type IgnoredFinding, type ReappearedFinding, type ScanFinding, type ScanOptions, type ScanReport, type Scenario } from "@/lib/scan"
 import { sampleBackups, sampleUpgrades, type GameUpgrade, type UpgradeBackup } from "@/lib/upgrades"
 import { scenarioParam } from "@/lib/nav"
+import { sampleStartup, type StartupItem, type StartupList } from "@/lib/startup"
 import { sampleDriveLatency, sampleDriveStatus, type DriveLatencyStatus, type DriveLatencyView } from "@/lib/driveLatency"
 import { SPEED_LABEL, sampleSpeed, type SavedSpeed, type SpeedProgress } from "@/lib/pcSpeed"
 import type { PendingRestart } from "@/lib/restart"
@@ -264,6 +265,7 @@ const SAMPLE_SUPPORT_REPORT = [
 let upgradeState: GameUpgrade[] = structuredClone(sampleUpgrades)
 let backupState: UpgradeBackup[] = structuredClone(sampleBackups)
 
+let startupState: StartupList = structuredClone(sampleStartup)
 let driveLatencyOn = true
 let speedState: SavedSpeed[] = structuredClone(sampleSpeed)
 let speedAbort = false
@@ -947,6 +949,19 @@ export const api = {
   async getLog(): Promise<LogEntry[]> {
     if (isTauri()) return call<LogEntry[]>("get_log")
     return log.map((l) => ({ ...l })) },
+  /** Programs that start with Windows. The browser shows labelled samples. */
+  async getStartupItems(): Promise<StartupList> { return isTauri() ? call<StartupList>("get_startup_items") : structuredClone(startupState) },
+  /** Switches one startup entry on or off without deleting it. Returns false when it was already in that state. */
+  async setStartupItem(item: StartupItem, enabled: boolean): Promise<boolean> {
+    if (isTauri()) { const changed = await call<boolean>("set_startup_item", { id: item.id, enabled }); if (changed) emit(enabled ? "Startup item switched on" : "Startup item switched off", "restore"); return changed }
+    await wait(250)
+    const it = startupState.items.find((x) => x.id === item.id)
+    if (!it) return false
+    it.state = enabled ? "enabled" : "disabled"
+    startupState = { ...startupState, running: startupState.items.filter((x) => x.state !== "disabled").length, switchedOff: startupState.items.filter((x) => x.state === "disabled").length }
+    emit(enabled ? "Startup item switched on" : "Startup item switched off", "restore")
+    return true
+  },
   /** "This was wrong" for one finding of the last scan, with a reason. Kept on this PC. Desktop app only. */
   async addScanFeedback(id: string, reason: string): Promise<void> {
     if (!isTauri()) throw new Error("This is recorded by the desktop app, from a real scan.")
