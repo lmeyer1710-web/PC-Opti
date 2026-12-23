@@ -2,6 +2,7 @@
 // change journal and revert; tested everywhere) and pcopti-win (the real registry, PowerShell
 // queries, restore points and health checks). This file only exposes them to the UI.
 
+mod drivelat;
 mod bench;
 mod game_tools;
 mod history;
@@ -818,6 +819,7 @@ pub fn run() {
             // An earlier restore point call may have been killed before it put its setting back.
             std::thread::spawn(|| { let _ = restore::repair(); });
             watcher::start(app.handle().clone());
+            drivelat::start();
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -860,6 +862,7 @@ pub fn run() {
             scan::scan_left_alone,
             scan::scan_windows_support,
             scan::get_boot_history,
+            drivelat::drivelat_status, drivelat::drivelat_set_enabled, drivelat::drivelat_view, drivelat::drivelat_clear,
             scan::get_error_digest,
             fan_status,
             fan_setup,
