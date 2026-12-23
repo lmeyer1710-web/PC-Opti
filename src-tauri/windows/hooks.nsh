@@ -38,8 +38,10 @@
 !macro NSIS_HOOK_PREINSTALL
   IfFileExists "$LOCALAPPDATA\PC-Opti\uninstall.exe" 0 pcopti_no_old_install
     DetailPrint "Removing the previous PC-Opti install"
-    ; _?= makes the uninstaller run in place and wait, instead of copying itself to a temp folder and returning at once.
-    ExecWait '"$LOCALAPPDATA\PC-Opti\uninstall.exe" /S _?=$LOCALAPPDATA\PC-Opti'
+    ; /UPDATE makes the old uninstaller skip the fan-task cleanup above (no permission prompt, the fan task survives),
+    ; exactly as when Tauri replaces an install of the same name. _?= makes it run in place and wait, instead of copying
+    ; itself to a temp folder and returning at once.
+    ExecWait '"$LOCALAPPDATA\PC-Opti\uninstall.exe" /S /UPDATE _?=$LOCALAPPDATA\PC-Opti'
     Delete "$LOCALAPPDATA\PC-Opti\uninstall.exe"
     RMDir "$LOCALAPPDATA\PC-Opti"
   pcopti_no_old_install:
