@@ -6,11 +6,13 @@ import { useDisclosure } from "@mantine/hooks"
 import { GamesStrip } from "@/components/GamesStrip"
 import { Metric } from "@/components/Metric"
 import { PowerDraw } from "@/components/PowerDraw"
+import { ReapplyBanner } from "@/components/ReapplyBanner"
 import { NeedsLook } from "@/components/NeedsLook"
 import { Reveal } from "@/components/Reveal"
 import { PageHeader } from "@/components/PageHeader"
 import { TrendChart } from "@/components/TrendChart"
 import { api, type Game, type HealthFinding, type LogEntry, type SystemInfo, type SystemScore, type UpdateStatus } from "@/lib/api"
+import type { ResetTweak } from "@/lib/history"
 import { homeStatus, needsLook, recentGames } from "@/lib/home"
 import { kindLabel, shortTarget } from "@/components/ChangeList"
 import { when } from "@/lib/format"
@@ -27,6 +29,8 @@ export function Overview() {
   const [healthFailed, setHealthFailed] = useState(false)
   const [update, setUpdate] = useState<UpdateStatus | null>(null)
   const [games, setGames] = useState<Game[]>([])
+  const [reset, setReset] = useState<ResetTweak[]>([])
+  const [tweakNames, setTweakNames] = useState<Record<string, string>>({})
   const [busy, setBusy] = useState(false)
   const [breakdown, { toggle: toggleBreakdown }] = useDisclosure(false)
   const [sensors, { toggle: toggleSensors }] = useDisclosure(false)
@@ -40,6 +44,8 @@ export function Overview() {
     api.getHealth().then(setFindings).catch(() => setHealthFailed(true))
     api.getUpdateStatus().then(setUpdate).catch(() => undefined)
     api.getGames().then((g) => setGames(recentGames(g))).catch(() => undefined)
+    api.getResetTweaks().then(setReset).catch(() => undefined)
+    api.getTweaks().then((t) => setTweakNames(Object.fromEntries(t.map((x) => [x.id, x.name])))).catch(() => undefined)
     api.getLog().then((l) => setRecent(l.filter((e) => !e.reverted).slice(0, 3))).catch(() => undefined)
   }, [])
 
@@ -85,6 +91,8 @@ export function Overview() {
           </DataList>
         </Collapse>
       </Stack></Reveal>
+
+      <ReapplyBanner items={reset} names={tweakNames} onReview={() => go("restore")} />
 
       {(findings || healthFailed) && (
         <Reveal index={2}><Stack gap="sm">
