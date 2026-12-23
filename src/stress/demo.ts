@@ -9,7 +9,7 @@ import { debrisCap, settingsFor, type DebrisSetting, type LoadSettings } from ".
 import { createEffects } from "./post"
 import { Rubble } from "./rubble"
 import { skyAt } from "./sky"
-import { buildBridge, buildCrane, buildCrates, buildFence, buildHouse, buildScaffold, buildTank, buildTower, buildWall, type Piece, type Structure } from "./structure"
+import { buildBridge, buildCrane, buildCrates, buildFence, buildHouse, buildScaffold, buildTank, buildTower, buildWall, standing, type Piece, type Structure } from "./structure"
 
 export const MAX_CHARGES = 8
 /** Seconds between charges going off when you set them all off. */
@@ -116,6 +116,7 @@ export function createDemo(renderer: WebGLRenderer, canvas: HTMLCanvasElement): 
   const cube = new BoxGeometry(1, 1, 1)
   let rubble!: Rubble
   let pieces: Piece[] = []
+  let structures: Structure[] = []
   let mesh!: InstancedMesh
   let detail = 1
   let didFire = false
@@ -124,7 +125,7 @@ export function createDemo(renderer: WebGLRenderer, canvas: HTMLCanvasElement): 
   const build = (d: number) => {
     detail = d
     if (mesh) { scene.remove(mesh); mesh.dispose() }
-    const structures = layout(d)
+    structures = layout(d)
     rubble = new Rubble(structures)
     pieces = structures.flatMap((s) => s.pieces)
     mesh = new InstancedMesh(cube, new MeshLambertMaterial({ color: 0xffffff }), pieces.length)
@@ -268,7 +269,9 @@ export function createDemo(renderer: WebGLRenderer, canvas: HTMLCanvasElement): 
     fired: () => didFire,
     status() {
       const s = rubble.stats()
-      return `charges ${MAX_CHARGES - used} of ${MAX_CHARGES} left · ${pieces.length} planks, ${s.bodies} bodies, ${s.joints} joints holding · detail ${detail} · debris ${debrisSetting} (${cap})`
+      const up = structures.filter((st) => standing(st, (id) => (rubble.pieces.has(id) ? rubble.transform(id).y + (rubble.pieces.get(id)!.sy / 2) : null))).length
+      const left = up === 0 ? "everything is down" : `${up} of ${structures.length} structures still standing`
+      return `${left} · charges ${MAX_CHARGES - used} of ${MAX_CHARGES} left · ${pieces.length} planks, ${s.bodies} bodies, ${s.joints} joints holding · detail ${detail} · debris ${debrisSetting} (${cap})`
     },
     resize() {
       camera.aspect = innerWidth / Math.max(1, innerHeight); camera.updateProjectionMatrix()
