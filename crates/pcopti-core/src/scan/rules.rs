@@ -73,6 +73,7 @@ pub fn evaluate_touching(file: &FactFile, now: Time) -> (Report, Vec<String>) {
         self_tweak_suspect,
         display_refresh_below_max,
         update_repeated_failure,
+        disk_system_low,
     ] {
         if let Some(x) = rule(&f) {
             findings.push(x);
@@ -366,6 +367,9 @@ fn disk_health(f: &Facts) -> Option<Finding> {
             f.number(id).is_some_and(|n| n > 0)
         } else if id.starts_with("disk.wear#") {
             f.number(id).is_some_and(|n| n >= 90)
+        } else if id.starts_with("disk.latency_max_ms#") {
+            // Microsoft's own note: a single request over 10 seconds is worth a look.
+            f.number(id).is_some_and(|n| n > 10_000)
         } else {
             false
         };
@@ -409,6 +413,16 @@ fn display_refresh_below_max(f: &Facts) -> Option<Finding> {
 /// Info level only, because the source is weak: raise it only after a real scan shows event 20 on a current PC.
 fn update_repeated_failure(f: &Facts) -> Option<Finding> {
     if f.records("update.install_failed", 14).len() >= 3 { finding("update.repeated-failure", vec!["update.install_failed".into()]) } else { None }
+}
+
+/// Free space on the Windows drive, in whole GB, below what Microsoft says updates typically need: "feature updates
+/// require 6 GB - 11 GB or more of free space, while quality updates require 2 GB - 3 GB or more" (Microsoft Support,
+/// "Free up space for Windows updates", page read 2026-12-22). 11 GB is the top of the feature-update range. This says
+/// space is tight for updating, never that anything is broken or slow; a fact that could not be read does not fire.
+pub const SYSTEM_FREE_LOW_GB: i64 = 11;
+
+fn disk_system_low(f: &Facts) -> Option<Finding> {
+    if f.number("disk.system_free_gb").is_some_and(|gb| gb < SYSTEM_FREE_LOW_GB) { finding("disk.system-low", vec!["disk.system_free_gb".into()]) } else { None }
 }
 
 /// A laptop battery that now holds under 70% of the charge it was designed for. Both readings must be sane:

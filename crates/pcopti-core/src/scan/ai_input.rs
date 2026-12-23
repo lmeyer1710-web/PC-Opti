@@ -175,6 +175,7 @@ fn finding_text(rule: &str) -> (&'static str, &'static str) {
         "disk.errors" => ("warning", "The drive reported three or more retries in a week."),
         "battery.worn" => ("notice", "The battery's full charge is under 70% of its design capacity."),
         "disk.health" => ("warning", "A drive reports a Warning or Unhealthy status, uncorrected errors, or 90% or more of its rated endurance used."),
+        "disk.system-low" => ("notice", "The Windows drive has less than 11 GB free, below what Microsoft says feature updates typically need."),
         "update.repeated-failure" => ("notice", "Windows logged three or more failed update installs in 14 days."),
         "boot.slower" => ("notice", "The last three Windows starts took at least half as long again, and 20 seconds more, than the earlier starts in the last 30 days."),
         "display.refresh-below-max" => ("notice", "A screen runs at a lower refresh rate than the highest one Windows lists for it at the same size."),

@@ -39,14 +39,14 @@ const mean = (v: number[]) => v.reduce((a, b) => a + b, 0) / v.length
 const variance = (v: number[]) => { const m = mean(v); return v.reduce((a, b) => a + (b - m) ** 2, 0) / (v.length - 1) }
 
 /** Pooled standard deviation of the sides that have at least two runs, or null if none does. */
-function pooledSd(...sides: number[][]): { sd: number; dof: number } | null {
+export function pooledSd(...sides: number[][]): { sd: number; dof: number } | null {
   const usable = sides.filter((s) => s.length >= 2)
   if (!usable.length) return null
   const dof = usable.reduce((a, s) => a + s.length - 1, 0)
   return { sd: Math.sqrt(usable.reduce((a, s) => a + variance(s) * (s.length - 1), 0) / dof), dof }
 }
 
-function metric(before: number[], after: number[], noise: { sd: number; dof: number } | null): MetricResult {
+export function metric(before: number[], after: number[], noise: { sd: number; dof: number } | null): MetricResult {
   const b = mean(before), a = mean(after)
   const changePct = ((a - b) / b) * 100
   const se = noise === null ? Infinity : noise.sd * Math.sqrt(1 / before.length + 1 / after.length)
