@@ -132,7 +132,7 @@ mod tests {
         let t = vec![Event { at: "2026-12-22 10:00:00".into(), kind: Kind::Windows, title: "Windows build".into(), detail: r#"from 1, to 2 at C:\Users\Louis\x, ip 10.1.2.3, "quoted", more"#.into(), tweak_id: None, approximate: true }];
         let v = ScanReportView {
             scanned_at: "2026-12-22 10:05:00".into(),
-            findings: vec![FindingView { id: "x".into(), area: "Network", severity: "warn", title: "Wi-Fi, drops", line: "Some line", why: "w", evidence: vec!["LOUIS-PC".into()], handling: "manual", state: "open", changes: vec![], restart: false, work: crate::scan::WorkView { rule: "x".into(), trigger: "", facts: vec![] } }],
+            findings: vec![FindingView { id: "x".into(), area: "Network", severity: "warn", title: "Wi-Fi, drops", line: "Some line", why: "w", evidence: vec!["LOUIS-PC".into()], handling: "manual", state: "open", changes: vec![], restart: false, work: crate::scan::WorkView { rule: "x".into(), trigger: "", evidence_tier: "", facts: vec![] } }],
             opinions: vec![],
             claude: "off",
             unchecked: vec![NoteView { what: "a".into(), reason: "b" }],
