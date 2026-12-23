@@ -43,7 +43,7 @@ pub fn findings(raw: &Raw, startup_count: usize, today: &str) -> Vec<Finding> {
     if let Some(m) = raw.mem.first() {
         let running = if m.configured_clock_speed > 0 { m.configured_clock_speed } else { m.speed };
         out.push(if m.speed > 0 && running + 100 < m.speed {
-            f("ram-speed", "Memory", "RAM speed", "warn", format!("The speed your memory modules report is {} MT/s, but they run at {running}.", m.speed), "In the BIOS, turn on the memory profile: it is called EXPO on AMD boards and XMP on Intel boards (some boards call it DOCP or A-XMP). Some boards ship with it off on purpose, so this may not be a mistake. Lathe never changes BIOS settings; you do it yourself.", Some("bios"))
+            f("ram-speed", "Memory", "RAM speed", "warn", format!("The speed your memory modules report is {} MT/s, but they run at {running}.", m.speed), "In the BIOS, turn on the memory profile: it is called EXPO on AMD boards and XMP on Intel boards (some boards call it DOCP or A-XMP). Some boards ship with it off on purpose, so this may not be a mistake. Lathe never changes BIOS settings; you do it yourself. Steps: NZXT, \"How to enable XMP and EXPO\" (nzxt.com/blogs/news/how-to-enable-xmp-expo); your motherboard's manual has the exact menu name.", Some("bios"))
         } else {
             f("ram-speed", "Memory", "RAM speed", "ok", format!("Running at {running} MT/s."), "", None)
         });
