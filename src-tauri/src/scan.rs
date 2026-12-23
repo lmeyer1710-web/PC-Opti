@@ -128,6 +128,14 @@ pub async fn scan_collect(options: Options) -> Result<Collect, String> {
     Ok(Collect { report: view, sent_text: sent, claude_status, ignored: applied.ignored, reappeared: applied.reappeared, fix_notes })
 }
 
+/// How long each recent Windows start took, from the last scan. Numbers only; never a verdict.
+#[tauri::command]
+pub fn get_boot_history() -> Result<scan::BootHistory, String> {
+    let s = SESSION.lock().map_err(|_| "The last scan could not be read.".to_string())?;
+    let s = s.as_ref().ok_or_else(|| "Run a scan first.".to_string())?;
+    Ok(scan::boot_history(&scan::Facts::new(&s.file, s.now)))
+}
+
 #[tauri::command]
 pub async fn scan_claude() -> Result<ClaudeAnswer, String> {
     let (file, input, now) = {
@@ -524,13 +532,7 @@ fn feedback_list() -> scan::Feedback {
 }
 
 fn save_feedback(f: &scan::Feedback) -> Result<(), String> {
-    let path = feedback_path();
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    }
-    let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, f.to_json()).map_err(|e| e.to_string())?;
-    std::fs::rename(&tmp, path).map_err(|e| e.to_string())
+    pcopti_core::atomic::write(&feedback_path(), f.to_json().as_bytes())
 }
 
 fn feedback_private() -> Vec<String> {
@@ -585,4 +587,9 @@ pub fn scan_feedback_save(path: String) -> Result<String, String> {
     })?;
     f.write_all(scan_feedback_text().as_bytes()).map_err(|e| format!("Could not save the file: {e}"))?;
     Ok(path)
+/// Whether Windows is waiting for a restart, and why. Read-only. The screens use it to say "restart first for a fair
+/// result" before a benchmark or before a change is applied.
+#[tauri::command]
+pub async fn get_pending_restart() -> Result<pcopti_core::scan::apply::PendingRestart, String> {
+    crate::blocking(|| Ok(pcopti_win::apply_probe::pending_restart())).await
 }
