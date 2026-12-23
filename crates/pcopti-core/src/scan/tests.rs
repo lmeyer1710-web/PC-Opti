@@ -268,6 +268,20 @@ fn a_processor_limited_by_firmware_shows_only_when_repeated() {
     assert_eq!(r.findings[0].evidence, ["cpu.firmware_limited"]);
 }
 
+fn update_failures(days_ago: &[i64]) -> serde_json::Value {
+    let recs: Vec<serde_json::Value> = days_ago.iter().map(|d| json!({"at": fmt_time(parse_time(NOW).unwrap() - d * 86_400), "data": {}})).collect();
+    json!({"id":"update.install_failed","state":"ok","value":{"records":recs}})
+}
+
+#[test]
+fn repeated_update_install_failures_are_a_finding_and_a_couple_are_not() {
+    assert!(run(&file(json!([update_failures(&[1, 5])]))).findings.is_empty());
+    assert!(run(&file(json!([update_failures(&[1, 5, 20])]))).findings.is_empty(), "the third is outside 14 days");
+    let r = run(&file(json!([update_failures(&[0, 5, 13])])));
+    assert_eq!(rules(&r), ["update.repeated-failure"]);
+    assert_eq!(r.findings[0].evidence, ["update.install_failed"]);
+}
+
 #[test]
 fn unknown_health_is_not_checked_not_fine() {
     let f = file(json!([{"id":"disk.health#disk-1","state":"denied","value":null}]));
