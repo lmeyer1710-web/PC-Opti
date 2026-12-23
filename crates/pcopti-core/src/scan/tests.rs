@@ -377,13 +377,14 @@ fn an_unread_or_missing_battery_is_not_checked_not_fine() {
 
 
 #[test]
-<<<<<<< HEAD
 fn documents_in_onedrive_is_info_only_when_the_fact_is_true() {
     let doc = |v: serde_json::Value, state: &str| file(json!([{"id":"sys.documents_in_onedrive","state":state,"value":v}]));
     assert_eq!(rules(&run(&doc(json!(true), "ok"))), ["saves.documents-onedrive"]);
     assert!(run(&doc(json!(false), "ok")).findings.is_empty());
     assert!(run(&doc(json!(null), "denied")).findings.is_empty(), "an unreadable value says nothing");
-=======
+}
+
+#[test]
 fn every_finding_shows_its_evidence_tier_in_how_lathe_decided() {
     let r = run(&file(json!([{"id":"gpu.timeout","state":"ok","value":{"records":[
         {"at":"2026-12-22T10:00:00Z","data":{}},{"at":"2026-12-22T09:00:00Z","data":{}},{"at":"2026-12-22T08:00:00Z","data":{}}]}}])));
@@ -392,7 +393,6 @@ fn every_finding_shows_its_evidence_tier_in_how_lathe_decided() {
         {"at":"2026-12-22T10:00:00Z","data":{}},{"at":"2026-12-22T09:00:00Z","data":{}},{"at":"2026-12-22T08:00:00Z","data":{}}]}}]));
     let view = crate::scan::view::view(&f, &r, None, parse_time(NOW).unwrap(), String::new());
     assert_eq!(view.findings[0].work.evidence_tier, "measured");
->>>>>>> origin/main
 }
 
 #[test]
