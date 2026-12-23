@@ -2,6 +2,7 @@ import { useState } from "react"
 import { Alert, Anchor, Badge, Button, Collapse, Group, Progress, Slider, Stack, Table, Text, Tooltip } from "@mantine/core"
 import { useDisclosure } from "@mantine/hooks"
 import { Metric } from "@/components/Metric"
+import { NetworkLogSection } from "@/components/NetworkLogSection"
 import { PageHeader } from "@/components/PageHeader"
 import { RadarDisplay } from "@/components/RadarDisplay"
 import { Reveal } from "@/components/Reveal"
@@ -82,7 +83,7 @@ export function Radar() {
             <Slider
               min={1} max={5} step={1} value={sens} onChange={setSens} onChangeEnd={(v) => { void radarApi.setSensitivity(v) }}
               marks={[{ value: 1, label: "Low" }, { value: 3, label: "Medium" }, { value: 5, label: "High" }]}
-              label={null} aria-label="Sensitivity" mb="md" disabled={snap.status !== "ok"}
+              label={null} thumbLabel="Sensitivity" mb="md" disabled={snap.status !== "ok"}
             />
           </Stack>
         </Stack>
@@ -127,6 +128,8 @@ export function Radar() {
           </Table>
         </Reveal>
       )}
+
+      <NetworkLogSection />
     </Stack>
   )
 }
