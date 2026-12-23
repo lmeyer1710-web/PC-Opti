@@ -14,7 +14,6 @@ use std::sync::Mutex;
 
 struct Session {
     file: FactFile,
-    #[allow(dead_code)]
     report: Report,
     input: Option<AiInput>,
     now: scan::Time,
@@ -42,6 +41,10 @@ pub struct Collect {
     report: ScanReportView,
     sent_text: Option<String>,
     claude_status: &'static str,
+    /// Findings the person chose to ignore, with their reasons: listed, never hidden silently.
+    ignored: Vec<scan::IgnoredView>,
+    /// Ignored findings that are back (worse, or the date came), so the screen can say why.
+    reappeared: Vec<scan::ReappearedView>,
     /// Messages about fixes that were tried at the end of the scan (failed, left alone, came back), for a notice.
     fix_notes: Vec<String>,
 }
@@ -92,6 +95,8 @@ pub async fn scan_collect(options: Options) -> Result<Collect, String> {
     let input = scan::build_input(&file, &report, now, &scan::catalog(&steps), &description(&options));
     let sent = (options.ai && key_saved).then(|| input.as_ref().map(|i| i.to_json())).flatten();
     let mut view = scan::view(&file, &report, input.as_ref(), now, sent.clone().unwrap_or_default());
+    // Ignored findings move to their own list, and an ignored finding is never fixed behind the person's back.
+    let applied = ignore_list().apply(&mut view.findings, now);
     let claude_status = if !options.ai { "off" } else if !key_saved { "nokey" } else { "ok" };
     // At "fix automatically" and "fix and tell me after", eligible fixes apply now. At "ask first" and "off"
     // nothing changes until the person presses the button.
@@ -102,7 +107,8 @@ pub async fn scan_collect(options: Options) -> Result<Collect, String> {
         fix_notes.push("This is the first scan on this PC, so nothing was changed. Press Fix to apply what is listed. Later scans follow your Automatic fixes setting.".to_string());
     } else if eligible && fixes::may_apply_by_itself(level(), &record_path()) {
         let f = file.clone();
-        match crate::blocking(move || apply_now(&f, None, true)).await {
+        let shown: Vec<String> = view.findings.iter().filter(|x| x.handling == "auto").map(|x| x.id.clone()).collect();
+        match crate::blocking(move || apply_now(&f, Some(&shown), true)).await {
             Ok(done) => {
                 view.game_running = done.game_running;
                 for r in &done.results {
@@ -119,7 +125,7 @@ pub async fn scan_collect(options: Options) -> Result<Collect, String> {
     crate::history::remember_scan(&file, &report);
     let _ = fixes::mark_scanned(&record_path());
     *SESSION.lock().unwrap() = Some(Session { file, report, input, now });
-    Ok(Collect { report: view, sent_text: sent, claude_status, fix_notes })
+    Ok(Collect { report: view, sent_text: sent, claude_status, ignored: applied.ignored, reappeared: applied.reappeared, fix_notes })
 }
 
 #[tauri::command]
@@ -130,6 +136,14 @@ pub async fn scan_claude() -> Result<ClaudeAnswer, String> {
         (s.file.clone(), s.input.clone(), s.now)
     };
     let key = crate::blocking(pcopti_win::secret::load).await?.ok_or("No Claude key is saved.")?;
+    // Keep a local record of exactly this text before it leaves. If the record cannot be kept, nothing is sent.
+    if let Some(i) = input.as_ref() {
+        let line = pcopti_core::sent_log::entry(&pcopti_win::now_local(), "opus", &i.to_json());
+        let kept = crate::blocking(move || write_sent_log(&line)).await;
+        if kept.is_err() {
+            return Ok(ClaudeAnswer { opinions: vec![], claude: "failed", note: Some("Lathe could not keep its own record of what it sends, so it sent nothing.".into()) });
+        }
+    }
     let transport = AnthropicTransport::new(key);
     match analyse(&transport, Model::Opus, input.as_ref()).await {
         Analysis::Done { checked, .. } => {
@@ -138,6 +152,67 @@ pub async fn scan_claude() -> Result<ClaudeAnswer, String> {
         }
         Analysis::NotRun { why, .. } => Ok(ClaudeAnswer { opinions: vec![], claude: "failed", note: Some(why.message().into()) }),
     }
+}
+
+fn sent_log_path() -> std::path::PathBuf {
+    crate::journal_path().with_file_name("ai-sent.jsonl")
+}
+
+fn write_sent_log(line: &str) -> Result<(), String> {
+    let path = sent_log_path();
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    }
+    let old = std::fs::read_to_string(&path).unwrap_or_default();
+    std::fs::write(&path, pcopti_core::sent_log::append(&old, line)).map_err(|e| e.to_string())
+}
+
+/// What was sent to the AI and when, newest first. Read from a local file; nothing is sent.
+#[tauri::command]
+pub async fn scan_sent_log() -> Result<Vec<pcopti_core::sent_log::SentEntry>, String> {
+    crate::blocking(|| Ok(pcopti_core::sent_log::read(&std::fs::read_to_string(sent_log_path()).unwrap_or_default()))).await
+}
+
+fn ignore_path() -> std::path::PathBuf {
+    crate::journal_path().with_file_name("ignored-findings.json")
+}
+
+fn ignore_list() -> scan::IgnoreList {
+    scan::IgnoreList::parse(&std::fs::read_to_string(ignore_path()).unwrap_or_default())
+}
+
+fn save_ignore_list(l: &scan::IgnoreList) -> Result<(), String> {
+    let path = ignore_path();
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    }
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, l.to_json()).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, path).map_err(|e| e.to_string())
+}
+
+/// Ignores one finding of the last scan, with a reason and an optional date to look again (`YYYY-MM-DD`).
+#[tauri::command]
+pub fn scan_ignore(id: String, reason: String, revisit_on: Option<String>) -> Result<(), String> {
+    let finding = {
+        let s = SESSION.lock().unwrap();
+        let s = s.as_ref().ok_or("There is no scan to ignore a finding from. Run a scan first.")?;
+        scan::view(&s.file, &s.report, s.input.as_ref(), s.now, String::new()).findings.into_iter().find(|f| f.id == id).ok_or("That finding is not in the last scan.")?
+    };
+    let mut list = ignore_list();
+    list.ignore(&finding, &reason, revisit_on.as_deref(), now_secs())?;
+    save_ignore_list(&list)
+}
+
+/// Stops ignoring a finding. Returns whether it was on the list.
+#[tauri::command]
+pub fn scan_unignore(id: String) -> Result<bool, String> {
+    let mut list = ignore_list();
+    let was = list.unignore(&id);
+    if was {
+        save_ignore_list(&list)?;
+    }
+    Ok(was)
 }
 
 /// Stops the collector if a scan is running. Harmless otherwise.
@@ -317,4 +392,121 @@ pub async fn scan_left_alone() -> Result<Vec<LeftAlone>, String> {
         Ok(out)
     })
     .await
+}
+
+// ---------------------------------------------------------------- support report and crash groups
+
+/// Builds the redacted report from the last scan. Used for the preview and again, from scratch, when it is saved.
+fn build_support_report() -> Result<String, String> {
+    let s = SESSION.lock().unwrap();
+    let s = s.as_ref().ok_or("There is no scan to report on. Run a scan first.")?;
+    let view = scan::view(&s.file, &s.report, s.input.as_ref(), s.now, String::new());
+    // Names that are personal on this PC and must not appear anywhere in the report.
+    let private: Vec<String> = ["USERNAME", "COMPUTERNAME", "USERDOMAIN"].iter().filter_map(|k| std::env::var(k).ok()).collect();
+    Ok(scan::support_report(&view, env!("CARGO_PKG_VERSION"), &private))
+}
+
+/// The redacted support report for the last scan, as text for a preview. Nothing is sent anywhere.
+#[tauri::command]
+pub fn scan_support_report() -> Result<String, String> {
+    build_support_report()
+}
+
+/// Saves the report into the person's Downloads folder and returns where. The report is built again here from the
+/// last scan and redacted, so what is written never depends on text the web view sends: `_text` is accepted only
+/// so an older screen that still sends it keeps working, and is ignored. The file is created new, never over an
+/// existing one.
+#[tauri::command]
+pub fn save_support_report(_text: Option<String>) -> Result<String, String> {
+    write_download("Lathe-support-report", "txt", &build_support_report()?)
+}
+
+/// Writes `text` as a new file in Downloads and returns its path. Never replaces a file: a taken name gets a number.
+fn write_download(prefix: &str, ext: &str, text: &str) -> Result<String, String> {
+    use std::io::Write;
+    let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).ok_or("Could not find your user folder.")?;
+    let dir = std::path::PathBuf::from(home).join("Downloads");
+    std::fs::create_dir_all(&dir).map_err(|e| format!("Could not open Downloads: {e}"))?;
+    let stamp = pcopti_win::now_local().replace([' ', ':'], "-");
+    for n in 0..100 {
+        let name = if n == 0 { format!("{prefix}-{stamp}.{ext}") } else { format!("{prefix}-{stamp}-{n}.{ext}") };
+        let path = dir.join(name);
+        match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
+            Ok(mut f) => {
+                f.write_all(text.as_bytes()).map_err(|e| format!("Could not save the file: {e}"))?;
+                return Ok(path.display().to_string());
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(format!("Could not save the file: {e}")),
+        }
+    }
+    Err("Could not find a free file name in Downloads.".into())
+}
+
+/// The scan report as Markdown (`"md"`) or one HTML page (`"html"`), redacted, built from the last scan. This is the
+/// preview: the saved file is built again by `scan_report_save`, so what is written never depends on the web view.
+fn build_report(format: &str) -> Result<(String, &'static str), String> {
+    let s = SESSION.lock().unwrap();
+    let s = s.as_ref().ok_or("There is no scan to report on. Run a scan first.")?;
+    let view = scan::view(&s.file, &s.report, s.input.as_ref(), s.now, String::new());
+    let private: Vec<String> = ["USERNAME", "COMPUTERNAME", "USERDOMAIN"].iter().filter_map(|k| std::env::var(k).ok()).collect();
+    match format {
+        "md" => Ok((scan::report_markdown(&view, env!("CARGO_PKG_VERSION"), &private), "md")),
+        "html" => Ok((scan::report_html(&view, env!("CARGO_PKG_VERSION"), &private), "html")),
+        _ => Err("Choose Markdown or HTML.".into()),
+    }
+}
+
+#[tauri::command]
+pub fn scan_report_text(format: String) -> Result<String, String> {
+    build_report(&format).map(|(t, _)| t)
+}
+
+/// Saves the report into Downloads and returns where. Nothing is uploaded.
+#[tauri::command]
+pub fn scan_report_save(format: String) -> Result<String, String> {
+    let (text, ext) = build_report(&format)?;
+    write_download("Lathe-scan-report", ext, &text)
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CrashGroupView {
+    program: String,
+    is_game: bool,
+    count: usize,
+    first: String,
+    last: String,
+    module_note: Option<String>,
+    exception_note: Option<String>,
+    driver_resets: usize,
+}
+
+/// Program crashes of the last 30 days from the last scan, grouped by program and module: games first, then the
+/// newest. The notes are hedged sentences meant to be shown as written.
+#[tauri::command]
+pub async fn scan_crash_groups() -> Result<Vec<CrashGroupView>, String> {
+    let (file, now) = {
+        let s = SESSION.lock().unwrap();
+        let s = s.as_ref().ok_or("There is no scan to explain. Run a scan first.")?;
+        (s.file.clone(), s.now)
+    };
+    // A failure to list games just means no program is marked as a game.
+    let games: Vec<String> = crate::blocking(|| Ok(pcopti_win::games::scan().unwrap_or_default())).await?.into_iter().map(|g| g.exe).filter(|e| !e.is_empty()).collect();
+    let facts = scan::Facts::new(&file, now);
+    let mut groups = scan::app_crash_groups(&facts, 30, &games);
+    groups.sort_by(|a, b| b.is_game.cmp(&a.is_game).then(b.last.cmp(&a.last)));
+    Ok(groups
+        .into_iter()
+        .map(|g| CrashGroupView {
+            program: g.app,
+            is_game: g.is_game,
+            count: g.count,
+            first: scan::fmt_time(g.first),
+            last: scan::fmt_time(g.last),
+            module_note: Some(g.module_text).filter(|t| !t.is_empty()),
+            exception_note: Some(g.exception_text).filter(|t| !t.is_empty()),
+            driver_resets: g.near_gpu_reset,
+        })
+        .collect())
 }

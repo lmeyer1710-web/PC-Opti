@@ -5,9 +5,13 @@
 import { sampleComparison, type Comparison } from "@/lib/scanCompare"
 import { sampleCrashes, type CrashGroup } from "@/lib/crashes"
 import { sampleReset, sampleScans, sampleSinceFine, sampleTimeline, type ResetTweak, type ScanPoint, type SinceFine, type TimelineEvent } from "@/lib/history"
-import { getAutoFixLevel, sampleReport, setAutoFixLevel, stepNames, type AutoFixLevel, type ScanFinding, type ScanOptions, type ScanReport, type Scenario } from "@/lib/scan"
+import { getAutoFixLevel, sampleReport, setAutoFixLevel, stepNames, type AutoFixLevel, type IgnoredFinding, type ReappearedFinding, type ScanFinding, type ScanOptions, type ScanReport, type Scenario } from "@/lib/scan"
 import { sampleBackups, sampleUpgrades, type GameUpgrade, type UpgradeBackup } from "@/lib/upgrades"
 import { scenarioParam } from "@/lib/nav"
+import { sampleGameSaves, sampleSaveStatus, sampleTools, type GameSaves, type GameTool, type SaveBackup, type SaveListStatus } from "@/lib/gameExtras"
+
+export { toAppError } from "@/lib/appError"
+export type { AppError, ErrorCode } from "@/lib/appError"
 
 export type Risk = "low" | "medium" | "high"
 export type TweakStatus = "applied" | "not-applied" | "unavailable"
@@ -242,8 +246,20 @@ export const isTauri = () => typeof window !== "undefined" && "__TAURI_INTERNALS
  * what the PC really reports, or an honest "not available". Nothing in the desktop app may be made up:
  * `src/lib/noMock.test.tsx` fails if an api call returns browser sample data there.
  */
+const SAMPLE_SUPPORT_REPORT = [
+  "SAMPLE REPORT, not from this PC",
+  "Lathe support report",
+  "",
+  "Refresh rate: Display 1 runs at 60 Hz but supports 165 Hz at 2560x1440. State: fixed by Lathe.",
+  "Wi-Fi: 3 drops in 7 days, all after the driver changed (network-1).",
+  "Could not be checked: GPU temperature limits (no admin rights).",
+  "Changes Lathe made: Hardware-accelerated GPU scheduling, off to on.",
+].join("\n")
 let upgradeState: GameUpgrade[] = structuredClone(sampleUpgrades)
 let backupState: UpgradeBackup[] = structuredClone(sampleBackups)
+
+let toolState: GameTool[] = structuredClone(sampleTools)
+let savesState: GameSaves = structuredClone(sampleGameSaves)
 
 async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
   const { invoke } = await import("@tauri-apps/api/core")
@@ -274,7 +290,7 @@ async function runRealScan(o: ScanOptions, hooks: ScanHooks): Promise<ScanReport
   }, 4000)
   const stop = () => { void call("scan_cancel").catch(() => undefined) }
   hooks.signal?.addEventListener("abort", stop, { once: true })
-  let res: { report: ScanReport; sentText: string | null; claudeStatus: ScanReport["claude"]; fixNotes?: string[] }
+  let res: { report: ScanReport; sentText: string | null; claudeStatus: ScanReport["claude"]; fixNotes?: string[]; ignored?: IgnoredFinding[]; reappeared?: ReappearedFinding[] }
   try {
     res = await invokeText("scan_collect", { options: o })
   } catch (e) {
@@ -285,6 +301,8 @@ async function runRealScan(o: ScanOptions, hooks: ScanHooks): Promise<ScanReport
   if (hooks.signal?.aborted) throw abortError()
   const report = res.report
   report.fixNotes = res.fixNotes ?? []
+  report.ignored = res.ignored ?? []
+  report.reappeared = res.reappeared ?? []
   report.claude = "off"
   if (o.ai && res.claudeStatus === "nokey") report.claude = "nokey"
   else if (o.ai && res.sentText != null) {
@@ -904,6 +922,23 @@ export const api = {
   async getLog(): Promise<LogEntry[]> {
     if (isTauri()) return call<LogEntry[]>("get_log")
     return log.map((l) => ({ ...l })) },
+  /** The redacted support report for the last scan. The browser shows a labelled sample. */
+  async getSupportReport(): Promise<string> {
+    if (isTauri()) return call<string>("scan_support_report")
+    return SAMPLE_SUPPORT_REPORT
+  },
+
+  /** Saves the report text as a file and returns where it went. The desktop app writes it to Downloads; the browser downloads it. */
+  async saveSupportReport(text: string): Promise<string> {
+    if (isTauri()) return call<string>("save_support_report", { text })
+    const url = URL.createObjectURL(new Blob([text], { type: "text/plain" }))
+    const a = document.createElement("a")
+    a.href = url
+    a.download = "lathe-support-report.txt"
+    a.click()
+    URL.revokeObjectURL(url)
+    return "your Downloads folder"
+  },
   // "What changed since it was fine?" The browser shows labelled samples; the desktop app only shows what the scan history holds.
   async getTimeline(): Promise<TimelineEvent[]> { return isTauri() ? call<TimelineEvent[]>("get_timeline") : sampleTimeline.map((e) => ({ ...e })) },
   async getSinceFine(): Promise<SinceFine | null> {
@@ -955,6 +990,38 @@ export const api = {
     if (isTauri()) return call<CrashGroup[]>("scan_crash_groups")
     return sampleCrashes.map((c) => ({ ...c }))
   },
+
+  // Save backup. The save-location list is downloaded only when the user clicks; the browser shows labelled samples.
+  async getSaveStatus(): Promise<SaveListStatus> { return isTauri() ? call<SaveListStatus>("saves_status") : { ...sampleSaveStatus } },
+  async downloadSaveList(): Promise<SaveListStatus> { return isTauri() ? call<SaveListStatus>("saves_download") : { ...sampleSaveStatus } },
+  async getGameSaves(gameId: string): Promise<GameSaves> { return isTauri() ? call<GameSaves>("saves_for_game", { id: gameId }) : structuredClone(savesState) },
+  async backupSaves(gameId: string): Promise<SaveBackup> {
+    if (isTauri()) { const b = await call<SaveBackup>("saves_backup", { id: gameId }); emit("Saves backed up"); return b }
+    await wait(300)
+    const b: SaveBackup = { dirName: `b${Date.now()}`, takenAt: stamp(new Date()), kind: "manual", files: 14, bytes: 52_428_800 }
+    savesState = { ...savesState, backups: [b, ...savesState.backups] }
+    emit("Saves backed up")
+    return b
+  },
+  async restoreSaves(gameId: string, backup: string): Promise<number> {
+    if (isTauri()) { const n = await call<number>("saves_restore", { id: gameId, backup }); emit("Saves restored"); return n }
+    await wait(300)
+    savesState = { ...savesState, backups: [{ dirName: `r${Date.now()}`, takenAt: stamp(new Date()), kind: "before-restore", files: 14, bytes: 52_428_800 }, ...savesState.backups] }
+    emit("Saves restored")
+    return 14
+  },
+
+  // Tool shortcuts: programs the user adds to a game's page (a mod manager, a trainer for single-player). Lathe only launches them.
+  async getGameTools(gameId: string): Promise<GameTool[]> { return isTauri() ? call<GameTool[]>("get_game_tools", { gameId }) : structuredClone(toolState.filter((t) => t.gameId === gameId)) },
+  async addGameTool(gameId: string, name: string, path: string, args: string): Promise<GameTool> {
+    if (isTauri()) return call<GameTool>("add_game_tool", { gameId, name, path, args })
+    if (!/^[A-Za-z]:\\.+\.exe$/i.test(path.trim())) throw new Error("Use the full path to a program, like C:\\Tools\\tool.exe.")
+    const t: GameTool = { id: `t${Date.now()}`, gameId, name: name.trim(), path: path.trim(), args }
+    toolState = [...toolState, t]
+    return t
+  },
+  async removeGameTool(id: string): Promise<void> { if (isTauri()) { await call("remove_game_tool", { id }); return } toolState = toolState.filter((t) => t.id !== id) },
+  async launchGameTool(gameId: string, id: string): Promise<void> { if (isTauri()) { await call("launch_game_tool", { gameId, id }); return } await wait(200) },
 
   async revert(id: string): Promise<void> {
     if (isTauri()) { await call("revert_log_entry", { id }); emit("Change reverted", "restore"); return }
