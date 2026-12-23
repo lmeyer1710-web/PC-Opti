@@ -22,7 +22,7 @@ pub fn user_agent() -> String {
 }
 
 #[allow(deprecated)] // the ring provider has no post-quantum key exchange; that is fine for plain downloads
-fn agent() -> ureq::Agent {
+pub(crate) fn agent() -> ureq::Agent {
     use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
     let tls = TlsConfig::builder()
         .provider(TlsProvider::Rustls)

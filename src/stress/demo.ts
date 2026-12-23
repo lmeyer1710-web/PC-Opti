@@ -8,7 +8,9 @@ import {
 import { debrisCap, settingsFor, type DebrisSetting, type LoadSettings } from "./load"
 import { createEffects } from "./post"
 import { Rubble } from "./rubble"
+import { caught } from "./chain"
 import { skyAt } from "./sky"
+import { Smoke } from "./smoke"
 import { buildBridge, buildCrane, buildCrates, buildFence, buildHouse, buildScaffold, buildTank, buildTower, buildWall, standing, type Piece, type Structure } from "./structure"
 
 export const MAX_CHARGES = 8
@@ -180,6 +182,21 @@ export function createDemo(renderer: WebGLRenderer, canvas: HTMLCanvasElement): 
     }
   }
 
+  // Smoke: grey puffs that rise from every blast. Same on/off and cap as the splinters, and fewer with reduced motion.
+  const SMOKE_POOL = 400
+  const smoke = new Smoke(SMOKE_POOL, rand)
+  const smokeMesh = new InstancedMesh(cube, new MeshLambertMaterial({ color: 0x6d6d70, transparent: true, opacity: 0.55, depthWrite: false }), SMOKE_POOL)
+  smokeMesh.frustumCulled = false
+  smokeMesh.count = 0
+  scene.add(smokeMesh)
+  // Flames: small bright puffs that burn at the foot of each blast for a couple of seconds, then die back into the smoke.
+  const FIRE_POOL = 120
+  const fire = new Smoke(FIRE_POOL, rand)
+  const fireMesh = new InstancedMesh(cube, new MeshBasicMaterial({ color: 0xff8a2a, transparent: true, opacity: 0.8, depthWrite: false }), FIRE_POOL)
+  fireMesh.frustumCulled = false
+  fireMesh.count = 0
+  scene.add(fireMesh)
+
   const bursts: Burst[] = []
   const flashMat = new MeshBasicMaterial({ color: 0xffa640, transparent: true, opacity: 0.9, side: DoubleSide, depthWrite: false })
   const flash = (at: Vector3) => {
@@ -232,9 +249,13 @@ export function createDemo(renderer: WebGLRenderer, canvas: HTMLCanvasElement): 
     const at = new Vector3(c.x, c.y, c.z)
     didFire = true
     scene.remove(c.mesh)
+    // Charges waiting close to this one are caught in the blast: they jump the line and go off a beat later.
+    const near = caught(c, queue)
+    if (near.length) { const hit = near.map((i) => queue[i]); queue = [...hit, ...queue.filter((_, i) => !near.includes(i))]; clock = FUSE_GAP - 0.12 }
     rubble.detonate(at, 1)
     flash(at)
     spawnBits(at, Math.min(cap, 60 + settingsFor(lastLevel).passes * 12) )
+    if (cap > 0) { smoke.spawn(at, reduced ? 8 : 24, 1.4); fire.spawn({ x: at.x, y: at.y - 0.2, z: at.z }, reduced ? 4 : 14, 1.0, 0.45) }
     if (!reduced) view.shake = 0.5
   }
 
@@ -260,7 +281,7 @@ export function createDemo(renderer: WebGLRenderer, canvas: HTMLCanvasElement): 
   return {
     reset(level) {
       for (const c of charges) scene.remove(c.mesh)
-      charges.length = 0; queue = []; used = 0
+      charges.length = 0; queue = []; used = 0; smoke.n = 0; fire.n = 0
       build(detailFor(level))
       syncPieces()
     },
@@ -348,6 +369,26 @@ export function createDemo(renderer: WebGLRenderer, canvas: HTMLCanvasElement): 
         m4.makeScale(sz, sz, sz).setPosition(bit.p[i * 3], bit.p[i * 3 + 1], bit.p[i * 3 + 2])
         bits.setMatrixAt(i, m4)
       }
+      const smokeCap = Math.min(SMOKE_POOL, Math.round(cap * 0.6))
+      if (smokeCap === 0) smoke.n = 0
+      smoke.step(dt)
+      if (smoke.n > smokeCap) smoke.n = smokeCap
+      for (let i = 0; i < smoke.n; i++) {
+        const sz = smoke.sizeOf(i)
+        m4.makeScale(sz, sz, sz).setPosition(smoke.p[i * 3], smoke.p[i * 3 + 1], smoke.p[i * 3 + 2])
+        smokeMesh.setMatrixAt(i, m4)
+      }
+      if (smokeCap === 0) fire.n = 0
+      fire.step(dt)
+      for (let i = 0; i < fire.n; i++) {
+        const sz = fire.sizeOf(i) * 0.7
+        m4.makeScale(sz, sz, sz).setPosition(fire.p[i * 3], fire.p[i * 3 + 1], fire.p[i * 3 + 2])
+        fireMesh.setMatrixAt(i, m4)
+      }
+      fireMesh.count = fire.n
+      fireMesh.instanceMatrix.needsUpdate = true
+      smokeMesh.count = smoke.n
+      smokeMesh.instanceMatrix.needsUpdate = true
       bits.count = bit.n
       bits.instanceMatrix.needsUpdate = true
       if (bits.instanceColor) bits.instanceColor.needsUpdate = true

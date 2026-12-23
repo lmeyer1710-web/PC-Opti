@@ -4,6 +4,7 @@
 pub mod apply_probe;
 pub mod bench_conditions;
 pub mod collector;
+pub mod dns;
 pub mod driver_info;
 pub mod disk_report;
 pub mod fast_startup;
@@ -13,8 +14,10 @@ pub mod drivecounters;
 pub mod games;
 pub mod gpu_pref;
 pub mod health;
+pub mod known_list;
 pub mod launch;
 pub mod diskfree;
+pub mod drivekind;
 pub mod monitors;
 pub mod pagefile;
 pub mod power_plan;
