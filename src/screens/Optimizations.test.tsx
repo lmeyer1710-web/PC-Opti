@@ -17,6 +17,14 @@ describe("Optimizations", () => {
     fireEvent.click(screen.getByLabelText("Select Game Mode on"))
     expect(screen.getAllByRole("button", { name: /^Apply 1 selected$/ }).length).toBe(1)
   })
+  it("has a Startup view where switching a program off asks first, then logs it", async () => {
+    render(<Optimizations />)
+    fireEvent.click(await screen.findByText("Startup"))
+    fireEvent.click(await screen.findByLabelText("Discord starts with Windows"))
+    expect(await screen.findByText("Switch off Discord at startup")).toBeTruthy()
+    fireEvent.click(screen.getByRole("button", { name: "Switch off" }))
+    await waitFor(() => expect((screen.getByLabelText("Discord starts with Windows") as HTMLInputElement).checked).toBe(false))
+  })
   it("shows tweaks without evidence as advice, with no checkbox", async () => {
     render(<Optimizations />)
     await screen.findByText("Game Mode on")

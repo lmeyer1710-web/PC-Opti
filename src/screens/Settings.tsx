@@ -1,3 +1,4 @@
+import { setTempUnit, type TempUnit } from "@/lib/units"
 import { useEffect, useRef, useState } from "react"
 import { Button, Divider, Group, List, Modal, NativeSelect, NumberInput, PasswordInput, SegmentedControl, Stack, Switch, Text, Title } from "@mantine/core"
 import { DataExportDialog } from "@/components/DataExportDialog"
@@ -124,8 +125,8 @@ export function SettingsScreen() {
           <Switch id="motion" checked={motionOn} onChange={(e) => { setMotionOn(e.currentTarget.checked); setMotionSetting(e.currentTarget.checked) }} />
         </SettingRow>
         <Divider />
-        <SettingRow label="Temperature unit">
-          <SegmentedControl size="xs" aria-label="Temperature unit" value={s.tempUnit} onChange={(v) => up({ tempUnit: v as Settings["tempUnit"] })} data={[{ value: "C", label: "°C" }, { value: "F", label: "°F" }]} />
+        <SettingRow label="Temperature unit" hint="Applies to Overview. The fan screen stays in °C, because its targets are set in °C.">
+          <SegmentedControl size="xs" aria-label="Temperature unit" value={s.tempUnit} onChange={(v) => { setTempUnit(v as TempUnit); up({ tempUnit: v as Settings["tempUnit"] }) }} data={[{ value: "C", label: "°C" }, { value: "F", label: "°F" }]} />
         </SettingRow>
         <Divider />
         <SettingRow label="Sensor refresh" labelFor="refresh">
