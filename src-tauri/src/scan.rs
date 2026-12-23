@@ -287,7 +287,7 @@ pub fn scan_get_level() -> &'static str {
 pub fn scan_set_level(level: String) -> Result<(), String> {
     let l = Level::parse(&level).ok_or("Not one of the choices.")?;
     let path = settings_path();
-    pcopti_core::atomic::write(&path, serde_json::json!({ "level": l.name() }).to_string().as_bytes())
+    pcopti_core::schema::save(&path, &serde_json::json!({ "level": l.name() }), "scan setting", false)
 }
 
 #[derive(Serialize)]
