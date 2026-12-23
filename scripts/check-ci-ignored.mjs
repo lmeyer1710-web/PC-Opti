@@ -51,7 +51,10 @@ for (const f of files.filter(isCode)) {
       const name = m[0].replace(/^(?:\.\.?\/)+/, "")
       const underDir = /^(?:docs|packaging|screenshots)\//.test(name)
       // A bare file name (README.md, LICENSE) only counts on a line that loads a file; a sentence that mentions one does not.
-      if (!underDir && !(loadsFile && (name === "LICENSE" || /\.md$/.test(name)))) continue
+      // Prose in code comments (a block comment is not caught by the `#`/`//` test) names docs too, so in source files
+      // only a line that loads a file counts; config files (json, toml, yml) have no prose, so any mention counts.
+      const config = /\.(json|toml|ya?ml)$/.test(f)
+      if (!(loadsFile || (config && underDir))) continue
       if (!runsCi(name)) problems.push(`${f}:${i + 1} names ${name}, which pull requests can change without running CI: ${t.slice(0, 120)}`)
     }
   })
