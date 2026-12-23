@@ -42,6 +42,22 @@ pub struct Issue {
     pub fixed_in: Option<String>,
     #[serde(default)]
     pub fixed_fact: Option<String>,
+    /// Where the fix was announced. An entry may only say "fixed" or "resolved" with this: a problem that
+    /// merely disappeared from a later list is not a fix (vendor lists are partial).
+    #[serde(default)]
+    pub fixed_source: Option<Source>,
+    /// The newest release, update or notes version in which the source still listed the problem
+    /// ("KB5074109", "GeForce 595.59 notes"). Required, so a reader can see how old the evidence is.
+    pub last_seen_in: String,
+    /// The source's own bullet, word for word, when the source is a release-notes list.
+    #[serde(default)]
+    pub bullet: Option<String>,
+    /// For vendor release notes that name a card series, never a model ("Radeon RX 7000 Series").
+    #[serde(default)]
+    pub series: Option<String>,
+    /// The game the source names, if any.
+    #[serde(default)]
+    pub game: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -167,6 +183,30 @@ pub fn parse(text: &str) -> std::result::Result<IssueFile, String> {
         }
         if i.fixed_in.is_some() != i.fixed_fact.is_some() {
             return bad("fixedIn and fixedFact go together".into());
+        }
+        if i.last_seen_in.trim().is_empty() {
+            return bad("lastSeenIn is missing: say in which release or update the source last listed it".into());
+        }
+        if let Some(fs) = &i.fixed_source {
+            if !is_date(&fs.date) || fs.title.trim().is_empty() || !fs.url.starts_with("https://") {
+                return bad("fixedSource needs a title, an https link and a date".into());
+            }
+        }
+        if i.fixed_in.is_some() && i.fixed_source.is_none() {
+            return bad("fixedIn needs a fixedSource: a problem that left a list was not necessarily fixed".into());
+        }
+        // The text may only claim a fix when a source for the fix is given.
+        if i.fixed_source.is_none() {
+            let text = format!("{} {} {}", i.title, i.summary, i.advice.join(" ")).to_lowercase();
+            for word in ["has been fixed", "was fixed", "is fixed", "fixed in", "resolved", "no longer affected", "is gone"] {
+                if text.contains(word) {
+                    return bad(format!("it says \"{word}\" without a fixedSource"));
+                }
+            }
+        }
+        // Vendor notes name a series, not a model: the wording must say it may affect, not that it does.
+        if i.series.is_some() && !i.title.to_lowercase().starts_with("may affect") {
+            return bad("an entry for a card series must be titled \"May affect ...\"".into());
         }
         let mut n = 0;
         if let Err(e) = depth_and_count(&i.when, 1, &mut n) {
@@ -326,7 +366,7 @@ mod tests {
     fn issue(id: &str, when: &str, extra: &str) -> String {
         format!(
             r#"{{"id":"{id}","title":"T","summary":"S","when":{when},"severity":"info","advice":["Do a thing."],
-              "source":{{"title":"Notes","url":"https://example.invalid/n","date":"2026-12-01"}},"expires":"2027-03-01"{extra}}}"#
+              "source":{{"title":"Notes","url":"https://example.invalid/n","date":"2026-12-01"}},"expires":"2027-03-01","lastSeenIn":"Notes 1.0"{extra}}}"#
         )
     }
 
@@ -391,6 +431,34 @@ mod tests {
         assert!(parse(&dup).is_err(), "a repeated id");
         assert!(parse(&list(&ok)).is_ok());
         assert!(parse(&list("")).is_ok(), "an empty list is valid");
+    }
+
+    #[test]
+    fn the_source_rules_for_vendor_lists_are_enforced_when_the_list_is_read() {
+        let when = r#"{"fact":"v","op":"present"}"#;
+        let ok = |extra: &str| parse(&list(&issue("a", when, extra)));
+        assert!(ok("").is_ok());
+        // Where the source last listed it is required.
+        let missing = list(&issue("a", when, "")).replace(r#","lastSeenIn":"Notes 1.0""#, "");
+        assert!(parse(&missing).unwrap_err().contains("lastSeenIn"));
+        let blank = list(&issue("a", when, "")).replace("Notes 1.0", "  ");
+        assert!(parse(&blank).is_err());
+        // A fix may only be claimed with its own source; disappearing from a later list is not one.
+        let fixed_without = ok(r#","fixedIn":"2.0","fixedFact":"v""#);
+        assert!(fixed_without.unwrap_err().contains("fixedSource"));
+        let fixed_with = ok(r#","fixedIn":"2.0","fixedFact":"v","fixedSource":{"title":"Notes 2.0","url":"https://example.invalid/2","date":"2026-12-10"}"#);
+        assert!(fixed_with.is_ok());
+        let bad_fix_source = ok(r#","fixedIn":"2.0","fixedFact":"v","fixedSource":{"title":"x","url":"http://example.invalid","date":"2026-12-10"}"#);
+        assert!(bad_fix_source.is_err());
+        for phrase in ["This has been fixed.", "Resolved in the next release.", "People are no longer affected."] {
+            let l = list(&issue("a", when, "")).replace(r#""summary":"S""#, &format!(r#""summary":"{phrase}""#));
+            assert!(parse(&l).unwrap_err().contains("without a fixedSource"), "{phrase}");
+        }
+        // Series entries (AMD notes name a series, never a model) must say "May affect".
+        let series = ok(r#","series":"Radeon RX 7000 Series","game":"Some Game","bullet":"Some bullet, word for word.""#);
+        assert!(series.unwrap_err().contains("May affect"));
+        let titled = list(&issue("a", when, r#","series":"Radeon RX 7000 Series","game":"Some Game""#)).replace(r#""title":"T""#, r#""title":"May affect Radeon RX 7000 Series in Some Game""#);
+        assert!(parse(&titled).is_ok());
     }
 
     #[test]
@@ -474,7 +542,7 @@ mod tests {
 
     #[test]
     fn an_entry_whose_fix_is_already_installed_is_not_shown() {
-        let m = list(&issue("a", r#"{"fact":"wifi.adapter.driver_version#*","op":"eq","value":"1.2.3"}"#, r#","fixedIn":"1.2.0","fixedFact":"sys.windows.build""#));
+        let m = list(&issue("a", r#"{"fact":"wifi.adapter.driver_version#*","op":"eq","value":"1.2.3"}"#, r#","fixedIn":"1.2.0","fixedFact":"sys.windows.build","fixedSource":{"title":"Release notes 1.2.0","url":"https://example.invalid/1.2.0","date":"2026-12-10"}"#));
         let f = facts(&format!(r#"{DRIVER},{{"id":"sys.windows.build","value":"1.3","state":"ok"}}"#));
         assert_eq!(run(&m, &f, now()), [Status::Fixed]);
         let g = facts(&format!(r#"{DRIVER},{{"id":"sys.windows.build","value":"1.1","state":"ok"}}"#));
@@ -559,6 +627,25 @@ mod shipped_tests {
         assert!(statuses(&other).contains(&("nvidia.driver-595-59-fans".into(), Status::NotMatched)));
         let none = facts(r#"{"id":"sys.windows.build","value":"26200.7623","state":"ok"}"#);
         assert!(statuses(&none).contains(&("nvidia.driver-595-59-fans".into(), Status::NotChecked)));
+    }
+
+    #[test]
+    fn the_amd_entries_need_the_series_and_the_driver_and_name_what_amd_listed() {
+        let card = |name: &str, ver: &str| facts(&format!(r#"{{"id":"sys.gpu.name#gpu-1","value":"{name}","state":"ok"}},{{"id":"sys.gpu.driver_version#gpu-1","value":"{ver}","state":"ok"}}"#));
+        let hit = |f: &FactFile, id: &str| statuses(f).contains(&(id.to_string(), Status::Reported));
+        let rx7 = card("AMD Radeon RX 7900 XTX", "32.0.32031.5009");
+        assert!(hit(&rx7, "amd.26-12-1-ac-black-flag-rx7000"));
+        assert!(hit(&rx7, "amd.26-12-1-overwatch-stutter"));
+        // Another series, another driver, or another maker's card never matches.
+        assert!(!hit(&card("AMD Radeon RX 6700 XT", "32.0.32031.5009"), "amd.26-12-1-ac-black-flag-rx7000"));
+        assert!(!hit(&card("AMD Radeon RX 7900 XTX", "32.0.32033.1000"), "amd.26-12-1-ac-black-flag-rx7000"));
+        assert!(!hit(&card("NVIDIA GeForce RTX 4070", "32.0.32031.5009"), "amd.26-12-1-ac-black-flag-rx7000"));
+        let rx9 = card("AMD Radeon RX 9070 XT", "32.0.32029.2010");
+        assert!(hit(&rx9, "amd.26-11-2-cyberpunk-rx9000") && hit(&rx9, "amd.26-11-2-cod-mwr-rx9000"));
+        assert!(hit(&card("AMD Radeon RX 6800", "32.0.21045.29003"), "amd.26-11-2-crimson-desert-rx6000"));
+        // Nothing was read about the card: not checked, never "not affected".
+        let none = facts(r#"{"id":"sys.windows.build","value":"26200.7623","state":"ok"}"#);
+        assert!(statuses(&none).contains(&("amd.26-12-1-ac-black-flag-rx7000".to_string(), Status::NotChecked)));
     }
 
     #[test]

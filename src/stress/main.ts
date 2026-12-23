@@ -6,6 +6,7 @@ import {
 } from "three"
 import { generateCity, KIND, SIZE } from "./city"
 import { buildScenery } from "./scenery"
+import { buildLights } from "./lights"
 import { createDemo, type Demo } from "./demo"
 import { PassRecorder, type RunResult } from "./passes"
 import { stopReason } from "./safety"
@@ -74,6 +75,7 @@ skyTexture.magFilter = LinearFilter
 scene.background = skyTexture
 
 const scenery = buildScenery(scene, city, 1)
+const lights = buildLights(scene)
 const effects = createEffects(renderer, scene, camera)
 
 /** A time of day from 0 to 1, from the address (?time=0.5) or starting at mid-morning. The day runs about four minutes. */
@@ -264,6 +266,7 @@ function frame(now: number) {
     world.walk(dt, lx * fwd - ly * side, ly * fwd + lx * side)
   } else world.drive(dt, fwd, side)
   traffic.step(dt, world.blockers())
+  lights.update(traffic.clock)
   peds.step(dt)
   peds.people.forEach((p, i) => place(pedViews[i], p.x, p.y, p.angle))
 

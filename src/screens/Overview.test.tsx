@@ -73,4 +73,18 @@ describe("Home", () => {
     await waitFor(() => expect(screen.queryByText("Crash recording is turned off")).toBeNull())
     expect(screen.getByText("Wi-Fi dropped 14 times this week")).toBeTruthy()
   })
+  it("tells you when Windows put back a setting Lathe changed, and offers no silent fix", async () => {
+    vi.spyOn(api, "getResetTweaks").mockResolvedValue([{ tweakId: "hags", setAt: "2026-12-19T02:10:00Z", now: "Off", wanted: "On", afterWindowsChange: "Windows update KB1" }])
+    render(<Overview />)
+    expect(await screen.findByText("A setting Lathe changed was put back")).toBeTruthy()
+    expect(screen.getByRole("button", { name: "Review and reapply" })).toBeTruthy()
+    vi.restoreAllMocks()
+  })
+  it("shows no banner when every setting still holds", async () => {
+    vi.spyOn(api, "getResetTweaks").mockResolvedValue([])
+    render(<Overview />)
+    await screen.findByText("Needs a look")
+    expect(screen.queryByText(/put back/)).toBeNull()
+    vi.restoreAllMocks()
+  })
 })
