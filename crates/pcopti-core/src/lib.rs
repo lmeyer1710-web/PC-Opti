@@ -11,6 +11,7 @@ pub mod conflicts;
 pub mod driver_view;
 pub mod disk_report;
 pub mod failure_log;
+pub mod game_tools;
 pub mod games;
 pub mod gpu_pref;
 pub mod history;
