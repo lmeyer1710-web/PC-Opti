@@ -168,6 +168,14 @@ pub async fn scan_collect(options: Options) -> Result<Collect, String> {
     Ok(Collect { report: view, sent_text: sent, claude_status, ignored: applied.ignored, reappeared: applied.reappeared, fix_notes })
 }
 
+/// How long each recent Windows start took, from the last scan. Numbers only; never a verdict.
+#[tauri::command]
+pub fn get_boot_history() -> Result<scan::BootHistory, String> {
+    let s = SESSION.lock().map_err(|_| "The last scan could not be read.".to_string())?;
+    let s = s.as_ref().ok_or_else(|| "Run a scan first.".to_string())?;
+    Ok(scan::boot_history(&scan::Facts::new(&s.file, s.now)))
+}
+
 #[tauri::command]
 pub async fn scan_claude() -> Result<ClaudeAnswer, String> {
     let (file, input, now) = {
@@ -286,12 +294,7 @@ pub fn scan_get_level() -> &'static str {
 pub fn scan_set_level(level: String) -> Result<(), String> {
     let l = Level::parse(&level).ok_or("Not one of the choices.")?;
     let path = settings_path();
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    }
-    let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, serde_json::json!({ "level": l.name() }).to_string()).map_err(|e| e.to_string())?;
-    std::fs::rename(&tmp, path).map_err(|e| e.to_string())
+    pcopti_core::atomic::write(&path, serde_json::json!({ "level": l.name() }).to_string().as_bytes())
 }
 
 #[derive(Serialize)]
@@ -436,6 +439,13 @@ pub async fn scan_left_alone() -> Result<Vec<LeftAlone>, String> {
 
 // ---------------------------------------------------------------- support report and crash groups
 
+/// The view of the last scan, if there is one. Used by the data export.
+pub(crate) fn last_view() -> Option<ScanReportView> {
+    let s = SESSION.lock().ok()?;
+    let s = s.as_ref()?;
+    Some(scan::view(&s.file, &s.report, s.input.as_ref(), s.now, String::new()))
+}
+
 /// Builds the redacted report from the last scan. Used for the preview and again, from scratch, when it is saved.
 fn build_support_report() -> Result<String, String> {
     let s = SESSION.lock().unwrap();
@@ -549,4 +559,11 @@ pub async fn scan_crash_groups() -> Result<Vec<CrashGroupView>, String> {
             driver_resets: g.near_gpu_reset,
         })
         .collect())
+}
+
+/// Whether Windows is waiting for a restart, and why. Read-only. The screens use it to say "restart first for a fair
+/// result" before a benchmark or before a change is applied.
+#[tauri::command]
+pub async fn get_pending_restart() -> Result<pcopti_core::scan::apply::PendingRestart, String> {
+    crate::blocking(|| Ok(pcopti_win::apply_probe::pending_restart())).await
 }
