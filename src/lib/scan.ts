@@ -61,6 +61,8 @@ export interface WorkFact {
 export interface FindingWork {
   rule: string
   trigger: string
+  /** How well the rule is supported: documented, measured or anecdote. Empty when not recorded. */
+  evidenceTier?: string
   facts: WorkFact[]
 }
 

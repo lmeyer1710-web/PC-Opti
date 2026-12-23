@@ -173,7 +173,7 @@ mod tests {
     fn view(evidence: &str) -> ScanReportView {
         ScanReportView {
             scanned_at: "2026-12-22 10:00:00".into(),
-            findings: vec![FindingView { id: "x".into(), area: "Network", severity: "problem", title: "Wi-Fi drops", line: "Most drops came with a driver reason.", why: "A clue, not proof.", evidence: vec![evidence.into()], handling: "manual", state: "open", changes: vec![], restart: false, work: crate::scan::view::WorkView { rule: "x".into(), trigger: "", facts: vec![] } }],
+            findings: vec![FindingView { id: "x".into(), area: "Network", severity: "problem", title: "Wi-Fi drops", line: "Most drops came with a driver reason.", why: "A clue, not proof.", evidence: vec![evidence.into()], handling: "manual", state: "open", changes: vec![], restart: false, work: crate::scan::view::WorkView { rule: "x".into(), trigger: "", evidence_tier: "", facts: vec![] } }],
             opinions: vec![],
             claude: "off",
             unchecked: vec![NoteView { what: "Drive health".into(), reason: "could not be read" }],

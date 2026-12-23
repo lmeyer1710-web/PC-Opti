@@ -375,3 +375,14 @@ fn an_unread_or_missing_battery_is_not_checked_not_fine() {
     assert!(run(&desktop).findings.is_empty());
 }
 
+
+#[test]
+fn every_finding_shows_its_evidence_tier_in_how_lathe_decided() {
+    let r = run(&file(json!([{"id":"gpu.timeout","state":"ok","value":{"records":[
+        {"at":"2026-12-22T10:00:00Z","data":{}},{"at":"2026-12-22T09:00:00Z","data":{}},{"at":"2026-12-22T08:00:00Z","data":{}}]}}])));
+    assert_eq!(rules(&r), ["gpu.hang"]);
+    let f = file(json!([{"id":"gpu.timeout","state":"ok","value":{"records":[
+        {"at":"2026-12-22T10:00:00Z","data":{}},{"at":"2026-12-22T09:00:00Z","data":{}},{"at":"2026-12-22T08:00:00Z","data":{}}]}}]));
+    let view = crate::scan::view::view(&f, &r, None, parse_time(NOW).unwrap(), String::new());
+    assert_eq!(view.findings[0].work.evidence_tier, "measured");
+}
