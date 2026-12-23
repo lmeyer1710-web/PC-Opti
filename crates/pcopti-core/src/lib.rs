@@ -20,6 +20,7 @@ pub mod netlog;
 pub mod power_plan;
 pub mod radar;
 pub mod radar_view;
+pub mod pagefile;
 pub mod parse;
 pub mod registry;
 pub mod restore_frequency;

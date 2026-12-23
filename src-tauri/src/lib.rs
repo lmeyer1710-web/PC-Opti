@@ -324,6 +324,12 @@ async fn get_power_plan() -> Result<pcopti_core::power_plan::PowerPlanView, Stri
     blocking(pcopti_win::power_plan::read).await
 }
 
+/// RAM, page file setting and commit use. Read-only: Lathe never resizes the page file.
+#[tauri::command]
+async fn get_page_file() -> Result<pcopti_core::pagefile::PageFileView, String> {
+    blocking(pcopti_win::pagefile::read).await
+}
+
 /// How full the graphics card's memory is across the whole PC. Read-only; never one program's counter.
 #[tauri::command]
 async fn get_vram() -> Result<pcopti_core::vram::VramView, String> {
@@ -764,6 +770,7 @@ pub fn run() {
             get_shader_cache,
             get_game_upgrades,
             get_power_plan,
+            get_page_file,
             get_vram,
             get_upgrade_backups,
             apply_upgrade,
