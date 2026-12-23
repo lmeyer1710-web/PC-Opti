@@ -6,6 +6,7 @@ mod drivelat;
 mod bench;
 mod game_tools;
 mod history;
+mod monitors;
 mod saves;
 mod tray;
 mod scan;
@@ -29,6 +30,31 @@ static WRITE_LOCK: Mutex<()> = Mutex::new(());
 fn journal_path() -> PathBuf {
     let base = std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
     base.join("PC-Opti").join("journal.json")
+}
+
+fn app_settings_path() -> PathBuf {
+    journal_path().with_file_name("app-settings.json")
+}
+
+/// The few settings Lathe keeps itself (today: whether a restore point is made before changes). A missing or
+/// damaged file reads as the defaults, which has the restore point ON.
+#[tauri::command]
+async fn get_app_settings() -> Result<pcopti_core::app_settings::AppSettings, String> {
+    blocking(|| Ok(pcopti_core::app_settings::AppSettings::parse(&std::fs::read_to_string(app_settings_path()).unwrap_or_default()))).await
+}
+
+#[tauri::command]
+async fn set_restore_point_first(enabled: bool) -> Result<(), String> {
+    blocking(move || {
+        let path = app_settings_path();
+        let mut s = pcopti_core::app_settings::AppSettings::parse(&std::fs::read_to_string(&path).unwrap_or_default());
+        if s.is_newer() {
+            return Err("The settings file is from a newer Lathe, so it was left as it is.".into());
+        }
+        s.restore_point_first = enabled;
+        pcopti_core::atomic::write(&path, s.to_text()?.as_bytes())
+    })
+    .await
 }
 
 /// Runs blocking work (PowerShell, registry) off the UI thread.
@@ -273,6 +299,13 @@ async fn get_log() -> Result<Vec<LogRow>, String> {
     .await
 }
 
+/// The change log grouped by what changed it: one row per action with its values, which were undone, and each
+/// value's undo record. Read-only.
+#[tauri::command]
+async fn get_tweak_history() -> Result<Vec<pcopti_core::tweak_history::TweakChange>, String> {
+    blocking(|| Ok(pcopti_core::tweak_history::tweak_history(&Journal::try_load(&journal_path())?))).await
+}
+
 #[tauri::command]
 async fn revert_log_entry(id: String) -> Result<(), String> {
     blocking(move || {
@@ -309,6 +342,13 @@ async fn get_restore_check() -> Result<pcopti_core::restore_check::RestoreCheck,
 #[tauri::command]
 async fn create_restore_point(description: String) -> Result<(), String> {
     blocking(move || restore::create(&description)).await
+}
+
+/// The restore point made before a batch of changes. When it cannot be made, the answer says so plainly and that
+/// nothing was changed, so the screen can stop and tell the person what to do instead of failing silently.
+#[tauri::command]
+async fn create_restore_point_before_changes(description: String) -> Result<(), String> {
+    blocking(move || restore::create(&description).map_err(|e| pcopti_core::app_settings::restore_point_failed(&e))).await
 }
 
 #[tauri::command]
@@ -826,7 +866,7 @@ pub fn run() {
             bench::bench_run, bench::bench_list, bench::bench_abort,
             saves::saves_status, saves::saves_download, saves::saves_for_game, saves::saves_backup, saves::saves_restore,
             scan::scan_self_test,
-            scan::get_pending_restart, scan::scan_crash_timeline, scan::scan_support_report, scan::scan_report_text, scan::scan_report_save, scan::save_support_report, scan::scan_crash_groups,
+            scan::get_pending_restart, scan::scan_advice, scan::scan_crash_timeline, scan::get_startup_entries, scan::get_reliability_timeline, scan::get_device_inventory, scan::scan_support_report, scan::scan_report_text, scan::scan_report_save, scan::save_support_report, scan::scan_crash_groups,
             get_unlogged_tweak, reset_tweak_to_default,
             history::get_timeline, history::data_export_text, history::data_export_save, history::get_whats_new, history::get_since_fine, history::get_reset_tweaks, history::get_history_snapshots, history::compare_scans, history::mark_fine, history::clear_fine,
             app_version,
@@ -842,19 +882,23 @@ pub fn run() {
             apply_registry_tweaks,
             revert_registry_tweak,
             get_log,
+            get_tweak_history,
             revert_log_entry,
+            get_app_settings,
+            set_restore_point_first,
             get_start_with_windows,
             set_start_with_windows,
             get_restore_points,
             get_restore_check,
             create_restore_point,
+            create_restore_point_before_changes,
             restore_to_point,
             claude_key_status,
             claude_key_save,
             claude_key_clear,
             scan::scan_collect,
             scan::scan_claude,
-            scan::scan_cancel, scan::scan_sent_log, scan::scan_ignore, scan::scan_unignore,
+            scan::scan_cancel, scan::scan_sent_log, scan::scan_feedback_add, scan::scan_feedback_list, scan::scan_feedback_remove, scan::scan_feedback_text, scan::scan_feedback_save, scan::scan_ignore, scan::scan_unignore,
             scan::scan_get_level,
             scan::scan_set_level,
             scan::scan_apply_fixes,
@@ -862,9 +906,7 @@ pub fn run() {
             scan::scan_left_alone,
             scan::scan_windows_support,
             scan::get_boot_history,
-            scan::get_startup_entries,
-            scan::get_reliability_timeline,
-            scan::get_device_inventory,
+            monitors::get_monitors,
             drivelat::drivelat_status, drivelat::drivelat_set_enabled, drivelat::drivelat_view, drivelat::drivelat_clear,
             scan::get_error_digest,
             fan_status,

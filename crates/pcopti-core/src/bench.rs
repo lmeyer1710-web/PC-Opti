@@ -63,10 +63,61 @@ pub struct Metric {
     pub noisy: bool,
 }
 
+/// What the PC was doing when a capture was taken. Two captures taken under different conditions are not
+/// comparable: a laptop on battery or a busy processor gives lower numbers that no tweak caused. Every field is
+/// optional, because each can be unreadable, and a missing one is "unknown", never "the same".
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Conditions {
+    /// "ac" (plugged in) or "battery".
+    pub power_source: Option<String>,
+    /// The active Windows power plan's name, as the user sees it.
+    pub plan: Option<String>,
+    /// Battery charge, 0 to 100. `None` on a PC with no battery or when unreadable.
+    pub battery_percent: Option<u8>,
+    /// How busy the processor was in the second before the test started, 0 to 100.
+    pub background_cpu_pct: Option<f64>,
+}
+
+/// The processor was busier than this before the run: other programs are taking part of what the test measures.
+pub const BUSY_BEFORE_PCT: f64 = 25.0;
+
+impl Conditions {
+    /// Keeps only believable values: an unknown power source is dropped, percentages are clamped, the plan name
+    /// is cleaned and cut. Used on whatever the reader returns, so a saved file never holds nonsense.
+    pub fn sanitized(self) -> Conditions {
+        let plan = self
+            .plan
+            .map(|p| p.chars().map(|c| if c.is_control() { ' ' } else { c }).collect::<String>().trim().chars().take(60).collect::<String>())
+            .filter(|p| !p.is_empty());
+        Conditions {
+            power_source: self.power_source.filter(|s| s == "ac" || s == "battery"),
+            plan,
+            battery_percent: self.battery_percent.filter(|p| *p <= 100),
+            background_cpu_pct: self.background_cpu_pct.filter(|p| p.is_finite()).map(|p| p.clamp(0.0, 100.0)),
+        }
+    }
+
+    /// Plain-words notes about these conditions for the capture's notes.
+    pub fn notes(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        if self.power_source.as_deref() == Some("battery") {
+            out.push("This ran on battery. Laptops often run slower on battery, so only compare it with other runs on battery.".into());
+        }
+        if let Some(c) = self.background_cpu_pct.filter(|c| *c >= BUSY_BEFORE_PCT) {
+            out.push(format!("The processor was already about {c:.0}% busy before the test. Close other programs and run it again before trusting a small difference."));
+        }
+        out
+    }
+}
+
 /// A finished capture.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Capture {
+    /// What the PC was doing at the time. Missing in captures saved before this was recorded.
+    #[serde(default)]
+    pub conditions: Option<Conditions>,
     pub passes: u32,
     /// Logical processors the multi-thread test used.
     pub threads: u32,
@@ -75,6 +126,16 @@ pub struct Capture {
     pub notes: Vec<String>,
     /// Always says what this is.
     pub label: String,
+}
+
+impl Capture {
+    /// Records the conditions (cleaned) and adds the notes they call for.
+    pub fn with_conditions(mut self, c: Conditions) -> Capture {
+        let c = c.sanitized();
+        self.notes.extend(c.notes());
+        self.conditions = Some(c);
+        self
+    }
 }
 
 pub const LABEL: &str = "Synthetic test of this PC's raw speed. Not game fps.";
@@ -322,7 +383,7 @@ pub fn run_until(opts: &Options, stop: &dyn Fn() -> bool, progress: &mut dyn FnM
             notes.push(format!("{} moved by {:.1}% between passes. Close other programs and run it again before trusting a small difference.", m.label, m.spread_pct));
         }
     }
-    Ok(Capture { passes: opts.passes, threads, metrics, notes, label: LABEL.into() })
+    Ok(Capture { conditions: None, passes: opts.passes, threads, metrics, notes, label: LABEL.into() })
 }
 
 /// A capture kept on disk with what the user said about it.
@@ -585,5 +646,39 @@ mod tests {
         assert!(Store::try_load(&path).is_err());
         assert!(Store::try_load(&dir.join("none.json")).unwrap().runs.is_empty());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn conditions_are_cleaned_before_they_are_kept() {
+        let c = Conditions { power_source: Some("sideways".into()), plan: Some("  Balanced\n\u{1b}[31m  ".into()), battery_percent: Some(250), background_cpu_pct: Some(f64::NAN) }.sanitized();
+        assert_eq!(c.power_source, None);
+        assert_eq!(c.plan.as_deref(), Some("Balanced  [31m"));
+        assert_eq!(c.battery_percent, None);
+        assert_eq!(c.background_cpu_pct, None);
+        let big = Conditions { plan: Some("p".repeat(500)), background_cpu_pct: Some(900.0), power_source: Some("ac".into()), battery_percent: Some(80) }.sanitized();
+        assert_eq!(big.plan.unwrap().chars().count(), 60);
+        assert_eq!(big.background_cpu_pct, Some(100.0));
+        assert_eq!((big.power_source.as_deref(), big.battery_percent), (Some("ac"), Some(80)));
+        assert_eq!(Conditions { plan: Some("   ".into()), ..Default::default() }.sanitized().plan, None);
+    }
+
+    #[test]
+    fn battery_or_a_busy_processor_adds_a_note_and_a_quiet_pc_adds_none() {
+        let base = run(&tiny(3), &mut |_| {}).unwrap();
+        let quiet = base.clone().with_conditions(Conditions { power_source: Some("ac".into()), background_cpu_pct: Some(3.0), ..Default::default() });
+        assert_eq!(quiet.notes.len(), base.notes.len());
+        let bad = base.with_conditions(Conditions { power_source: Some("battery".into()), background_cpu_pct: Some(60.0), ..Default::default() });
+        assert!(bad.notes.iter().any(|n| n.contains("battery")));
+        assert!(bad.notes.iter().any(|n| n.contains("60% busy")));
+        assert!(bad.conditions.is_some());
+    }
+
+    #[test]
+    fn old_saved_captures_without_conditions_still_load() {
+        let c = run(&tiny(3), &mut |_| {}).unwrap();
+        let mut v = serde_json::to_value(&c).unwrap();
+        v.as_object_mut().unwrap().remove("conditions");
+        let back: Capture = serde_json::from_value(v).unwrap();
+        assert!(back.conditions.is_none());
     }
 }

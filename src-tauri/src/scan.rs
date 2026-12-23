@@ -78,6 +78,13 @@ impl Drop for Guard {
     }
 }
 
+/// What the person can do about a finding: a few plain steps with Microsoft pages, or "No known safe fix.". Written by
+/// hand; nothing here comes from the AI and nothing is a command.
+#[tauri::command]
+pub fn scan_advice(rule: String) -> Option<scan::advice::AdviceView> {
+    scan::advice::advice_for(&rule)
+}
+
 /// Runs every collector step once and reports, for each, whether it worked, was not measured or failed, and how long it
 /// took. Nothing is judged, applied, sent or saved: it exists so the first run on a real PC shows in one place what the
 /// collector could and could not read. The text is redacted and safe to paste into a message.
@@ -137,8 +144,11 @@ pub async fn scan_collect(options: Options) -> Result<Collect, String> {
         }
     }
     // Recorded only now that the scan completed. A failure to save it just means the next scan counts as the first.
-    crate::history::remember_scan(&file, &report);
-    let _ = fixes::mark_scanned(&record_path());
+    // A scan that was stopped part-way is shown but never remembered: later scans must not be compared with it.
+    if !file.scan.partial {
+        crate::history::remember_scan(&file, &report);
+        let _ = fixes::mark_scanned(&record_path());
+    }
     *SESSION.lock().unwrap() = Some(Session { file, report, input, now });
     Ok(Collect { report: view, sent_text: sent, claude_status, ignored: applied.ignored, reappeared: applied.reappeared, fix_notes })
 }
@@ -301,7 +311,7 @@ pub fn scan_get_level() -> &'static str {
 pub fn scan_set_level(level: String) -> Result<(), String> {
     let l = Level::parse(&level).ok_or("Not one of the choices.")?;
     let path = settings_path();
-    pcopti_core::atomic::write(&path, serde_json::json!({ "level": l.name() }).to_string().as_bytes())
+    pcopti_core::schema::save(&path, &serde_json::json!({ "level": l.name() }), "scan setting", false)
 }
 
 #[derive(Serialize)]
@@ -333,6 +343,10 @@ fn describe(o: &Outcome) -> String {
 /// journal-first writing and read-back all happen in `scan::apply::run`.
 fn apply_now(file: &FactFile, only: Option<&[String]>, automatic: bool) -> Result<ApplyDone, String> {
     let _guard = crate::WRITE_LOCK.lock().map_err(|_| "Another change is running".to_string())?;
+    // A scan that was stopped part-way proves too little to change anything on.
+    if file.scan.partial {
+        return Ok(ApplyDone { results: vec![], game_running: false });
+    }
     let report = scan::evaluate(file, now_secs());
     let fix_ids: Vec<String> = report
         .automatic_fixes
@@ -593,6 +607,74 @@ pub async fn scan_crash_timeline() -> Result<Vec<ProblemDayView>, String> {
         .into_iter()
         .map(|d| ProblemDayView { day: d.day, program: d.app, is_game: d.is_game, crashes: d.crashes, hangs: d.hangs })
         .collect())
+}
+
+// ---------------------------------------------------------------- "This was wrong"
+
+fn feedback_path() -> std::path::PathBuf {
+    crate::journal_path().with_file_name("scan-feedback.json")
+}
+
+fn feedback_list() -> scan::Feedback {
+    scan::Feedback::parse(&std::fs::read_to_string(feedback_path()).unwrap_or_default())
+}
+
+fn save_feedback(f: &scan::Feedback) -> Result<(), String> {
+    pcopti_core::atomic::write(&feedback_path(), f.to_json().as_bytes())
+}
+
+fn feedback_private() -> Vec<String> {
+    ["USERNAME", "COMPUTERNAME", "USERDOMAIN"].iter().filter_map(|k| std::env::var(k).ok()).collect()
+}
+
+/// "This was wrong" for one finding of the last scan, with the person's reason. Stored on this PC only.
+#[tauri::command]
+pub fn scan_feedback_add(id: String, reason: String) -> Result<(), String> {
+    let finding = {
+        let s = SESSION.lock().unwrap();
+        let s = s.as_ref().ok_or("There is no scan to report on. Run a scan first.")?;
+        scan::view(&s.file, &s.report, s.input.as_ref(), s.now, String::new()).findings.into_iter().find(|f| f.id == id).ok_or("That finding is not in the last scan.")?
+    };
+    let mut list = feedback_list();
+    list.add(&finding, &reason, now_secs())?;
+    save_feedback(&list)
+}
+
+/// What was reported, oldest first, for a list with a Remove button on each line.
+#[tauri::command]
+pub fn scan_feedback_list() -> Vec<scan::FeedbackEntry> {
+    feedback_list().entries
+}
+
+#[tauri::command]
+pub fn scan_feedback_remove(index: usize) -> Result<bool, String> {
+    let mut list = feedback_list();
+    let was = list.remove(index);
+    if was {
+        save_feedback(&list)?;
+    }
+    Ok(was)
+}
+
+/// The export as redacted JSON text, for a preview before anything is written. Nothing is sent.
+#[tauri::command]
+pub fn scan_feedback_text() -> String {
+    feedback_list().export_json(env!("CARGO_PKG_VERSION"), &feedback_private())
+}
+
+/// Writes the export to the file the person picked. The path is checked, the text is rebuilt here, and an existing
+/// file is never replaced.
+#[tauri::command]
+pub fn scan_feedback_save(path: String) -> Result<String, String> {
+    use std::io::Write;
+    let sys: Vec<String> = ["WINDIR", "ProgramFiles", "ProgramFiles(x86)", "ProgramData"].iter().filter_map(|k| std::env::var(k).ok()).collect();
+    let sys_refs: Vec<&str> = sys.iter().map(String::as_str).collect();
+    pcopti_core::data_export::check_save_path(&path, "json", &sys_refs)?;
+    let mut f = std::fs::OpenOptions::new().write(true).create_new(true).open(&path).map_err(|e| {
+        if e.kind() == std::io::ErrorKind::AlreadyExists { "That file already exists. Pick a new name.".to_string() } else { format!("Could not save the file: {e}") }
+    })?;
+    f.write_all(scan_feedback_text().as_bytes()).map_err(|e| format!("Could not save the file: {e}"))?;
+    Ok(path)
 }
 
 /// Whether Microsoft still supports this PC's version of Windows, from the last scan's build and edition. `None` when
