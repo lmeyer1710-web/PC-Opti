@@ -67,6 +67,7 @@ pub const ADVICE: &[Advice] = &[
     Advice { rule: "disk.health", steps: &["Back up what matters first.", "Microsoft's chkdsk page describes how to check a drive for errors."], links: &[CHKDSK], lathe_own: false },
     Advice { rule: "boot.slower", steps: &["Microsoft describes how to see which apps start with Windows and turn some off."], links: &[STARTUP], lathe_own: false },
     Advice { rule: "battery.worn", steps: &[], links: &[], lathe_own: false },
+    Advice { rule: "defender.game-exclusions", steps: &[], links: &[], lathe_own: false },
     Advice { rule: "self.tweak-suspect", steps: &["Open Restore and log and look at the change Lathe made just before the first failure. It can be undone there."], links: &[], lathe_own: true },
 ];
 
