@@ -383,7 +383,7 @@ const tweaks: Tweak[] = [
     changes: [{ kind: "service", target: "SysMain", from: "Automatic", to: "Manual" }] },
   { id: "dvr", advice: `Advice only until a source is found. No measured effect has been found.`, name: "Xbox Game Bar background recording off", category: "Windows services", summary: "Stops automatic clip capture", risk: "low", status: "applied",
     changes: [{ kind: "registry", target: "HKCU\\System\\GameConfigStore\\GameDVR_Enabled", from: "1", to: "0" }] },
-  { id: "game-mode", recommended: true, name: "Game Mode on", category: "Windows services", summary: "Microsoft says Windows favours the game and holds back driver update installs while it runs. Independent tests found the FPS effect mixed", risk: "low", status: "not-applied",
+  { id: "game-mode", recommended: true, name: "Game Mode on", category: "Windows services", summary: "Microsoft says Windows favours the game and holds back driver update installs while it runs. The effect varies by game and PC: one older PC Gamer test measured between -4% and +3% across games, so Lathe does not promise any change.", risk: "low", status: "not-applied",
     changes: [{ kind: "registry", target: "HKCU\\Software\\Microsoft\\GameBar\\AutoGameModeEnabled", from: "0", to: "1" }, { kind: "registry", target: "HKCU\\Software\\Microsoft\\GameBar\\AllowAutoGameMode", from: "(not set)", to: "1" }] },
   { id: "windowed-opt", recommended: true, name: "Optimizations for windowed games", category: "GPU / NVIDIA", summary: "Microsoft says this lowers frame latency for DX10/11 games in windowed or borderless mode, and it is needed for Auto HDR. No figures given", risk: "low", status: "not-applied",
     changes: [{ kind: "registry", target: "HKCU\\Software\\Microsoft\\DirectX\\UserGpuPreferences\\DirectXUserGlobalSettings", from: "(not set)", to: "SwapEffectUpgradeEnable=1;" }] },
@@ -495,7 +495,7 @@ const leftAlone: string[] = []
 const logChange = (kind: Change["kind"], target: string, from: string, to: string) =>
   log.unshift({ id: `l${Date.now()}${Math.random()}`, time: stamp(new Date()), area: kind, target, from, to, reverted: false })
 
-let settings: Settings = { startWithWindows: true, restorePointFirst: true, refreshMs: 1000, tempUnit: "C", gameWatcher: true, autoUpdate: false }
+let settings: Settings = { startWithWindows: false, restorePointFirst: true, refreshMs: 1000, tempUnit: "C", gameWatcher: true, autoUpdate: false }
 /** Browser preview only: the real key lives in Windows Credential Manager and never reaches the UI. */
 let mockKeySaved = false
 
@@ -1151,14 +1151,16 @@ export const api = {
   async getSettings(): Promise<Settings> {
     // The game watcher switch lives in the backend, which is what actually obeys it.
     if (isTauri()) {
-      const [w, u] = await Promise.all([call<{ enabled: boolean }>("watcher_status"), call<UpdateStatus>("update_status")])
-      settings = { ...settings, gameWatcher: w.enabled, autoUpdate: u.autoInstall }
+      const [w, u, a] = await Promise.all([call<{ enabled: boolean }>("watcher_status"), call<UpdateStatus>("update_status"), call<{ on: boolean }>("get_start_with_windows")])
+      settings = { ...settings, gameWatcher: w.enabled, autoUpdate: u.autoInstall, startWithWindows: a.on }
     }
     return { ...settings }
   },
   async saveSettings(s: Settings): Promise<void> {
     if (isTauri() && s.gameWatcher !== settings.gameWatcher) await call("watcher_set_enabled", { enabled: s.gameWatcher })
     if (isTauri() && s.autoUpdate !== settings.autoUpdate) await call("update_set_auto", { enabled: s.autoUpdate })
+    // Starting with Windows is one Run entry for this user, written only when switched on and undoable from the change log.
+    if (isTauri() && s.startWithWindows !== settings.startWithWindows) emit(await call<string>("set_start_with_windows", { enabled: s.startWithWindows }), "restore")
     settings = { ...s }
     await wait(150)
     emit("Settings saved")

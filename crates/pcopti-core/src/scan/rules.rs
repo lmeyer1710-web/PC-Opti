@@ -366,6 +366,9 @@ fn disk_health(f: &Facts) -> Option<Finding> {
             f.number(id).is_some_and(|n| n > 0)
         } else if id.starts_with("disk.wear#") {
             f.number(id).is_some_and(|n| n >= 90)
+        } else if id.starts_with("disk.latency_max_ms#") {
+            // Microsoft's own note: a single request over 10 seconds is worth a look.
+            f.number(id).is_some_and(|n| n > 10_000)
         } else {
             false
         };
