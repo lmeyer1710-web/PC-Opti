@@ -73,7 +73,16 @@ export function Optimizations() {
     setSelected(new Set())
     await load()
   }
-  const onApply = () => (chosen.some(needsConfirmation) ? setConfirming(true) : apply({ createRestorePoint: false, onProgress: () => {} }))
+  // Changes that need no confirmation window still honour Settings > "Restore point before changes".
+  const applyWithoutDialog = async () => {
+    try {
+      const { restorePointFirst } = await api.getSettings()
+      await apply({ createRestorePoint: restorePointFirst, onProgress: () => {} })
+    } catch (e) {
+      notifications.show({ color: "red", title: "Nothing was changed", message: String(e instanceof Error ? e.message : e), autoClose: false })
+    }
+  }
+  const onApply = () => (chosen.some(needsConfirmation) ? setConfirming(true) : void applyWithoutDialog())
 
   const views = <SegmentedControl size="xs" w="fit-content" aria-label="Optimizations view" value={view} onChange={(v) => setView(v as "tweaks" | "startup")} data={[{ value: "tweaks", label: "Settings" }, { value: "startup", label: "Startup" }]} />
 

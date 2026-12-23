@@ -10,11 +10,52 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # A newer push to the same pull request replaces the run still going for it. A push to main or a release
+  # branch has its own group (its commit), so it is never cancelled and every merge keeps its own result.
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # Decides which of the two heavy jobs a pull request needs. Pushes always run both. A skipped job
+  # counts as passed for branch protection, so a UI-only change does not wait for a Windows runner.
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      ui: ${{ steps.f.outputs.ui }}
+      rust: ${{ steps.f.outputs.rust }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: f
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if [ "$EVENT" != "pull_request" ]; then echo "ui=true" >> "$GITHUB_OUTPUT"; echo "rust=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          files=$(git diff --name-only "$BASE...$HEAD" || echo "UNKNOWN")
+          echo "$files"
+          # The workflow itself, or a diff that could not be read: run everything.
+          if echo "$files" | grep -qE '^(UNKNOWN$|\.github/workflows/ci\.yml$)'; then echo "ui=true" >> "$GITHUB_OUTPUT"; echo "rust=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          # Every changed file is sorted; a file that is in neither list is unknown and runs BOTH jobs, so
+          # nothing can go green untested. Only files known to be harmless to a job let that job skip.
+          ui=false; rust=false
+          while IFS= read -r f; do
+            [ -z "$f" ] && continue
+            # Same list as paths-ignore above: only these are known to affect no job. A .txt file is NOT here
+            # (the app reads system_prompt.txt), so it runs everything.
+            if echo "$f" | grep -qE '\.md$|^(docs/|packaging/|screenshots/|LICENSE)'; then continue; fi
+            if echo "$f" | grep -qE '^scripts/.*\.ps1$|^(crates/|src-tauri/|Cargo\.|rust-toolchain)'; then rust=true; continue; fi
+            if echo "$f" | grep -qE '^(src/|public/|scripts/|index\.html$|package(-lock)?\.json$|vite\.config|vitest\.config|tsconfig)'; then ui=true; continue; fi
+            ui=true; rust=true
+          done <<< "$files"
+          echo "ui=$ui" >> "$GITHUB_OUTPUT"; echo "rust=$rust" >> "$GITHUB_OUTPUT"
+
   ui:
+    needs: changes
+    if: needs.changes.outputs.ui == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -36,6 +77,8 @@ jobs:
           npm run check:style
 
   windows-backend:
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -44,6 +87,8 @@ jobs:
           toolchain: stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
+          # Only main saves the cache; pull requests just read it (saving took up to 35 s at the end of each run).
+          save-if: ${{ github.ref == 'refs/heads/main' }}
           workspaces: |
             crates/pcopti-core
             crates/pcopti-win

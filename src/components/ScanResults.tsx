@@ -1,6 +1,9 @@
 import { useState, type ReactNode } from "react"
 import { Alert, Anchor, Button, Collapse, Group, Stack, Table, Text, Title } from "@mantine/core"
 import { isTauri } from "@/lib/api"
+import { IgnoreForm } from "@/components/IgnoreForm"
+import { WrongForm } from "@/components/WrongForm"
+import { IgnoredList } from "@/components/IgnoredList"
 import { CrashCards } from "@/components/CrashCards"
 import { Metric } from "@/components/Metric"
 import { PageHeader } from "@/components/PageHeader"
@@ -28,6 +31,11 @@ export interface ScanResultsProps {
   onShowReport: () => void
   /** Crashes grouped by program, from the same scan. */
   crashes?: CrashGroup[]
+  /** Ignore an open finding with a reason. Only given where the app can save it (the desktop app). */
+  onIgnore?: (id: string, reason: string, revisitOn: string | null) => Promise<void>
+  /** Says a finding was wrong, with a reason. Desktop app only; the browser leaves it out. */
+  onReportWrong?: (id: string, reason: string) => Promise<void>
+  onUnignore?: (id: string) => void
 }
 
 interface Section { name: string; note: string; rows: RowModel[] }
@@ -53,6 +61,12 @@ export function ScanResults(p: ScanResultsProps) {
     return {
       id: f.id, title: f.title, line, badge: <FindingBadge finding={f} />, why: f.why,
       parts: [{ head: "What the scan read", items: f.evidence }, { head: "How Lathe decided", items: workLines(f.work) }, ...(f.changes.length ? [{ head: done ? "What changed" : "What the fix changes", items: asOf(f) }] : [])],
+      extra: f.state === "open" && (p.onIgnore || p.onReportWrong) ? (
+        <Stack gap="xs">
+          {p.onIgnore && <IgnoreForm title={f.title} onIgnore={(reason, date) => p.onIgnore!(f.id, reason, date)} />}
+          {p.onReportWrong && <WrongForm title={f.title} onReport={(reason) => p.onReportWrong!(f.id, reason)} />}
+        </Stack>
+      ) : undefined,
       selectable: isSel(f), selected: picked.has(f.id), onSelect: () => setPicked((s) => flip(s, f.id)),
       action: done ? { label: "Undo", aria: `Undo: ${f.title}`, onClick: () => p.onUndo(f.id) }
         : f.state === "waiting" ? { label: "Leave as is", aria: `Leave as is: ${f.title}`, onClick: () => p.onUndo(f.id) } : undefined,
@@ -137,6 +151,7 @@ export function ScanResults(p: ScanResultsProps) {
           </Table>
         </Stack>
       ))}
+      {p.onUnignore && <IgnoredList ignored={r.ignored ?? []} reappeared={r.reappeared} onUnignore={p.onUnignore} />}
       <CrashCards groups={p.crashes ?? []} sample={!isTauri()} />
       <Stack gap="sm">
         {drawers.map((d) => (

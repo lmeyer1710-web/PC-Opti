@@ -268,6 +268,11 @@ fn is_mac(s: &str) -> bool {
 /// cannot switch the removal off). A word of 4 or more characters is replaced anywhere; a word of 2 or 3 characters
 /// only as a whole word, so `Win` does not cut into `Windows`; a single character is skipped, since replacing
 /// it would wreck the text and hide nothing.
+/// Removes private words (user, PC and domain names) and then the usual personal data (paths, addresses).
+pub fn redact_with(text: &str, private: &[String]) -> String {
+    redact(&redact_known(text, private))
+}
+
 fn redact_known(text: &str, private: &[String]) -> String {
     let fold = |c: char| {
         let mut l = c.to_lowercase();
@@ -481,6 +486,7 @@ mod tests {
             changes: vec![ChangeView { when: "2026-12-22 09:00:00".into(), what: "Dump type set".into() }],
             passed: 4,
             not_evaluated: 0,
+            partial: false,
             wifi_drops: Some(14),
             blue_screens: None,
             outcomes: vec![],
