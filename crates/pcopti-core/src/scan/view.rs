@@ -145,7 +145,7 @@ pub struct ScanReportView {
 }
 
 /// Title, line, why, area, severity for each rule.
-fn rule_text(rule: &str) -> (&'static str, &'static str, &'static str, &'static str, &'static str) {
+pub(super) fn rule_text(rule: &str) -> (&'static str, &'static str, &'static str, &'static str, &'static str) {
     match rule {
         "crash.bugcheck" => ("Stability", "problem", "Windows showed a blue screen", "Windows stopped itself in the last 30 days.", "The stop codes narrow it down but do not name one cause. The same crash can show in more than one log; it is counted once."),
         "crash.power-loss" => ("Stability", "problem", "The PC restarted with no crash record", "Twice or more, with no blue screen and no power-button press.", "That points at power or hardware (the power supply or cable, heat, a failing part), not at a Windows setting. These records cannot tell a power cut from a freeze that reset the PC."),
@@ -229,7 +229,12 @@ fn evidence_line(f: &Facts, id: &str) -> String {
 
 fn why_not_read(f: &Facts, id: &str) -> &'static str {
     match f.get(id).map(|x| (x.state, x.note.as_deref())) {
-        None => "This check did not finish, so nothing is known about it.",
+        None => match f.collector_problem(id) {
+            Some("timeout") => "Windows took too long to answer, so this was not measured.",
+            Some("skipped") => "The scan reached its time limit before this check started, so this was not measured.",
+            Some("error") => "This check stopped with an error, so this was not measured.",
+            _ => "This check did not finish, so nothing is known about it.",
+        },
         Some((FactState::Denied, _)) => "Windows denied access: it needs administrator rights. Open Lathe as administrator and scan again.",
         Some((FactState::Timeout, _)) => "Windows took too long to answer.",
         Some((FactState::Unsupported, Some("channel_disabled"))) => "That Windows log is turned off, so there is no history.",
