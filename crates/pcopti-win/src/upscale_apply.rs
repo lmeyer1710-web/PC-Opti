@@ -155,8 +155,7 @@ pub fn swap(i: &SwapInput) -> Result<StoredBackup, String> {
         superseded: false,
     };
     // The manifest is written before the game's file changes, so a crash leaves a backup that can be restored.
-    let text = serde_json::to_string_pretty(&stored).map_err(|e| e.to_string())?;
-    if let Err(e) = pcopti_core::atomic::write(&dir.join(MANIFEST), text.as_bytes()) {
+    if let Err(e) = pcopti_core::schema::save(&dir.join(MANIFEST), &stored, "backup note", true) {
         return fail(format!("Could not save the backup note, so nothing was changed. {e}"));
     }
     if let Err(e) = copy_checked(i.source, &target, i.expect_source_sha) {
@@ -247,7 +246,7 @@ pub fn restore(b: &StoredBackup, games: &[pcopti_core::games::FoundGame], runnin
     let mut done = b.clone();
     done.restored = true;
     if let Some(dir) = Path::new(&b.manifest.backup_file).parent() {
-        let _ = serde_json::to_string_pretty(&done).map(|t| pcopti_core::atomic::write(&dir.join(MANIFEST), t.as_bytes()));
+        let _ = pcopti_core::schema::save(&dir.join(MANIFEST), &done, "backup note", true);
     }
     Ok(())
 }
@@ -260,7 +259,7 @@ pub fn list(root: &Path) -> Vec<StoredBackup> {
         let Ok(backups) = std::fs::read_dir(g.path()) else { continue };
         for b in backups.flatten() {
             if let Ok(text) = std::fs::read_to_string(b.path().join(MANIFEST)) {
-                if let Ok(s) = serde_json::from_str::<StoredBackup>(&text) {
+                if let Ok(s) = pcopti_core::schema::parse::<StoredBackup>(&text, "backup note") {
                     out.push(s);
                 }
             }
@@ -309,7 +308,7 @@ fn supersede_older(root: &Path, new: &StoredBackup) {
         let mut done = old.clone();
         done.superseded = true;
         if let Some(dir) = Path::new(&old.manifest.backup_file).parent() {
-            let _ = serde_json::to_string_pretty(&done).map(|t| pcopti_core::atomic::write(&dir.join(MANIFEST), t.as_bytes()));
+            let _ = pcopti_core::schema::save(&dir.join(MANIFEST), &done, "backup note", true);
         }
     }
 }
@@ -539,5 +538,32 @@ mod tests {
         assert!(!hidden(&ids[2]), "the newest is visible");
         assert!(all.iter().all(|b| Path::new(&b.manifest.backup_file).is_file()), "nothing is deleted");
         std::fs::remove_dir_all(&r.root).unwrap();
+    }
+
+    const OLD_NOTE: &str = r#"{"id":"b1","gameName":"Game","file":"nvngx_dlss.dll","time":"2026-12-01 20:00:00","backedUpVersion":"3.1.0","targetPath":"C:\\Games\\G\\nvngx_dlss.dll","manifest":{"game_id":"g","rel_path":"nvngx_dlss.dll","backup_file":"C:\\b\\nvngx_dlss.dll","original_sha256":"aa","written_sha256":"bb"},"restored":false}"#;
+
+    #[test]
+    fn an_old_backup_note_without_a_stamp_is_listed_and_keeps_its_hashes() {
+        let root = temp("oldnote");
+        let d = root.join("g").join("b1");
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join(MANIFEST), OLD_NOTE).unwrap();
+        let l = list(&root);
+        assert_eq!(l.len(), 1);
+        assert_eq!(l[0].manifest.original_sha256, "aa");
+        assert!(!l[0].restored);
+    }
+
+    #[test]
+    fn a_backup_note_from_a_newer_lathe_is_not_listed_and_never_rewritten() {
+        let root = temp("newernote");
+        let d = root.join("g").join("b1");
+        std::fs::create_dir_all(&d).unwrap();
+        let newer = OLD_NOTE.replacen('{', "{\"schemaVersion\":99,", 1);
+        std::fs::write(d.join(MANIFEST), &newer).unwrap();
+        assert!(list(&root).is_empty());
+        let stored: StoredBackup = serde_json::from_str(OLD_NOTE).unwrap();
+        assert!(pcopti_core::schema::save(&d.join(MANIFEST), &stored, "backup note", true).is_err());
+        assert_eq!(std::fs::read_to_string(d.join(MANIFEST)).unwrap(), newer);
     }
 }

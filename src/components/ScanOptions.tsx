@@ -1,5 +1,6 @@
 import { useState } from "react"
 import { Button, Chip, Divider, Group, NativeSelect, Stack, Switch, Text, TextInput, Title } from "@mantine/core"
+import { PendingRestartNotice } from "@/components/PendingRestartNotice"
 import { SettingRow } from "@/components/SettingRow"
 import { SYMPTOMS, type AutoFixLevel, type ScanOptions as Options } from "@/lib/scan"
 
@@ -47,6 +48,7 @@ export function ScanOptions({ level, onLevelChange, onStart, claudeAvailable = t
         </SettingRow>
         <Divider />
       </Stack>
+      <PendingRestartNotice />
       <Group gap="md">
         <Button onClick={() => onStart({ symptoms, since, note, deep, ai: ai && claudeAvailable, level })}>Start full scan</Button>
         <Text size="sm" c="dimmed">Only reads. Changes happen only as set under Automatic fixes.</Text>

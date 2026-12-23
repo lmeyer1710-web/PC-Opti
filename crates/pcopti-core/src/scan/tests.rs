@@ -392,6 +392,69 @@ fn an_unhealthy_drive_blocks_automatic_fixes() {
     assert!(run(&file(json!(facts))).automatic_fixes.is_empty());
 }
 
+// ---- screen refresh rate ----
+
+fn display_facts(n: u32, current: Option<i64>, highest: Option<i64>) -> Vec<serde_json::Value> {
+    let one = |id: String, v: Option<i64>| match v {
+        Some(x) => json!({"id":id,"state":"ok","value":x}),
+        None => json!({"id":id,"state":"not_set","value":null}),
+    };
+    vec![one(format!("display.refresh_millihz#display-{n}"), current), one(format!("display.max_refresh_millihz#display-{n}"), highest)]
+}
+
+#[test]
+fn a_screen_below_its_highest_listed_rate_is_one_info_finding_with_both_numbers_as_evidence() {
+    let r = run(&file(json!(display_facts(1, Some(59_940), Some(144_000)))));
+    assert_eq!(rules(&r), ["display.refresh-below-max"]);
+    assert_eq!(r.findings[0].evidence, ["display.refresh_millihz#display-1", "display.max_refresh_millihz#display-1"]);
+}
+
+#[test]
+fn a_rate_that_rounds_to_the_highest_is_quiet() {
+    for cur in [143_981, 144_000, 144_400] {
+        assert!(run(&file(json!(display_facts(1, Some(cur), Some(144_000))))).findings.is_empty(), "{cur}");
+    }
+    assert!(run(&file(json!(display_facts(1, Some(60_000), Some(60_000))))).findings.is_empty());
+}
+
+#[test]
+fn an_unknown_rate_is_neither_a_finding_nor_a_pass() {
+    for facts in [display_facts(1, None, Some(144_000)), display_facts(1, Some(60_000), None), display_facts(1, None, None)] {
+        let r = run(&file(json!(facts)));
+        assert!(r.findings.is_empty());
+    }
+    let denied = file(json!([{"id":"display.refresh_millihz#display-1","state":"error","value":null}, {"id":"display.max_refresh_millihz#display-1","state":"ok","value":144000}]));
+    let r = run(&denied);
+    assert!(r.findings.is_empty());
+    assert!(r.not_checked.contains(&"display.refresh_millihz#display-1".to_string()));
+}
+
+#[test]
+fn each_screen_is_judged_alone_and_only_the_low_one_is_cited() {
+    let mut facts = display_facts(1, Some(144_000), Some(144_000));
+    facts.extend(display_facts(2, Some(60_000), Some(165_000)));
+    let r = run(&file(json!(facts)));
+    assert_eq!(rules(&r), ["display.refresh-below-max"]);
+    assert_eq!(r.findings[0].evidence, ["display.refresh_millihz#display-2", "display.max_refresh_millihz#display-2"]);
+}
+
+#[test]
+fn the_finding_reads_in_whole_hertz_is_info_level_and_makes_no_frame_rate_claim() {
+    use crate::scan::view;
+    let f = file(json!(display_facts(1, Some(59_940), Some(144_000))));
+    let r = run(&f);
+    let v = serde_json::to_value(view(&f, &r, None, parse_time(NOW).unwrap(), String::new())).unwrap();
+    let x = &v["findings"][0];
+    assert_eq!(x["severity"], "info");
+    assert_eq!(x["handling"], "none", "Lathe never changes a display setting");
+    let ev: Vec<&str> = x["evidence"].as_array().unwrap().iter().map(|e| e.as_str().unwrap()).collect();
+    assert_eq!(ev, ["Screen refresh rate (display-1): 60 Hz", "Screen's highest listed refresh rate (display-1): 144 Hz"]);
+    let why = x["why"].as_str().unwrap().to_lowercase();
+    for needle in ["advanced display", "cable", "clean driver", "edid"] {
+        assert!(why.contains(needle), "the steps should mention {needle}");
+    }
+    assert!(!why.contains("fps") && !why.contains("smoother"), "no promise about frames");
+}
 // ---- battery wear ----
 
 fn battery(design: i64, full: i64) -> serde_json::Value {
@@ -428,6 +491,17 @@ fn an_unread_or_missing_battery_is_not_checked_not_fine() {
     assert!(run(&desktop).findings.is_empty());
 }
 
+
+#[test]
+fn every_finding_shows_its_evidence_tier_in_how_lathe_decided() {
+    let r = run(&file(json!([{"id":"gpu.timeout","state":"ok","value":{"records":[
+        {"at":"2026-12-22T10:00:00Z","data":{}},{"at":"2026-12-22T09:00:00Z","data":{}},{"at":"2026-12-22T08:00:00Z","data":{}}]}}])));
+    assert_eq!(rules(&r), ["gpu.hang"]);
+    let f = file(json!([{"id":"gpu.timeout","state":"ok","value":{"records":[
+        {"at":"2026-12-22T10:00:00Z","data":{}},{"at":"2026-12-22T09:00:00Z","data":{}},{"at":"2026-12-22T08:00:00Z","data":{}}]}}]));
+    let view = crate::scan::view::view(&f, &r, None, parse_time(NOW).unwrap(), String::new());
+    assert_eq!(view.findings[0].work.evidence_tier, "measured");
+}
 
 #[test]
 fn game_folder_exclusions_show_only_when_listed_and_a_denied_read_says_nothing() {
