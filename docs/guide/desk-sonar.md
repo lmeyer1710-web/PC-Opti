@@ -1,6 +1,6 @@
-> In Lathe since 0.9.0. A preview: it has not been tried on a real PC.
-
 # Desk sonar (experimental)
+
+In Lathe since 0.9.0. A preview: it has not been tried on a real PC.
 
 Desk sonar notices movement near your desk using only your PC's speaker and microphone. It is **experimental**: results depend on your speaker, microphone and room, and it has not been tried on real hardware yet. Open it from the sidebar under **Desk sonar** (next to the WiFi radar).
 

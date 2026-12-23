@@ -46,4 +46,4 @@ It was built for an NVIDIA GPU with an AMD CPU. The scan, restore points, Wi-Fi 
 No. Windows 10 and 11 only. In a browser, the app shows labelled sample data.
 
 ## Where do I report a problem?
-Open an issue at <https://github.com/lmeyer1710-web/PC-Opti/issues>. Don't paste a Claude API key or your Wi-Fi name. The scan's report can be copied without names or addresses.
+Open an issue at https://github.com/lmeyer1710-web/PC-Opti/issues. Don't paste a Claude API key or your Wi-Fi name. The scan's report can be copied without names or addresses.

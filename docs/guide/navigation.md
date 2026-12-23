@@ -2,12 +2,10 @@
 
 The sidebar is grouped by what you are doing:
 
-| Group | Screens |
-|---|---|
-| This PC | **Home**, **Games** |
-| Check | **Health check**, **Wi-Fi radar**, **Desk sonar** (see [Desk sonar](desk-sonar.md)), **Mouse test** (report rate, jitter and late reports of your mouse), **Frame pacing** (see below) and **Benchmarks** (can't record yet) |
-| Change | **Optimizations**, **Fans** |
-| Undo | **Restore & log**, **Settings** |
+- **This PC:** **Home**, **Games**
+- **Check:** **Health check**, **Wi-Fi radar**, **Desk sonar** (see [Desk sonar](desk-sonar.md)), **Mouse test** (report rate, jitter and late reports of your mouse), **Frame pacing** (see below) and **Benchmarks** (can't record yet)
+- **Change:** **Optimizations**, **Fans**
+- **Undo:** **Restore & log**, **Settings**
 
 (Earlier versions called Home "Overview", Games "Game profiles" and the radar "WiFi radar", and listed Game upgrades separately. Old links to `#/upgrades` open Games.)
 
