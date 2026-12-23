@@ -21,9 +21,11 @@ pub mod radar_view;
 pub mod parse;
 pub mod registry;
 pub mod restore_frequency;
+pub mod saves;
 pub mod saves_manifest;
 pub mod retention;
 pub mod scan;
+pub mod scan_compare;
 pub mod selfcost;
 pub mod shader_cache;
 pub mod tray;
@@ -49,4 +51,8 @@ mod repair_tests_extra;
 mod repair_tests_crash;
 
 #[cfg(test)]
+mod path_audit;
+
+#[cfg(test)]
+mod no_admin;
 mod undo_complete;

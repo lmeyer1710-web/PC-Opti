@@ -152,7 +152,7 @@ fn rule_text(rule: &str) -> (&'static str, &'static str, &'static str, &'static 
         "crash.freeze" => ("Stability", "problem", "The PC froze and was turned off by hand", "Twice or more, ended with the power button.", "A freeze with no crash record can come from a driver, the graphics card, memory or heat. This scan cannot tell which."),
         "crash.no-evidence" => ("Stability", "warn", "Crash recording is off or not working", "The next crash would leave no evidence.", "Windows can save a small file when it crashes, which is the best clue to the cause. This setting did not cause a crash, but leaving it off would hide the next one."),
         "hw.whea-fatal" => ("Stability", "problem", "Windows logged a fatal hardware error", "In the last 30 days.", "These are reported by the processor, memory or a device itself. One is a reason to check the hardware, not a proven fault."),
-        "hw.whea-corrected" => ("Stability", "warn", "Corrected hardware errors keep coming", "Three or more in a week, after startup.", "Windows fixed each one, so nothing was lost, but a steady stream can be an early sign of a failing part or too much overclocking."),
+        "hw.whea-corrected" => ("Stability", "warn", "Corrected hardware errors keep coming", "Three or more in a week, after startup.", "Windows fixed each one, so nothing was lost. This counts the events Windows logs as \"A corrected hardware error has occurred\" (Event IDs 17, 19 and 47: PCIe, processor and memory). Microsoft's documentation does not list those IDs, so the source is that event text. A steady stream is worth a look at heat and overclock settings; it does not say which part, if any, is at fault."),
         "gpu.hang" => ("Stability", "warn", "The graphics driver stopped responding", "Three or more times in a week.", "Windows restarted the driver each time. Causes include the driver, heat, an overclock or a failing card."),
         "gpu.tdr-override" => ("Settings", "warn", "A graphics timeout override is set", "Microsoft says not to change this outside driver work.", "This value changes how long Windows waits before restarting a stuck graphics driver. Tweak guides often suggest it, so it may be deliberate. It does not prove it caused a problem."),
         "gpu.throttle" => ("Stability", "warn", "The graphics card was slowing itself down", "It reported a heat or power-fault slowdown during the scan.", "This is a snapshot of one moment, not a history. A card running hot under load does this to protect itself; check the fans, dust and case airflow. A power cap on its own is normal and is not flagged. Scan again while a game is running for a better look."),
@@ -192,6 +192,8 @@ fn label(id: &str) -> String {
         "boot.option#testsigning" => "Test signing",
         "driver.verifier.drivers" => "Driver Verifier",
         "hw.whea#17" => "Corrected hardware errors (WHEA 17)",
+        "hw.whea#19" => "Corrected hardware errors (WHEA 19)",
+        "hw.whea#47" => "Corrected hardware errors (WHEA 47)",
         "hw.whea#18" => "Fatal hardware errors (WHEA 18)",
         "hw.whea#20" => "Fatal hardware errors (WHEA 20)",
         "hw.whea#46" => "Fatal hardware errors (WHEA 46)",
@@ -225,7 +227,7 @@ fn evidence_line(f: &Facts, id: &str) -> String {
 fn why_not_read(f: &Facts, id: &str) -> &'static str {
     match f.get(id).map(|x| (x.state, x.note.as_deref())) {
         None => "This check did not finish, so nothing is known about it.",
-        Some((FactState::Denied, _)) => "Windows denied access. Run PC-Opti as administrator and scan again.",
+        Some((FactState::Denied, _)) => "Windows denied access: it needs administrator rights. Open Lathe as administrator and scan again.",
         Some((FactState::Timeout, _)) => "Windows took too long to answer.",
         Some((FactState::Unsupported, Some("channel_disabled"))) => "That Windows log is turned off, so there is no history.",
         Some((FactState::Unsupported, _)) => "This Windows doesn't offer it.",
