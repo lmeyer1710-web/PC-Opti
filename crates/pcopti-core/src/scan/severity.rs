@@ -32,6 +32,7 @@ pub const TABLE: &[(&str, &str, &str)] = &[
     ("update.repeated-failure", "info", "Three or more failed update installs in 14 days; the source is a weak archive page, so info only"),
     ("memory.low-virtual", "info", "Windows logged one or two low virtual memory events in 30 days; a note, not a fault"),
     ("memory.low-virtual-repeated", "warn", "Windows logged low virtual memory three or more times in 30 days; a trend"),
+    ("defender.game-exclusions", "info", "Windows Security skips a game library folder; it is not scanned, which may be on purpose"),
 ];
 
 /// The severity of a rule, or `None` for a rule that is not in the table.

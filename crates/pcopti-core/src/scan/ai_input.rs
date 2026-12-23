@@ -2,8 +2,9 @@
 //!
 //! One function builds it, and its text is also what the preview shows, so "what you see is what is sent" holds
 //! by construction. Only facts the user has not marked local-only, and that were actually read, go in. Names
-//! in the facts (programs, devices, networks) stay in as plain JSON strings: the prompt tells the model they
-//! are data, and the answer checks make sure nothing it says can start a change.
+//! of programs are sent as file names only (a crash or hang record's App and Module), never as paths, and no
+//! network names are sent. Device names stay in as plain JSON strings: the prompt tells the model they are
+//! data, and the answer checks make sure nothing it says can start a change.
 
 use super::fact::{FactFile, FactState, Facts, Privacy, Time};
 use super::rules::Report;
@@ -175,6 +176,7 @@ fn finding_text(rule: &str) -> (&'static str, &'static str) {
         "disk.errors" => ("warning", "The drive reported three or more retries in a week."),
         "memory.low-virtual" => ("notice", "Windows logged a low virtual memory condition in the last 30 days."),
         "memory.low-virtual-repeated" => ("warning", "Windows logged a low virtual memory condition three or more times in the last 30 days."),
+        "defender.game-exclusions" => ("notice", "Windows Security has one or more game library folders on its exclusion list."),
         "battery.worn" => ("notice", "The battery's full charge is under 70% of its design capacity."),
         "disk.health" => ("warning", "A drive reports a Warning or Unhealthy status, uncorrected errors, or 90% or more of its rated endurance used."),
         "disk.system-low" => ("notice", "The Windows drive has less than 11 GB free, below what Microsoft says feature updates typically need."),

@@ -69,6 +69,7 @@ pub const ADVICE: &[Advice] = &[
     Advice { rule: "battery.worn", steps: &[], links: &[], lathe_own: false },
     Advice { rule: "memory.low-virtual", steps: &[], links: &[], lathe_own: false },
     Advice { rule: "memory.low-virtual-repeated", steps: &[], links: &[], lathe_own: false },
+    Advice { rule: "defender.game-exclusions", steps: &[], links: &[], lathe_own: false },
     Advice { rule: "self.tweak-suspect", steps: &["Open Restore and log and look at the change Lathe made just before the first failure. It can be undone there."], links: &[], lathe_own: true },
 ];
 
