@@ -45,10 +45,10 @@ jobs:
 
             More screens for things the scan already did, new checks, and a clearer account of what each finding means. Still a preview, and most of it has not run on a real PC yet.
 
-            - **Screens:** ignore a finding (with a reason and an optional date), compare two saved scans, export your data as JSON or CSV, a plain first-scan page, a Windows 10 support-status card, a Fast Startup card (is Shut down a full restart), and a frame pacing screen with a draw-rate meter and photo test pattern. Start with Windows is off by default and writes one logged entry when you turn it on.
-            - **What you can do per rule:** every finding now carries a severity and advice with Microsoft sources, and a test stops a rule from shipping without them.
-            - **New checks:** the Windows drive running low on free space, Windows updates that keep failing to install, drive counters (slow requests, temperature, hours), what the monitor says it can do (EDID), recurring errors, and who woke the PC.
-            - **No screen of their own yet:** the drive latency timeline, the real benchmark capture (processor, memory, disk timings, no frame rates), save backup (manifest download, list and restore), the Lathe self-check data and the collector self-test. They feed the scan or the commands; do not look for buttons.
+            - **Screens:** ignore a finding (with a reason and an optional date), compare two saved scans, export your data as JSON or CSV, a plain first-scan page, and a frame pacing screen with a draw-rate meter and photo test pattern. Start with Windows is off by default and writes one logged entry when you turn it on.
+            - **Severity for every rule:** every rule has a recorded severity and a written reason, and a test fails if one is missing.
+            - **New checks:** the Windows drive running low on free space, Windows updates that keep failing to install, and drive counters (slow requests, temperature, hours).
+            - **No screen of their own yet:** the Windows 10 support-status card, the Fast Startup card, what the monitor says it can do (EDID), recurring errors, who woke the PC, the drive latency timeline, the real benchmark capture (processor, memory, disk timings, no frame rates), the Lathe self-check data and the collector self-test. These are groundwork or feed the scan; do not look for buttons. Save backup (manifest download, list and restore) shows in the Saves section of the Games page.
             - **Honest wording:** the Game Mode text now says the effect varies and promises nothing.
             - **Block City:** a repeatable run that stops hard when the GPU throttles or gets hot. It is a test toy, not a benchmark.
             - **Installer checks:** a stricter uninstall-cleanliness check and a bundle size budget run in CI. Update signing is wired but skips until a key is set up, so updates are still unsigned.
