@@ -864,6 +864,7 @@ pub fn run() {
             scan::get_boot_history,
             scan::get_startup_entries,
             scan::get_reliability_timeline,
+            scan::get_device_inventory,
             drivelat::drivelat_status, drivelat::drivelat_set_enabled, drivelat::drivelat_view, drivelat::drivelat_clear,
             scan::get_error_digest,
             fan_status,

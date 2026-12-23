@@ -157,12 +157,22 @@ pub fn get_startup_entries() -> Result<scan::StartupList, String> {
     let s = SESSION.lock().map_err(|_| "The last scan could not be read.".to_string())?;
     let s = s.as_ref().ok_or_else(|| "Run a scan first.".to_string())?;
     Ok(scan::startup_entries(&scan::Facts::new(&s.file, s.now)))
+}
+
 /// Windows' own Reliability Monitor records per day, from the last scan. Counts only; never a verdict.
 #[tauri::command]
 pub fn get_reliability_timeline() -> Result<scan::ReliabilityTimeline, String> {
     let s = SESSION.lock().map_err(|_| "The last scan could not be read.".to_string())?;
     let s = s.as_ref().ok_or_else(|| "Run a scan first.".to_string())?;
     Ok(scan::reliability_timeline(&scan::Facts::new(&s.file, s.now)))
+}
+
+/// The parts of this PC by model name, from the last scan. Names only: no serial numbers, MAC or IP addresses.
+#[tauri::command]
+pub fn get_device_inventory() -> Result<scan::DeviceInventory, String> {
+    let s = SESSION.lock().map_err(|_| "The last scan could not be read.".to_string())?;
+    let s = s.as_ref().ok_or_else(|| "Run a scan first.".to_string())?;
+    Ok(scan::device_inventory(&scan::Facts::new(&s.file, s.now)))
 }
 
 /// How long each recent Windows start took, from the last scan. Numbers only; never a verdict.
