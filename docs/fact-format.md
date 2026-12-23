@@ -157,6 +157,7 @@ Only the power plan facts carry a real `policy` today. For everything else `poli
 | `crash.suspected_driver` | WER-SystemErrorReporting 1019 | `SuspectedDriver` (file name). Windows' own lead, not proof |
 | `crash.dump_problem` | WER-SystemErrorReporting 1000, 1006, 1018 | none; use `eventId`. No dump saved or dump deleted for lack of space |
 | `hw.thermal_shutdown` | Kernel-Power 86 | none |
+| `cpu.firmware_limited` | Kernel-Processor-Power 37 (firmware limited the processor below its rated speed); count and times only. Rule `cpu.firmware-limited` |
 | `crash.dump_setup_failed` | volmgr 46 | none |
 | `crash.dump_write_failed` | volmgr 161 | none |
 | `hw.whea#17`, `#18`, `#19`, `#20`, `#46`, `#47` | WHEA-Logger. 18, 20 and 46 are fatal | `ErrorSource`, `ErrorType`, `ApicId`, `MCABank`, `MciStat`, `PrimaryDeviceName` |
