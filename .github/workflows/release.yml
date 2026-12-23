@@ -41,19 +41,20 @@ jobs:
           tagName: ${{ github.ref_type == 'tag' && github.ref_name || 'v__VERSION__' }}
           releaseName: Lathe v__VERSION__ (preview)
           releaseBody: |
-            **Lathe v0.9.0 (preview)**
+            **Lathe v0.9.5 (preview)**
 
-            The first automatic fixes, a check on whether a tweak really helped, safer updates and fan control, and many new read-only checks. Still a preview, and most of it has not run on a real PC yet.
+            More on screen, and a lot of new tests that keep the wording and the facts honest. Still a preview, and most of it has not run on a real PC yet.
 
-            - **Automatic fixes (new):** after a scan, Lathe can fix up to four wrong settings (crash recording off, and the DHCP Client, DNS Client and Windows Event Log services set to Disabled). It never fixes anything on the first scan of a PC, makes a restore point first, waits while a game runs, logs every change and gives each an Undo. Choose how much it does under Settings > Scanning > Automatic fixes.
-            - **Optimizations are more honest:** most tweaks are now shown as advice only, because no measured benefit was found. Three can still be applied (Game Mode on, windowed-game optimizations, multiplane overlay off).
-            - **New checks and screens:** a Timeline of what changed since it was fine, drive health, slower startups, GPU slowdown, Home dashboard, Game upgrades, Desk sonar (experimental) and a first-run welcome. Settings shows what Lathe itself uses (memory and CPU).
-            - **Benchmarks:** the desktop app cannot record frame rates yet and says so. "Did it help?" is groundwork only.
-            - **Block City:** the simple voxel city that replaces the old 3D stress test.
-            - **Safer updates and fan control:** update installers can be verified by signature (the signing key is not built in yet, so this is not enforced), the fan task runs from a locked folder with its script verified, and uninstalling removes it.
-            - **Faster and easier to use:** keyboard-reachable sidebar, quieter charts for screen readers, screens and charts load on demand, long change logs draw 100 at a time.
+            - **On screen:** a Monitors screen that lists what each monitor says it can do next to what Windows runs, a "This was wrong" button on a finding and a list of what you reported, a pending-restart notice, crash explainer cards in the scan results, and a Health check section called "More about this PC" with read-only facts.
+            - **Restore point before changes:** the setting is saved and followed.
+            - **Safer data:** every data file carries a version, Lathe refuses a newer file and never overwrites it, a scan can be cancelled, and programs are sent to the AI as file names only.
+            - **New check:** Windows Security skipping game folders. It appears only when the scan ran with admin rights.
+            - **Under the hood, no screen of their own yet:** advice with Microsoft sources for every rule, labels for partial scan results, benchmark results that record power and load and say "conditions differed" (benchmarks still can't record frame rates), the change log grouped by action with undo records, the device inventory and tweak history layouts, and the stale known-issue report script.
+            - **Tests:** an accessibility check over every screen, a rule coverage runner over the fixtures, key rules pinned at their thresholds, and checks that every collected fact is judged or listed and documented.
+            - **Block City:** textures, procedural districts and a day and night sky, and the art models in the game. It is a test toy, not a benchmark.
+            - **Release and CI:** a CycloneDX bill of materials is published with the release, and CI skips jobs a change cannot affect.
 
-            Still a preview: the installer isn't code-signed, so Windows SmartScreen will say "Windows protected your PC" (click **More info**, then **Run anyway**). Installed 0.6.x to 0.8.0 can't update themselves, so install this version by hand. Automatic update install stays off by default. Check the log and use Undo or a restore point if anything looks wrong.
+            Still a preview: the installer isn't code-signed, so Windows SmartScreen will say "Windows protected your PC" (click **More info**, then **Run anyway**). Benchmarks still can't record frame rates, and most tweaks are advice only. Automatic update install stays off by default. Check the log and use Undo or a restore point if anything looks wrong.
           releaseDraft: false
           prerelease: true
       # Provenance: GitHub signs a statement that these exact files were built by this workflow from this commit.
@@ -75,3 +76,31 @@ jobs:
           $tag = "${{ github.ref_type == 'tag' && github.ref_name || '' }}"
           if (-not $tag) { $tag = gh release list --repo $env:GITHUB_REPOSITORY --limit 1 --json tagName --jq '.[0].tagName' }
           gh release upload $tag SHA256SUMS.txt --clobber --repo $env:GITHUB_REPOSITORY
+      # Signed updates: when the LATHE_SIGNING_KEY repository secret exists, sign each installer and attach <installer>.sig.
+      # Without the secret this step does nothing, so releases keep working until the key is set up (docs/signed-updates.md).
+      - name: Sign installers for the updater
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          LATHE_SIGNING_KEY: ${{ secrets.LATHE_SIGNING_KEY }}
+        run: |
+          if (-not $env:LATHE_SIGNING_KEY) { Write-Host 'LATHE_SIGNING_KEY not set: skipping update signatures.'; exit 0 }
+          $tag = "${{ github.ref_type == 'tag' && github.ref_name || '' }}"
+          if (-not $tag) { $tag = gh release list --repo $env:GITHUB_REPOSITORY --limit 1 --json tagName --jq '.[0].tagName' }
+          $files = Get-ChildItem src-tauri/target/release/bundle/nsis/*-setup.exe, src-tauri/target/release/bundle/msi/*.msi
+          foreach ($f in $files) {
+            $sig = "$($f.FullName).sig"
+            cargo run --release -p pcopti-core --example sign_update -- sign ignored-key-file $tag $f.FullName $sig
+            if ($LASTEXITCODE -ne 0) { throw "signing $($f.Name) failed" }
+            gh release upload $tag $sig --clobber --repo $env:GITHUB_REPOSITORY
+          }
+      # SBOM: every Rust crate and npm package that went into this build, as CycloneDX JSON next to the installers.
+      - name: Publish the software bill of materials
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = "${{ github.ref_type == 'tag' && github.ref_name || '' }}"
+          if (-not $tag) { $tag = gh release list --repo $env:GITHUB_REPOSITORY --limit 1 --json tagName --jq '.[0].tagName' }
+          ./scripts/make-sbom.ps1 -Version ($tag -replace '^v', '') -Out lathe-sbom.cdx.json
+          gh release upload $tag lathe-sbom.cdx.json --clobber --repo $env:GITHUB_REPOSITORY

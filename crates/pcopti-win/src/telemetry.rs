@@ -5,6 +5,8 @@
 //! per GPU and engine type (3D, copy, video decode...), the utilisation of every process is added
 //! up, and the busiest engine is the GPU's load. CPU load and clock use \Processor Information,
 //! also as Task Manager does. GPU temperature and clock come from nvidia-smi when it's installed.
+//! `gpuThrottle` is the card's clock-event-reason bit mask from nvidia-smi (null when it cannot be read): 0x8 is a
+//! hardware slowdown, 0x40 a hardware thermal slowdown and 0x80 a power brake.
 
 use serde_json::Value;
 use std::sync::{Mutex, OnceLock};
@@ -86,6 +88,21 @@ mod tests {
         assert!(super::SCRIPT.contains(r"\GPU Engine(*)\Utilization Percentage"));
         assert!(super::SCRIPT.contains("% Processor Utility"));
         assert!(super::SCRIPT.contains("Get-Process -Id $Parent"));
+    }
+
+    #[test]
+    fn script_reads_the_clock_event_reasons_once_by_either_driver_name_and_never_runs_what_it_reads() {
+        let sc = super::SCRIPT;
+        assert!(sc.contains("clocks_event_reasons.active") && sc.contains("clocks_throttle_reasons.active"));
+        assert!(sc.contains("gpuThrottle = $null"), "the key is always there, null when unreadable");
+        // Only an exact hex number is accepted, and it is converted, not evaluated.
+        assert!(sc.contains("-match '^0[xX]([0-9a-fA-F]{1,16})$'"));
+        assert!(sc.contains("[Convert]::ToUInt64($matches[1], 16)"));
+        // A driver that answers neither name is not asked again every second.
+        assert!(sc.contains("$reasonFields = @()"));
+        for forbidden in ["Invoke-Expression", "iex ", "Start-Process"] {
+            assert!(!sc.to_lowercase().contains(&forbidden.to_lowercase()), "{forbidden}");
+        }
     }
 
     #[test]

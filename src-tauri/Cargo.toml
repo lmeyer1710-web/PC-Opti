@@ -1,6 +1,6 @@
 [package]
 name = "pc-opti"
-version = "0.9.0"
+version = "0.9.5"
 description = "PC-Opti: Windows gaming optimizer"
 edition = "2021"
 
