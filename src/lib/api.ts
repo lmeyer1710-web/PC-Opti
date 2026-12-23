@@ -1157,6 +1157,16 @@ export const api = {
     toolState = [...toolState, t]
     return t
   },
+  async updateGameTool(id: string, name: string, path: string, args: string): Promise<GameTool> {
+    if (isTauri()) return call<GameTool>("update_game_tool", { id, name, path, args })
+    if (!/^[A-Za-z]:\\.+\.exe$/i.test(path.trim())) throw new Error("Use the full path to a program, like C:\\Tools\\tool.exe.")
+    const old = toolState.find((t) => t.id === id)
+    if (!old) throw new Error("That tool is not on the list.")
+    const t: GameTool = { ...old, name: name.trim(), path: path.trim(), args }
+    delete t.missing
+    toolState = toolState.map((x) => (x.id === id ? t : x))
+    return t
+  },
   async removeGameTool(id: string): Promise<void> { if (isTauri()) { await call("remove_game_tool", { id }); return } toolState = toolState.filter((t) => t.id !== id) },
   async launchGameTool(gameId: string, id: string): Promise<void> { if (isTauri()) { await call("launch_game_tool", { gameId, id }); return } await wait(200) },
 
