@@ -10,6 +10,8 @@ import type { ScreenId } from "@/lib/nav"
 
 const answer = vi.fn(async (_cmd: string): Promise<unknown> => [])
 vi.mock("@tauri-apps/api/core", () => ({ invoke: (cmd: string) => answer(cmd) }))
+// The desktop app also listens for events from the backend; there is no backend here, so listening does nothing.
+vi.mock("@tauri-apps/api/event", () => ({ listen: async () => () => {} }))
 
 const SCREENS: ScreenId[] = ["overview", "health", "optimizations", "benchmarks", "profiles", "upgrades", "fans", "radar", "sonar", "restore", "settings"]
 
