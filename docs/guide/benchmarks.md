@@ -22,3 +22,10 @@ A few percent is normal between runs of the same game. Use the same spot, the sa
 ## What is preview
 
 The comparison is tested on invented numbers. In the browser preview it shows sample runs labelled as such; the desktop app shows none.
+
+## PC speed test and drive latency (on main, for 0.9.6)
+
+Both are on the Benchmarks screen and neither records frame rates.
+
+- **PC speed test:** a synthetic test of raw speed. It uses every processor core for about a minute and writes one 256 MB temporary file to your temp folder, which it deletes afterwards. Close other programs first. Run one before you change something and one after, to see whether it made a measurable difference.
+- **Drive latency:** off until you switch it on. While on, Lathe reads Windows' own disk counters every 30 seconds and keeps numbers and times only, on this PC. Nothing is installed and nothing is sent.
