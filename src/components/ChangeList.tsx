@@ -7,7 +7,7 @@ export const shortTarget = (t: string) => {
   return parts.length > 3 ? `…\\${parts.slice(-2).join("\\")}` : t
 }
 
-export const kindLabel: Record<Change["kind"], string> = { registry: "Registry", service: "Service", powercfg: "Power plan", nvidia: "NVIDIA", setting: "Setting" }
+export const kindLabel: Record<Change["kind"], string> = { registry: "Registry", service: "Service", powercfg: "Power plan", nvidia: "NVIDIA", setting: "Setting", startup: "Startup item" }
 
 /** The exact settings an action will touch: where, what, now, after. */
 export function ChangeList({ changes }: { changes: Change[] }) {
