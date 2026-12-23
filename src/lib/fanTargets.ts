@@ -19,7 +19,7 @@ function cpuTarget(cpu: string): { value: number; why: string } {
   const x3d = (m[2] || "").toLowerCase() === "x3d" || /x3d/i.test(cpu)
   const series = Math.floor(num / 1000)
   if (series === 7 && x3d) return { value: 80, why: "Ryzen 7000 X3D chips are rated to 89 °C, so this keeps a 9 °C margin." }
-  if (series === 9 && x3d) return { value: 85, why: "Ryzen 9000 X3D chips are rated to 95 °C and boost until they get there; 85 °C keeps the fans calm without costing speed." }
+  if (series === 9 && x3d) return { value: 85, why: "Ryzen 9000 X3D chips are rated to 95 °C and keep their full clock speed until they get there; 85 °C keeps the fans calm without costing speed." }
   if (series === 7 || series === 9) return { value: 85, why: "Ryzen 7000/9000 are built to run at up to 95 °C; fans only need to ramp past 85 °C." }
   if (series === 5 && x3d) return { value: 80, why: "The 5800X3D is rated to 90 °C." }
   return { value: DEFAULT_CPU, why: "Typical gaming ceiling for Ryzen 3000/5000." }
