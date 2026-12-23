@@ -2,6 +2,7 @@
 // returns realistic mock data; the Tauri build will route the same calls to Rust
 // commands (registry, services, power plans, NVAPI) later.
 
+import { sampleComparison, type Comparison } from "@/lib/scanCompare"
 import { sampleUnlogged, type UnloggedValue } from "@/lib/unlogged"
 import { sampleCrashes, type CrashGroup } from "@/lib/crashes"
 import { sampleReset, sampleScans, sampleSinceFine, sampleTimeline, type ResetTweak, type ScanPoint, type SinceFine, type TimelineEvent } from "@/lib/history"
@@ -937,6 +938,16 @@ export const api = {
   async getLog(): Promise<LogEntry[]> {
     if (isTauri()) return call<LogEntry[]>("get_log")
     return log.map((l) => ({ ...l })) },
+  /** Your history and the last scan's findings as redacted JSON or CSV text, for a preview. Desktop app only. */
+  async dataExportText(format: "json" | "csv"): Promise<string> {
+    if (!isTauri()) throw new Error("The export is built by the desktop app, from your own scan history.")
+    return call<string>("data_export_text", { format })
+  },
+  /** Writes that export to a file at a full path the person typed. Never replaces an existing file. Returns the path. */
+  async dataExportSave(format: "json" | "csv", path: string): Promise<string> {
+    if (!isTauri()) throw new Error("The export is saved by the desktop app.")
+    return call<string>("data_export_save", { format, path })
+  },
   /** The redacted support report for the last scan. The browser shows a labelled sample. */
   async getSupportReport(): Promise<string> {
     if (isTauri()) return call<string>("scan_support_report")
@@ -964,6 +975,10 @@ export const api = {
   async getHistorySnapshots(): Promise<ScanPoint[]> {
     if (isTauri()) return call<ScanPoint[]>("get_history_snapshots")
     return sampleScans.map((s) => ({ ...s, fine: s.takenAt === fineAt }))
+  },
+  async compareScans(a: string, b: string): Promise<Comparison> {
+    if (isTauri()) return call<Comparison>("compare_scans", { a, b })
+    return sampleComparison(a, b, sampleScans[sampleScans.length - 1].takenAt)
   },
   async markFine(takenAt: string): Promise<void> {
     if (isTauri()) { await call("mark_fine", { takenAt }); return }
@@ -1000,6 +1015,16 @@ export const api = {
   async getCrashGroups(): Promise<CrashGroup[]> {
     if (isTauri()) return call<CrashGroup[]>("scan_crash_groups")
     return sampleCrashes.map((c) => ({ ...c }))
+  },
+
+  /** Ignores one finding of the last scan, with a reason and an optional "YYYY-MM-DD" to look again. Desktop app only. */
+  async ignoreFinding(id: string, reason: string, revisitOn: string | null): Promise<void> {
+    if (!isTauri()) throw new Error("Ignoring a finding is saved by the desktop app.")
+    await call("scan_ignore", { id, reason, revisitOn })
+  },
+  /** Stops ignoring a finding. Desktop app only. */
+  async unignoreFinding(id: string): Promise<void> {
+    if (isTauri()) await call("scan_unignore", { id })
   },
 
   // Save backup. The save-location list is downloaded only when the user clicks; the browser shows labelled samples.
