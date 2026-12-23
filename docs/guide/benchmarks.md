@@ -2,9 +2,9 @@
 
 **Benchmarks** is meant to record short frame-time runs of a game and compare them with a baseline: average FPS, 1% and 0.1% lows, stutters and latency, with a frame-time graph. Lathe makes no promise of more frames.
 
-> **Today the runs on this screen are simulated sample data, not measured on your PC.** The desktop app shows its orange "Mock data" badge for this reason. Recording real runs (planned with PresentMon) isn't built yet. Until it is, treat everything below as how the screen will work, and measure with your own tool.
+**Today Lathe can't capture frame rates**, so the screen says "No benchmark runs yet" and has nothing to show. It will fill in once frame capture (planned with PresentMon) is added. Until then, treat everything below as how it will work, and measure with your own tool.
 
-## Did it help? (next release, not in 0.8.5)
+## Did it help? (since 0.9.0)
 
 After you turn tweaks on or off, Benchmarks compares the runs before and after and says whether the difference is bigger than normal run-to-run noise. Each change set gets one answer:
 
@@ -21,4 +21,11 @@ A few percent is normal between runs of the same game. Use the same spot, the sa
 
 ## What is preview
 
-The comparison is tested on invented numbers and currently runs only on simulated runs. The "Did it help?" block is labelled "Sample runs, not measured on this PC".
+The comparison is tested on invented numbers. In the browser preview it shows sample runs labelled as such; the desktop app shows none.
+
+## PC speed test and drive latency (on main, for 0.9.6)
+
+Both are on the Benchmarks screen and neither records frame rates.
+
+- **PC speed test:** a synthetic test of raw speed. It uses every processor core for about a minute and writes one 256 MB temporary file to your temp folder, which it deletes afterwards. Close other programs first. Run one before you change something and one after, to see whether it made a measurable difference.
+- **Drive latency:** off until you switch it on. While on, Lathe reads Windows' own disk counters every 30 seconds and keeps numbers and times only, on this PC. Nothing is installed and nothing is sent.

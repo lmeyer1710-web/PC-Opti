@@ -169,12 +169,15 @@ pub(super) fn rule_text(rule: &str) -> (&'static str, &'static str, &'static str
         "boot.nondefault" => ("Settings", "warn", "Test signing is on", "A boot option Windows does not use by default.", "It lets unsigned drivers load. It is a setting, not a proven cause of any problem, and changing it needs a restart."),
         "driver.verifier-on" => ("Settings", "warn", "Driver Verifier is checking drivers", "It is meant for driver testing.", "It can slow the PC and cause crashes on purpose, to catch faulty drivers."),
         "disk.errors" => ("Stability", "problem", "The drive reported retries", "Three or more in a week.", "A drive that retries is struggling. Back up what matters before anything else."),
+        "memory.low-virtual" => ("Stability", "info", "Windows logged a low virtual memory condition", "At least once in the last 30 days.", "Microsoft documents this event as Windows diagnosing that the PC ran short of virtual memory (RAM plus the page file). One now and then is common when many large programs are open. This scan does not say which program used the memory or whether the page file is the cause. The page-file setting is listed as a place to look, and Windows can manage its size itself."),
+        "memory.low-virtual-repeated" => ("Stability", "warn", "Windows keeps running short of virtual memory", "Three or more times in the last 30 days.", "Microsoft documents this event as Windows diagnosing that the PC ran short of virtual memory (RAM plus the page file). Seen repeatedly, it is worth checking how much RAM is in use during your usual games and programs, and the page-file setting. This scan does not say which program used the memory or promise any change in speed."),
         "defender.game-exclusions" => ("Settings", "info", "Windows Security skips some game folders", "One or more game library folders are on its exclusion list.", "Windows Security (Defender) is set not to scan these folders. People often add them to stop a game stuttering or a mod being removed. A folder that is not scanned is not looked at, so a harmful file put there would not be caught by it. This only says the exclusions exist; it does not say they are wrong, and Lathe does not add or remove any."),
         "battery.worn" => ("Settings", "warn", "The battery holds less charge than when new", "It holds under 70% of the charge it was designed for.", "Batteries lose capacity as they age; this is normal wear, not a fault, and it only means shorter time away from the charger. A replacement is the only fix. Lathe cannot change it."),
         "disk.health" => ("Stability", "problem", "A drive reports a problem", "Its health status, error count, wear or longest request time is unusually high.", "This is what the drive says about itself, through the summary Windows keeps (not full SMART, and some drives leave fields blank). A quiet drive can still fail without warning, so keep backups either way. Back up what matters before anything else."),
         "disk.system-low" => ("Settings", "warn", "The Windows drive is low on free space", "Less than 11 GB free.", "Microsoft says feature updates typically need 6 GB to 11 GB or more of free space, and monthly (quality) updates 2 GB to 3 GB or more. Updates may fail or wait until there is room. Freeing space is the step; Windows Settings, System, Storage shows what is using it."),
         "update.repeated-failure" => ("Settings", "info", "A Windows update keeps failing to install", "Three or more failed installs in the last 14 days.", "Windows logged that it failed to install an update, repeatedly. This counts attempts, so one update that is retried each day counts each time. It does not say why. Free space and a pending restart are two things Lathe can show; Windows Settings, Windows Update, shows which update it is and whether it is still waiting."),
         "boot.slower" => ("Stability", "warn", "Windows has become slower to start", "The last three starts took at least half as long again as the ones before.", "Windows timed each start. This says it got slower, not why: new startup programs, a driver or Windows update, or a nearly full drive are common causes. Compare with what changed around then."),
+        "display.refresh-below-max" => ("Display", "info", "Your screen is set below its highest refresh rate", "Windows lists a higher refresh rate for this screen at the same size.", "Lathe only reads this; it does not change your display. Windows may simply have picked a lower rate, or the screen may be running at 60 Hz because of the cable or the driver. To check: open Settings > System > Display > Advanced display and choose the highest refresh rate there. If the higher rate is not offered or the screen goes blank, check the cable (older HDMI cables and ports may not have the bandwidth for high refresh rates; DisplayPort or a newer HDMI cable usually does), confirm that the display itself supports the rate, and try a clean driver install from the graphics maker. A monitor whose identification data (EDID) was stripped by an adapter or a switch can also be stuck at 60 Hz. This says nothing about how many frames a game will run at."),
         "self.tweak-suspect" => ("Stability", "warn", "The first failure came after a PC-Opti change", "Within 72 hours.", "This is a flag to look, not a verdict. The timing could be chance; undoing the change is a way to find out."),
         _ => ("Settings", "warn", "A rule found something", "", ""),
     }
@@ -196,6 +199,7 @@ fn label(id: &str) -> String {
         "gpu.config.tdr_level" => "TdrLevel",
         "battery.design_capacity" => "Battery design capacity (mWh)",
         "battery.full_capacity" => "Battery full charge now (mWh)",
+        "mem.low_virtual" => "Low virtual memory (Resource-Exhaustion-Detector 2004)",
         "disk.event#153" => "Drive retries (disk 153)",
         "update.install_failed" => "Windows update install failures (WindowsUpdateClient 20)",
         "journal.change" => "PC-Opti changes",
@@ -209,6 +213,8 @@ fn label(id: &str) -> String {
         "hw.whea#18" => "Fatal hardware errors (WHEA 18)",
         "hw.whea#20" => "Fatal hardware errors (WHEA 20)",
         "hw.whea#46" => "Fatal hardware errors (WHEA 46)",
+        _ if base.starts_with("display.refresh_millihz#") => return format!("Screen refresh rate ({})", &base[24..]),
+        _ if base.starts_with("display.max_refresh_millihz#") => return format!("Screen's highest listed refresh rate ({})", &base[28..]),
         _ if base.starts_with("disk.health#") => return format!("Drive health ({})", &base[12..]),
         _ if base.starts_with("disk.media_errors#") => return format!("Drive uncorrected errors ({})", &base[18..]),
         _ if base.starts_with("disk.latency_max_ms#") => return format!("Drive longest request, ms ({})", &base[20..]),
@@ -222,6 +228,12 @@ fn label(id: &str) -> String {
 fn evidence_line(f: &Facts, id: &str) -> String {
     let base = id.split('@').next().unwrap_or(id);
     let name = label(id);
+    // Refresh rates are stored in thousandths of a hertz; a person reads whole hertz.
+    if base.starts_with("display.refresh_millihz#") || base.starts_with("display.max_refresh_millihz#") {
+        if let Some(n) = f.number(base) {
+            return format!("{name}: {} Hz", (n + 500) / 1000);
+        }
+    }
     match f.value(base) {
         Some(v) if v.get("records").is_some() => {
             let n = v.get("count").and_then(|c| c.as_u64()).or_else(|| v.get("records").and_then(|r| r.as_array()).map(|r| r.len() as u64)).unwrap_or(0);

@@ -1,13 +1,15 @@
 // Bundle size budget: run after `npm run build`. The app's first load is the main script and the main stylesheet
 // (everything else, charts and screens, loads when it is opened), so those two are what must stay small. The
-// limits sit about 15% above today's sizes: a change that crosses them has to say why, or split a chunk.
+// limits sit 20% above the baselines: a change that crosses them has to say why, or split a chunk.
 // Sizes are gzip, as served. Block City (stress.html) is its own page and has its own, larger budget.
 import { readdirSync, readFileSync, appendFileSync } from "node:fs"
 import { gzipSync } from "node:zlib"
 import { join } from "node:path"
 
 const dir = "dist/assets"
-const BUDGET_KB = { "main-*.js": 200, "main-*.css": 45, "stress-*.js": 220 }
+// Baselines and the 20% tolerance live in perf-budget.json (one place for every perf number).
+const budget = JSON.parse(readFileSync("perf-budget.json", "utf8"))
+const BUDGET_KB = Object.fromEntries(Object.entries(budget.bundleKb).map(([k, v]) => [k, Math.round(v * (1 + budget.tolerance) * 10) / 10]))
 
 const files = readdirSync(dir)
 const rows = []
