@@ -77,6 +77,7 @@ pub fn evaluate_touching(file: &FactFile, now: Time) -> (Report, Vec<String>) {
         update_repeated_failure,
         disk_system_low,
         defender_game_exclusions,
+        documents_in_onedrive,
     ] {
         if let Some(x) = rule(&f) {
             findings.push(x);
@@ -453,6 +454,14 @@ fn disk_system_low(f: &Facts) -> Option<Finding> {
 fn defender_game_exclusions(f: &Facts) -> Option<Finding> {
     let n = f.value("defender.exclusions")?.get("game_folders")?.as_array().map_or(0, |a| a.len());
     if n > 0 { finding("defender.game-exclusions", vec!["defender.exclusions".into()]) } else { None }
+}
+
+/// The Documents folder is inside OneDrive (Known Folder Move). Many games keep saves under Documents, and a synced
+/// folder can hold a save back while it uploads or make a second copy when two PCs disagree. This says where the
+/// folder is, never that a save is at risk, and it is unverified on a real PC. Only yes or no is read: the path has the
+/// user name in it and is not kept.
+fn documents_in_onedrive(f: &Facts) -> Option<Finding> {
+    if f.flag("sys.documents_in_onedrive") == Some(true) { finding("saves.documents-onedrive", vec!["sys.documents_in_onedrive".into()]) } else { None }
 }
 
 /// A laptop battery that now holds under 70% of the charge it was designed for. Both readings must be sane:
