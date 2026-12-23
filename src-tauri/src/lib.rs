@@ -2,9 +2,11 @@
 // change journal and revert; tested everywhere) and pcopti-win (the real registry, PowerShell
 // queries, restore points and health checks). This file only exposes them to the UI.
 
+mod game_tools;
 mod history;
 mod netlog;
 mod tray;
+mod saves;
 mod scan;
 use pcopti_core::games::{self, FoundGame};
 use pcopti_core::journal::{self, Journal};
@@ -492,6 +494,30 @@ async fn get_disk_report() -> Result<pcopti_core::disk_report::DiskReport, Strin
     .await
 }
 
+/// The tools the person added to a game's page.
+#[tauri::command]
+fn get_game_tools(game_id: String) -> Vec<pcopti_core::game_tools::GameTool> {
+    game_tools::list(&game_id)
+}
+
+/// Adds a program to a game's page. Only a full .exe path is accepted; nothing is started.
+#[tauri::command]
+fn add_game_tool(game_id: String, name: String, path: String, args: Option<String>) -> Result<pcopti_core::game_tools::GameTool, String> {
+    scanned_game(&game_id)?;
+    game_tools::add(&game_id, &name, &path, args.as_deref().unwrap_or(""))
+}
+
+#[tauri::command]
+fn remove_game_tool(id: String) -> Result<(), String> {
+    game_tools::remove(&id)
+}
+
+/// Starts a saved tool. Refused for a game with online anti-cheat.
+#[tauri::command]
+async fn launch_game_tool(game_id: String, id: String) -> Result<(), String> {
+    blocking(move || game_tools::launch(&id, &scanned_game(&game_id)?)).await
+}
+
 /// Opens a scanned game's folder in File Explorer. It only opens: nothing is moved or deleted.
 #[tauri::command]
 async fn open_game_folder(id: String) -> Result<(), String> {
@@ -685,6 +711,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             netlog::netlog_status, netlog::netlog_set_enabled, netlog::netlog_summary, netlog::netlog_clear,
+            saves::saves_status, saves::saves_download, saves::saves_for_game, saves::saves_backup, saves::saves_restore,
             scan::scan_support_report, scan::scan_report_text, scan::scan_report_save, scan::save_support_report, scan::scan_crash_groups,
             get_unlogged_tweak, reset_tweak_to_default,
             history::get_timeline, history::get_whats_new, history::get_since_fine, history::get_reset_tweaks, history::get_history_snapshots, history::compare_scans, history::mark_fine, history::clear_fine,
@@ -724,6 +751,10 @@ pub fn run() {
             fan_apply,
             fan_remove,
             scan_games,
+            get_game_tools,
+            add_game_tool,
+            remove_game_tool,
+            launch_game_tool,
             get_shader_cache,
             get_game_upgrades,
             get_power_plan,
