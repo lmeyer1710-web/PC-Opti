@@ -403,6 +403,9 @@ $Collectors['crash.events'] = {
   # Disk retries and resets. A few are normal; many point to the drive, cable or controller.
   Add-EventGroup 'disk.event#153' 'System' 'disk' 153
   Add-EventGroup 'disk.event#129' 'System' 'disk' 129
+  # Windows says it diagnosed a low virtual memory condition (Resource-Exhaustion-Detector 2004). Only the times matter;
+  # the event also names the biggest memory users, and none of that is kept.
+  Add-EventGroup 'mem.low_virtual' 'System' 'Microsoft-Windows-Resource-Exhaustion-Detector' 2004
   # Windows failed to install an update. Only the times are kept: no update names, no error text.
   Add-EventGroup 'update.install_failed' 'System' 'Microsoft-Windows-WindowsUpdateClient' 20
 }
@@ -977,7 +980,7 @@ $status = New-Object Collections.ArrayList
 $Owns = @{
   'system' = @('sys.*', 'disk.system_free_gb')
   'logs' = @('log.oldest#*')
-  'crash.events' = @('crash.unclean_restart', 'crash.bugcheck', 'crash.suspected_driver', 'crash.dump_problem', 'hw.thermal_shutdown', 'crash.unexpected_shutdown', 'crash.planned_shutdown', 'crash.dump_setup_failed', 'crash.dump_write_failed', 'hw.whea#*', 'gpu.timeout', 'gpu.driver_event#*', 'app.crash', 'app.hang', 'disk.event#*', 'update.install_failed')
+  'crash.events' = @('crash.unclean_restart', 'crash.bugcheck', 'crash.suspected_driver', 'crash.dump_problem', 'hw.thermal_shutdown', 'crash.unexpected_shutdown', 'crash.planned_shutdown', 'crash.dump_setup_failed', 'crash.dump_write_failed', 'hw.whea#*', 'gpu.timeout', 'gpu.driver_event#*', 'app.crash', 'app.hang', 'mem.low_virtual', 'disk.event#*', 'update.install_failed')
   'errors.recurring' = @('errors.recurring')
   'crash.files' = @('crash.dump_count', 'crash.dump#*', 'crash.full_dump_present', 'gpu.live_report_count')
   'startup' = @('startup.entry#*')
