@@ -125,3 +125,16 @@ describe("ScanResults", () => {
     expect(screen.getByText("Refresh rate: 60 Hz · read from Display driver")).toBeTruthy()
   })
 })
+
+describe("ScanResults ignore", () => {
+  it("offers Ignore inside an open finding only where the app can save it", () => {
+    const { unmount } = render(<S.AfterAScan />)
+    fireEvent.click(screen.getByText("14 Wi-Fi drops in 7 days"))
+    expect(screen.queryByText("Ignore this finding")).toBeNull()
+    unmount()
+    render(<S.AfterAScan onIgnore={vi.fn()} onUnignore={vi.fn()} />)
+    expect(screen.queryAllByRole("button", { name: /^Ignore: / })).toHaveLength(0)
+    fireEvent.click(screen.getByText("14 Wi-Fi drops in 7 days"))
+    expect(screen.getAllByRole("button", { name: "Ignore: 14 Wi-Fi drops in 7 days" })).toHaveLength(1)
+  })
+})
