@@ -16,6 +16,8 @@ pub mod power_plan;
 pub mod powershell;
 pub mod procs;
 pub mod restore;
+pub mod saves;
+pub mod startup;
 pub mod retention;
 pub mod secret;
 pub mod selfcost;
