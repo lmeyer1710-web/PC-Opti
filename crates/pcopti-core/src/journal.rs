@@ -53,12 +53,7 @@ impl Journal {
     /// Written to a temp file first so a crash cannot leave a half-written journal.
     pub fn save(&self, path: &std::path::Path) -> Result<(), String> {
         crate::data_backup::guard(path)?;
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-        }
-        let tmp = path.with_extension("json.tmp");
-        std::fs::write(&tmp, serde_json::to_string_pretty(self).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
-        std::fs::rename(&tmp, path).map_err(|e| e.to_string())
+        crate::atomic::write(path, serde_json::to_string_pretty(self).map_err(|e| e.to_string())?.as_bytes())
     }
 }
 
@@ -180,11 +175,13 @@ pub fn revert(reg: &mut dyn Registry, journal: &mut Journal, entry_id: &str) -> 
         return Err(format!("{} was changed again later. Undo the newer change first", journal.entries[pos].target()));
     }
     let e = &mut journal.entries[pos];
-    // The journal file is user-writable, so only ever write to a place a known tweak owns.
-    let op = find(&e.tweak_id).and_then(|d| d.ops.into_iter().find(|op| op.hive == e.hive && op.path.eq_ignore_ascii_case(&e.path) && op.name.eq_ignore_ascii_case(&e.name)));
-    let Some(op) = op else {
+    // The journal file is user-writable, so only ever write to a place a known tweak owns, or to
+    // a startup flag of the exact shape `startup::owns` accepts (those are not in the catalogue).
+    let startup_flag = crate::startup::owns(e);
+    let op = if startup_flag { None } else { find(&e.tweak_id).and_then(|d| d.ops.into_iter().find(|op| op.hive == e.hive && op.path.eq_ignore_ascii_case(&e.path) && op.name.eq_ignore_ascii_case(&e.name))) };
+    if op.is_none() && !startup_flag {
         return Err(format!("{} is not a registry value PC-Opti changes, so it was not touched", e.target()));
-    };
+    }
     if !newer.is_empty() {
         // A newer change was made on top and has already been undone, so the value is back to what that
         // one found, which includes whatever happened in between. Putting this older value back would
@@ -193,7 +190,7 @@ pub fn revert(reg: &mut dyn Registry, journal: &mut Journal, entry_id: &str) -> 
         return Ok(());
     }
     // "Key=Value;" settings: only our pair is ours; other pairs in the string belong to Windows or other tools.
-    if op.kv {
+    if let Some(op) = op.filter(|op| op.kv) {
         let current = reg.get(e.hive, &e.path, &e.name)?;
         let key = match &op.value {
             RegValue::Str(pair) => pair.split_once('=').map_or(pair.as_str(), |(k, _)| k).to_string(),
