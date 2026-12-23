@@ -45,6 +45,7 @@ pub mod scan_compare;
 pub mod selfcost;
 pub mod shader_cache;
 pub mod tray;
+pub mod tweak_history;
 pub mod tweaks;
 pub mod updates;
 pub mod wake;

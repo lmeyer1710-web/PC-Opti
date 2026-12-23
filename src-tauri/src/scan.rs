@@ -566,6 +566,33 @@ pub async fn scan_crash_groups() -> Result<Vec<CrashGroupView>, String> {
         .collect())
 }
 
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProblemDayView {
+    day: String,
+    program: String,
+    is_game: bool,
+    crashes: usize,
+    hangs: usize,
+}
+
+/// Program crashes and hangs of the last 30 days from the last scan, counted per program per day, newest day first.
+/// Counts only: no module, no cause, no advice.
+#[tauri::command]
+pub async fn scan_crash_timeline() -> Result<Vec<ProblemDayView>, String> {
+    let (file, now) = {
+        let s = SESSION.lock().unwrap();
+        let s = s.as_ref().ok_or("There is no scan to explain. Run a scan first.")?;
+        (s.file.clone(), s.now)
+    };
+    let games: Vec<String> = crate::blocking(|| Ok(pcopti_win::games::scan().unwrap_or_default())).await?.into_iter().map(|g| g.exe).filter(|e| !e.is_empty()).collect();
+    let facts = scan::Facts::new(&file, now);
+    Ok(scan::app_problem_timeline(&facts, 30, &games)
+        .into_iter()
+        .map(|d| ProblemDayView { day: d.day, program: d.app, is_game: d.is_game, crashes: d.crashes, hangs: d.hangs })
+        .collect())
+}
+
 // ---------------------------------------------------------------- "This was wrong"
 
 fn feedback_path() -> std::path::PathBuf {
