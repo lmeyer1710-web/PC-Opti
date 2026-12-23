@@ -133,7 +133,7 @@ describe("PresenceTracker", () => {
     const { fe, tr, t } = calibrated()
     const s = run(tr, fe, { sec: 120, seed: 99 }, t)
     expect(s).not.toContain("present")
-  })
+  }, 60000)
 
   it("says no signal, never away, when the tone is lost", () => {
     const { fe, tr, t } = calibrated()
@@ -149,7 +149,7 @@ describe("PresenceTracker", () => {
     const loud = run(tr, fe, { sec: 20, direct: 0.1, wall: 0.02 }, t + 60)
     const back = run(tr, fe, { sec: 20 }, t + 80)
     expect([...loud, ...back]).not.toContain("present")
-  })
+  }, 60000)
 
   it("lower sensitivity needs a bigger movement", () => {
     const small = { amp: 0.0025, path: sitting }

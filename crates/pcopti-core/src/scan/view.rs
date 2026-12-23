@@ -145,7 +145,7 @@ pub struct ScanReportView {
 }
 
 /// Title, line, why, area, severity for each rule.
-fn rule_text(rule: &str) -> (&'static str, &'static str, &'static str, &'static str, &'static str) {
+pub(super) fn rule_text(rule: &str) -> (&'static str, &'static str, &'static str, &'static str, &'static str) {
     match rule {
         "crash.bugcheck" => ("Stability", "problem", "Windows showed a blue screen", "Windows stopped itself in the last 30 days.", "The stop codes narrow it down but do not name one cause. The same crash can show in more than one log; it is counted once."),
         "crash.power-loss" => ("Stability", "problem", "The PC restarted with no crash record", "Twice or more, with no blue screen and no power-button press.", "That points at power or hardware (the power supply or cable, heat, a failing part), not at a Windows setting. These records cannot tell a power cut from a freeze that reset the PC."),
@@ -168,6 +168,8 @@ fn rule_text(rule: &str) -> (&'static str, &'static str, &'static str, &'static 
         "disk.errors" => ("Stability", "problem", "The drive reported retries", "Three or more in a week.", "A drive that retries is struggling. Back up what matters before anything else."),
         "battery.worn" => ("Settings", "warn", "The battery holds less charge than when new", "It holds under 70% of the charge it was designed for.", "Batteries lose capacity as they age; this is normal wear, not a fault, and it only means shorter time away from the charger. A replacement is the only fix. Lathe cannot change it."),
         "disk.health" => ("Stability", "problem", "A drive reports a problem", "Its health status, error count or wear is outside normal.", "This is what the drive says about itself. A quiet drive can still fail without warning, so keep backups either way. Back up what matters before anything else."),
+        "disk.system-low" => ("Settings", "warn", "The Windows drive is low on free space", "Less than 11 GB free.", "Microsoft says feature updates typically need 6 GB to 11 GB or more of free space, and monthly (quality) updates 2 GB to 3 GB or more. Updates may fail or wait until there is room. Freeing space is the step; Windows Settings, System, Storage shows what is using it."),
+        "update.repeated-failure" => ("Settings", "info", "A Windows update keeps failing to install", "Three or more failed installs in the last 14 days.", "Windows logged that it failed to install an update, repeatedly. This counts attempts, so one update that is retried each day counts each time. It does not say why. Free space and a pending restart are two things Lathe can show; Windows Settings, Windows Update, shows which update it is and whether it is still waiting."),
         "boot.slower" => ("Stability", "warn", "Windows has become slower to start", "The last three starts took at least half as long again as the ones before.", "Windows timed each start. This says it got slower, not why: new startup programs, a driver or Windows update, or a nearly full drive are common causes. Compare with what changed around then."),
         "self.tweak-suspect" => ("Stability", "warn", "The first failure came after a PC-Opti change", "Within 72 hours.", "This is a flag to look, not a verdict. The timing could be chance; undoing the change is a way to find out."),
         _ => ("Settings", "warn", "A rule found something", "", ""),
@@ -191,7 +193,9 @@ fn label(id: &str) -> String {
         "battery.design_capacity" => "Battery design capacity (mWh)",
         "battery.full_capacity" => "Battery full charge now (mWh)",
         "disk.event#153" => "Drive retries (disk 153)",
+        "update.install_failed" => "Windows update install failures (WindowsUpdateClient 20)",
         "journal.change" => "PC-Opti changes",
+        "disk.system_free_gb" => "Free space on the Windows drive, GB",
         "boot.time" => "Startup times (Diagnostics-Performance 100)",
         "boot.option#testsigning" => "Test signing",
         "driver.verifier.drivers" => "Driver Verifier",
