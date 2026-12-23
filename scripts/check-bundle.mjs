@@ -1,0 +1,26 @@
+// Bundle size budget: run after `npm run build`. The app's first load is the main script and the main stylesheet
+// (everything else, charts and screens, loads when it is opened), so those two are what must stay small. The
+// limits sit about 15% above today's sizes: a change that crosses them has to say why, or split a chunk.
+// Sizes are gzip, as served. Block City (stress.html) is its own page and has its own, larger budget.
+import { readdirSync, readFileSync, appendFileSync } from "node:fs"
+import { gzipSync } from "node:zlib"
+import { join } from "node:path"
+
+const dir = "dist/assets"
+const BUDGET_KB = { "main-*.js": 200, "main-*.css": 45, "stress-*.js": 220 }
+
+const files = readdirSync(dir)
+const rows = []
+let failed = false
+for (const [pattern, limit] of Object.entries(BUDGET_KB)) {
+  const re = new RegExp("^" + pattern.replace(/[.]/g, "\\.").replace("*", "[^.]+") + "$")
+  const hits = files.filter((f) => re.test(f))
+  if (hits.length !== 1) { console.error(`Expected one file matching ${pattern} in ${dir}, found ${hits.length}`); failed = true; continue }
+  const kb = gzipSync(readFileSync(join(dir, hits[0]))).length / 1024
+  const over = kb > limit
+  if (over) failed = true
+  rows.push(`${over ? "OVER " : "ok   "} ${hits[0]}: ${kb.toFixed(1)} kB gzip (budget ${limit} kB)`)
+}
+console.log(rows.join("\n"))
+if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, "### Bundle size\n```\n" + rows.join("\n") + "\n```\n")
+if (failed) { console.error("Bundle budget exceeded."); process.exit(1) }
