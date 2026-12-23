@@ -229,7 +229,12 @@ fn evidence_line(f: &Facts, id: &str) -> String {
 
 fn why_not_read(f: &Facts, id: &str) -> &'static str {
     match f.get(id).map(|x| (x.state, x.note.as_deref())) {
-        None => "This check did not finish, so nothing is known about it.",
+        None => match f.collector_problem(id) {
+            Some("timeout") => "Windows took too long to answer, so this was not measured.",
+            Some("skipped") => "The scan reached its time limit before this check started, so this was not measured.",
+            Some("error") => "This check stopped with an error, so this was not measured.",
+            _ => "This check did not finish, so nothing is known about it.",
+        },
         Some((FactState::Denied, _)) => "Windows denied access: it needs administrator rights. Open Lathe as administrator and scan again.",
         Some((FactState::Timeout, _)) => "Windows took too long to answer.",
         Some((FactState::Unsupported, Some("channel_disabled"))) => "That Windows log is turned off, so there is no history.",
