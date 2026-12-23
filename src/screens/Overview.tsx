@@ -1,3 +1,4 @@
+import { toUnit, unitLabel, useTempUnit } from "@/lib/units"
 import { notifications } from "@mantine/notifications"
 import { useEffect, useState } from "react"
 import { Anchor, Button, Collapse, DataList, Group, Stack, Text, Title } from "@mantine/core"
@@ -19,6 +20,7 @@ import { useTelemetry } from "@/lib/useTelemetry"
 
 export function Overview() {
   const history = useTelemetry()
+  const unit = useTempUnit()
   const [sys, setSys] = useState<SystemInfo | null>(null)
   const [score, setScore] = useState<SystemScore | null>(null)
   const [recent, setRecent] = useState<LogEntry[]>([])
@@ -107,8 +109,8 @@ export function Overview() {
       <Reveal index={4}><Stack gap="md">
         <Title order={2}>Right now</Title>
         <Group gap={56}>
-          <Metric value={now.cpuTemp} decimals={0} unit="°C" label="CPU temperature" />
-          <Metric value={now.gpuTemp} decimals={0} unit="°C" label="GPU temperature" />
+          <Metric value={now.cpuTemp == null ? null : toUnit(now.cpuTemp, unit)} decimals={0} unit={unitLabel(unit)} label="CPU temperature" />
+          <Metric value={now.gpuTemp == null ? null : toUnit(now.gpuTemp, unit)} decimals={0} unit={unitLabel(unit)} label="GPU temperature" />
           <Metric value={now.cpuLoad} decimals={0} unit="%" label="CPU load" />
           <Metric value={now.gpuLoad} decimals={0} unit="%" label="GPU load" />
         </Group>
@@ -116,10 +118,10 @@ export function Overview() {
         {graph && (
           <TrendChart
             label="CPU and GPU temperature over the last minute"
-            data={history.map((h, i) => ({ i, CPU: r1(h.cpuTemp), GPU: r1(h.gpuTemp) }))}
+            data={history.map((h, i) => ({ i, CPU: r1(h.cpuTemp == null ? null : toUnit(h.cpuTemp, unit)), GPU: r1(h.gpuTemp == null ? null : toUnit(h.gpuTemp, unit)) }))}
             series={[{ name: "CPU", color: "lathe.5" }, { name: "GPU", color: "dark.2", strokeDasharray: "4 4" }]}
             unit="°"
-            yDomain={[30, 90]}
+            yDomain={[toUnit(30, unit), toUnit(90, unit)]}
           />
         )}
         <Anchor size="sm" component="button" onClick={toggleSensors} w="fit-content">{sensors ? "Hide sensors" : "Clocks, memory and driver versions"}</Anchor>
