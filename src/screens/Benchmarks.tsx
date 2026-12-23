@@ -1,11 +1,13 @@
 import { day, when } from "@/lib/format"
 import { useEffect, useMemo, useState } from "react"
-import { Button, Group, Modal, Progress, Select, Stack, Table, Text, TextInput, Tooltip } from "@mantine/core"
+import { Button, Group, Modal, Progress, SegmentedControl, Select, Stack, Table, Text, TextInput, Tooltip } from "@mantine/core"
+import { DriveLatency } from "@/components/DriveLatency"
 import { Metric } from "@/components/Metric"
+import { PcSpeed } from "@/components/PcSpeed"
 import { PageHeader } from "@/components/PageHeader"
 import { TrendChart } from "@/components/TrendChart"
 import { TweakCheck } from "@/components/TweakCheck"
-import { api, type BenchmarkRun } from "@/lib/api"
+import { api, isTauri, type BenchmarkRun } from "@/lib/api"
 import { go } from "@/lib/nav"
 import { steps } from "@/lib/verdict"
 
@@ -22,6 +24,7 @@ export function Benchmarks() {
   const [recording, setRecording] = useState(false)
   const [label, setLabel] = useState("After tweaks")
   const [elapsed, setElapsed] = useState<number | null>(null)
+  const [view, setView] = useState<"runs" | "speed" | "drives">("runs")
 
   const load = async () => setRuns(await api.getBenchmarks())
   useEffect(() => {
@@ -45,16 +48,43 @@ export function Benchmarks() {
     setRecording(false)
   }
 
+  const views = <SegmentedControl size="xs" w="fit-content" aria-label="Benchmarks view" value={view} onChange={(v) => setView(v as "runs" | "speed" | "drives")} data={[{ value: "runs", label: "Game runs" }, { value: "speed", label: "PC speed" }, { value: "drives", label: "Drive latency" }]} />
+  if (view === "drives") {
+    return (
+      <Stack gap="lg" maw={1100}>
+        <PageHeader title="Benchmarks" context="How quickly your drives answer, over time" />
+        {views}
+        <DriveLatency />
+      </Stack>
+    )
+  }
+  if (view === "speed") {
+    return (
+      <Stack gap="lg" maw={1100}>
+        <PageHeader title="Benchmarks" context="Raw speed of the processor, memory and disk, measured on this PC" />
+        {views}
+        <PcSpeed />
+      </Stack>
+    )
+  }
+
   return (
     <Stack gap="xl" maw={1100}>
       <PageHeader
         title="Benchmarks"
         context={baseline && `${list.length} runs · compared with the baseline from ${day(baseline.when)}`}
         actions={<>
-          <Select aria-label="Game" w={200} data={games} value={game} onChange={(g) => { if (g) { setGame(g); setSel(null) } }} allowDeselect={false} />
-          <Button onClick={() => setRecording(true)}>Record a run</Button>
+          {games.length > 0 && <Select aria-label="Game" w={200} data={games} value={game} onChange={(g) => { if (g) { setGame(g); setSel(null) } }} allowDeselect={false} />}
+          <Tooltip label="Lathe does not capture frames in this version, so there is nothing to record yet." disabled={api.canRecordBenchmark()}>
+            <Button onClick={() => setRecording(true)} disabled={!api.canRecordBenchmark()}>Record a run</Button>
+          </Tooltip>
         </>}
       />
+      {views}
+
+      {runs.length === 0 && (
+        <Text c="dimmed" maw={560}>No benchmark runs yet. Lathe can't record frame rates in this version, so this screen has nothing to show. It will fill in once frame capture is added.</Text>
+      )}
 
       {current && (
         <Stack gap="md">
@@ -76,7 +106,7 @@ export function Benchmarks() {
       <TweakCheck
         steps={checked}
         names={names}
-        sample
+        sample={!isTauri()}
         onRepeat={() => { setLabel("Repeat run"); setRecording(true) }}
         onUndo={() => go("restore")}
       />

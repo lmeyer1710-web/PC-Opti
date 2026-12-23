@@ -1,7 +1,6 @@
-> **Partly released.** The GPU slowdown check is on main. **Drive health** (PR #52) and **Slower startups** (PR #64) have not landed yet: those two sections describe checks that don't exist in the app today.
-
-<!-- Drive health needs PR #52; slower-startup check needs PR #64. GPU slowdown is on main (#56). -->
 # Checks the scan makes
+
+These checks are in Lathe 0.9 and later. Most have not run on a real PC yet.
 
 The scan reads facts from your PC and applies fixed rules to them. Each rule says what it saw and how sure it is. A rule that can't read what it needs says "not checked" instead of passing.
 

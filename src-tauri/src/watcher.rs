@@ -44,7 +44,7 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 fn config() -> &'static Mutex<Config> {
     static CONFIG: OnceLock<Mutex<Config>> = OnceLock::new();
     CONFIG.get_or_init(|| {
-        let loaded = std::fs::read_to_string(config_path()).ok().and_then(|s| serde_json::from_str(&s).ok());
+        let loaded = std::fs::read_to_string(config_path()).ok().and_then(|s| pcopti_core::schema::parse(&s, "game watcher settings").ok());
         Mutex::new(loaded.unwrap_or(Config { enabled: true, games: Vec::new() }))
     })
 }
@@ -56,12 +56,7 @@ fn running() -> &'static Mutex<Vec<String>> {
 
 fn save_config(c: &Config) -> Result<(), String> {
     let path = config_path();
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    }
-    let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, serde_json::to_string_pretty(c).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
-    std::fs::rename(&tmp, path).map_err(|e| e.to_string())
+    pcopti_core::schema::save(&path, c, "game watcher settings", true)
 }
 
 // ---------------------------------------------------------------- commands
@@ -77,6 +72,7 @@ pub fn status() -> Status {
 }
 
 pub fn set_profiles(games: Vec<WatchedGame>) -> Result<(), String> {
+    pcopti_core::watcher::validate_profiles(&games)?;
     let mut c = lock(config());
     c.games = games;
     save_config(&c)
