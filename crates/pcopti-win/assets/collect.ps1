@@ -304,6 +304,13 @@ $Collectors['system'] = {
     else { Add-Fact 'disk.system_free_gb' $null 'unsupported' 'cim:Win32_LogicalDisk' 'send' }
   } catch { Add-Fact 'disk.system_free_gb' $null (Get-FailState $_) 'cim:Win32_LogicalDisk' 'send' }
 
+  # Whether the Documents folder lives inside OneDrive (Known Folder Move). Only yes or no is kept; the path has the
+  # user name in it and is never stored.
+  try {
+    $doc = (Get-ItemProperty -LiteralPath 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders' -Name Personal -ErrorAction Stop).Personal
+    Add-Fact 'sys.documents_in_onedrive' ([bool]([string]$doc -match '(?i)\\OneDrive')) 'ok' 'reg:HKCU\User Shell Folders\Personal' 'send'
+  } catch { Add-Fact 'sys.documents_in_onedrive' $null (Get-FailState $_) 'reg:HKCU\User Shell Folders\Personal' 'send' }
+
   try { Add-Value 'sys.boot_time' (Format-Utc (Get-CimInstance Win32_OperatingSystem -Property LastBootUpTime).LastBootUpTime) 'cim:Win32_OperatingSystem' }
   catch { Add-Fact 'sys.boot_time' $null (Get-FailState $_) 'cim:Win32_OperatingSystem' 'send' }
 }

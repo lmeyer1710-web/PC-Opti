@@ -333,3 +333,11 @@ fn an_unread_or_missing_battery_is_not_checked_not_fine() {
     assert!(run(&desktop).findings.is_empty());
 }
 
+
+#[test]
+fn documents_in_onedrive_is_info_only_when_the_fact_is_true() {
+    let doc = |v: serde_json::Value, state: &str| file(json!([{"id":"sys.documents_in_onedrive","state":state,"value":v}]));
+    assert_eq!(rules(&run(&doc(json!(true), "ok"))), ["saves.documents-onedrive"]);
+    assert!(run(&doc(json!(false), "ok")).findings.is_empty());
+    assert!(run(&doc(json!(null), "denied")).findings.is_empty(), "an unreadable value says nothing");
+}
