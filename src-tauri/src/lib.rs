@@ -2,10 +2,11 @@
 // change journal and revert; tested everywhere) and pcopti-win (the real registry, PowerShell
 // queries, restore points and health checks). This file only exposes them to the UI.
 
+mod bench;
 mod game_tools;
 mod history;
-mod tray;
 mod saves;
+mod tray;
 mod scan;
 use pcopti_core::games::{self, FoundGame};
 use pcopti_core::journal::{self, Journal};
@@ -109,6 +110,39 @@ async fn set_startup_item(id: String, enabled: bool) -> Result<bool, String> {
         let changed = result?;
         saved?;
         Ok(changed)
+    })
+    .await
+}
+
+/// Whether Lathe starts with Windows, and whether Lathe is the one that set it up.
+#[tauri::command]
+async fn get_start_with_windows() -> Result<pcopti_core::autostart::State, String> {
+    blocking(|| {
+        let j = Journal::try_load(&journal_path())?;
+        pcopti_core::autostart::state(&WinRegistry, &j)
+    })
+    .await
+}
+
+/// Switches "Start Lathe with Windows" on or off: one Run value for this user, written only when switched on, logged
+/// first and undoable. Returns the sentence to show.
+#[tauri::command]
+async fn set_start_with_windows(enabled: bool) -> Result<String, String> {
+    blocking(move || {
+        let _guard = WRITE_LOCK.lock().map_err(|_| "Another change is running".to_string())?;
+        let exe = std::env::current_exe().map_err(|e| e.to_string())?.to_string_lossy().into_owned();
+        let exe = exe.strip_prefix(r"\\?\").unwrap_or(&exe).to_string();
+        let path = journal_path();
+        let mut j = Journal::try_load(&path)?;
+        let mut reg = WinRegistry;
+        if j.settle(&reg)? {
+            j.save(&path)?;
+        }
+        let result = pcopti_core::autostart::set(&mut reg, &mut j, enabled, &exe, &pcopti_win::now_local(), &mut |j| j.save(&path));
+        let saved = j.save(&path);
+        let msg = result?;
+        saved?;
+        Ok(msg)
     })
     .await
 }
@@ -787,6 +821,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            bench::bench_run, bench::bench_list, bench::bench_abort,
             saves::saves_status, saves::saves_download, saves::saves_for_game, saves::saves_backup, saves::saves_restore,
             scan::scan_self_test,
             scan::get_pending_restart, scan::scan_support_report, scan::scan_report_text, scan::scan_report_save, scan::save_support_report, scan::scan_crash_groups,
@@ -806,6 +841,8 @@ pub fn run() {
             revert_registry_tweak,
             get_log,
             revert_log_entry,
+            get_start_with_windows,
+            set_start_with_windows,
             get_restore_points,
             get_restore_check,
             create_restore_point,
@@ -821,6 +858,7 @@ pub fn run() {
             scan::scan_apply_fixes,
             scan::scan_undo_fix,
             scan::scan_left_alone,
+            scan::scan_windows_support,
             scan::get_boot_history,
             scan::get_error_digest,
             fan_status,
