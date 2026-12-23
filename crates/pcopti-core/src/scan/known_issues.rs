@@ -630,6 +630,25 @@ mod shipped_tests {
     }
 
     #[test]
+    fn the_amd_entries_need_the_series_and_the_driver_and_name_what_amd_listed() {
+        let card = |name: &str, ver: &str| facts(&format!(r#"{{"id":"sys.gpu.name#gpu-1","value":"{name}","state":"ok"}},{{"id":"sys.gpu.driver_version#gpu-1","value":"{ver}","state":"ok"}}"#));
+        let hit = |f: &FactFile, id: &str| statuses(f).contains(&(id.to_string(), Status::Reported));
+        let rx7 = card("AMD Radeon RX 7900 XTX", "32.0.32031.5009");
+        assert!(hit(&rx7, "amd.26-12-1-ac-black-flag-rx7000"));
+        assert!(hit(&rx7, "amd.26-12-1-overwatch-stutter"));
+        // Another series, another driver, or another maker's card never matches.
+        assert!(!hit(&card("AMD Radeon RX 6700 XT", "32.0.32031.5009"), "amd.26-12-1-ac-black-flag-rx7000"));
+        assert!(!hit(&card("AMD Radeon RX 7900 XTX", "32.0.32033.1000"), "amd.26-12-1-ac-black-flag-rx7000"));
+        assert!(!hit(&card("NVIDIA GeForce RTX 4070", "32.0.32031.5009"), "amd.26-12-1-ac-black-flag-rx7000"));
+        let rx9 = card("AMD Radeon RX 9070 XT", "32.0.32029.2010");
+        assert!(hit(&rx9, "amd.26-11-2-cyberpunk-rx9000") && hit(&rx9, "amd.26-11-2-cod-mwr-rx9000"));
+        assert!(hit(&card("AMD Radeon RX 6800", "32.0.21045.29003"), "amd.26-11-2-crimson-desert-rx6000"));
+        // Nothing was read about the card: not checked, never "not affected".
+        let none = facts(r#"{"id":"sys.windows.build","value":"26200.7623","state":"ok"}"#);
+        assert!(statuses(&none).contains(&("amd.26-12-1-ac-black-flag-rx7000".to_string(), Status::NotChecked)));
+    }
+
+    #[test]
     fn after_the_expiry_the_entries_never_fire_as_current() {
         let f = facts(r#"{"id":"sys.gpu.name#gpu-1","value":"NVIDIA GeForce RTX 4070","state":"ok"},{"id":"sys.gpu.driver_version#gpu-1","value":"32.0.15.9559","state":"ok"}"#);
         let l = shipped().unwrap();
