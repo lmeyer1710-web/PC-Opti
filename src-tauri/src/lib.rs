@@ -300,6 +300,13 @@ async fn get_log() -> Result<Vec<LogRow>, String> {
     .await
 }
 
+/// The change log grouped by what changed it: one row per action with its values, which were undone, and each
+/// value's undo record. Read-only.
+#[tauri::command]
+async fn get_tweak_history() -> Result<Vec<pcopti_core::tweak_history::TweakChange>, String> {
+    blocking(|| Ok(pcopti_core::tweak_history::tweak_history(&Journal::try_load(&journal_path())?))).await
+}
+
 #[tauri::command]
 async fn revert_log_entry(id: String) -> Result<(), String> {
     blocking(move || {
@@ -876,6 +883,7 @@ pub fn run() {
             apply_registry_tweaks,
             revert_registry_tweak,
             get_log,
+            get_tweak_history,
             revert_log_entry,
             get_app_settings,
             set_restore_point_first,
