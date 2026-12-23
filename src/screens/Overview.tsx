@@ -39,7 +39,7 @@ export function Overview() {
     api.getSystemInfo().then(setSys).catch(fail)
     api.getScore().then(setScore).catch(() => undefined)
     api.getHealth().then(setFindings).catch(() => setHealthFailed(true))
-    api.getAlerts().then(setAlerts).catch(() => undefined)
+    api.getAlerts().then((v) => setAlerts(v && Array.isArray(v.alerts) && Array.isArray(v.history) ? v : null)).catch(() => undefined)
     api.getUpdateStatus().then(setUpdate).catch(() => undefined)
     api.getGames().then((g) => setGames(recentGames(g))).catch(() => undefined)
     api.getLog().then((l) => setRecent(l.filter((e) => !e.reverted).slice(0, 3))).catch(() => undefined)
