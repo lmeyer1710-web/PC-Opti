@@ -22,6 +22,7 @@ const INFO_ONLY: &[(&str, &str)] = &[
     ("crash.suspected_driver", "crash explainer"),
     ("crash.unexpected_shutdown", "context for restarts in the timeline"),
     ("reliability.records", "reliability timeline card; local only, never judged"),
+    ("device.inventory", "device inventory card; local only, never judged"),
     ("sys.windows.edition", "Windows 10 support card"),
     ("dev.driver_installed#*", "AI input timeline (what changed)"),
     ("disk.event#129", "support report"),
