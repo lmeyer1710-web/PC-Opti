@@ -18,7 +18,8 @@ param(
   [string]$OutFile,
   # Where the real Wi-Fi names and adapter IDs go. Default: next to -OutFile, named *.aliases.json.
   [string]$AliasFile,
-  [ValidateRange(1, 365)][int]$Days = 30,
+  # At most 30 days: a longer window only costs time on a noisy PC and no rule looks back further.
+  [ValidateRange(1, 30)][int]$Days = 30,
   [ValidateRange(5, 300)][int]$CollectorTimeoutSeconds = 45
 )
 
@@ -34,17 +35,21 @@ $Common = {
   $ProgressPreference = 'SilentlyContinue'
   $MaxRecords = 500
   $MaxCount = 5000
+  # One event query may read for this long, then stops and says so. A noisy log cannot hold up the scan.
+  $ReadBudgetSeconds = 10
 
   # ----- The only functions that touch Windows, besides the cmdlets and file reads in the collectors -----
 
   # Newest first. Uses the event reader directly: Get-WinEvent would build the translated message text.
-  function Read-Events([string]$Log, [string]$XPath, [int]$Max, [bool]$OldestFirst) {
+  function Read-Events([string]$Log, [string]$XPath, [int]$Max, [bool]$OldestFirst, $Stopped = $null) {
+    $clock = [System.Diagnostics.Stopwatch]::StartNew()
     $query = New-Object System.Diagnostics.Eventing.Reader.EventLogQuery($Log, [System.Diagnostics.Eventing.Reader.PathType]::LogName, $XPath)
     $query.ReverseDirection = -not $OldestFirst
     $reader = New-Object System.Diagnostics.Eventing.Reader.EventLogReader($query)
     try {
       $n = 0
       while ($n -lt $Max) {
+        if ($clock.Elapsed.TotalSeconds -ge $ReadBudgetSeconds) { if ($null -ne $Stopped) { $Stopped.Value = $true }; break }
         $rec = $reader.ReadEvent()
         if ($null -eq $rec) { break }
         try { [pscustomobject]@{ At = $rec.TimeCreated.ToUniversalTime(); Id = [int]$rec.Id; Xml = $rec.ToXml() } }
@@ -204,7 +209,8 @@ $Common = {
       $xpath = "*[System[Provider[@Name='$Provider']$idPart and TimeCreated[@SystemTime>='$(Format-Utc $Since)']]]"
       $count = 0; $read = 0; $first = $null; $last = $null
       $records = New-Object System.Collections.ArrayList
-      Read-Events $Log $xpath $MaxCount $false | ForEach-Object {
+      $stopped = [ref]$false
+      Read-Events $Log $xpath $MaxCount $false $stopped | ForEach-Object {
         $read++
         $data = & $Project (Read-EventData $_.Xml) $_
         if ($null -ne $data) {
@@ -225,7 +231,7 @@ $Common = {
       }
       # "read" is how many events matched before the field filter. read > 0 with count = 0 means the filter
       # rejected them all, which usually means a field name is wrong.
-      $value = [ordered]@{ read = $read; count = $count; truncated = [bool]($read -ge $MaxCount -or $count -gt $records.Count); first = $first; last = $last; records = $records }
+      $value = [ordered]@{ read = $read; count = $count; truncated = [bool]($read -ge $MaxCount -or $stopped.Value -or $count -gt $records.Count); first = $first; last = $last; records = $records }
       Add-Fact $Id $value 'ok' $src $Privacy $last $note
     } catch { Add-Fact $Id $null (Get-FailState $_) $src $Privacy }
   }
