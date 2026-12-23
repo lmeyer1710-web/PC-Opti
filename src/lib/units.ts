@@ -35,3 +35,9 @@ export function savedRefreshMs(): number {
   return Number.isFinite(n) && n >= 250 && n <= 5000 ? Math.round(n) : 1000
 }
 export function saveRefreshMs(ms: number) { write(REFRESH_KEY, String(ms)) }
+
+/** Back to Celsius and a one second refresh. Only these two display choices; nothing outside Lathe. */
+export function resetDisplayDefaults() {
+  setTempUnit("C")
+  write(REFRESH_KEY, "1000")
+}
