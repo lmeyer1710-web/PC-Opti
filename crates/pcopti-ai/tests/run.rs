@@ -116,6 +116,7 @@ async fn call_errors_map_to_their_messages_and_are_not_retried() {
         (CallError::BadRequest("x".into()), NotRun::NotAvailable),
         (CallError::Busy, NotRun::Busy),
         (CallError::Timeout, NotRun::Failed),
+        (CallError::Unreachable, NotRun::Offline),
         (CallError::Other("x".into()), NotRun::Failed),
     ] {
         let (a, m) = run(vec![Err(e)]).await;
@@ -144,4 +145,14 @@ fn the_prompt_keeps_its_main_rules() {
     for must in ["Healthy is a valid answer", "not_checked", "untrusted", "never recommend turning off", "A single event is never Likely"] {
         assert!(SYSTEM_PROMPT.to_lowercase().contains(&must.to_lowercase()), "prompt lost: {must}");
     }
+}
+
+#[tokio::test]
+async fn with_no_connection_the_answer_says_so_plainly_and_the_rule_findings_stand() {
+    let (a, m) = run(vec![Err(CallError::Unreachable)]).await;
+    let why = not_run(&a);
+    assert_eq!(why, &NotRun::Offline);
+    let text = why.message();
+    assert!(text.contains("could not reach") && text.contains("Every other check ran"), "{text}");
+    assert_eq!(m.sent.lock().unwrap().len(), 1, "one attempt, no retry loop");
 }
