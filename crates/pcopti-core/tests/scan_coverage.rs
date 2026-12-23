@@ -26,7 +26,6 @@ const INFO_ONLY: &[(&str, &str)] = &[
     ("disk.event#129", "support report"),
     ("disk.power_on_hours#*", "drive card and the support report"),
     ("disk.temp#*", "drive card and the support report"),
-    ("disk.latency_max_ms#*", "read by the drive-counters rule in #145; remove this line when that merges"),
     ("gpu.driver_event#*", "support report and AI input"),
     ("gpu.live_report_count", "support report"),
     // Found by this test: collected and listed as required, but no rule reads WHEA 19 or 47. They are not judged.
