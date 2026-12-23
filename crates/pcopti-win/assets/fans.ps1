@@ -178,6 +178,12 @@ function Install-PCOptiPawnIO {
     Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $dest -UseBasicParsing -Headers @{ 'User-Agent' = 'PCOpti' }
     $sig = Get-AuthenticodeSignature -FilePath $dest
     if ($sig.Status -ne 'Valid') { Remove-Item $dest -Force; throw "The PawnIO installer's signature isn't valid ($($sig.Status)), so it wasn't run." }
+    # A valid signature from anyone is not enough: it must be the PawnIO author's certificate (read from release 2.2.0:
+    # E=admin@namazso.eu, CN=namazso.eu, O=namazso, C=HU). The name is pinned, not the thumbprint, so a renewed certificate keeps working.
+    $parts = @($sig.SignerCertificate.Subject -split ',\s*')
+    foreach ($want in 'CN=namazso.eu', 'O=namazso', 'E=admin@namazso.eu') {
+        if ($parts -notcontains $want) { Remove-Item $dest -Force; throw "The PawnIO installer is not signed by its author ($($sig.SignerCertificate.Subject)), so it wasn't run." }
+    }
     $p = Start-Process -FilePath $dest -ArgumentList '-install', '-silent' -Wait -PassThru
     Remove-Item $dest -Force -ErrorAction SilentlyContinue
     if (-not (Test-PCOptiPawnIO)) { throw "The PawnIO installer finished with code $($p.ExitCode) but the driver isn't installed." }
