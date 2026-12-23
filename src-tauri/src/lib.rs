@@ -436,7 +436,7 @@ fn scanned_game(id: &str) -> Result<FoundGame, String> {
     // one) is never scanned again just because the game is missing from it.
     let have_list = scanned().lock().unwrap_or_else(|e| e.into_inner()).is_some();
     if !have_list {
-        let found = pcopti_win::games::scan()?;
+        let found = scan_all()?;
         let mut slot = scanned().lock().unwrap_or_else(|e| e.into_inner());
         if slot.is_none() {
             *slot = Some(found);
@@ -446,16 +446,80 @@ fn scanned_game(id: &str) -> Result<FoundGame, String> {
     slot.as_ref().and_then(|l| games::find_game(l, id).cloned()).ok_or_else(|| "That game is not in the scanned list. Rescan your games.".to_string())
 }
 
+/// The games the person added by hand.
+#[tauri::command]
+fn get_manual_games() -> Result<Vec<pcopti_core::manual_games::ManualGame>, String> {
+    Ok(pcopti_core::manual_games::ManualStore::load(&manual_games_path())?.games)
+}
+
+/// The .exe files inside a folder the person chose, so they can pick the game's program. Read-only.
+#[tauri::command]
+async fn manual_game_candidates(folder: String) -> Result<Vec<String>, String> {
+    blocking(move || {
+        let dir = pcopti_core::manual_games::check_folder(&folder)?;
+        Ok(pcopti_win::games::exes_in_folder(&dir))
+    })
+    .await
+}
+
+/// Adds a game by its program's full path. Only a list in Lathe's data folder changes; the game is not touched.
+#[tauri::command]
+async fn add_manual_game(exe_path: String, name: String) -> Result<pcopti_core::manual_games::ManualGame, String> {
+    blocking(move || {
+        let _g = WRITE_LOCK.lock().map_err(|_| "Lathe is busy. Try again.".to_string())?;
+        let (dir, exe) = pcopti_core::manual_games::split_exe_path(&exe_path)?;
+        if !std::path::Path::new(&dir).join(&exe).is_file() {
+            return Err("Lathe cannot find that program. Check the path.".into());
+        }
+        let p = manual_games_path();
+        let mut store = pcopti_core::manual_games::ManualStore::load(&p)?;
+        let g = store.add(&exe_path, &name)?;
+        store.save(&p)?;
+        // The next games list includes it.
+        *scanned().lock().unwrap_or_else(|e| e.into_inner()) = None;
+        Ok(g)
+    })
+    .await
+}
+
+/// Takes a hand-added game off Lathe's list. The game's files are never touched.
+#[tauri::command]
+async fn remove_manual_game(id: String) -> Result<bool, String> {
+    blocking(move || {
+        let _g = WRITE_LOCK.lock().map_err(|_| "Lathe is busy. Try again.".to_string())?;
+        let p = manual_games_path();
+        let mut store = pcopti_core::manual_games::ManualStore::load(&p)?;
+        let removed = store.remove(&id);
+        if removed {
+            store.save(&p)?;
+            *scanned().lock().unwrap_or_else(|e| e.into_inner()) = None;
+        }
+        Ok(removed)
+    })
+    .await
+}
+
 /// Installed games found on this PC's drives (Steam, Epic, Xbox, EA, GOG...).
 #[tauri::command]
 async fn scan_games() -> Result<Vec<FoundGame>, String> {
     blocking(|| {
-        let found = pcopti_win::games::scan()?;
+        let found = scan_all()?;
         *scanned().lock().unwrap_or_else(|e| e.into_inner()) = Some(found.clone());
         failed_icons().lock().unwrap_or_else(|e| e.into_inner()).clear();
         Ok(found)
     })
     .await
+}
+
+fn manual_games_path() -> PathBuf {
+    journal_path().with_file_name("manual-games.json")
+}
+
+/// The launchers' games plus the ones the person added by hand (only while their program still exists).
+fn scan_all() -> Result<Vec<FoundGame>, String> {
+    let found = pcopti_win::games::scan()?;
+    let manual = pcopti_core::manual_games::ManualStore::load(&manual_games_path()).unwrap_or_default();
+    Ok(pcopti_core::manual_games::merge(found, &manual, &|p| std::path::Path::new(p).is_file()))
 }
 
 /// The power plans on this PC, the active one, and its processor limits. Read-only: Lathe never switches a plan.
@@ -479,7 +543,7 @@ async fn get_vram() -> Result<pcopti_core::vram::VramView, String> {
 /// The scanned games, scanning once if that has not happened yet.
 fn games_scanned() -> Result<Vec<FoundGame>, String> {
     if scanned().lock().unwrap_or_else(|e| e.into_inner()).is_none() {
-        let found = pcopti_win::games::scan()?;
+        let found = scan_all()?;
         let mut slot = scanned().lock().unwrap_or_else(|e| e.into_inner());
         if slot.is_none() {
             *slot = Some(found);
@@ -879,10 +943,11 @@ pub fn run() {
             bench::bench_run, bench::bench_list, bench::bench_abort,
             saves::saves_status, saves::saves_download, saves::saves_for_game, saves::saves_backup, saves::saves_restore,
             scan::scan_self_test,
-            scan::get_pending_restart, scan::scan_advice, scan::scan_crash_timeline, scan::scan_support_report, scan::scan_report_text, scan::scan_report_save, scan::save_support_report, scan::scan_crash_groups,
+            scan::get_pending_restart, scan::scan_advice, scan::scan_crash_timeline, scan::get_device_inventory, scan::scan_support_report, scan::scan_report_text, scan::scan_report_save, scan::save_support_report, scan::scan_crash_groups,
             get_unlogged_tweak, reset_tweak_to_default,
             history::get_timeline, history::data_export_text, history::data_export_save, history::get_whats_new, history::get_since_fine, history::get_reset_tweaks, history::get_history_snapshots, history::compare_scans, history::mark_fine, history::clear_fine,
             app_version,
+            get_manual_games, manual_game_candidates, add_manual_game, remove_manual_game,
             get_settings_shortcuts, open_settings_page,
             alerts::get_alerts, alerts::dismiss_alert, alerts::snooze_alert,
             get_data_sizes, preview_trim, trim_old_data,
@@ -919,6 +984,7 @@ pub fn run() {
             scan::scan_apply_fixes,
             scan::scan_undo_fix,
             scan::scan_left_alone,
+            scan::get_known_issues, scan::scan_known_status, scan::scan_known_update,
             scan::scan_windows_support,
             scan::get_boot_history,
             monitors::get_monitors,

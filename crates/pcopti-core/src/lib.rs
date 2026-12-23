@@ -22,6 +22,7 @@ pub mod data_export;
 pub mod failure_log;
 pub mod game_tools;
 pub mod games;
+pub mod manual_games;
 pub mod gpu_pref;
 pub mod history;
 pub mod journal;

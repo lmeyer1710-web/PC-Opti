@@ -2,6 +2,7 @@
 // returns realistic mock data; the Tauri build will route the same calls to Rust
 // commands (registry, services, power plans, NVAPI) later.
 
+import { sampleSelfCheck, type SelfCheckRow } from "@/lib/selfCheck"
 import type { NetStatus, NetSummary } from "@/lib/netLog"
 import { sampleFastStartup, samplePageFile, sampleRestoreCheck, sampleVram, type FastStartupView, type PageFileView, type RestoreCheckView, type VramView } from "@/lib/pcFacts"
 import { sampleComparison, type Comparison } from "@/lib/scanCompare"
@@ -12,10 +13,12 @@ import { getAutoFixLevel, sampleReport, setAutoFixLevel, stepNames, type AutoFix
 import { sampleBackups, sampleUpgrades, type GameUpgrade, type UpgradeBackup } from "@/lib/upgrades"
 import { scenarioParam } from "@/lib/nav"
 import { sampleShortcuts, type SettingsShortcut } from "@/lib/settingsLinks"
+import type { SupportCard } from "@/lib/support"
 import { sampleStartup, type StartupItem, type StartupList } from "@/lib/startup"
 import { sampleDriveLatency, sampleDriveStatus, type DriveLatencyStatus, type DriveLatencyView } from "@/lib/driveLatency"
 import { SPEED_LABEL, sampleSpeed, type SavedSpeed, type SpeedProgress } from "@/lib/pcSpeed"
 import type { PendingRestart } from "@/lib/restart"
+import { getTempUnit, saveRefreshMs, savedRefreshMs, setTempUnit } from "./units"
 import { sampleGameSaves, sampleSaveStatus, sampleTools, type GameSaves, type GameTool, type SaveBackup, type SaveListStatus } from "@/lib/gameExtras"
 
 export { toAppError } from "@/lib/appError"
@@ -506,7 +509,7 @@ const leftAlone: string[] = []
 const logChange = (kind: Change["kind"], target: string, from: string, to: string) =>
   log.unshift({ id: `l${Date.now()}${Math.random()}`, time: stamp(new Date()), area: kind, target, from, to, reverted: false })
 
-let settings: Settings = { startWithWindows: false, restorePointFirst: true, refreshMs: 1000, tempUnit: "C", gameWatcher: true, autoUpdate: false }
+let settings: Settings = { startWithWindows: false, restorePointFirst: true, refreshMs: savedRefreshMs(), tempUnit: getTempUnit(), gameWatcher: true, autoUpdate: false }
 /** Browser preview only: the real key lives in Windows Credential Manager and never reaches the UI. */
 let mockKeySaved = false
 
@@ -950,6 +953,21 @@ export const api = {
   async getLog(): Promise<LogEntry[]> {
     if (isTauri()) return call<LogEntry[]>("get_log")
     return log.map((l) => ({ ...l })) },
+  /** Runs every collector step once and says what each could read. Reads only. Desktop app only: the browser has no PC to read. */
+  async scanSelfTest(): Promise<import("@/components/CollectorCheck").SelfTest> {
+    if (!isTauri()) throw new Error("The check reads this PC, so it only runs in the desktop app.")
+    return call("scan_self_test")
+  },
+  /** The fuller scan report as text, `md` (Markdown) or `html`, without names or addresses. Desktop app only; it is built from the last scan. */
+  async scanReportText(format: "md" | "html"): Promise<string> {
+    if (!isTauri()) throw new Error("The report is built by the desktop app, from a real scan.")
+    return call<string>("scan_report_text", { format })
+  },
+  /** Saves that report into Downloads and returns where. Nothing is uploaded. */
+  async scanReportSave(format: "md" | "html"): Promise<string> {
+    if (!isTauri()) throw new Error("The report is saved by the desktop app.")
+    return call<string>("scan_report_save", { format })
+  },
   /** Programs that start with Windows. The browser shows labelled samples. */
   async getStartupItems(): Promise<StartupList> { return isTauri() ? call<StartupList>("get_startup_items") : structuredClone(startupState) },
   /** Switches one startup entry on or off without deleting it. Returns false when it was already in that state. */
@@ -1104,6 +1122,11 @@ export const api = {
     if (isTauri()) { await call("open_settings_page", { id }); return }
     throw new Error("Windows Settings opens only in the desktop app.")
   },
+  /** Whether Microsoft still supports this PC's version of Windows, from the last scan. `null` in the browser or when there is nothing to say. */
+  async getWindowsSupport(): Promise<SupportCard | null> {
+    if (isTauri()) return call<SupportCard | null>("scan_windows_support")
+    return null
+  },
   /** Crashes and hangs per program per day for the last scan. Desktop only: the browser has no scan, so it is empty. */
   async getCrashTimeline(): Promise<ProblemDay[]> {
     return isTauri() ? call<ProblemDay[]>("scan_crash_timeline") : []
@@ -1236,6 +1259,10 @@ export const api = {
     emit("Claude API key removed")
   },
 
+  async getSelfCheck(): Promise<SelfCheckRow[]> {
+    if (isTauri()) return call<SelfCheckRow[]>("get_self_check")
+    return sampleSelfCheck.map((r) => ({ ...r }))
+  },
   // Read-only facts. A build without one of these commands makes the call fail, and the card is then left out.
   async getFastStartup(): Promise<FastStartupView> { return isTauri() ? call<FastStartupView>("get_fast_startup") : { ...sampleFastStartup } },
   async getPageFile(): Promise<PageFileView> { return isTauri() ? call<PageFileView>("get_page_file") : { ...samplePageFile } },
@@ -1256,10 +1283,14 @@ export const api = {
   async saveSettings(s: Settings): Promise<void> {
     if (isTauri() && s.gameWatcher !== settings.gameWatcher) await call("watcher_set_enabled", { enabled: s.gameWatcher })
     if (isTauri() && s.autoUpdate !== settings.autoUpdate) await call("update_set_auto", { enabled: s.autoUpdate })
+    setTempUnit(s.tempUnit)
+    const refreshChanged = s.refreshMs !== settings.refreshMs
+    saveRefreshMs(s.refreshMs)
     if (isTauri() && s.restorePointFirst !== settings.restorePointFirst) await call("set_restore_point_first", { enabled: s.restorePointFirst })
     // Starting with Windows is one Run entry for this user, written only when switched on and undoable from the change log.
     if (isTauri() && s.startWithWindows !== settings.startWithWindows) emit(await call<string>("set_start_with_windows", { enabled: s.startWithWindows }), "restore")
     settings = { ...s }
+    if (refreshChanged) window.dispatchEvent(new Event("pcopti:refresh-changed"))
     await wait(150)
     emit("Settings saved")
   },
