@@ -89,7 +89,7 @@ mod tests {
         let mut facts = BTreeMap::new();
         facts.insert("sys.windows.build".to_string(), build.to_string());
         facts.insert("sys.gpu.driver_version#gpu-1".to_string(), gpu.to_string());
-        Snapshot { taken_at: at.into(), facts, fine: false }
+        Snapshot { taken_at: at.into(), facts, fine: false, findings: Default::default(), findings_saved: false }
     }
     fn history(snaps: Vec<Snapshot>) -> History {
         History { snapshots: snaps }
