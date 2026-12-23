@@ -406,6 +406,15 @@ mod tests {
     }
 
     #[test]
+    fn a_restore_can_name_a_plain_save_folder_the_game_lost() {
+        let t = Tree::new();
+        let m = Manifest::parse_with_floor(YAML, 1).unwrap();
+        let g = game("Hades", "Steam", "steam://rungameid/1145360", "");
+        assert!(m.locate(&g, &t.env()).is_empty(), "a plain locate only reports what exists");
+        assert_eq!(m.locate_for_restore(&g, &t.env()), vec![t.0.join("home/Documents").join("Saved Games/Hades")]);
+    }
+
+    #[test]
     fn only_existing_windows_save_folders_are_returned() {
         let t = Tree::new();
         let docs = t.mk("home/Documents/Saved Games/Hades");

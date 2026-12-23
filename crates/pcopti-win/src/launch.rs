@@ -193,3 +193,24 @@ pub fn icon_data_url(game: &FoundGame) -> Result<String, String> {
         Ok(format!("data:image/png;base64,{b64}"))
     }
 }
+
+/// Starts a program the person added. The program and its arguments come from Lathe's own saved list, never
+/// from the screen. It is started as the person would start it: no injection, no change to the program.
+pub fn launch_tool(path: &str, args: &str) -> Result<(), String> {
+    #[cfg(not(windows))]
+    {
+        let _ = (path, args);
+        Err(crate::NOT_WINDOWS.into())
+    }
+    #[cfg(windows)]
+    {
+        let p = std::path::Path::new(path);
+        if !p.is_file() {
+            return Err("The tool is no longer at the place you added it from. Remove it and add it again.".into());
+        }
+        let dir = p.parent().map(|d| d.to_string_lossy().into_owned());
+        let (f, a, d) = (sys::wide(path), sys::wide(args), dir.as_deref().map(sys::wide));
+        let r = unsafe { sys::ShellExecuteW(0, sys::wide("open").as_ptr(), f.as_ptr(), if args.is_empty() { std::ptr::null() } else { a.as_ptr() }, d.as_ref().map_or(std::ptr::null(), |d| d.as_ptr()), 1) };
+        if r > 32 { Ok(()) } else { Err(format!("Windows could not start the tool (code {r}).")) }
+    }
+}
