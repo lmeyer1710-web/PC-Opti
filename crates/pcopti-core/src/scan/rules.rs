@@ -71,6 +71,8 @@ pub fn evaluate_touching(file: &FactFile, now: Time) -> (Report, Vec<String>) {
         boot_slower,
         battery_worn,
         self_tweak_suspect,
+        low_virtual_memory,
+        display_refresh_below_max,
         update_repeated_failure,
         disk_system_low,
         defender_game_exclusions,
@@ -379,6 +381,47 @@ fn disk_health(f: &Facts) -> Option<Finding> {
     }
     ev.sort();
     if ev.is_empty() { None } else { finding("disk.health", ev) }
+}
+
+/// Resource-Exhaustion-Detector event 2004: "Windows successfully diagnosed a low virtual memory condition" (Microsoft
+/// Learn, Event ID 2004 - Resource Exhaustion Detector). One in 30 days is information; three or more is worth a look.
+/// It never says which program used the memory and never says the page file is the cause: it points at the page-file
+/// setting only as a place to check.
+fn low_virtual_memory(f: &Facts) -> Option<Finding> {
+    let recs = f.records("mem.low_virtual", 30);
+    if recs.is_empty() {
+        return None;
+    }
+    let rule = if recs.len() >= 3 { "memory.low-virtual-repeated" } else { "memory.low-virtual" };
+    let mut ev = refs("mem.low_virtual", &recs);
+    if f.value("crash.config.page_files").is_some() {
+        ev.push("crash.config.page_files".into());
+    }
+    finding(rule, ev)
+}
+
+/// Whole hertz, from thousandths of a hertz: 143 981 and 144 000 are both "144 Hz" to a person.
+fn whole_hz(millihz: i64) -> i64 {
+    (millihz + 500) / 1000
+}
+
+/// A monitor runs at a lower refresh rate than the highest one Windows lists for it at the same size. Both numbers
+/// must have been read; a blank one is "not known", never a pass and never a finding. Each monitor is judged alone.
+fn display_refresh_below_max(f: &Facts) -> Option<Finding> {
+    let mut ev: Vec<String> = Vec::new();
+    let mut ids: Vec<&str> = f.ids().copied().filter(|id| id.starts_with("display.refresh_millihz#")).collect();
+    ids.sort();
+    for id in ids {
+        let which = &id["display.refresh_millihz#".len()..];
+        let max_id = format!("display.max_refresh_millihz#{which}");
+        if let (Some(cur), Some(max)) = (f.number(id), f.number(&max_id)) {
+            if cur > 0 && whole_hz(cur) < whole_hz(max) {
+                ev.push(id.to_string());
+                ev.push(max_id);
+            }
+        }
+    }
+    if ev.is_empty() { None } else { finding("display.refresh-below-max", ev) }
 }
 
 /// WindowsUpdateClient event 20, "Installation failure: Windows failed to install the following update with error",

@@ -19,6 +19,7 @@ const SettingsScreen = lazy(() => import("@/screens/Settings").then((m) => ({ de
 const HelpScreen = lazy(() => import("@/screens/Help").then((m) => ({ default: m.HelpScreen })))
 const Sonar = lazy(() => import("@/screens/Sonar").then((m) => ({ default: m.Sonar })))
 const FramePacing = lazy(() => import("@/screens/FramePacing").then((m) => ({ default: m.FramePacing })))
+const TempSound = lazy(() => import("@/screens/TempSound").then((m) => ({ default: m.TempSound })))
 const Monitors = lazy(() => import("@/screens/Monitors").then((m) => ({ default: m.Monitors })))
 const VramWatcher = lazy(() => import("@/screens/VramWatcher").then((m) => ({ default: m.VramWatcher })))
 const Radar = lazy(() => import("@/screens/Radar").then((m) => ({ default: m.Radar })))
@@ -34,6 +35,7 @@ const screens: { id: ScreenId; label: string; el: React.ComponentType }[] = [
   { id: "mouse", label: "Mouse test", el: MouseTest },
   { id: "monitors", label: "Monitors", el: Monitors },
   { id: "pacing", label: "Frame pacing", el: FramePacing },
+  { id: "tempsound", label: "Temperature sound", el: TempSound },
   { id: "vramwatch", label: "GPU memory watcher", el: VramWatcher },
   { id: "profiles", label: "Games", el: Profiles },
   { id: "restore", label: "Restore & log", el: RestoreLog },
@@ -42,7 +44,7 @@ const screens: { id: ScreenId; label: string; el: React.ComponentType }[] = [
 ]
 
 // Grouped by job: check, tune, measure, then the app itself.
-const groups: ScreenId[][] = [["overview", "profiles"], ["health", "radar", "sonar", "mouse", "monitors", "pacing", "vramwatch", "benchmarks"], ["optimizations", "fans"], ["restore", "settings", "help"]]
+const groups: ScreenId[][] = [["overview", "profiles"], ["health", "radar", "sonar", "mouse", "monitors", "pacing", "vramwatch", "tempsound", "benchmarks"], ["optimizations", "fans"], ["restore", "settings", "help"]]
 
 const fromHash = (): ScreenId => {
   const raw = window.location.hash.replace("#/", "").split("?")[0]
