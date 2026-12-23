@@ -83,3 +83,16 @@ describe("blasts", () => {
     expect(Math.hypot(hit.x, hit.y, hit.z)).toBeGreaterThan(2)
   })
 })
+
+describe("the house roof", () => {
+  it("rises to a ridge above the top floor, narrowing as it goes", () => {
+    const s = buildHouse({ x: 0, z: 0 }, 1)
+    const floorTop = 2 * (2.8 + 0.35)
+    expect(bounds(s).maxY).toBeGreaterThan(floorTop + 0.9)
+    const roof = s.pieces.filter((p) => p.y - p.sy / 2 >= floorTop - 0.01)
+    expect(roof.length).toBeGreaterThanOrEqual(3)
+    const width = (y: number) => Math.max(...roof.filter((p) => Math.abs(p.y - y) < 0.01).map((p) => p.sz))
+    const rows = [...new Set(roof.map((p) => Math.round(p.y * 100) / 100))].sort((a, b) => a - b)
+    expect(width(rows[rows.length - 1])).toBeLessThan(width(rows[0]))
+  })
+})

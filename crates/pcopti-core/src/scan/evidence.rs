@@ -34,6 +34,7 @@ pub const TABLE: &[(&str, &str, &str)] = &[
     ("self.tweak-suspect", "measured", "Failure times and Lathe's own change log, both on this PC"),
     ("disk.system-low", "documented", "Microsoft states the free space a feature update typically needs"),
     ("gpu.driver-old", "measured", "The driver date is read from Windows; the one-year cut-off is Lathe's own and is only a note"),
+    ("display.refresh-below-max", "measured", "The refresh rate set and the rates Windows lists for the screen, both read on this PC"),
     ("update.repeated-failure", "anecdote", "The event meaning rests on a weak archive page, so this stays information"),
     ("defender.game-exclusions", "measured", "Read straight from Windows Security's exclusion list; it states only that the exclusion exists")
 ];
