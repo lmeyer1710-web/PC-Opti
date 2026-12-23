@@ -167,6 +167,9 @@ export interface LogEntry {
   reverted: boolean
 }
 
+/** One thing the first scan reads. `admin` is "some" (part needs administrator rights) or "unverified" (not yet tested on a real PC). */
+export interface FirstScanItem { area: string; reads: string; admin: "some" | "unverified"; collectors: string[] }
+
 export interface FanCurvePoint { tempC: number; duty: number }
 export interface FanPlanFan {
   fan: string
@@ -935,6 +938,8 @@ export const api = {
     await wait(400)
   },
 
+  /** What the first scan reads, for the first-scan page. Desktop only; the browser has no scan, so the page keeps its own text. */
+  async getFirstScanPlan(): Promise<FirstScanItem[]> { return isTauri() ? call<FirstScanItem[]>("get_first_scan_plan") : [] },
   async getLog(): Promise<LogEntry[]> {
     if (isTauri()) return call<LogEntry[]>("get_log")
     return log.map((l) => ({ ...l })) },

@@ -862,6 +862,7 @@ pub fn run() {
             scan::scan_left_alone,
             scan::scan_windows_support,
             scan::get_boot_history,
+            scan::get_first_scan_plan,
             drivelat::drivelat_status, drivelat::drivelat_set_enabled, drivelat::drivelat_view, drivelat::drivelat_clear,
             scan::get_error_digest,
             fan_status,

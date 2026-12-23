@@ -151,6 +151,12 @@ pub fn get_error_digest() -> Result<scan::ErrorDigest, String> {
     Ok(scan::error_digest(&scan::Facts::new(&s.file, s.now)))
 }
 
+/// What the first scan reads, for the first-scan page. Static: it needs no scan.
+#[tauri::command]
+pub fn get_first_scan_plan() -> Vec<scan::PlanItem> {
+    scan::first_scan_plan().to_vec()
+}
+
 /// How long each recent Windows start took, from the last scan. Numbers only; never a verdict.
 #[tauri::command]
 pub fn get_boot_history() -> Result<scan::BootHistory, String> {

@@ -16,6 +16,7 @@ mod digest;
 mod fact;
 pub mod known_issues;
 mod rules;
+mod first_scan;
 mod severity;
 mod self_test;
 mod report_export;
@@ -26,6 +27,7 @@ pub mod win_support;
 #[cfg(test)]
 mod wording;
 
+pub use first_scan::{first_scan_plan, PlanItem};
 pub use fact::{parse_time, Fact, FactFile, FactState, Facts, Privacy, Record, Time};
 pub use ai_input::{build_input, fmt_time, AiInput, Catalog, CatalogItem};
 pub use diagnosis::{check, Checked, Confidence, Diagnosis, NextCheck, Problem};
