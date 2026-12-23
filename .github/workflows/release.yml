@@ -46,12 +46,10 @@ jobs:
             More on screen, and a lot of new tests that keep the wording and the facts honest. Still a preview, and most of it has not run on a real PC yet.
 
             - **On screen:** a Monitors screen that lists what each monitor says it can do next to what Windows runs, a "This was wrong" button on a finding and a list of what you reported, a pending-restart notice, crash explainer cards in the scan results, and a Health check section called "More about this PC" with read-only facts.
-            - **Advice per rule:** every rule now has advice with Microsoft sources next to its severity.
             - **Restore point before changes:** the setting is saved and followed.
-            - **Safer data:** every data file carries a version, Lathe refuses a newer file and never overwrites it, a scan can be cancelled and partial results are labelled, and programs are sent to the AI as file names only.
-            - **New check:** Windows Security skipping game folders (read only, needs admin).
-            - **Benchmark honesty:** benchmark results record power and load, and say "conditions differed" when they did.
-            - **Under the hood, no screen of their own yet:** the change log grouped by action with undo records, the device inventory and tweak history layouts, and the stale known-issue report script.
+            - **Safer data:** every data file carries a version, Lathe refuses a newer file and never overwrites it, a scan can be cancelled, and programs are sent to the AI as file names only.
+            - **New check:** Windows Security skipping game folders. It appears only when the scan ran with admin rights.
+            - **Under the hood, no screen of their own yet:** advice with Microsoft sources for every rule, labels for partial scan results, benchmark results that record power and load and say "conditions differed" (benchmarks still can't record frame rates), the change log grouped by action with undo records, the device inventory and tweak history layouts, and the stale known-issue report script.
             - **Tests:** an accessibility check over every screen, a rule coverage runner over the fixtures, key rules pinned at their thresholds, and checks that every collected fact is judged or listed and documented.
             - **Block City:** textures, procedural districts and a day and night sky, and the art models in the game. It is a test toy, not a benchmark.
             - **Release and CI:** a CycloneDX bill of materials is published with the release, and CI skips jobs a change cannot affect.
