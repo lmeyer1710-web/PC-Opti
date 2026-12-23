@@ -700,7 +700,7 @@ pub fn run() {
             claude_key_clear,
             scan::scan_collect,
             scan::scan_claude,
-            scan::scan_cancel, scan::scan_feedback_add, scan::scan_feedback_list, scan::scan_feedback_remove, scan::scan_feedback_text, scan::scan_feedback_save, scan::scan_ignore, scan::scan_unignore,
+            scan::scan_cancel, scan::scan_sent_log, scan::scan_feedback_add, scan::scan_feedback_list, scan::scan_feedback_remove, scan::scan_feedback_text, scan::scan_feedback_save, scan::scan_ignore, scan::scan_unignore,
             scan::scan_get_level,
             scan::scan_set_level,
             scan::scan_apply_fixes,
