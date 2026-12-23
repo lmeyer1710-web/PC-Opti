@@ -5,8 +5,8 @@
 mod bench;
 mod game_tools;
 mod history;
-mod tray;
 mod saves;
+mod tray;
 mod scan;
 use pcopti_core::games::{self, FoundGame};
 use pcopti_core::journal::{self, Journal};
