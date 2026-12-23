@@ -40,7 +40,7 @@ Plain words for terms Lathe uses.
 
 **Health check.** The quick check of the usual suspects. The **Full scan** is the deeper one.
 
-**Ignore (a finding).** Telling Lathe to stop raising a finding, with a reason and an optional date to look again. It stays listed, and comes back if it gets worse. The scan can do this since 0.9.2; the button isn't in the app yet.
+**Ignore (a finding).** Telling Lathe to stop raising a finding, with a reason and an optional date to look again. It stays listed, and comes back if it gets worse. Since 0.9.4 there's an Ignore button on each finding.
 
 **Load test.** A test that keeps a part busy to watch temperatures and fans. Block City is one. It isn't a score.
 
