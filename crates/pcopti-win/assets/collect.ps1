@@ -551,10 +551,22 @@ $Collectors['storage'] = {
         if ($null -ne $r.ReadErrorsUncorrected -or $null -ne $r.WriteErrorsUncorrected) {
           Add-Fact "disk.media_errors#$id" ([long]$r.ReadErrorsUncorrected + [long]$r.WriteErrorsUncorrected) 'ok' 'cim:MSFT_StorageReliabilityCounter' 'send'
         } else { Add-Fact "disk.media_errors#$id" $null 'not_set' 'cim:MSFT_StorageReliabilityCounter' 'send' }
+        # Not full SMART: the summary Windows keeps. Any field can be blank (USB drives, some NVMe); a blank is
+        # "not set", never 0. Only uncorrected errors, wear and a very long single request (over 10 s) raise a finding.
+        $src = 'cim:MSFT_StorageReliabilityCounter'
+        if ($null -ne $r.Temperature) { Add-Fact "disk.temp#$id" ([long]$r.Temperature) 'ok' $src 'send' } else { Add-Fact "disk.temp#$id" $null 'not_set' $src 'send' }
+        if ($null -ne $r.PowerOnHours) { Add-Fact "disk.power_on_hours#$id" ([long]$r.PowerOnHours) 'ok' $src 'send' } else { Add-Fact "disk.power_on_hours#$id" $null 'not_set' $src 'send' }
+        $cor = @($r.ReadErrorsCorrected, $r.WriteErrorsCorrected) | Where-Object { $null -ne $_ }   # sum only what the drive reported
+        if (@($cor).Count -gt 0) {
+          Add-Fact "disk.errors_corrected#$id" ([long](($cor | Measure-Object -Sum).Sum)) 'ok' $src 'send'
+        } else { Add-Fact "disk.errors_corrected#$id" $null 'not_set' $src 'send' }
+        $lat = @($r.ReadLatencyMax, $r.WriteLatencyMax) | Where-Object { $null -ne $_ } | ForEach-Object { [long]$_ } | Sort-Object -Descending | Select-Object -First 1
+        if ($null -ne $lat) { Add-Fact "disk.latency_max_ms#$id" $lat 'ok' $src 'send' } else { Add-Fact "disk.latency_max_ms#$id" $null 'not_set' $src 'send' }
       } catch {
         $st = Get-FailState $_
         Add-Fact "disk.wear#$id" $null $st 'cim:MSFT_StorageReliabilityCounter' 'send'
         Add-Fact "disk.media_errors#$id" $null $st 'cim:MSFT_StorageReliabilityCounter' 'send'
+        foreach ($x in 'temp', 'power_on_hours', 'errors_corrected', 'latency_max_ms') { Add-Fact "disk.$x#$id" $null $st 'cim:MSFT_StorageReliabilityCounter' 'send' }
       }
     }
   } catch { Add-Fact 'disk.health#disk-1' $null (Get-FailState $_) 'cim:MSFT_PhysicalDisk' 'send' }

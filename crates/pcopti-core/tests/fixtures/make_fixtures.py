@@ -9,7 +9,7 @@ from datetime import datetime, timedelta
 ROOT = pathlib.Path(__file__).resolve().parent
 NOW = datetime(2026, 12, 22, 12, 0, 0)
 # Names the collector does not write yet; follow fact-format.md once they are added.
-PROVISIONAL = ("battery.", "ram.", "disk.health", "disk.wear", "disk.media_errors", "boot.time", "gpu.config.tdr_", "boot.option", "driver.verifier.drivers", "disk.event", "journal.change", "wifi.adapter_reset", "hw.whea#20", "hw.whea#46")
+PROVISIONAL = ("battery.", "ram.", "disk.health", "disk.wear", "disk.media_errors", "disk.latency_max_ms", "boot.time", "gpu.config.tdr_", "boot.option", "driver.verifier.drivers", "disk.event", "journal.change", "wifi.adapter_reset", "hw.whea#20", "hw.whea#46")
 STATES = {"ok", "not_set", "denied", "unsupported", "timeout", "error"}
 
 def ts(**ago): return (NOW - timedelta(**ago)).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -118,6 +118,10 @@ def main():
     rule("disk.health", dh(1, "Warning"), dh(1, "Healthy"), ["disk.health#disk-1"], "The drive says Warning", "Healthy, 10% worn, no errors")
     scan("rules/disk.health/media-errors", dh(1, "Healthy", 10, 4), [("disk.health", ["disk.media_errors#disk-1"])], "Healthy status but 4 uncorrected errors")
     scan("rules/disk.health/worn", dh(1, "Healthy", 93) + dh(2, "Healthy"), [("disk.health", ["disk.wear#disk-1"])], "One of two drives 93% worn; the other is quiet")
+    lat = lambda n, ms, st="ok": fact(f"disk.latency_max_ms#disk-{n}", ms, "cim:MSFT_StorageReliabilityCounter", state=st)
+    scan("rules/disk.health/slow-request", dh(1, "Healthy") + [lat(1, 12000)], [("disk.health", ["disk.latency_max_ms#disk-1"])], "Healthy drive with one request that took 12 s: over Microsoft's 10 s note")
+    scan("rules/disk.health/blank-wear", [fact("disk.health#disk-1", "Healthy", "cim:MSFT_PhysicalDisk"), fact("disk.wear#disk-1", None, "cim:MSFT_StorageReliabilityCounter", state="not_set"), fact("disk.media_errors#disk-1", None, "cim:MSFT_StorageReliabilityCounter", state="not_set"), lat(1, None, "not_set")], [], "Wear, errors and latency blank on a Healthy drive: not reported, never read as 0")
+    scan("rules/disk.health/usb-disk", [fact("disk.health#disk-1", None, "cim:MSFT_PhysicalDisk", state="unsupported"), fact("disk.wear#disk-1", None, "cim:MSFT_StorageReliabilityCounter", state="not_set"), fact("disk.media_errors#disk-1", None, "cim:MSFT_StorageReliabilityCounter", state="not_set"), lat(1, None, "not_set")], [], "USB disk reports no health and no counters: nothing to say, nothing passed")
     scan("rules/disk.health/denied", [fact("disk.health#disk-1", None, state="denied"), fact("disk.wear#disk-1", None, state="denied")], [], "Reliability counters denied without admin: not checked, never passed")
     bt = lambda recs: group("boot.time", "Microsoft-Windows-Diagnostics-Performance", 100, [(d * 24, dict(BootTime=str(ms))) for d, ms in recs])
     rule("boot.slower", [bt([(1, 90000), (3, 95000), (5, 88000), (8, 40000), (12, 42000), (16, 39000), (20, 41000)])], [bt([(1, 56000), (3, 57000), (5, 55000), (8, 40000), (12, 41000), (16, 39000)])],
@@ -250,7 +254,7 @@ def check():
             return a * 2 >= b * 3 and a - b >= 20000
         got = {r for r, on in {
             "crash.bugcheck": recs("crash.bugcheck") or [1 for _, x in k41 if x.get("BugcheckCode", "0") != "0"], "crash.power-loss": len(loss) >= 2, "crash.freeze": len(froze) >= 2,
-            "disk.health": any((k.startswith("disk.health#") and v["value"] in ("Warning", "Unhealthy")) or (k.startswith("disk.media_errors#") and (v["value"] or 0) > 0) or (k.startswith("disk.wear#") and (v["value"] or 0) >= 90) for k, v in F.items()),
+            "disk.health": any((k.startswith("disk.health#") and v["value"] in ("Warning", "Unhealthy")) or (k.startswith("disk.media_errors#") and (v["value"] or 0) > 0) or (k.startswith("disk.wear#") and (v["value"] or 0) >= 90) or (k.startswith("disk.latency_max_ms#") and (v["value"] or 0) > 10000) for k, v in F.items()),
             "ram.speed-below-rated": (val("ram.configured_mts") or 0) > 0 and (val("ram.rated_mts") or 0) > 0 and val("ram.configured_mts") * 10 <= val("ram.rated_mts") * 9,
             "battery.worn": (val("battery.design_capacity") or 0) > 0 and 0 < (val("battery.full_capacity") or 0) <= val("battery.design_capacity") and val("battery.full_capacity") * 10 < val("battery.design_capacity") * 7,
             "crash.no-evidence": val("crash.config.dump_type") == 0, "hw.whea-fatal": any(recs(f"hw.whea#{n}") for n in (18, 20, 46)),
