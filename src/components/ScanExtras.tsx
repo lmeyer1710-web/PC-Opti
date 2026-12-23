@@ -4,11 +4,11 @@ import { api, isTauri } from "@/lib/api"
 import { day } from "@/lib/format"
 import { DeviceInventory as Parts } from "@/components/DeviceInventory"
 import type { DeviceInventory } from "@/lib/deviceInventory"
-import { signatureText, type ReliabilityTimeline, type StartupList } from "@/lib/extras"
+import { signatureText, type ReliabilityTimeline, type StartupEntries } from "@/lib/extras"
 
 /** Plain lists from the last scan that sit below the findings. Nothing here is scored or called good or bad. */
 export function ScanExtras() {
-  const [startup, setStartup] = useState<StartupList | null>(null)
+  const [startup, setStartup] = useState<StartupEntries | null>(null)
   const [reliability, setReliability] = useState<ReliabilityTimeline | null>(null)
   const [devices, setDevices] = useState<DeviceInventory | null>(null)
   const [open, setOpen] = useState<string | null>(null)

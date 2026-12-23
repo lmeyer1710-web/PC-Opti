@@ -949,7 +949,7 @@ export const api = {
   },
 
   /** Startup programs and who signed each file, from the last scan. The browser shows a labelled sample. */
-  async getStartupEntries(): Promise<StartupList> { return isTauri() ? call<StartupList>("get_startup_entries") : structuredClone(sampleStartup) },
+  async getStartupEntries(): Promise<StartupEntries> { return isTauri() ? call<StartupEntries>("get_startup_entries") : structuredClone(sampleStartupEntries) },
   /** Windows' reliability records per day, from the last scan. The browser shows a labelled sample. */
   async getReliabilityTimeline(): Promise<ReliabilityTimeline> { return isTauri() ? call<ReliabilityTimeline>("get_reliability_timeline") : structuredClone(sampleReliability) },
   /** The parts of this PC by model name, from the last scan. The browser shows a labelled sample. */
