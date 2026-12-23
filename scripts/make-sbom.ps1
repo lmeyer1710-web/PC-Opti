@@ -18,12 +18,14 @@ foreach ($p in $meta.packages) {
   $components.Add($c)
 }
 
-$lock = Get-Content package-lock.json -Raw | ConvertFrom-Json
-foreach ($prop in $lock.packages.PSObject.Properties) {
-  if (-not $prop.Name -or -not $prop.Value.version) { continue }   # the root entry has an empty name
-  $name = $prop.Name -replace '^.*node_modules/', ''
-  $c = [ordered]@{ type = 'library'; name = $name; version = $prop.Value.version; purl = "pkg:npm/$([uri]::EscapeDataString($name).Replace('%40','%40'))@$($prop.Value.version)"; 'bom-ref' = "npm:$name@$($prop.Value.version)" }
-  if ($prop.Value.license) { $c.licenses = @(@{ license = @{ id = [string]$prop.Value.license } }) }
+# -AsHashTable: the lockfile's root entry has an empty property name, which a plain object cannot hold.
+$lock = Get-Content package-lock.json -Raw | ConvertFrom-Json -AsHashTable
+foreach ($key in $lock['packages'].Keys) {
+  $pkg = $lock['packages'][$key]
+  if (-not $key -or -not $pkg['version']) { continue }   # the root entry has an empty name
+  $name = $key -replace '^.*node_modules/', ''
+  $c = [ordered]@{ type = 'library'; name = $name; version = $pkg['version']; purl = "pkg:npm/$([uri]::EscapeDataString($name).Replace('%2F','/'))@$($pkg['version'])"; 'bom-ref' = "npm:$name@$($pkg['version'])" }
+  if ($pkg['license']) { $c.licenses = @(@{ license = @{ id = [string]$pkg['license'] } }) }
   $components.Add($c)
 }
 
