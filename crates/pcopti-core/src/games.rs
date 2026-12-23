@@ -147,6 +147,8 @@ pub struct SteamApp {
     pub last_played: i64,
     /// Steam's StateFlags; bit 4 means fully installed. None if the manifest has none.
     pub state_flags: Option<u32>,
+    /// Steam's own figure for the game's size on disk, in bytes.
+    pub size_on_disk: Option<u64>,
 }
 
 impl SteamApp {
@@ -171,6 +173,7 @@ pub fn parse_steam_manifest(text: &str) -> Option<SteamApp> {
         installdir,
         last_played: state.get_text("LastPlayed").and_then(|s| s.parse().ok()).unwrap_or(0),
         state_flags: state.get_text("StateFlags").and_then(|s| s.parse().ok()),
+        size_on_disk: state.get_text("SizeOnDisk").and_then(|s| s.trim().parse().ok()),
     })
 }
 
@@ -222,12 +225,23 @@ pub fn is_safe_launch_uri(uri: &str) -> bool {
 
 /// An exe name that stays inside the game folder: relative, no "..", ends in .exe.
 pub fn is_safe_exe_rel(exe: &str) -> bool {
-    let e = exe.trim();
+    // Not trimmed: the value that is checked is the value that is used.
+    let e = exe;
     !e.is_empty()
+        && e.len() <= 240
         && e.to_ascii_lowercase().ends_with(".exe")
         && !e.contains(':')
         && !e.starts_with(['/', '\\'])
-        && !e.split(['/', '\\']).any(|part| part.is_empty() || part == "." || part == "..")
+        && !e.chars().any(|c| c.is_control() || matches!(c, '<' | '>' | '"' | '|' | '?' | '*'))
+        && !e.split(['/', '\\']).any(plain_name_is_odd)
+}
+
+/// A path part Windows reads differently from how it looks: empty, `.`, `..`, a trailing dot or space (Windows
+/// drops them), or a device name such as CON or NUL (with or without an extension).
+pub fn plain_name_is_odd(part: &str) -> bool {
+    const DEVICES: [&str; 22] = ["con", "prn", "aux", "nul", "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8", "com9", "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9"];
+    let stem = part.split('.').next().unwrap_or("").trim_end().to_ascii_lowercase();
+    part.is_empty() || part == "." || part == ".." || part.ends_with('.') || part.ends_with(' ') || DEVICES.contains(&stem.as_str())
 }
 
 /// How to start `game`: its launcher URI when it has a valid one, else its exe from its own folder.
@@ -404,6 +418,13 @@ mod tests {
     }
 
     #[test]
+    fn steam_manifest_gives_the_size_on_disk_when_it_is_a_number() {
+        let m = |size: &str| format!("\"AppState\"\n{{\n\"appid\" \"7\"\n\"name\" \"G\"\n\"installdir\" \"G\"\n\"SizeOnDisk\" \"{size}\"\n}}");
+        assert_eq!(parse_steam_manifest(&m("53687091200")).unwrap().size_on_disk, Some(53_687_091_200));
+        assert_eq!(parse_steam_manifest(&m("big")).unwrap().size_on_disk, None);
+    }
+
+    #[test]
     fn steam_manifest_gives_name_folder_and_last_played() {
         let acf = "\"AppState\"\n{\n\t\"appid\"\t\"1086940\"\n\t\"name\"\t\"Baldur's Gate 3\"\n\t\"installdir\"\t\"Baldurs Gate 3\"\n\t\"LastPlayed\"\t\"1765000000\"\n}";
         let app = parse_steam_manifest(acf).unwrap();
@@ -416,7 +437,7 @@ mod tests {
 
     #[test]
     fn steam_tools_are_not_games() {
-        let tool = |appid: &str, name: &str| SteamApp { appid: appid.into(), name: name.into(), installdir: "x".into(), last_played: 0, state_flags: None };
+        let tool = |appid: &str, name: &str| SteamApp { appid: appid.into(), name: name.into(), installdir: "x".into(), last_played: 0, state_flags: None, size_on_disk: None };
         assert!(is_steam_tool(&tool("228980", "Steamworks Common Redistributables")));
         assert!(is_steam_tool(&tool("1", "Proton 9.0")));
         assert!(is_steam_tool(&tool("1", "Steam Linux Runtime 3.0 (sniper)")));
