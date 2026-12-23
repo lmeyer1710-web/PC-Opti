@@ -38,21 +38,17 @@ pub struct Journal {
 
 impl Journal {
     pub fn load(path: &std::path::Path) -> Journal {
-        std::fs::read_to_string(path).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+        Journal::try_load(path).unwrap_or_default()
     }
     /// Like `load`, but only a missing file counts as an empty journal. A file that cannot be
     /// read or parsed is an error, so a caller that is about to save never overwrites history
     /// it failed to read.
     pub fn try_load(path: &std::path::Path) -> Result<Journal, String> {
-        match std::fs::read_to_string(path) {
-            Ok(s) => serde_json::from_str(&s).map_err(|e| format!("The change log could not be read ({e}); it was left as it is")),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Journal::default()),
-            Err(e) => Err(format!("The change log could not be read ({e}); it was left as it is")),
-        }
+        crate::schema::try_load(path, "change log")
     }
     /// Written to a temp file first so a crash cannot leave a half-written journal.
     pub fn save(&self, path: &std::path::Path) -> Result<(), String> {
-        crate::atomic::write(path, serde_json::to_string_pretty(self).map_err(|e| e.to_string())?.as_bytes())
+        crate::schema::save(path, self, "change log", true)
     }
 }
 
