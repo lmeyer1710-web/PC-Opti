@@ -75,7 +75,7 @@ fn work(f: &Facts, rule: &'static str, trigger: &'static str, evidence: &[String
             None => (e.as_str(), None),
         };
         let fact = f.get(base);
-        let happened = rec.and_then(|n| f.records(base, 3650).into_iter().find(|r| r.index == n)).map(|r| fmt_time(r.at));
+        let happened = rec.and_then(|n| f.record(base, n, 3650)).map(|r| fmt_time(r.at));
         let item = WorkFact {
             id: e.clone(),
             label: label(e),
@@ -152,7 +152,7 @@ fn rule_text(rule: &str) -> (&'static str, &'static str, &'static str, &'static 
         "crash.freeze" => ("Stability", "problem", "The PC froze and was turned off by hand", "Twice or more, ended with the power button.", "A freeze with no crash record can come from a driver, the graphics card, memory or heat. This scan cannot tell which."),
         "crash.no-evidence" => ("Stability", "warn", "Crash recording is off or not working", "The next crash would leave no evidence.", "Windows can save a small file when it crashes, which is the best clue to the cause. This setting did not cause a crash, but leaving it off would hide the next one."),
         "hw.whea-fatal" => ("Stability", "problem", "Windows logged a fatal hardware error", "In the last 30 days.", "These are reported by the processor, memory or a device itself. One is a reason to check the hardware, not a proven fault."),
-        "hw.whea-corrected" => ("Stability", "warn", "Corrected hardware errors keep coming", "Three or more in a week, after startup.", "Windows fixed each one, so nothing was lost, but a steady stream can be an early sign of a failing part or too much overclocking."),
+        "hw.whea-corrected" => ("Stability", "warn", "Corrected hardware errors keep coming", "Three or more in a week, after startup.", "Windows fixed each one, so nothing was lost. This counts the events Windows logs as \"A corrected hardware error has occurred\" (Event IDs 17, 19 and 47: PCIe, processor and memory). Microsoft's documentation does not list those IDs, so the source is that event text. A steady stream is worth a look at heat and overclock settings; it does not say which part, if any, is at fault."),
         "gpu.hang" => ("Stability", "warn", "The graphics driver stopped responding", "Three or more times in a week.", "Windows restarted the driver each time. Causes include the driver, heat, an overclock or a failing card."),
         "gpu.tdr-override" => ("Settings", "warn", "A graphics timeout override is set", "Microsoft says not to change this outside driver work.", "This value changes how long Windows waits before restarting a stuck graphics driver. Tweak guides often suggest it, so it may be deliberate. It does not prove it caused a problem."),
         "gpu.throttle" => ("Stability", "warn", "The graphics card was slowing itself down", "It reported a heat or power-fault slowdown during the scan.", "This is a snapshot of one moment, not a history. A card running hot under load does this to protect itself; check the fans, dust and case airflow. A power cap on its own is normal and is not flagged. Scan again while a game is running for a better look."),
@@ -165,6 +165,7 @@ fn rule_text(rule: &str) -> (&'static str, &'static str, &'static str, &'static 
         "boot.nondefault" => ("Settings", "warn", "Test signing is on", "A boot option Windows does not use by default.", "It lets unsigned drivers load. It is a setting, not a proven cause of any problem, and changing it needs a restart."),
         "driver.verifier-on" => ("Settings", "warn", "Driver Verifier is checking drivers", "It is meant for driver testing.", "It can slow the PC and cause crashes on purpose, to catch faulty drivers."),
         "disk.errors" => ("Stability", "problem", "The drive reported retries", "Three or more in a week.", "A drive that retries is struggling. Back up what matters before anything else."),
+        "battery.worn" => ("Settings", "warn", "The battery holds less charge than when new", "It holds under 70% of the charge it was designed for.", "Batteries lose capacity as they age; this is normal wear, not a fault, and it only means shorter time away from the charger. A replacement is the only fix. Lathe cannot change it."),
         "disk.health" => ("Stability", "problem", "A drive reports a problem", "Its health status, error count or wear is outside normal.", "This is what the drive says about itself. A quiet drive can still fail without warning, so keep backups either way. Back up what matters before anything else."),
         "boot.slower" => ("Stability", "warn", "Windows has become slower to start", "The last three starts took at least half as long again as the ones before.", "Windows timed each start. This says it got slower, not why: new startup programs, a driver or Windows update, or a nearly full drive are common causes. Compare with what changed around then."),
         "self.tweak-suspect" => ("Stability", "warn", "The first failure came after a PC-Opti change", "Within 72 hours.", "This is a flag to look, not a verdict. The timing could be chance; undoing the change is a way to find out."),
@@ -186,12 +187,16 @@ fn label(id: &str) -> String {
         "gpu.timeout" => "Graphics driver timeouts (Display 4101)",
         "gpu.config.tdr_delay" => "TdrDelay",
         "gpu.config.tdr_level" => "TdrLevel",
+        "battery.design_capacity" => "Battery design capacity (mWh)",
+        "battery.full_capacity" => "Battery full charge now (mWh)",
         "disk.event#153" => "Drive retries (disk 153)",
         "journal.change" => "PC-Opti changes",
         "boot.time" => "Startup times (Diagnostics-Performance 100)",
         "boot.option#testsigning" => "Test signing",
         "driver.verifier.drivers" => "Driver Verifier",
         "hw.whea#17" => "Corrected hardware errors (WHEA 17)",
+        "hw.whea#19" => "Corrected hardware errors (WHEA 19)",
+        "hw.whea#47" => "Corrected hardware errors (WHEA 47)",
         "hw.whea#18" => "Fatal hardware errors (WHEA 18)",
         "hw.whea#20" => "Fatal hardware errors (WHEA 20)",
         "hw.whea#46" => "Fatal hardware errors (WHEA 46)",
