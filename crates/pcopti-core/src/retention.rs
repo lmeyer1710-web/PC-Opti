@@ -102,7 +102,7 @@ mod tests {
         JournalEntry { id: time.into(), time: time.into(), tweak_id: "t".into(), hive: Hive::Hkcu, path: "p".into(), name: "n".into(), before: None, after: RegValue::Dword(1), reverted, pending }
     }
     fn snap(t: &str, fine: bool) -> Snapshot {
-        Snapshot { taken_at: t.into(), facts: BTreeMap::new(), fine }
+        Snapshot { taken_at: t.into(), facts: BTreeMap::new(), fine, findings: Default::default(), findings_saved: false }
     }
 
     #[test]

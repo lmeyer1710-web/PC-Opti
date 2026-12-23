@@ -267,6 +267,12 @@ fn redact_known(text: &str, private: &[String]) -> String {
     out
 }
 
+/// Any piece of text on its way into a report: personal names the caller knows removed, then addresses, e-mail and
+/// profile paths. Shared by the support report and the saved report so both are cleaned the same way.
+pub(super) fn clean(text: &str, private: &[String]) -> String {
+    redact(&redact_known(text, private))
+}
+
 /// The report as plain text, already redacted. `private` is what the caller knows to be personal on this PC
 /// (Windows user name, computer name, and so on); each is removed wherever it appears, on top of the pattern checks.
 pub fn support_report(view: &ScanReportView, app_version: &str, private: &[String]) -> String {
@@ -427,12 +433,14 @@ mod tests {
                 state: "open",
                 changes: vec![],
                 restart: false,
+                work: crate::scan::view::WorkView { rule: "wifi.driver-drops".into(), trigger: "", facts: vec![] },
             }],
             opinions: vec![],
             claude: "off",
             unchecked: vec![NoteView { what: "Drive health".into(), reason: "could not be read" }],
             changes: vec![ChangeView { when: "2026-12-22 09:00:00".into(), what: "Dump type set".into() }],
             passed: 4,
+            not_evaluated: 0,
             wifi_drops: Some(14),
             blue_screens: None,
             outcomes: vec![],
