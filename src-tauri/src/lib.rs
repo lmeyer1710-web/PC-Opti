@@ -234,6 +234,17 @@ async fn get_restore_points() -> Result<Vec<RestorePoint>, String> {
     blocking(restore::list).await
 }
 
+/// Is there a recent restore point? Read-only; "unknown" when the list cannot be read. The screen offers
+/// the existing create_restore_point command when `offerCreate` is true.
+#[tauri::command]
+async fn get_restore_check() -> Result<pcopti_core::restore_check::RestoreCheck, String> {
+    blocking(|| {
+        let points: Option<Vec<(String, String)>> = restore::list().ok().map(|v| v.into_iter().map(|p| (p.created, p.description)).collect());
+        Ok(pcopti_core::restore_check::check(points.as_deref(), &pcopti_win::now_local()))
+    })
+    .await
+}
+
 #[tauri::command]
 async fn create_restore_point(description: String) -> Result<(), String> {
     blocking(move || restore::create(&description)).await
@@ -769,6 +780,7 @@ pub fn run() {
             get_log,
             revert_log_entry,
             get_restore_points,
+            get_restore_check,
             create_restore_point,
             restore_to_point,
             claude_key_status,
