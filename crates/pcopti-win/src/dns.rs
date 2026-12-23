@@ -17,24 +17,59 @@ fn backup_path() -> PathBuf {
     backup_dir().join("dns-backup.json")
 }
 
-/// Creates the folder and removes write access for everyone but administrators and SYSTEM (Windows only).
+/// Only SYSTEM and the Administrators group may own the folders that hold the saved setting: an owner can always
+/// change the folder's permissions again, so a folder a standard user created first stays theirs.
+pub(crate) fn trusted_owner(sid: &str) -> bool {
+    matches!(sid.trim(), "S-1-5-18" | "S-1-5-32-544")
+}
+
+#[cfg(windows)]
+fn owner_of(dir: &std::path::Path) -> Result<String, String> {
+    let path = dir.to_string_lossy().replace('\'', "''");
+    crate::powershell::run(&format!("(Get-Acl -LiteralPath '{path}').GetOwner([System.Security.Principal.SecurityIdentifier]).Value"))
+        .map(|s| s.trim().to_string())
+}
+
+/// Refuses unless the saved-setting folder and its parent are owned by SYSTEM or Administrators.
+fn verify_dir_owner() -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        let dir = backup_dir();
+        for d in [dir.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| dir.clone()), dir] {
+            match owner_of(&d) {
+                Ok(sid) if trusted_owner(&sid) => {}
+                _ => return Err("The folder that holds the saved DNS setting is not owned by Windows or an administrator, so Lathe will not trust it and changed nothing.".into()),
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Creates the folders, takes ownership for Administrators, removes write access for everyone else and checks the
+/// owner afterwards (Windows only). A standard user can create `C:\ProgramData\PC-Opti` first; this refuses to use it unless it can be taken over.
 fn secure_dir() -> Result<(), String> {
     let dir = backup_dir();
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        let st = std::process::Command::new("icacls.exe")
-            .arg(&dir)
-            .args(["/inheritance:r", "/grant:r", "*S-1-5-18:(OI)(CI)F", "*S-1-5-32-544:(OI)(CI)F", "/grant:r", "*S-1-5-32-545:(OI)(CI)RX"])
-            .creation_flags(0x0800_0000)
-            .output()
-            .map_err(|e| e.to_string())?;
-        if !st.status.success() {
-            return Err("Could not lock the folder that holds the saved DNS setting, so nothing was changed.".into());
+        let fail = || "Could not lock the folder that holds the saved DNS setting, so nothing was changed.".to_string();
+        let parent = dir.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| dir.clone());
+        for (d, tree) in [(&parent, false), (&dir, true)] {
+            let run = |args: &[&str]| -> Result<bool, String> {
+                std::process::Command::new("icacls.exe").arg(d).args(args).creation_flags(0x0800_0000).output().map(|o| o.status.success()).map_err(|e| e.to_string())
+            };
+            if !run(&["/setowner", "*S-1-5-32-544"]).map_err(|_| fail())? {
+                return Err(fail());
+            }
+            let (full, rx) = if tree { ("(OI)(CI)F", "(OI)(CI)RX") } else { ("F", "RX") };
+            let (sys, adm, usr) = (format!("*S-1-5-18:{full}"), format!("*S-1-5-32-544:{full}"), format!("*S-1-5-32-545:{rx}"));
+            if !run(&["/inheritance:r", "/grant:r", &sys, "/grant:r", &adm, "/grant:r", &usr]).map_err(|_| fail())? {
+                return Err(fail());
+            }
         }
     }
-    Ok(())
+    verify_dir_owner()
 }
 
 /// The adapter that carries the default route and its DNS servers. `servers` is what Windows uses now (handed out by the
@@ -170,6 +205,7 @@ pub fn apply(candidate_id: &str) -> Result<(), String> {
 
 /// Puts the saved setting back (an empty list means automatic, from the router) and removes the backup. Uses only what the saved file says, after checking it.
 pub fn restore() -> Result<(), String> {
+    verify_dir_owner()?;
     let b = saved_backup().ok_or("There is no saved DNS setting to put back.")?;
     // Windows may have renumbered its adapters since the backup: only write to the adapter it was taken from.
     let now = adapter_at(b.interface_index)?;
@@ -179,4 +215,29 @@ pub fn restore() -> Result<(), String> {
     set_servers(b.interface_index, &b.servers)?;
     let _ = std::fs::remove_file(backup_path());
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_system_and_administrators_may_own_the_backup_folder() {
+        assert!(trusted_owner("S-1-5-18"));
+        assert!(trusted_owner("S-1-5-32-544\r\n"));
+        // an ordinary user, the Users group, Everyone, and look-alikes
+        for sid in ["S-1-5-21-1-2-3-1001", "S-1-5-32-545", "S-1-1-0", "S-1-5-32-5440", "", "S-1-5-18x"] {
+            assert!(!trusted_owner(sid), "{sid} must not be trusted");
+        }
+    }
+
+    #[test]
+    fn the_restore_checks_the_folder_owner_before_reading_the_file() {
+        let src = include_str!("dns.rs");
+        let body = &src[src.find("pub fn restore()").unwrap()..];
+        let check = body.find("verify_dir_owner()").unwrap();
+        assert!(check < body.find("saved_backup()").unwrap(), "owner check must come first");
+        let secure = &src[src.find("fn secure_dir()").unwrap()..src.find("/// The adapter that carries").unwrap()];
+        assert!(secure.contains("/setowner") && secure.contains("verify_dir_owner()"));
+    }
 }
