@@ -1,3 +1,4 @@
+import { useState } from "react"
 import { Accordion, Badge, Button, Group, Stack, Table, Text, Title } from "@mantine/core"
 import { StateNote } from "@/components/StateNote"
 import { when } from "@/lib/format"
@@ -16,6 +17,8 @@ export function TweakHistory({ changes, onUndo, name = tweakLabel, order = 2 }: 
   name?: (tweakId: string) => string
   order?: 2 | 3
 }) {
+  // Rows start closed, and a closed row's content is not rendered, so no button is focusable while hidden.
+  const [open, setOpen] = useState<string[]>([])
   return (
     <Stack gap="xs">
       <Group justify="space-between" align="baseline" px="md">
@@ -25,7 +28,7 @@ export function TweakHistory({ changes, onUndo, name = tweakLabel, order = 2 }: 
       {changes.length === 0 ? (
         <StateNote kind="empty">Lathe has not changed anything on this PC yet.</StateNote>
       ) : (
-        <Accordion variant="separated" multiple>
+        <Accordion variant="separated" multiple value={open} onChange={setOpen}>
           {changes.map((c) => {
             const key = `${c.tweakId}-${c.time}`.replace(/[^A-Za-z0-9_-]+/g, "-")
             const left = c.values.filter((v) => !v.undone)
@@ -39,7 +42,7 @@ export function TweakHistory({ changes, onUndo, name = tweakLabel, order = 2 }: 
                     <Text size="sm" c="dimmed" ml="auto">{when(c.time)}</Text>
                   </Group>
                 </Accordion.Control>
-                <Accordion.Panel>
+                <Accordion.Panel>{open.includes(key) && (<>
                   <Stack gap="sm">
                     <Table withRowBorders={false}>
                       <Table.Thead><Table.Tr><Table.Th>Changed</Table.Th><Table.Th>Was</Table.Th><Table.Th>Now</Table.Th></Table.Tr></Table.Thead>
@@ -57,7 +60,7 @@ export function TweakHistory({ changes, onUndo, name = tweakLabel, order = 2 }: 
                       <Group><Button variant="default" size="xs" onClick={() => onUndo(left.map((v) => v.undoRecord))}>{c.values.length > 1 ? "Put this change back" : "Put it back"}</Button></Group>
                     )}
                   </Stack>
-                </Accordion.Panel>
+                </>)}</Accordion.Panel>
               </Accordion.Item>
             )
           })}
