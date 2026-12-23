@@ -16,6 +16,7 @@ mod diagnosis;
 mod digest;
 mod fact;
 mod known_report;
+pub mod known_download;
 pub mod known_issues;
 mod rules;
 mod evidence;
