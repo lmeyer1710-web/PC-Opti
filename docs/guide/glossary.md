@@ -72,4 +72,4 @@ Plain words for terms Lathe uses.
 
 **Wear (drives).** How much of a drive's rated write life is used, as the drive reports it.
 
-**WHEA.** Windows' name for hardware error reports, such as a CPU or memory fault. Lathe counts the specific ones (event IDs 19 and 47) in its hardware error check.
+**WHEA.** Windows' name for hardware error reports, such as a CPU or memory fault. Lathe counts them in its hardware error check.
