@@ -15,6 +15,25 @@ describe("Home", () => {
     expect(primary).toHaveLength(1)
     expect(primary[0].textContent).toMatch(/Fix in Health check|Open Optimizations|Run health check/)
   })
+  it("reads top to bottom as status, alerts, needs a look, your games, right now, recent changes", async () => {
+    render(<Overview />)
+    await screen.findByText("Needs a look")
+    await screen.findByText("Right now")
+    const heads = screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent)
+    const order = ["Alerts", "Needs a look", "Your games", "Right now", "Recent changes"].filter((t) => heads.includes(t))
+    expect(heads.filter((t) => order.includes(t ?? ""))).toEqual(order)
+    expect(heads).toContain("Needs a look")
+    expect(heads).toContain("Right now")
+  })
+  it("keeps the two quick actions in the header, as plain buttons, with no Quick actions section", async () => {
+    render(<Overview />)
+    await screen.findByText("Needs a look")
+    expect(screen.queryByText("Quick actions")).toBeNull()
+    for (const name of ["Run health check", "Create restore point"]) {
+      const b = screen.getAllByRole("button", { name }).find((x) => x.getAttribute("data-variant") === "default")
+      expect(b).toBeTruthy()
+    }
+  })
   it("does not call the PC fine when the health check could not be read", async () => {
     vi.spyOn(api, "getHealth").mockRejectedValue(new Error("no"))
     const { container } = render(<Overview />)

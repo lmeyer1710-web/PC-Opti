@@ -59,7 +59,14 @@ export function Overview() {
 
   return (
     <Stack gap="xl" maw={1100}>
-      <PageHeader title="Home" context={sys && `${sys.cpu} · ${sys.gpu} · ${sys.windows}`} />
+      <PageHeader
+        title="Home"
+        context={sys && `${sys.cpu} · ${sys.gpu} · ${sys.windows}`}
+        actions={<>
+          <Button variant="default" onClick={() => go("health")}>Run health check</Button>
+          <Button variant="default" onClick={restorePoint} loading={busy}>Create restore point</Button>
+        </>}
+      />
 
       <Reveal><Stack gap="sm">
         <Group gap="xl" align="flex-end">
@@ -88,15 +95,8 @@ export function Overview() {
         </Collapse>
       </Stack></Reveal>
 
-      {(findings || healthFailed) && (
-        <Reveal index={2}><Stack gap="sm">
-          <Title order={2}>Needs a look</Title>
-          <NeedsLook items={items} unchecked={findings === null} onOpen={(i) => go(i.screen, i.focus)} onAll={() => go("health")} />
-        </Stack></Reveal>
-      )}
-
       {alerts && (
-        <Reveal index={3}>
+        <Reveal index={2}>
           <AlertsList
             view={alerts}
             sample={!isTauri()}
@@ -106,7 +106,20 @@ export function Overview() {
         </Reveal>
       )}
 
-      <Reveal index={4}><Stack gap="md">
+      {(findings || healthFailed) && (
+        <Reveal index={4}><Stack gap="sm">
+          <Title order={2}>Needs a look</Title>
+          <NeedsLook items={items} unchecked={findings === null} onOpen={(i) => go(i.screen, i.focus)} onAll={() => go("health")} />
+        </Stack></Reveal>
+      )}
+
+      {games.length > 0 && (
+        <Reveal index={6}><Stack gap="sm">
+          <Title order={2}>Your games</Title>
+          <GamesStrip games={games} onOpen={() => go("profiles")} />
+        </Stack></Reveal>
+      )}
+      <Reveal index={8}><Stack gap="md">
         <Title order={2}>Right now</Title>
         <Group gap={56}>
           <Metric value={now.cpuTemp == null ? null : toUnit(now.cpuTemp, unit)} decimals={0} unit={unitLabel(unit)} label="CPU temperature" />
@@ -137,16 +150,8 @@ export function Overview() {
         </Collapse>
       </Stack></Reveal>
 
-      <Reveal index={6}><Stack gap="sm">
-        <Title order={2}>Quick actions</Title>
-        <Group gap="sm">
-          <Button variant="default" onClick={() => go("health")}>Run health check</Button>
-          <Button variant="default" onClick={restorePoint} loading={busy}>Create restore point</Button>
-        </Group>
-      </Stack></Reveal>
-
       {recent.length > 0 && (
-        <Reveal index={8}><Stack gap="md">
+        <Reveal index={10}><Stack gap="md">
           <Group justify="space-between">
             <Title order={2}>Recent changes</Title>
             <Anchor size="sm" component="button" onClick={() => go("restore")}>All changes and restore points</Anchor>
@@ -165,12 +170,6 @@ export function Overview() {
         </Stack></Reveal>
       )}
 
-      {games.length > 0 && (
-        <Reveal index={10}><Stack gap="sm">
-          <Title order={2}>Your games</Title>
-          <GamesStrip games={games} onOpen={() => go("profiles")} />
-        </Stack></Reveal>
-      )}
     </Stack>
   )
 }
