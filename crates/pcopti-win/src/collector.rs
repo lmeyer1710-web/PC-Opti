@@ -12,9 +12,20 @@ pub const LIMIT_SECS: u64 = 300;
 
 static CANCEL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// Stops a scan that is running. The script is killed and its folder deleted; it had changed nothing.
+/// The file the running script watches. Its appearing means "stop now, keep what you have".
+static CANCEL_FILE: std::sync::Mutex<Option<std::path::PathBuf>> = std::sync::Mutex::new(None);
+
+/// After a cancel, how long the script gets to finish cleanly before it is killed.
+pub const CANCEL_GRACE_SECS: u64 = 15;
+
+/// Stops a scan that is running. The script keeps what it has read, marks the rest as cancelled and exits, and the
+/// facts come back labelled partial. If it does not exit in `CANCEL_GRACE_SECS`, it is killed and the scan is an error.
+/// Nothing is changed on the PC either way.
 pub fn cancel() {
     CANCEL.store(true, std::sync::atomic::Ordering::SeqCst);
+    if let Some(p) = CANCEL_FILE.lock().ok().and_then(|g| g.clone()) {
+        let _ = std::fs::write(p, b"stop");
+    }
 }
 
 pub struct Collected {
@@ -53,6 +64,9 @@ pub fn collect() -> Result<Collected, String> {
     let dir = base.join(format!("run-{}", std::process::id()));
     std::fs::create_dir_all(&dir).map_err(|e| format!("Could not create {}: {e}", dir.display()))?;
     let result = run_in(&dir);
+    if let Ok(mut g) = CANCEL_FILE.lock() {
+        *g = None;
+    }
     let _ = std::fs::remove_dir_all(&base);
     return result;
 
@@ -63,11 +77,20 @@ pub fn collect() -> Result<Collected, String> {
         bytes.extend_from_slice(SCRIPT.as_bytes());
         std::fs::write(&script, bytes).map_err(|e| format!("Could not write the scan script: {e}"))?;
         let (facts, aliases) = (dir.join("facts.json"), dir.join("facts.aliases.json"));
+        let cancel_file = dir.join("cancel.flag");
+        if let Ok(mut g) = CANCEL_FILE.lock() {
+            *g = Some(cancel_file.clone());
+        }
+        // A cancel that came in before the file was known still counts.
+        if CANCEL.load(std::sync::atomic::Ordering::SeqCst) {
+            let _ = std::fs::write(&cancel_file, b"stop");
+        }
         let mut child = Command::new("powershell.exe")
             .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File"])
             .arg(&script)
             .arg("-OutFile").arg(&facts)
             .arg("-AliasFile").arg(&aliases)
+            .arg("-CancelFile").arg(&cancel_file)
             .creation_flags(CREATE_NO_WINDOW)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -78,10 +101,12 @@ pub fn collect() -> Result<Collected, String> {
         let out_t = std::thread::spawn(move || { let mut b = Vec::new(); let _ = so.read_to_end(&mut b); b });
         let err_t = std::thread::spawn(move || { let mut b = Vec::new(); let _ = se.read_to_end(&mut b); b });
         let start = Instant::now();
+        let mut cancelled_at: Option<Instant> = None;
         let status = loop {
             match child.try_wait().map_err(|e| e.to_string())? {
                 Some(st) => break st,
-                None if CANCEL.load(std::sync::atomic::Ordering::SeqCst) => {
+                None if CANCEL.load(std::sync::atomic::Ordering::SeqCst) && cancelled_at.get_or_insert_with(Instant::now).elapsed() > Duration::from_secs(CANCEL_GRACE_SECS) => {
+                    // It did not stop by itself: no partial result, and nothing was changed.
                     let _ = child.kill();
                     let _ = child.wait();
                     return Err("The scan was cancelled. Nothing was changed.".into());
@@ -129,6 +154,16 @@ mod tests {
         assert!(s.contains("$TotalBudgetSeconds"));
         assert!(s.contains("state = 'skipped'"), "a collector that never started is listed, not dropped");
         assert!(s.contains("[Math]::Min($CollectorTimeoutSeconds, $left)"), "no collector may run past the budget");
+    }
+
+    #[test]
+    fn the_script_stops_cleanly_when_the_cancel_file_appears_and_labels_the_result_partial() {
+        let s = SCRIPT;
+        assert!(s.contains("$CancelFile"));
+        assert!(s.contains("state = 'cancelled'"), "collectors that did not run are listed as cancelled");
+        assert!(s.contains("partial = $cancelled"), "the facts file says it is partial");
+        assert!(s.contains("WaitOne(200)"), "a cancel is noticed while a collector is running");
+        assert!(super::CANCEL_GRACE_SECS >= 5 && super::CANCEL_GRACE_SECS < super::LIMIT_SECS);
     }
 
     #[test]

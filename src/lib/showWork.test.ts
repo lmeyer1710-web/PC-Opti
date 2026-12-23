@@ -20,4 +20,11 @@ describe("workLines", () => {
       "Last crash: Kernel power · happened 2026-12-20 03:10 · read 2026-12-22 09:00",
     ])
   })
+  it("says how well the rule is supported, in words, after the rule", () => {
+    const base = { rule: "r", trigger: "t", facts: [] }
+    expect(workLines({ ...base, evidenceTier: "documented" })[1]).toMatch(/^Evidence: Documented/)
+    expect(workLines({ ...base, evidenceTier: "measured" })[1]).toMatch(/^Evidence: Measured/)
+    expect(workLines({ ...base, evidenceTier: "anecdote" })[1]).toMatch(/information only/)
+    expect(workLines({ ...base, evidenceTier: "" })).toEqual(["Rule: r", "Set off by: t"])
+  })
 })
