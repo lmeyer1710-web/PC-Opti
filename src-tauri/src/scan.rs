@@ -78,6 +78,13 @@ impl Drop for Guard {
     }
 }
 
+/// What the person can do about a finding: a few plain steps with Microsoft pages, or "No known safe fix.". Written by
+/// hand; nothing here comes from the AI and nothing is a command.
+#[tauri::command]
+pub fn scan_advice(rule: String) -> Option<scan::advice::AdviceView> {
+    scan::advice::advice_for(&rule)
+}
+
 /// Runs every collector step once and reports, for each, whether it worked, was not measured or failed, and how long it
 /// took. Nothing is judged, applied, sent or saved: it exists so the first run on a real PC shows in one place what the
 /// collector could and could not read. The text is redacted and safe to paste into a message.
