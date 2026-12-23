@@ -86,11 +86,8 @@ fn timings_path() -> std::path::PathBuf {
 /// A write failure is ignored: timings are a convenience.
 fn record_timings(t: &scan::SelfTest) {
     let doc = serde_json::json!({"at": pcopti_core::scan::fmt_time(now_secs()), "selfTest": t});
-    let path = timings_path();
-    if let Some(dir) = path.parent() {
-        let _ = std::fs::create_dir_all(dir);
-    }
-    let _ = std::fs::write(path, serde_json::to_string(&doc).unwrap_or_default());
+    // The shared atomic writer (temp file, flush, rename), so a crash never leaves half a file.
+    let _ = pcopti_core::atomic::write(&timings_path(), serde_json::to_string(&doc).unwrap_or_default().as_bytes());
 }
 
 /// The step timings of the latest scan (`{at, selfTest}`), or nothing if no scan has run yet.
