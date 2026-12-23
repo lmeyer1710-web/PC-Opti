@@ -261,12 +261,7 @@ pub fn scan_get_level() -> &'static str {
 pub fn scan_set_level(level: String) -> Result<(), String> {
     let l = Level::parse(&level).ok_or("Not one of the choices.")?;
     let path = settings_path();
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    }
-    let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, serde_json::json!({ "level": l.name() }).to_string()).map_err(|e| e.to_string())?;
-    std::fs::rename(&tmp, path).map_err(|e| e.to_string())
+    pcopti_core::atomic::write(&path, serde_json::json!({ "level": l.name() }).to_string().as_bytes())
 }
 
 #[derive(Serialize)]
@@ -410,6 +405,13 @@ pub async fn scan_left_alone() -> Result<Vec<LeftAlone>, String> {
 }
 
 // ---------------------------------------------------------------- support report and crash groups
+
+/// The view of the last scan, if there is one. Used by the data export.
+pub(crate) fn last_view() -> Option<ScanReportView> {
+    let s = SESSION.lock().ok()?;
+    let s = s.as_ref()?;
+    Some(scan::view(&s.file, &s.report, s.input.as_ref(), s.now, String::new()))
+}
 
 /// Builds the redacted report from the last scan. Used for the preview and again, from scratch, when it is saved.
 fn build_support_report() -> Result<String, String> {

@@ -19,6 +19,8 @@ mod report_export;
 mod ignore;
 mod support;
 mod view;
+#[cfg(test)]
+mod wording;
 
 pub use fact::{parse_time, Fact, FactFile, FactState, Facts, Privacy, Record, Time};
 pub use ai_input::{build_input, fmt_time, AiInput, Catalog, CatalogItem};
@@ -30,6 +32,7 @@ pub use self_test::{summarize as self_test, SelfTest, SelfTestStep};
 pub use report_export::{html as report_html, markdown as report_markdown};
 pub use ignore::{Applied, IgnoreList, Ignored, IgnoredView, ReappearedView};
 pub use support::{redact, redact_with, support_report};
+pub use support::clean as redact_text;
 
 #[cfg(test)]
 mod tests;
