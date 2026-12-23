@@ -56,6 +56,15 @@ jobs:
           done <<< "$files"
           echo "ui=$ui" >> "$GITHUB_OUTPUT"; echo "rust=$rust" >> "$GITHUB_OUTPUT"
 
+  rule-tables:
+    # Seconds, no build: a scan rule must be in the severity, evidence, advice and report-text tables. Shows a
+    # merge-order race (one PR adds a rule while another changes the tables) on the pull request, not on main.
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - run: node scripts/check-rule-tables.mjs
+
   ui:
     needs: changes
     if: needs.changes.outputs.ui == 'true'
