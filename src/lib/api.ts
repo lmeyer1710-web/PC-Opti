@@ -2,6 +2,7 @@
 // returns realistic mock data; the Tauri build will route the same calls to Rust
 // commands (registry, services, power plans, NVAPI) later.
 
+import { sampleHistory, type TweakChange } from "@/lib/tweakHistory"
 import { sampleComparison, type Comparison } from "@/lib/scanCompare"
 import { sampleUnlogged, type UnloggedValue } from "@/lib/unlogged"
 import { sampleCrashes, type CrashGroup } from "@/lib/crashes"
@@ -935,6 +936,8 @@ export const api = {
     await wait(400)
   },
 
+  /** The change log grouped by action. The browser shows a labelled sample. */
+  async getTweakHistory(): Promise<TweakChange[]> { return isTauri() ? call<TweakChange[]>("get_tweak_history") : sampleHistory.map((c) => ({ ...c, values: c.values.map((v) => ({ ...v })) })) },
   async getLog(): Promise<LogEntry[]> {
     if (isTauri()) return call<LogEntry[]>("get_log")
     return log.map((l) => ({ ...l })) },
