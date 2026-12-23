@@ -8,6 +8,7 @@ mod bench;
 mod game_tools;
 mod history;
 mod monitors;
+mod readiness;
 mod saves;
 mod tray;
 mod scan;
@@ -884,7 +885,7 @@ pub fn run() {
             history::get_timeline, history::data_export_text, history::data_export_save, history::get_whats_new, history::get_since_fine, history::get_reset_tweaks, history::get_history_snapshots, history::compare_scans, history::mark_fine, history::clear_fine,
             app_version,
             get_settings_shortcuts, open_settings_page,
-            alerts::get_alerts, alerts::dismiss_alert, alerts::snooze_alert,
+            alerts::get_alerts, readiness::get_game_readiness, alerts::dismiss_alert, alerts::snooze_alert,
             get_data_sizes, preview_trim, trim_old_data,
             get_gpu_preferences,
             tray::get_tray_enabled, tray::set_tray_enabled, tray::set_tray_status,

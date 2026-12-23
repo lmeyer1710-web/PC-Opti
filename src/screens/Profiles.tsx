@@ -2,6 +2,7 @@ import { day } from "@/lib/format"
 import { useEffect, useState } from "react"
 import { Avatar, Button, Grid, Group, NavLink, Stack, Switch, Text, Title } from "@mantine/core"
 import { CrashCards } from "@/components/CrashCards"
+import { GameReadinessSection } from "@/components/GameReadinessSection"
 import { GameSavesSection } from "@/components/GameSavesSection"
 import { GameToolsSection } from "@/components/GameToolsSection"
 import { GameUpgradeSection } from "@/components/GameUpgradeSection"
@@ -147,6 +148,10 @@ export function Profiles() {
               </Group>
               {launchError && <Text size="sm" c="red">{launchError}</Text>}
               <CrashCards groups={gameCrashes} sample={!isTauri()} title="Last crash" order={3} />
+              <Stack gap="sm">
+                <Title order={3}>Readiness</Title>
+                <GameReadinessSection gameId={game.id} />
+              </Stack>
               <Stack gap="sm"><Title order={3}>Profile</Title>
               <Switch label="Use a profile for this game" checked={active} onChange={(e) => setActive(e.currentTarget.checked)} />
               {groups.filter(({ key }) => key !== "registry" || Object.keys(draft.registry).length > 0).map(({ key, label, live }) => (
