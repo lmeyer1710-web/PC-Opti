@@ -60,6 +60,31 @@ pub struct FactFile {
     #[serde(default)]
     pub synthetic: bool,
     pub facts: Vec<Fact>,
+    /// One entry per collector, including the ones that failed. Old files have none.
+    #[serde(default)]
+    pub collectors: Vec<CollectorStatus>,
+}
+
+/// How one collector finished. A collector that is not `ok` leaves its facts missing: they were not measured.
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct CollectorStatus {
+    #[serde(default)]
+    pub id: String,
+    /// `ok`, `error`, `timeout` or `skipped` (the scan ran out of time before it started).
+    #[serde(default)]
+    pub state: String,
+    /// Fact ids it should write; a trailing `*` matches the rest of the name.
+    #[serde(default)]
+    pub owns: Vec<String>,
+}
+
+impl CollectorStatus {
+    fn owns_id(&self, id: &str) -> bool {
+        self.owns.iter().any(|o| match o.strip_suffix('*') {
+            Some(prefix) => id.starts_with(prefix),
+            None => o == id,
+        })
+    }
 }
 
 /// Seconds since 1970-01-01 UTC.
@@ -99,6 +124,7 @@ pub struct Record {
 pub struct Facts<'a> {
     by_id: HashMap<&'a str, &'a Fact>,
     pub now: Time,
+    collectors: &'a [CollectorStatus],
     /// Ids that were looked up with `get` (and so with `value`, `records` and the rest). Lets a test see which
     /// facts the rules really read.
     touched: std::cell::RefCell<std::collections::BTreeSet<&'a str>>,
@@ -106,7 +132,12 @@ pub struct Facts<'a> {
 
 impl<'a> Facts<'a> {
     pub fn new(file: &'a FactFile, now: Time) -> Facts<'a> {
-        Facts { by_id: file.facts.iter().map(|f| (f.id.as_str(), f)).collect(), now, touched: Default::default() }
+        Facts { by_id: file.facts.iter().map(|f| (f.id.as_str(), f)).collect(), now, collectors: &file.collectors, touched: Default::default() }
+    }
+
+    /// How the collector that owns this fact finished, if it did not finish `ok`: `timeout`, `skipped` or `error`.
+    pub fn collector_problem(&self, id: &str) -> Option<&str> {
+        self.collectors.iter().find(|c| !c.state.is_empty() && c.state != "ok" && c.owns_id(id)).map(|c| c.state.as_str())
     }
 
     pub fn get(&self, id: &str) -> Option<&'a Fact> {
@@ -176,23 +207,29 @@ impl<'a> Facts<'a> {
         self.get(id).is_some_and(|f| f.state.is_read())
     }
 
+    /// One event of a group fact by its position, if it is inside the `days` window. Reads that one event, so a
+    /// finding that cites thousands of events does not parse the whole group once for each.
+    pub fn record(&self, id: &str, index: usize, days: i64) -> Option<Record> {
+        let r = self.value(id)?.get("records")?.as_array()?.get(index)?;
+        self.parse_record(r, index, days)
+    }
+
+    fn parse_record(&self, r: &serde_json::Value, index: usize, days: i64) -> Option<Record> {
+        let at = parse_time(r.get("at")?.as_str()?)?;
+        // Older than the window, or dated in the future (a wrong clock): not evidence. A few minutes of slack
+        // covers a clock that is slightly ahead of the one judging the scan.
+        if self.now - at > days * 86_400 || at - self.now > 5 * 60 {
+            return None;
+        }
+        let data = r.get("data").and_then(|d| d.as_object()).map(|o| o.iter().filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string()))).collect()).unwrap_or_default();
+        Some(Record { at, data, index })
+    }
+
     /// The events of a group fact from the last `days` days, newest first, with their positions.
     /// A fact that was not read has no events here; check [`Facts::is_read`] before relying on "none".
     pub fn records(&self, id: &str, days: i64) -> Vec<Record> {
         let Some(list) = self.value(id).and_then(|v| v.get("records")).and_then(|r| r.as_array()) else { return vec![] };
-        list.iter()
-            .enumerate()
-            .filter_map(|(index, r)| {
-                let at = parse_time(r.get("at")?.as_str()?)?;
-                // Older than the window, or dated in the future (a wrong clock): not evidence. A few minutes of slack
-                // covers a clock that is slightly ahead of the one judging the scan.
-                if self.now - at > days * 86_400 || at - self.now > 5 * 60 {
-                    return None;
-                }
-                let data = r.get("data").and_then(|d| d.as_object()).map(|o| o.iter().filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string()))).collect()).unwrap_or_default();
-                Some(Record { at, data, index })
-            })
-            .collect()
+        list.iter().enumerate().filter_map(|(index, r)| self.parse_record(r, index, days)).collect()
     }
 }
 
