@@ -1,6 +1,8 @@
+import { SelfCheck } from "@/components/SelfCheck"
 import { setTempUnit, type TempUnit } from "@/lib/units"
 import { useEffect, useRef, useState } from "react"
 import { Button, Divider, Group, List, Modal, NativeSelect, NumberInput, PasswordInput, SegmentedControl, Stack, Switch, Text, Title } from "@mantine/core"
+import { CollectorCheck } from "@/components/CollectorCheck"
 import { DataExportDialog } from "@/components/DataExportDialog"
 import { PageHeader } from "@/components/PageHeader"
 import { SettingRow } from "@/components/SettingRow"
@@ -155,6 +157,10 @@ export function SettingsScreen() {
             </Text>
           )}
         </SettingRow>
+        <Divider />
+        <SettingRow label="What Lathe can read" hint="Runs each scan step once and lists what it could and could not read on this PC. Nothing is changed, sent or saved.">
+          <CollectorCheck run={api.scanSelfTest} />
+        </SettingRow>
         {isTauri() && (
           <>
             <Divider />
@@ -180,6 +186,7 @@ export function SettingsScreen() {
           </Group>
         </Stack>
       </Modal>
+      <SelfCheck />
       <Modal opened={!!left} onClose={() => setLeft(null)} title={<Text fw={600}>Settings Lathe leaves alone</Text>}>
         {left?.length ? <List size="sm" spacing="xs">{left.map((l) => <List.Item key={l.id}>{l.title}</List.Item>)}</List> : <Text size="sm" c="dimmed">Nothing yet. A fix you undo is added here, and Lathe will not apply it by itself again.</Text>}
       </Modal>
