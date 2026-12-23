@@ -1,16 +1,17 @@
 // Block City: a tiny third-person voxel city that doubles as Lathe's graphics stress test. You can walk about, get into
 // cars and drive, while the load level keeps the graphics card busy. Nothing here touches the network or the disk.
 import {
-  DataTexture, DirectionalLight, Fog, Group, HemisphereLight, LinearFilter, Mesh, MeshLambertMaterial,
+  DataTexture, DirectionalLight, Fog, Group, HemisphereLight, LinearFilter,
   PCFSoftShadowMap, PerspectiveCamera, RGBAFormat, Scene, SRGBColorSpace, WebGLRenderer,
 } from "three"
 import { generateCity, KIND, SIZE } from "./city"
-import { buildScenery, cube as scenery_cube, textureFor } from "./scenery"
+import { buildScenery } from "./scenery"
 import { createDemo, type Demo } from "./demo"
 import { PassRecorder, type RunResult } from "./passes"
 import { stopReason } from "./safety"
 import { createEffects } from "./post"
 import { skyAt } from "./sky"
+import { CAR_KINDS, carModel, personModel } from "./art"
 import { LoadController, MAX_LEVEL, settingsFor } from "./load"
 import { World } from "./player"
 import { stressStore } from "./state"
@@ -74,7 +75,6 @@ scene.background = skyTexture
 
 const scenery = buildScenery(scene, city, 1)
 const effects = createEffects(renderer, scene, camera)
-const cube = scenery_cube
 
 /** A time of day from 0 to 1, from the address (?time=0.5) or starting at mid-morning. The day runs about four minutes. */
 const fixedTime = params.get("time")
@@ -97,44 +97,19 @@ function applySky(t: number) {
   return k
 }
 
-const paint = textureFor("carPaint", 1)
-function voxelCar(color: number) {
-  const g = new Group()
-  const part = (w: number, h: number, d: number, x: number, y: number, z: number, mat: MeshLambertMaterial) => {
-    const m = new Mesh(cube, mat)
-    m.scale.set(w, h, d); m.position.set(x, y, z); m.castShadow = true; g.add(m)
-  }
-  const body = new MeshLambertMaterial({ color, map: paint })
-  part(2.2, 0.7, 1.1, 0, 0.55, 0, body)
-  part(1.1, 0.55, 0.95, -0.15, 1.17, 0, new MeshLambertMaterial({ color: 0x9fc4d8, map: textureFor("glass", 1) }))
-  for (const sx of [-0.7, 0.7]) for (const sz of [-0.5, 0.5]) part(0.5, 0.5, 0.2, sx, 0.25, sz * 1.1, new MeshLambertMaterial({ color: 0x15171a }))
-  for (const sz of [-0.38, 0.38]) {
-    part(0.06, 0.16, 0.22, 1.1, 0.6, sz, new MeshLambertMaterial({ color: 0xfff3c4, emissive: 0xfff3c4, emissiveIntensity: 0.6 }))
-    part(0.06, 0.16, 0.22, -1.1, 0.6, sz, new MeshLambertMaterial({ color: 0xc0392b, emissive: 0xc0392b, emissiveIntensity: 0.5 }))
-  }
-  return g
-}
+// The models live in art.ts. A car's size is picked from its colour, so a car keeps its look.
+function voxelCar(color: number) { return carModel(CAR_KINDS[color % CAR_KINDS.length], color) }
 
 const JACKETS = [0xf2c94c, 0x6b7280, 0x4a5568, 0x7fae8a, 0xb06a6a, 0x6f8fb5]
-function voxelPerson(jacket = 0xf2c94c) {
-  const g = new Group()
-  const part = (w: number, h: number, d: number, x: number, y: number, col: number) => {
-    const m = new Mesh(cube, new MeshLambertMaterial({ color: col }))
-    m.scale.set(w, h, d); m.position.set(x, y, 0); m.castShadow = true; g.add(m)
-  }
-  part(0.5, 0.8, 0.35, 0, 0.4, 0x2d4a7a)
-  part(0.6, 0.8, 0.4, 0, 1.2, jacket)
-  part(0.45, 0.45, 0.45, 0, 1.85, 0xe6b894)
-  return g
-}
+function voxelPerson(jacket = 0xf2c94c, tone = 0, player = false) { return personModel(tone, { player, clothes: jacket }) }
 
 const carViews = new Map<number, Group>()
 const parkedViews: Group[] = []
 const driven = new Group()
 let drivenColor = -1
-const person = voxelPerson()
+const person = voxelPerson(0xf5c518, 0, true)
 scene.add(person, driven)
-const pedViews = peds.people.map((p) => { const v = voxelPerson(JACKETS[(p.tone + 1) % JACKETS.length]); scene.add(v); return v })
+const pedViews = peds.people.map((p) => { const v = voxelPerson(JACKETS[(p.tone + 1) % JACKETS.length], p.tone); scene.add(v); return v })
 
 function place(g: Group, x: number, y: number, angle: number) {
   g.position.set(x, 0, y)
