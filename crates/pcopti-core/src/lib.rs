@@ -4,6 +4,7 @@
 //! Nothing here touches Windows. The registry is reached through the [`Registry`]
 //! trait; the app implements it with the real registry and the tests with memory.
 
+pub mod game_readiness;
 pub mod drivelat;
 pub mod app_error;
 pub mod availability;
@@ -20,6 +21,7 @@ pub mod netlog;
 pub mod power_plan;
 pub mod radar;
 pub mod radar_view;
+pub mod pagefile;
 pub mod parse;
 pub mod registry;
 pub mod restore_frequency;
@@ -55,6 +57,7 @@ mod repair_tests_extra;
 mod repair_tests_crash;
 
 #[cfg(test)]
+mod registry_tests;
 mod path_audit;
 
 #[cfg(test)]
