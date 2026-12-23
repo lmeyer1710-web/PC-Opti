@@ -11,9 +11,41 @@ export interface CaptureMetric {
   values: number[]
 }
 
+/** What the PC was doing when a capture was taken (the Rust `Conditions`). Every field can be missing. */
+export interface CaptureConditions {
+  powerSource?: "ac" | "battery" | null
+  plan?: string | null
+  batteryPercent?: number | null
+  backgroundCpuPct?: number | null
+}
+
 export interface CaptureLike {
   metrics: CaptureMetric[]
+  conditions?: CaptureConditions | null
 }
+
+/** Background processor load that differs by at least this many points counts as different conditions. */
+export const LOAD_GAP = 15
+/** On battery, a charge that differs by at least this many points counts as different conditions. */
+export const BATTERY_GAP = 30
+
+/**
+ * How two captures' conditions differ, in plain words, or an empty list. Only conditions known on both sides are
+ * compared: an unknown one is never read as "the same" and never as "different".
+ */
+export function conditionsDiffer(a?: CaptureConditions | null, b?: CaptureConditions | null): string[] {
+  if (!a || !b) return []
+  const out: string[] = []
+  if (a.powerSource && b.powerSource && a.powerSource !== b.powerSource) out.push("one ran plugged in and the other on battery")
+  if (a.plan && b.plan && a.plan.trim().toLowerCase() !== b.plan.trim().toLowerCase()) out.push("the power plan was different")
+  const onBattery = a.powerSource === "battery" && b.powerSource === "battery"
+  if (onBattery && typeof a.batteryPercent === "number" && typeof b.batteryPercent === "number" && Math.abs(a.batteryPercent - b.batteryPercent) >= BATTERY_GAP) out.push("the battery charge was very different")
+  if (typeof a.backgroundCpuPct === "number" && typeof b.backgroundCpuPct === "number" && Math.abs(a.backgroundCpuPct - b.backgroundCpuPct) >= LOAD_GAP) out.push("other programs were using a different amount of the processor")
+  return out
+}
+
+/** A verdict from verdict.ts, or "conditions-differ" when the two captures cannot fairly be compared. */
+export type JudgementVerdict = Verdict | "conditions-differ"
 
 export interface MetricVerdict {
   id: string
@@ -24,9 +56,13 @@ export interface MetricVerdict {
 }
 
 export interface CaptureJudgement {
-  verdict: Verdict
+  verdict: JudgementVerdict
   metrics: MetricVerdict[]
   text: string
+  /** How the conditions differed (empty unless verdict is "conditions-differ"). */
+  conditionsDiffered: string[]
+  /** True when either capture has no recorded conditions, so they could not be checked. */
+  conditionsUnknown: boolean
 }
 
 const sign = (n: number) => (n >= 0 ? "+" : "−")
@@ -44,6 +80,13 @@ export function judgeCapture(before: CaptureLike, after: CaptureLike): CaptureJu
     out.push({ id: b.id, label: b.label, unit: b.unit, result, verdict })
   }
   if (!out.length) return null
+  const conditionsUnknown = !before.conditions || !after.conditions
+  const differed = conditionsDiffer(before.conditions, after.conditions)
+  if (differed.length) {
+    // No numbers: a change measured under different conditions says nothing about the tweak.
+    const text = `Conditions differed: ${differed.join("; ")}. Lathe does not compare these two runs. Run both again under the same conditions.`
+    return { verdict: "conditions-differ", metrics: [], text, conditionsDiffered: differed, conditionsUnknown }
+  }
   const up = out.filter((m) => m.verdict === "better")
   const down = out.filter((m) => m.verdict === "worse")
   const verdict: Verdict = out.every((m) => m.verdict === "need-repeat") ? "need-repeat" : up.length && down.length ? "mixed" : up.length ? "better" : down.length ? "worse" : "no-change"
@@ -59,5 +102,5 @@ export function judgeCapture(before: CaptureLike, after: CaptureLike): CaptureJu
           : verdict === "worse"
             ? `Measurably slower: ${list(down)}, more than noise.${tail}`
             : `Mixed: faster in ${list(up)}, slower in ${list(down)}, each more than noise.${tail}`
-  return { verdict, metrics: out, text }
+  return { verdict, metrics: out, text, conditionsDiffered: [], conditionsUnknown }
 }
