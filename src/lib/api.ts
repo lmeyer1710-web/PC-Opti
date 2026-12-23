@@ -1017,6 +1017,7 @@ export const api = {
   async getPendingRestart(): Promise<PendingRestart | null> {
     if (isTauri()) return call<PendingRestart>("get_pending_restart")
     return null
+  },
   /** Ignores one finding of the last scan, with a reason and an optional "YYYY-MM-DD" to look again. Desktop app only. */
   async ignoreFinding(id: string, reason: string, revisitOn: string | null): Promise<void> {
     if (!isTauri()) throw new Error("Ignoring a finding is saved by the desktop app.")
