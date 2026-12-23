@@ -18,6 +18,7 @@ mod fact;
 pub mod known_issues;
 mod rules;
 mod evidence;
+mod fixture_report;
 mod severity;
 mod self_test;
 mod report_export;
@@ -39,6 +40,7 @@ pub use view::{catalog, finding_title, manual_steps, opinions, view, CatalogItem
 pub use crashes::{app_crash_groups, app_problem_timeline, CrashGroup, ProblemDay};
 pub use rules::{evaluate, evaluate_touching, Finding, Report};
 pub use severity::severity_of;
+pub use fixture_report::fixture_report;
 pub use self_test::{summarize as self_test, SelfTest, SelfTestStep};
 pub use report_export::{html as report_html, markdown as report_markdown};
 pub use ignore::{Applied, IgnoreList, Ignored, IgnoredView, ReappearedView};
