@@ -950,6 +950,16 @@ export const api = {
   async getLog(): Promise<LogEntry[]> {
     if (isTauri()) return call<LogEntry[]>("get_log")
     return log.map((l) => ({ ...l })) },
+  /** The fuller scan report as text, `md` (Markdown) or `html`, without names or addresses. Desktop app only; it is built from the last scan. */
+  async scanReportText(format: "md" | "html"): Promise<string> {
+    if (!isTauri()) throw new Error("The report is built by the desktop app, from a real scan.")
+    return call<string>("scan_report_text", { format })
+  },
+  /** Saves that report into Downloads and returns where. Nothing is uploaded. */
+  async scanReportSave(format: "md" | "html"): Promise<string> {
+    if (!isTauri()) throw new Error("The report is saved by the desktop app.")
+    return call<string>("scan_report_save", { format })
+  },
   /** Programs that start with Windows. The browser shows labelled samples. */
   async getStartupItems(): Promise<StartupList> { return isTauri() ? call<StartupList>("get_startup_items") : structuredClone(startupState) },
   /** Switches one startup entry on or off without deleting it. Returns false when it was already in that state. */
