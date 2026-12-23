@@ -1040,6 +1040,7 @@ export const api = {
   /** Whether Microsoft still supports this PC's version of Windows, from the last scan. `null` in the browser or when there is nothing to say. */
   async getWindowsSupport(): Promise<SupportCard | null> {
     if (isTauri()) return call<SupportCard | null>("scan_windows_support")
+    return null
   },
   /** Whether Windows is waiting for a restart, and why. Read-only. `null` in the browser: there is no PC to ask. */
   async getPendingRestart(): Promise<PendingRestart | null> {
