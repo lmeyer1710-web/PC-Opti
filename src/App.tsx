@@ -14,8 +14,11 @@ const Benchmarks = lazy(() => import("@/screens/Benchmarks").then((m) => ({ defa
 const Fans = lazy(() => import("@/screens/Fans").then((m) => ({ default: m.Fans })))
 const Profiles = lazy(() => import("@/screens/Profiles").then((m) => ({ default: m.Profiles })))
 const RestoreLog = lazy(() => import("@/screens/RestoreLog").then((m) => ({ default: m.RestoreLog })))
+const MouseTest = lazy(() => import("@/screens/MouseTest").then((m) => ({ default: m.MouseTest })))
 const SettingsScreen = lazy(() => import("@/screens/Settings").then((m) => ({ default: m.SettingsScreen })))
 const Sonar = lazy(() => import("@/screens/Sonar").then((m) => ({ default: m.Sonar })))
+const FramePacing = lazy(() => import("@/screens/FramePacing").then((m) => ({ default: m.FramePacing })))
+const Monitors = lazy(() => import("@/screens/Monitors").then((m) => ({ default: m.Monitors })))
 const Radar = lazy(() => import("@/screens/Radar").then((m) => ({ default: m.Radar })))
 
 const screens: { id: ScreenId; label: string; el: React.ComponentType }[] = [
@@ -26,13 +29,16 @@ const screens: { id: ScreenId; label: string; el: React.ComponentType }[] = [
   { id: "fans", label: "Fans", el: Fans },
   { id: "radar", label: "Wi-Fi radar", el: Radar },
   { id: "sonar", label: "Desk sonar", el: Sonar },
+  { id: "mouse", label: "Mouse test", el: MouseTest },
+  { id: "monitors", label: "Monitors", el: Monitors },
+  { id: "pacing", label: "Frame pacing", el: FramePacing },
   { id: "profiles", label: "Games", el: Profiles },
   { id: "restore", label: "Restore & log", el: RestoreLog },
   { id: "settings", label: "Settings", el: SettingsScreen },
 ]
 
 // Grouped by job: check, tune, measure, then the app itself.
-const groups: ScreenId[][] = [["overview", "profiles"], ["health", "radar", "sonar", "benchmarks"], ["optimizations", "fans"], ["restore", "settings"]]
+const groups: ScreenId[][] = [["overview", "profiles"], ["health", "radar", "sonar", "mouse", "monitors", "pacing", "benchmarks"], ["optimizations", "fans"], ["restore", "settings"]]
 
 const fromHash = (): ScreenId => {
   const raw = window.location.hash.replace("#/", "").split("?")[0]

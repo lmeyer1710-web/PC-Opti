@@ -13,8 +13,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: installer-${{ github.ref }}
-  cancel-in-progress: true
+  # Pull requests replace their own running build; a push to main or a release branch is never cancelled.
+  group: installer-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build-and-smoke-test:
@@ -30,6 +31,7 @@ jobs:
           toolchain: stable
       - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
           workspaces: src-tauri -> target
       - run: npm ci
       - name: Build installers
@@ -45,19 +47,23 @@ jobs:
             Where-Object { $_.Name -notmatch 'uninstall' } | Select-Object -First 1
           if (-not $app) { throw "Installed app .exe not found" }
           Write-Host "Installed: $($app.FullName)"
+          $paintFile = Join-Path $env:RUNNER_TEMP 'lathe-first-paint.txt'
+          Remove-Item $paintFile -ErrorAction SilentlyContinue
+          $env:LATHE_STARTUP_REPORT = $paintFile
           $p = Start-Process $app.FullName -PassThru
           # Startup: how long until the window exists and until the web view has started. Reported, not enforced:
           # the first runs set the baseline.
           $clock = [Diagnostics.Stopwatch]::StartNew()
-          $windowMs = $null; $viewMs = $null
+          $windowMs = $null; $viewMs = $null; $paintMs = $null
           while ($clock.Elapsed.TotalSeconds -lt 20) {
             $p.Refresh()
             if ($null -eq $windowMs -and $p.MainWindowHandle -ne 0) { $windowMs = [int]$clock.ElapsedMilliseconds }
             if ($null -eq $viewMs -and (Get-CimInstance Win32_Process -Filter "ParentProcessId=$($p.Id)" | Where-Object { $_.Name -eq 'msedgewebview2.exe' })) { $viewMs = [int]$clock.ElapsedMilliseconds }
-            if ($null -ne $windowMs -and $null -ne $viewMs) { break }
+            if ($null -eq $paintMs -and (Test-Path $paintFile)) { $paintMs = [int]$clock.ElapsedMilliseconds }
+            if ($null -ne $windowMs -and $null -ne $viewMs -and $null -ne $paintMs) { break }
             Start-Sleep -Milliseconds 250
           }
-          $startup = "Startup: window after $(if ($null -ne $windowMs) { "$windowMs ms" } else { 'not seen in 20 s' }), web view process after $(if ($null -ne $viewMs) { "$viewMs ms" } else { 'not seen in 20 s' })"
+          $startup = "Startup: window after $(if ($null -ne $windowMs) { "$windowMs ms" } else { 'not seen in 20 s' }), web view process after $(if ($null -ne $viewMs) { "$viewMs ms" } else { 'not seen in 20 s' }), first paint after $(if ($null -ne $paintMs) { "$paintMs ms" } else { 'not seen in 20 s' })"
           Write-Host $startup
           Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value "### Lathe startup`n$startup"
           if ($clock.Elapsed.TotalSeconds -lt 20) { Start-Sleep -Seconds (20 - [int]$clock.Elapsed.TotalSeconds) }
@@ -66,6 +72,27 @@ jobs:
           # Idle cost: the app and its web view, measured while it sits on the Overview screen.
           & "$env:GITHUB_WORKSPACE\scripts\idle-cost.ps1" -RootPid $p.Id
           Stop-Process -Id $p.Id -Force
+          # Second launch, to tell a cold first start (new web view profile, first-run work) from a warm one.
+          Start-Sleep -Seconds 3
+          Remove-Item $paintFile -ErrorAction SilentlyContinue
+          $p2 = Start-Process $app.FullName -PassThru
+          $clock2 = [Diagnostics.Stopwatch]::StartNew()
+          $paint2 = $null
+          while ($clock2.Elapsed.TotalSeconds -lt 20 -and $null -eq $paint2) {
+            if (Test-Path $paintFile) { $paint2 = [int]$clock2.ElapsedMilliseconds } else { Start-Sleep -Milliseconds 250 }
+          }
+          $warm = "Second launch: first paint after $(if ($null -ne $paint2) { "$paint2 ms" } else { 'not seen in 20 s' })"
+          Write-Host $warm
+          Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value $warm
+          Stop-Process -Id $p2.Id -Force -ErrorAction SilentlyContinue
+      - name: SBOM script produces a valid bill of materials
+        shell: pwsh
+        run: |
+          ./scripts/make-sbom.ps1 -Version 0.0.0 -Out "$env:RUNNER_TEMP\sbom.json"
+          $b = Get-Content "$env:RUNNER_TEMP\sbom.json" -Raw | ConvertFrom-Json
+          if ($b.bomFormat -ne 'CycloneDX' -or $b.components.Count -lt 100) { throw "SBOM looks wrong: $($b.components.Count) components" }
+          if (-not ($b.components | Where-Object { $_.purl -like 'pkg:cargo/serde@*' })) { throw 'serde missing from the SBOM' }
+          if (-not ($b.components | Where-Object { $_.purl -like 'pkg:npm/react@*' })) { throw 'react missing from the SBOM' }
       - name: Uninstall leaves nothing behind
         shell: pwsh
         run: |
@@ -79,6 +106,22 @@ jobs:
             Get-ChildItem $dir -Recurse | Out-String | Write-Host
             throw "files left behind in $dir"
           }
+          # Beyond the install folder: the registry entry, the fan task, shared folders and shortcuts must be gone too.
+          $left = @()
+          $left += Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall' -ErrorAction SilentlyContinue | Get-ItemProperty | Where-Object { $_.DisplayName -match 'PC-Opti|Lathe' } | ForEach-Object { "uninstall entry $($_.PSChildName)" }
+          if (Get-ScheduledTask -TaskName 'PCOpti Fan Control' -ErrorAction SilentlyContinue) { $left += 'scheduled task PCOpti Fan Control' }
+          # The app may keep its own data under ProgramData\PC-Opti (kept on purpose); the fan files and the app's own
+          # folders under Program Files must be gone.
+          foreach ($d in (Join-Path $env:ProgramFiles 'PC-Opti'), (Join-Path $env:ProgramFiles 'Lathe'), (Join-Path $env:ProgramData 'PC-Opti\fans'), (Join-Path $env:ProgramData 'Lathe')) {
+            if (Test-Path $d) { $left += "folder $d" }
+          }
+          if (Test-Path (Join-Path $env:ProgramData 'PC-Opti')) {
+            Write-Host 'kept (informational): ProgramData\PC-Opti contains:'
+            Get-ChildItem (Join-Path $env:ProgramData 'PC-Opti') -Recurse -Force | ForEach-Object { Write-Host "  $($_.FullName)" }
+          }
+          $start = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs'
+          $left += Get-ChildItem $start -Recurse -Filter '*.lnk' -ErrorAction SilentlyContinue | Where-Object { $_.BaseName -match 'PC-Opti|Lathe' } | ForEach-Object { "shortcut $($_.FullName)" }
+          if ($left) { $left | ForEach-Object { Write-Host "left behind: $_" }; throw 'the uninstaller left things behind' }
           Write-Host "Uninstalled cleanly"
       - name: Upgrade over the previous release keeps working
         shell: pwsh

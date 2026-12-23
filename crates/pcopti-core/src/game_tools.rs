@@ -33,7 +33,10 @@ fn valid_path(p: &str) -> bool {
         && plain(p)
         && b.len() > 6
         && b[0].is_ascii_alphabetic()
+        && p.is_char_boundary(3)
         && &p[1..3] == ":\\"
+        // Only the drive colon: a later ':' would name an NTFS alternate data stream (C:\a.exe:evil.exe).
+        && !p[2..].contains([':', '<', '>', '"', '|', '?', '*'])
         && p.to_ascii_lowercase().ends_with(".exe")
         && !p.split(['\\', '/']).any(|part| part == ".." || part == ".")
         && !p.contains('/')
@@ -138,7 +141,7 @@ mod tests {
     #[test]
     fn only_full_exe_paths_on_a_drive_are_accepted() {
         let mut s = ToolStore::default();
-        for bad in ["tool.exe", "\\\\server\\share\\t.exe", "C:\\tools\\t.bat", "C:\\tools\\..\\t.exe", "C:/tools/t.exe", "C:\\t.exe\u{0}", "C:\\tools\\t.exe.txt", "C:\\", "", "http://x/t.exe", ".\\t.exe", "C:t.exe"] {
+        for bad in ["tool.exe", "\\\\server\\share\\t.exe", "C:\\tools\\t.bat", "C:\\tools\\..\\t.exe", "C:/tools/t.exe", "C:\\t.exe\u{0}", "C:\\tools\\t.exe.txt", "C:\\", "", "C\u{20ac}:\\tools\\t.exe", "C:\\a.exe:evil.exe", "C:\\tools\\a?.exe", "http://x/t.exe", ".\\t.exe", "C:t.exe"] {
             assert!(add(&mut s, "g", "x", bad, "").is_err(), "{bad:?}");
         }
         assert!(s.tools.is_empty());

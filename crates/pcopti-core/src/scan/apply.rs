@@ -57,6 +57,10 @@ pub fn level_from_file(path: &std::path::Path) -> Level {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Level::Auto,
         Err(_) => return Level::Ask,
     };
+    // A file from a newer Lathe may mean something else by "level": the cautious choice stands.
+    if crate::schema::refuse_newer(&text, "scan setting").is_err() {
+        return Level::Ask;
+    }
     serde_json::from_str::<serde_json::Value>(&text)
         .ok()
         .and_then(|v| v.get("level").and_then(|l| l.as_str()).and_then(Level::parse))
@@ -68,18 +72,14 @@ pub fn level_from_file(path: &std::path::Path) -> Level {
 pub fn scanned_before(record: &std::path::Path) -> bool {
     std::fs::read_to_string(record)
         .ok()
+        .filter(|t| crate::schema::refuse_newer(t, "scan record").is_ok())
         .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
         .is_some_and(|v| v.get("scanned").and_then(|s| s.as_bool()) == Some(true))
 }
 
 /// Records that a scan finished. Call it after the scan completed, never before.
 pub fn mark_scanned(record: &std::path::Path) -> Result<(), String> {
-    if let Some(dir) = record.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    }
-    let tmp = record.with_extension("json.tmp");
-    std::fs::write(&tmp, r#"{"scanned":true}"#).map_err(|e| e.to_string())?;
-    std::fs::rename(&tmp, record).map_err(|e| e.to_string())
+    crate::schema::save(record, &serde_json::json!({ "scanned": true }), "scan record", false)
 }
 
 /// May a scan apply fixes by itself, without the person pressing Fix? Only at auto or tell, and not on the
@@ -120,6 +120,39 @@ impl Environment {
         let restore_point_ready = reg.get(Hive::Hklm, SR, "RPSessionInterval").map(|v| v == Some(RegValue::Dword(1)));
         Environment { game_running: None, restart_pending: restart_pending.ok(), updates_installing: None, safe_mode: safe_mode.ok(), restore_point_ready: restore_point_ready.ok() }
     }
+}
+
+/// Why Windows says it is waiting for a restart, for the "restart first" notice before a benchmark or a change.
+/// Read-only: three registry reads, nothing is written or restarted.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PendingRestart {
+    /// `Some(true)` when any source says so, `Some(false)` when all three could be read and none does, `None` when
+    /// none says so and at least one could not be read (unknown is never shown as "no restart needed").
+    pub pending: Option<bool>,
+    /// Plain sentences, one per source that says a restart is waiting.
+    pub reasons: Vec<&'static str>,
+    /// What to show: the notice when a restart is waiting, a plain "could not tell" when unknown, nothing otherwise.
+    pub notice: Option<&'static str>,
+}
+
+/// Reads the three places Windows records a pending restart: Windows Update (`RebootRequired`), servicing
+/// (`RebootPending`) and queued file renames (`PendingFileRenameOperations`).
+pub fn pending_restart(reg: &dyn Registry) -> PendingRestart {
+    let sources: [(&'static str, Result<bool, String>); 3] = [
+        ("Windows Update is waiting for a restart.", reg.key_exists(Hive::Hklm, &format!(r"{WU}\RebootRequired"))),
+        ("Windows servicing (an update or a feature) is waiting for a restart.", reg.key_exists(Hive::Hklm, &format!(r"{CBS}\RebootPending"))),
+        ("A file is queued to be replaced at the next start.", reg.get(Hive::Hklm, SESSION, "PendingFileRenameOperations").map(|v| v.is_some())),
+    ];
+    let reasons: Vec<&'static str> = sources.iter().filter(|(_, r)| matches!(r, Ok(true))).map(|(t, _)| *t).collect();
+    let unreadable = sources.iter().any(|(_, r)| r.is_err());
+    let pending = if !reasons.is_empty() { Some(true) } else if unreadable { None } else { Some(false) };
+    let notice = match pending {
+        Some(true) => Some("Windows is waiting for a restart. Restart first for a fair result."),
+        None => Some("Lathe could not tell whether Windows is waiting for a restart."),
+        Some(false) => None,
+    };
+    PendingRestart { pending, reasons, notice }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -302,6 +335,28 @@ fn apply_one(fix_id: &str, reg: &mut dyn Registry, journal: &mut Journal, now: &
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn files_from_a_newer_lathe_fall_back_to_ask_and_are_not_overwritten() {
+        let d = std::env::temp_dir().join(format!("lathe-newer-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let (level, record) = (d.join("scan-settings.json"), d.join("scan-record.json"));
+        std::fs::write(&level, r#"{"schemaVersion":99,"level":"auto"}"#).unwrap();
+        std::fs::write(&record, r#"{"schemaVersion":99,"scanned":true}"#).unwrap();
+        assert_eq!(level_from_file(&level), Level::Ask);
+        assert!(!scanned_before(&record));
+        assert!(mark_scanned(&record).is_err());
+        assert!(std::fs::read_to_string(&record).unwrap().contains("99"));
+        // An older, unstamped file still reads, and the next save stamps it.
+        std::fs::write(&level, r#"{"level":"tell"}"#).unwrap();
+        std::fs::write(&record, r#"{"scanned":true}"#).unwrap();
+        assert_eq!(level_from_file(&level), Level::Tell);
+        assert!(scanned_before(&record));
+        mark_scanned(&record).unwrap();
+        assert!(std::fs::read_to_string(&record).unwrap().contains("schemaVersion"));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
     use super::*;
     use crate::journal::revert_tweak;
     use crate::registry::MemoryRegistry;
@@ -483,6 +538,29 @@ mod tests {
             fn delete(&mut self, _: Hive, _: &str, _: &str) -> Result<(), String> { Ok(()) }
         }
         assert_eq!(Environment::from_registry(&Blind).restart_pending, None);
+    }
+
+    #[test]
+    fn the_pending_restart_notice_names_each_source_and_never_calls_unknown_fine() {
+        let none = pending_restart(&MemoryRegistry::default());
+        assert_eq!((none.pending, none.notice, none.reasons.len()), (Some(false), None, 0));
+        let mut r = MemoryRegistry::default();
+        r.empty_keys.push((Hive::Hklm, format!(r"{WU}\RebootRequired")));
+        r.set(Hive::Hklm, SESSION, "PendingFileRenameOperations", &RegValue::Str("x".into())).unwrap();
+        let some = pending_restart(&r);
+        assert_eq!(some.pending, Some(true));
+        assert_eq!(some.reasons, vec!["Windows Update is waiting for a restart.", "A file is queued to be replaced at the next start."]);
+        assert!(some.notice.unwrap().contains("Restart first for a fair result"));
+        // A registry that cannot be read says so; it never shows "no restart needed".
+        struct Broken;
+        impl Registry for Broken {
+            fn get(&self, _: Hive, _: &str, _: &str) -> Result<Option<RegValue>, String> { Err("denied".into()) }
+            fn set(&mut self, _: Hive, _: &str, _: &str, _: &RegValue) -> Result<(), String> { Ok(()) }
+            fn delete(&mut self, _: Hive, _: &str, _: &str) -> Result<(), String> { Ok(()) }
+        }
+        let unknown = pending_restart(&Broken);
+        assert_eq!(unknown.pending, None);
+        assert!(unknown.notice.unwrap().contains("could not tell"));
     }
 
     #[test]

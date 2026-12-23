@@ -164,24 +164,15 @@ pub struct Owned {
 
 impl Owned {
     pub fn load(path: &std::path::Path) -> Owned {
-        std::fs::read_to_string(path).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+        Owned::try_load(path).unwrap_or_default()
     }
     /// A missing file is an empty list; an unreadable or corrupt one is an error, so the
     /// caller never saves over ids it failed to read.
     pub fn try_load(path: &std::path::Path) -> Result<Owned, String> {
-        match std::fs::read_to_string(path) {
-            Ok(s) => serde_json::from_str(&s).map_err(|e| format!("The watcher's list could not be read ({e}); it was left as it is")),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Owned::default()),
-            Err(e) => Err(format!("The watcher's list could not be read ({e}); it was left as it is")),
-        }
+        crate::schema::try_load(path, "watcher's list")
     }
     pub fn save(&self, path: &std::path::Path) -> Result<(), String> {
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-        }
-        let tmp = path.with_extension("json.tmp");
-        std::fs::write(&tmp, serde_json::to_string_pretty(self).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
-        std::fs::rename(&tmp, path).map_err(|e| e.to_string())
+        crate::schema::save(path, self, "watcher's list", true)
     }
     pub fn is_empty(&self) -> bool {
         self.entries.values().all(|v| v.is_empty())

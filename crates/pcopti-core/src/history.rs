@@ -92,18 +92,11 @@ impl History {
     /// A missing file is an empty history. A file that cannot be read or parsed is an error, so nothing about to
     /// be saved overwrites history that could not be read.
     pub fn try_load(path: &std::path::Path) -> Result<History, String> {
-        match std::fs::read_to_string(path) {
-            Ok(s) => serde_json::from_str(&s).map_err(|e| format!("The scan history could not be read ({e}); it was left as it is")),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(History::default()),
-            Err(e) => Err(format!("The scan history could not be read ({e}); it was left as it is")),
-        }
+        crate::schema::try_load(path, "scan history")
     }
 
     pub fn save(&self, path: &std::path::Path) -> Result<(), String> {
-        let text = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
-        let tmp = path.with_extension("json.tmp");
-        std::fs::write(&tmp, text).map_err(|e| e.to_string())?;
-        std::fs::rename(&tmp, path).map_err(|e| e.to_string())
+        crate::schema::save(path, self, "scan history", true)
     }
 
     /// Adds a snapshot as the newest. Beyond `KEEP` the oldest go, but the one marked fine is never dropped.
@@ -183,6 +176,14 @@ fn describe(id: &str) -> (Kind, &'static str) {
     }
 }
 
+/// True when the build number itself changed ("26100.7623" to "26200.1000"), which is what a new
+/// Windows version does; a change after the dot alone is the monthly update's revision.
+fn is_feature_update(was: &str, now: &str) -> bool {
+    // Only the "build.revision" shape counts; anything else is left as a plain change.
+    let major = |s: &str| s.split_once('.').and_then(|(m, _)| m.parse::<u32>().ok());
+    matches!((major(was), major(now)), (Some(a), Some(b)) if a != b)
+}
+
 /// The changes from `older` to `newer`: what differs, appears or disappears among the tracked facts. A fact
 /// present on only one side is reported as added or removed, since a driver or card really can come or go.
 pub fn changes_between(older: &Snapshot, newer: &Snapshot) -> Vec<Event> {
@@ -192,6 +193,7 @@ pub fn changes_between(older: &Snapshot, newer: &Snapshot) -> Vec<Event> {
         let (kind, what) = describe(id);
         let (was, now) = (older.facts.get(id), newer.facts.get(id));
         let (title, detail) = match (was, now) {
+            (Some(a), Some(b)) if a != b && id == "sys.windows.build" && is_feature_update(a, b) => ("Windows feature update".to_string(), format!("Build {a} to {b}. A new Windows version can reset settings, so changes after this date may trace back to it.")),
             (Some(a), Some(b)) if a != b => (format!("{what} changed"), format!("{a} to {b}")),
             (None, Some(b)) => (format!("{what} appeared"), b.clone()),
             (Some(a), None) => (format!("{what} is no longer reported"), format!("it was {a}")),
@@ -333,7 +335,7 @@ mod tests {
         let b = snap("2026-12-21 10:00:00", &[("sys.windows.build", "26200.2"), ("wifi.adapter.driver_version#adapter-1", "2.0"), ("sys.gpu.name#gpu-1", "RTX")]);
         let c = changes_between(&a, &b);
         let titles: Vec<_> = c.iter().map(|e| (e.title.as_str(), e.detail.as_str())).collect();
-        assert!(titles.contains(&("Windows build changed", "26100.1 to 26200.2")));
+        assert!(titles.contains(&("Windows feature update", "Build 26100.1 to 26200.2. A new Windows version can reset settings, so changes after this date may trace back to it.")));
         assert!(titles.contains(&("Wi-Fi driver changed", "1.0 to 2.0")));
         assert!(titles.contains(&("Graphics card appeared", "RTX")));
         assert!(changes_between(&b, &b).is_empty());
@@ -384,6 +386,19 @@ mod tests {
         let kinds: Vec<_> = t.iter().map(|e| e.kind).collect();
         assert_eq!(kinds, [Kind::OurRevert, Kind::Windows, Kind::OurChange], "{t:?}");
         assert!(!t[0].approximate && t[1].approximate);
+    }
+
+    #[test]
+    fn a_new_windows_version_is_called_a_feature_update_and_a_new_revision_is_not() {
+        let a = snap("2026-12-20 10:00:00", &[("sys.windows.build", "26100.7623")]);
+        let feature = snap("2026-12-21 10:00:00", &[("sys.windows.build", "26200.1000")]);
+        let monthly = snap("2026-12-21 10:00:00", &[("sys.windows.build", "26100.7840")]);
+        let e = changes_between(&a, &feature);
+        assert_eq!((e[0].kind, e[0].title.as_str()), (Kind::Windows, "Windows feature update"));
+        assert!(e[0].detail.contains("26100.7623 to 26200.1000"));
+        let m = changes_between(&a, &monthly);
+        assert_eq!(m[0].title, "Windows build changed");
+        assert_eq!(m[0].detail, "26100.7623 to 26100.7840");
     }
 
     #[test]

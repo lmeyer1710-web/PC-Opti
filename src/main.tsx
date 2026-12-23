@@ -73,3 +73,12 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
     </MantineProvider>
   </React.StrictMode>
 )
+
+// First paint, for the CI startup report: two animation frames after render, the page has drawn once.
+// Only the desktop app reports, and the backend ignores it unless CI asked for it.
+if ("__TAURI_INTERNALS__" in window) {
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    const ms = performance.now()
+    void import("@tauri-apps/api/core").then(({ invoke }) => invoke("startup_mark", { ms })).catch(() => {})
+  }))
+}

@@ -41,18 +41,17 @@ jobs:
           tagName: ${{ github.ref_type == 'tag' && github.ref_name || 'v__VERSION__' }}
           releaseName: Lathe v__VERSION__ (preview)
           releaseBody: |
-            **Lathe v0.9.2 (preview)**
+            **Lathe v0.9.4 (preview)**
 
-            The product is now called Lathe in its installer and install folder, and the scan explains itself better. Still a preview, and most of it has not run on a real PC yet.
+            More screens for things the scan already did, new checks, and a clearer account of what each finding means. Still a preview, and most of it has not run on a real PC yet.
 
-            - **Renamed to Lathe:** the installer and a fresh install use the Lathe name. An upgrade runs the old uninstaller in update mode, so it no longer removes the fan task. This is covered by tests but has not been tried on a real PC, so install by hand and check that your fan control still works.
-            - **Show your work:** every finding lists the rule that fired, what triggered it and the facts it read. A check counts as passed only if a rule actually looked at it.
-            - **Ignore a finding:** give a reason and an optional date to look again; ignored findings stay listed and come back if they get worse.
-            - **Compare two saved scans:** see what is new, what is gone and what changed. Each tweak in the list shows whether it is available on your Windows version.
-            - **Support report:** preview a redacted report and save it, and group app crashes.
-            - **Network quality log and save backup:** the groundwork for telling router problems from internet problems, and for copy-only game-save backups (no screen yet).
-            - **More careful with your data:** a second allowlist trims what is sent to the AI, the AI step says plainly when it cannot be reached, and tests check that Lathe only connects to addresses on a fixed list and that update requests carry only a generic client name and version.
-            - **Better scan rules:** corrected hardware error counting, and French, Japanese and Russian Windows test files.
+            - **Screens:** ignore a finding (with a reason and an optional date), compare two saved scans, export your data as JSON or CSV, a plain first-scan page, and a frame pacing screen with a draw-rate meter and photo test pattern. Start with Windows is off by default and writes one logged entry when you turn it on.
+            - **Severity for every rule:** every rule has a recorded severity and a written reason, and a test fails if one is missing.
+            - **New checks:** the Windows drive running low on free space, Windows updates that keep failing to install, and drive counters (slow requests, temperature, hours).
+            - **No screen of their own yet:** the Windows 10 support-status card, the Fast Startup card, what the monitor says it can do (EDID), recurring errors, who woke the PC, the drive latency timeline, the real benchmark capture (processor, memory, disk timings, no frame rates), the Lathe self-check data and the collector self-test. These are groundwork or feed the scan; do not look for buttons. Save backup (manifest download, list and restore) shows in the Saves section of the Games page.
+            - **Honest wording:** the Game Mode text now says the effect varies and promises nothing.
+            - **Block City:** a repeatable run that stops hard when the GPU throttles or gets hot. It is a test toy, not a benchmark.
+            - **Installer checks:** a stricter uninstall-cleanliness check and a bundle size budget run in CI. Update signing is wired but skips until a key is set up, so updates are still unsigned.
 
             Still a preview: the installer isn't code-signed, so Windows SmartScreen will say "Windows protected your PC" (click **More info**, then **Run anyway**). Benchmarks still can't record frame rates, and most tweaks are advice only. Automatic update install stays off by default. Check the log and use Undo or a restore point if anything looks wrong.
           releaseDraft: false
@@ -76,3 +75,31 @@ jobs:
           $tag = "${{ github.ref_type == 'tag' && github.ref_name || '' }}"
           if (-not $tag) { $tag = gh release list --repo $env:GITHUB_REPOSITORY --limit 1 --json tagName --jq '.[0].tagName' }
           gh release upload $tag SHA256SUMS.txt --clobber --repo $env:GITHUB_REPOSITORY
+      # Signed updates: when the LATHE_SIGNING_KEY repository secret exists, sign each installer and attach <installer>.sig.
+      # Without the secret this step does nothing, so releases keep working until the key is set up (docs/signed-updates.md).
+      - name: Sign installers for the updater
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          LATHE_SIGNING_KEY: ${{ secrets.LATHE_SIGNING_KEY }}
+        run: |
+          if (-not $env:LATHE_SIGNING_KEY) { Write-Host 'LATHE_SIGNING_KEY not set: skipping update signatures.'; exit 0 }
+          $tag = "${{ github.ref_type == 'tag' && github.ref_name || '' }}"
+          if (-not $tag) { $tag = gh release list --repo $env:GITHUB_REPOSITORY --limit 1 --json tagName --jq '.[0].tagName' }
+          $files = Get-ChildItem src-tauri/target/release/bundle/nsis/*-setup.exe, src-tauri/target/release/bundle/msi/*.msi
+          foreach ($f in $files) {
+            $sig = "$($f.FullName).sig"
+            cargo run --release -p pcopti-core --example sign_update -- sign ignored-key-file $tag $f.FullName $sig
+            if ($LASTEXITCODE -ne 0) { throw "signing $($f.Name) failed" }
+            gh release upload $tag $sig --clobber --repo $env:GITHUB_REPOSITORY
+          }
+      # SBOM: every Rust crate and npm package that went into this build, as CycloneDX JSON next to the installers.
+      - name: Publish the software bill of materials
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = "${{ github.ref_type == 'tag' && github.ref_name || '' }}"
+          if (-not $tag) { $tag = gh release list --repo $env:GITHUB_REPOSITORY --limit 1 --json tagName --jq '.[0].tagName' }
+          ./scripts/make-sbom.ps1 -Version ($tag -replace '^v', '') -Out lathe-sbom.cdx.json
+          gh release upload $tag lathe-sbom.cdx.json --clobber --repo $env:GITHUB_REPOSITORY
