@@ -1,4 +1,4 @@
-> **Not released yet.** Desk sonar is in an open pull request (#66) and is not in the app today.
+> In Lathe since 0.9.0. A preview: it has not been tried on a real PC.
 
 # Desk sonar (experimental)
 
