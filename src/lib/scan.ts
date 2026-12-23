@@ -45,6 +45,25 @@ export type ScanArea = "Network" | "Stability" | "Settings"
 export type FixHandling = "auto" | "ask" | "steps" | "none"
 export type FixState = "open" | "fixed" | "fixed-auto" | "put-back" | "waiting"
 
+/** One fact behind a finding. */
+export interface WorkFact {
+  id: string
+  label: string
+  shows: string
+  /** When that one event happened (UTC). Only for single events. */
+  happened: string | null
+  /** Where the collector says it read it from. May be empty. */
+  source: string
+  readAt: string | null
+}
+
+/** "Show your work": what a finding rests on. Only the desktop app has it; mock findings do not. */
+export interface FindingWork {
+  rule: string
+  trigger: string
+  facts: WorkFact[]
+}
+
 export interface ScanFinding {
   id: string
   area: ScanArea
@@ -57,6 +76,7 @@ export interface ScanFinding {
   state: FixState
   changes: Change[]
   restart: boolean
+  work?: FindingWork
 }
 
 export interface Opinion {
@@ -99,7 +119,14 @@ export interface ScanReport {
   gameRunning: boolean
   /** Plain sentences about fixes that were left alone, came back or failed. Desktop app only. */
   fixNotes?: string[]
+  /** Findings the person chose to ignore, each with the reason: listed, never hidden. Desktop app only. */
+  ignored?: IgnoredFinding[]
+  /** Ignored findings that are back, with the plain reason they came back. */
+  reappeared?: ReappearedFinding[]
 }
+
+export interface IgnoredFinding { id: string; title: string; reason: string; ignoredOn: string; revisitOn: string | null }
+export interface ReappearedFinding { id: string; ignoredOn: string; why: string }
 
 export interface ScanOptions {
   symptoms: string[]

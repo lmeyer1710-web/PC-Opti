@@ -26,8 +26,6 @@ const INFO_ONLY: &[(&str, &str)] = &[
     ("gpu.driver_event#*", "support report and AI input"),
     ("gpu.live_report_count", "support report"),
     // Found by this test: collected and listed as required, but no rule reads WHEA 19 or 47. They are not judged.
-    ("hw.whea#19", "collected, no rule yet (WHEA event 19); would be a fatal/corrected rule decision for Vera"),
-    ("hw.whea#47", "collected, no rule yet (WHEA event 47); needs a rule decision"),
     ("hw.thermal_shutdown", "crash explainer"),
     ("log.oldest#application", "how far back the log goes, shown in the report"),
     ("log.oldest#pnp", "how far back the log goes, shown in the report"),
