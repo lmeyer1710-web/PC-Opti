@@ -10,6 +10,7 @@ pub mod app_error;
 pub mod availability;
 pub mod conflicts;
 pub mod driver_view;
+pub mod atomic;
 pub mod disk_report;
 pub mod failure_log;
 pub mod game_tools;

@@ -101,9 +101,7 @@ impl History {
 
     pub fn save(&self, path: &std::path::Path) -> Result<(), String> {
         let text = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
-        let tmp = path.with_extension("json.tmp");
-        std::fs::write(&tmp, text).map_err(|e| e.to_string())?;
-        std::fs::rename(&tmp, path).map_err(|e| e.to_string())
+        crate::atomic::write(path, text.as_bytes())
     }
 
     /// Adds a snapshot as the newest. Beyond `KEEP` the oldest go, but the one marked fine is never dropped.

@@ -74,12 +74,7 @@ pub fn scanned_before(record: &std::path::Path) -> bool {
 
 /// Records that a scan finished. Call it after the scan completed, never before.
 pub fn mark_scanned(record: &std::path::Path) -> Result<(), String> {
-    if let Some(dir) = record.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    }
-    let tmp = record.with_extension("json.tmp");
-    std::fs::write(&tmp, r#"{"scanned":true}"#).map_err(|e| e.to_string())?;
-    std::fs::rename(&tmp, record).map_err(|e| e.to_string())
+    crate::atomic::write(record, br#"{"scanned":true}"#)
 }
 
 /// May a scan apply fixes by itself, without the person pressing Fix? Only at auto or tell, and not on the
