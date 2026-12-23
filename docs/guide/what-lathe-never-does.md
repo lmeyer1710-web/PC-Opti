@@ -59,4 +59,4 @@ Anything that needs a kernel driver is opt-in with an explanation, and the rest 
 
 It is open source (MIT). The installer isn't code-signed yet, which is why SmartScreen warns: that is a gap, not a feature, and signing is planned. Updates are checked against GitHub's SHA-256 today, and against a signature once a signing key is in place.
 
-If you find something Lathe does that breaks one of these, that is a bug: report it at <https://github.com/lmeyer1710-web/PC-Opti/issues>.
+If you find something Lathe does that breaks one of these, that is a bug: report it at https://github.com/lmeyer1710-web/PC-Opti/issues.

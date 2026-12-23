@@ -1,6 +1,6 @@
-> These checks are in Lathe 0.9 and later. Most have not run on a real PC yet.
-
 # Checks the scan makes
+
+These checks are in Lathe 0.9 and later. Most have not run on a real PC yet.
 
 The scan reads facts from your PC and applies fixed rules to them. Each rule says what it saw and how sure it is. A rule that can't read what it needs says "not checked" instead of passing.
 
