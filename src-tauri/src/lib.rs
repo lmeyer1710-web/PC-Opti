@@ -29,6 +29,31 @@ fn journal_path() -> PathBuf {
     base.join("PC-Opti").join("journal.json")
 }
 
+fn app_settings_path() -> PathBuf {
+    journal_path().with_file_name("app-settings.json")
+}
+
+/// The few settings Lathe keeps itself (today: whether a restore point is made before changes). A missing or
+/// damaged file reads as the defaults, which has the restore point ON.
+#[tauri::command]
+async fn get_app_settings() -> Result<pcopti_core::app_settings::AppSettings, String> {
+    blocking(|| Ok(pcopti_core::app_settings::AppSettings::parse(&std::fs::read_to_string(app_settings_path()).unwrap_or_default()))).await
+}
+
+#[tauri::command]
+async fn set_restore_point_first(enabled: bool) -> Result<(), String> {
+    blocking(move || {
+        let path = app_settings_path();
+        let mut s = pcopti_core::app_settings::AppSettings::parse(&std::fs::read_to_string(&path).unwrap_or_default());
+        if s.is_newer() {
+            return Err("The settings file is from a newer Lathe, so it was left as it is.".into());
+        }
+        s.restore_point_first = enabled;
+        pcopti_core::atomic::write(&path, s.to_text()?.as_bytes())
+    })
+    .await
+}
+
 /// Runs blocking work (PowerShell, registry) off the UI thread.
 pub(crate) async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String> {
     tauri::async_runtime::spawn_blocking(f).await.map_err(|e| e.to_string())?
@@ -248,6 +273,13 @@ async fn get_restore_check() -> Result<pcopti_core::restore_check::RestoreCheck,
 #[tauri::command]
 async fn create_restore_point(description: String) -> Result<(), String> {
     blocking(move || restore::create(&description)).await
+}
+
+/// The restore point made before a batch of changes. When it cannot be made, the answer says so plainly and that
+/// nothing was changed, so the screen can stop and tell the person what to do instead of failing silently.
+#[tauri::command]
+async fn create_restore_point_before_changes(description: String) -> Result<(), String> {
+    blocking(move || restore::create(&description).map_err(|e| pcopti_core::app_settings::restore_point_failed(&e))).await
 }
 
 #[tauri::command]
@@ -779,9 +811,12 @@ pub fn run() {
             revert_registry_tweak,
             get_log,
             revert_log_entry,
+            get_app_settings,
+            set_restore_point_first,
             get_restore_points,
             get_restore_check,
             create_restore_point,
+            create_restore_point_before_changes,
             restore_to_point,
             claude_key_status,
             claude_key_save,

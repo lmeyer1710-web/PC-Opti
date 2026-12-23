@@ -840,7 +840,8 @@ export const api = {
       if (opts.createRestorePoint) {
         opts.onProgress?.(0, total, "Creating restore point")
         // The Rust side labels a restore point "Before change" by this prefix, so it keeps the old name for now.
-        await call("create_restore_point", { description: `PC-Opti: before ${todo.length} changes` })
+        // If it cannot be made, this throws a plain sentence saying nothing was changed and what to do.
+        await call("create_restore_point_before_changes", { description: `PC-Opti: before ${todo.length} changes` })
       }
       opts.onProgress?.(opts.createRestorePoint ? 1 : 0, total, "Applying")
       await call("apply_registry_tweaks", { ids: todo.map((t) => t.id) })
@@ -1121,14 +1122,15 @@ export const api = {
   async getSettings(): Promise<Settings> {
     // The game watcher switch lives in the backend, which is what actually obeys it.
     if (isTauri()) {
-      const [w, u] = await Promise.all([call<{ enabled: boolean }>("watcher_status"), call<UpdateStatus>("update_status")])
-      settings = { ...settings, gameWatcher: w.enabled, autoUpdate: u.autoInstall }
+      const [w, u, a] = await Promise.all([call<{ enabled: boolean }>("watcher_status"), call<UpdateStatus>("update_status"), call<{ restorePointFirst: boolean }>("get_app_settings")])
+      settings = { ...settings, gameWatcher: w.enabled, autoUpdate: u.autoInstall, restorePointFirst: a.restorePointFirst }
     }
     return { ...settings }
   },
   async saveSettings(s: Settings): Promise<void> {
     if (isTauri() && s.gameWatcher !== settings.gameWatcher) await call("watcher_set_enabled", { enabled: s.gameWatcher })
     if (isTauri() && s.autoUpdate !== settings.autoUpdate) await call("update_set_auto", { enabled: s.autoUpdate })
+    if (isTauri() && s.restorePointFirst !== settings.restorePointFirst) await call("set_restore_point_first", { enabled: s.restorePointFirst })
     settings = { ...s }
     await wait(150)
     emit("Settings saved")

@@ -55,7 +55,16 @@ export function Optimizations() {
     setSelected(new Set())
     await load()
   }
-  const onApply = () => (chosen.some(needsConfirmation) ? setConfirming(true) : apply({ createRestorePoint: false, onProgress: () => {} }))
+  // Changes that need no confirmation window still honour Settings > "Restore point before changes".
+  const applyWithoutDialog = async () => {
+    try {
+      const { restorePointFirst } = await api.getSettings()
+      await apply({ createRestorePoint: restorePointFirst, onProgress: () => {} })
+    } catch (e) {
+      notifications.show({ color: "red", title: "Nothing was changed", message: String(e instanceof Error ? e.message : e), autoClose: false })
+    }
+  }
+  const onApply = () => (chosen.some(needsConfirmation) ? setConfirming(true) : void applyWithoutDialog())
 
   return (
     <Stack gap="lg" maw={1100}>
