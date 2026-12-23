@@ -18,6 +18,17 @@ describe("load level", () => {
     expect(settingsFor(MAX_LEVEL).pixelRatio).toBeLessThanOrEqual(2)
   })
 
+  it("turns on ambient occlusion and bloom as the level rises, and never turns them off again", () => {
+    expect(settingsFor(1).occlusion).toBe(false)
+    expect(settingsFor(1).bloom).toBe(false)
+    expect(settingsFor(8).occlusion).toBe(true)
+    expect(settingsFor(12).bloom).toBe(true)
+    for (let l = 2; l <= MAX_LEVEL; l++) {
+      expect(Number(settingsFor(l).occlusion)).toBeGreaterThanOrEqual(Number(settingsFor(l - 1).occlusion))
+      expect(Number(settingsFor(l).bloom)).toBeGreaterThanOrEqual(Number(settingsFor(l - 1).bloom))
+    }
+  })
+
   it("in auto mode raises the level while frames are quick, lowers it when they are slow, and holds in between", () => {
     const c = new LoadController(5)
     feed(c, 10); expect(c.level).toBe(6)
@@ -42,5 +53,15 @@ describe("load level", () => {
     feed(c, 1, 100); expect(c.level).toBe(5)
     c.set(8); expect(c.level).toBe(8)
     c.set(99); expect(c.level).toBe(MAX_LEVEL)
+  })
+})
+
+describe("debris cap", () => {
+  it("is zero when off, fixed by name, and follows the level on auto", async () => {
+    const { debrisCap, settingsFor } = await import("./load")
+    expect(debrisCap("off", 30)).toBe(0)
+    expect(debrisCap("heavy", 1)).toBe(2500)
+    expect([debrisCap("auto", 10), debrisCap("auto", 11), debrisCap("auto", 21)]).toEqual([300, 1000, 2500])
+    expect(settingsFor(15).debris).toBe(1000)
   })
 })
