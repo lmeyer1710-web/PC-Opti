@@ -1012,6 +1012,16 @@ export const api = {
     return sampleCrashes.map((c) => ({ ...c }))
   },
 
+  /** Ignores one finding of the last scan, with a reason and an optional "YYYY-MM-DD" to look again. Desktop app only. */
+  async ignoreFinding(id: string, reason: string, revisitOn: string | null): Promise<void> {
+    if (!isTauri()) throw new Error("Ignoring a finding is saved by the desktop app.")
+    await call("scan_ignore", { id, reason, revisitOn })
+  },
+  /** Stops ignoring a finding. Desktop app only. */
+  async unignoreFinding(id: string): Promise<void> {
+    if (isTauri()) await call("scan_unignore", { id })
+  },
+
   // Save backup. The save-location list is downloaded only when the user clicks; the browser shows labelled samples.
   async getSaveStatus(): Promise<SaveListStatus> { return isTauri() ? call<SaveListStatus>("saves_status") : { ...sampleSaveStatus } },
   async downloadSaveList(): Promise<SaveListStatus> { return isTauri() ? call<SaveListStatus>("saves_download") : { ...sampleSaveStatus } },
