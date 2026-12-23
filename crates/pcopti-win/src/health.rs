@@ -22,13 +22,12 @@ fn f(id: &'static str, area: &'static str, check: &'static str, severity: &'stat
 
 /// Memory Integrity (core isolation, HVCI): on or off, read-only. Info level only, never a recommendation.
 /// The figures are Tom's Hardware's test of March 2023 on one system, not a measurement of this PC: about 5% lower at
-/// 1080p, about 2% at 4K ultra, about 10% on average in Microsoft Flight Simulator, little change in many games, and
-/// on typical hardware likely low single digits (that last part is a judgement, not a measured number). It names the
+/// 1080p, about 2% at 4K ultra, about 10% on average in Microsoft Flight Simulator, and little change in many games. It names the
 /// security trade-off, offers no way to turn it off, and Lathe changes nothing.
 pub fn memory_integrity(hvci: Option<bool>) -> Option<Finding> {
     match hvci {
         Some(true) => Some(f("vbs", "Windows", "Memory Integrity", "info",
-            "Memory Integrity (core isolation) is on. It stops malicious or faulty drivers from loading, which is a security protection. It can cost some game speed. One March 2023 test by Tom's Hardware, on one system, saw about 5% lower at 1080p, about 2% at 4K ultra and about 10% on average in Microsoft Flight Simulator, with little change in many games. On typical hardware the cost is likely low single digits. Your PC may differ.".into(),
+            "Memory Integrity (core isolation) is on. It stops malicious or faulty drivers from loading, which is a security protection. It can cost some game speed. One March 2023 test by Tom's Hardware, on one system, saw about 5% lower at 1080p, about 2% at 4K ultra and about 10% on average in Microsoft Flight Simulator, with little change in many games. Your PC may differ.".into(),
             "Lathe leaves this alone. It trades some speed for protection, and the numbers are one test, not a promise for your PC.", None)),
         Some(false) => Some(f("vbs", "Windows", "Memory Integrity", "info",
             "Memory Integrity (core isolation) is off. It is a Windows security protection against malicious or faulty drivers loading. Windows updates can turn it on, so this is checked every time.".into(),
