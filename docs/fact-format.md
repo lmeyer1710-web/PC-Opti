@@ -285,6 +285,6 @@ These are collected today and are listed here so the docs-sync test (`tests/fact
 | `crash.config.auto_reboot`, `crash.config.overwrite` | CrashControl numbers beside `crash.config.dump_type` |
 | `svc.start#WlanSvc`, `#Dhcp`, `#Dnscache`, `#NlaSvc` | Service start type from the registry: 2 automatic, 3 manual, 4 disabled |
 | `sys.gpu.driver_version#gpu-N` | Driver version string of each video controller |
-| `startup.entry#N` | One start-up entry each: name, kind, publisher read from the file signature without any online check, and `signed` yes or no; paths keep only their last two parts. Local only; `not_set` (`#0`) when none |
+| `startup.entry#N` | One start-up entry each: `{name, program, from, signature, publisher}`. `program` is the file name only (no folder); `signature` is `embedded`, `none` or `missing`, read from the file with no online check; `publisher` is the certificate common name. Local only; `#0` is `not_set` when there are none |
 | `wifi.adapter.model#alias`, `wifi.adapter.driver_provider`, `wifi.adapter.driver_version`, `wifi.adapter.driver_date` | Wi-Fi adapter name and driver, by alias; the alias stays in memory only |
 | `wifi.adapter.power_off_allowed#alias`, `wifi.adapter.pnp_capabilities`, `wifi.adapter.filters`, `wifi.adapter.setting#alias/keyword` | Wi-Fi power-saving settings and filter drivers. Local only except where marked |
