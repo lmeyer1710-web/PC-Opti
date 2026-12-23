@@ -21,13 +21,13 @@ export class Smoke {
     this.age = new Float32Array(cap); this.life = new Float32Array(cap); this.base = new Float32Array(cap)
   }
   /** `spread` is how wide the plume starts, in metres. At the cap the oldest puff is reused. */
-  spawn(at: { x: number; y: number; z: number }, count: number, spread: number): void {
+  spawn(at: { x: number; y: number; z: number }, count: number, spread: number, lifeScale = 1): void {
     for (let k = 0; k < count; k++) {
       const i = this.n < this.cap ? this.n++ : (this.ring = (this.ring + 1) % this.cap)
       const a = this.rand() * Math.PI * 2, r = this.rand() * spread
       this.p.set([at.x + Math.cos(a) * r, at.y + this.rand() * 0.8, at.z + Math.sin(a) * r], i * 3)
       this.v.set([Math.cos(a) * r * 0.25 + (this.rand() - 0.5) * 0.6, 1.2 + this.rand() * 2.2, Math.sin(a) * r * 0.25 + (this.rand() - 0.5) * 0.6], i * 3)
-      this.age[i] = 0; this.life[i] = 2.2 + this.rand() * 2.2; this.base[i] = 0.6 + this.rand() * 0.9
+      this.age[i] = 0; this.life[i] = (2.2 + this.rand() * 2.2) * lifeScale; this.base[i] = 0.6 + this.rand() * 0.9
     }
   }
   step(dt: number): void {

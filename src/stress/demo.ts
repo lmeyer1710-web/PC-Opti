@@ -187,6 +187,13 @@ export function createDemo(renderer: WebGLRenderer, canvas: HTMLCanvasElement): 
   smokeMesh.frustumCulled = false
   smokeMesh.count = 0
   scene.add(smokeMesh)
+  // Flames: small bright puffs that burn at the foot of each blast for a couple of seconds, then die back into the smoke.
+  const FIRE_POOL = 120
+  const fire = new Smoke(FIRE_POOL, rand)
+  const fireMesh = new InstancedMesh(cube, new MeshBasicMaterial({ color: 0xff8a2a, transparent: true, opacity: 0.8, depthWrite: false }), FIRE_POOL)
+  fireMesh.frustumCulled = false
+  fireMesh.count = 0
+  scene.add(fireMesh)
 
   const bursts: Burst[] = []
   const flashMat = new MeshBasicMaterial({ color: 0xffa640, transparent: true, opacity: 0.9, side: DoubleSide, depthWrite: false })
@@ -243,7 +250,7 @@ export function createDemo(renderer: WebGLRenderer, canvas: HTMLCanvasElement): 
     rubble.detonate(at, 1)
     flash(at)
     spawnBits(at, Math.min(cap, 60 + settingsFor(lastLevel).passes * 12) )
-    if (cap > 0) smoke.spawn(at, reduced ? 8 : 24, 1.4)
+    if (cap > 0) { smoke.spawn(at, reduced ? 8 : 24, 1.4); fire.spawn({ x: at.x, y: at.y - 0.2, z: at.z }, reduced ? 4 : 14, 1.0, 0.45) }
     if (!reduced) view.shake = 0.5
   }
 
@@ -269,7 +276,7 @@ export function createDemo(renderer: WebGLRenderer, canvas: HTMLCanvasElement): 
   return {
     reset(level) {
       for (const c of charges) scene.remove(c.mesh)
-      charges.length = 0; queue = []; used = 0; smoke.n = 0
+      charges.length = 0; queue = []; used = 0; smoke.n = 0; fire.n = 0
       build(detailFor(level))
       syncPieces()
     },
@@ -364,6 +371,15 @@ export function createDemo(renderer: WebGLRenderer, canvas: HTMLCanvasElement): 
         m4.makeScale(sz, sz, sz).setPosition(smoke.p[i * 3], smoke.p[i * 3 + 1], smoke.p[i * 3 + 2])
         smokeMesh.setMatrixAt(i, m4)
       }
+      if (smokeCap === 0) fire.n = 0
+      fire.step(dt)
+      for (let i = 0; i < fire.n; i++) {
+        const sz = fire.sizeOf(i) * 0.7
+        m4.makeScale(sz, sz, sz).setPosition(fire.p[i * 3], fire.p[i * 3 + 1], fire.p[i * 3 + 2])
+        fireMesh.setMatrixAt(i, m4)
+      }
+      fireMesh.count = fire.n
+      fireMesh.instanceMatrix.needsUpdate = true
       smokeMesh.count = smoke.n
       smokeMesh.instanceMatrix.needsUpdate = true
       bits.count = bit.n
