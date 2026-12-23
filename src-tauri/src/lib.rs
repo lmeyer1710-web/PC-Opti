@@ -8,6 +8,7 @@ mod bench;
 mod game_tools;
 mod history;
 mod monitors;
+mod netlog;
 mod readiness;
 mod saves;
 mod tray;
@@ -687,6 +688,21 @@ async fn launch_game(id: String) -> Result<(), String> {
     blocking(move || pcopti_win::launch::launch(&scanned_game(&id)?)).await
 }
 
+fn lathe_data_dir() -> PathBuf {
+    journal_path().parent().map(PathBuf::from).unwrap_or_default()
+}
+
+/// The backup file's text, for the screen to save through the browser's own download. `ui` is the
+/// screen's saved choices (profiles and the like) as one JSON text. Local only; nothing is sent anywhere.
+#[tauri::command]
+async fn backup_make(ui: Option<String>) -> Result<(String, Vec<String>), String> {
+    blocking(move || {
+        let created = pcopti_win::today_local();
+        pcopti_win::data_backup::make(&lathe_data_dir(), env!("CARGO_PKG_VERSION"), &created, ui)
+    })
+    .await
+}
+
 /// Times DNS lookups on this PC and says whether a faster server is worth offering. Changes nothing.
 #[tauri::command]
 async fn dns_measure() -> Result<serde_json::Value, String> {
@@ -742,6 +758,47 @@ async fn get_disk_report() -> Result<pcopti_core::disk_report::DiskReport, Strin
         Ok(pcopti_win::disk_report::report(&games))
     })
     .await
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct BackupPreview {
+    created: String,
+    app_version: String,
+    rows: Vec<pcopti_core::data_backup::PreviewRow>,
+    has_ui: bool,
+    note: &'static str,
+}
+
+/// Checks a chosen backup file and says what restoring would do. Writes nothing.
+#[tauri::command]
+async fn backup_preview(text: String) -> Result<BackupPreview, String> {
+    blocking(move || {
+        let b = pcopti_core::data_backup::parse(&text)?;
+        let rows = pcopti_core::data_backup::preview(&b, &pcopti_win::data_backup::read_current(&lathe_data_dir()));
+        Ok(BackupPreview { created: b.created, app_version: b.app_version, rows, has_ui: b.ui.is_some(), note: pcopti_core::data_backup::RESTORE_NOTE })
+    })
+    .await
+}
+
+/// Restores a checked backup after the person confirmed the preview. Returns the screen's saved
+/// choices from the backup (if any) for the screen to apply, and the files written.
+#[tauri::command]
+async fn backup_restore(app: tauri::AppHandle, text: String) -> Result<(Vec<String>, Option<String>), String> {
+    let out = blocking(move || {
+        let b = pcopti_core::data_backup::parse(&text)?;
+        let _lock = WRITE_LOCK.lock().map_err(|_| "Lathe is busy. Try again.".to_string())?;
+        let written = pcopti_win::data_backup::restore(&lathe_data_dir(), &b, &pcopti_win::now_local())?;
+        Ok((written, b.ui))
+    })
+    .await?;
+    // The running app still holds its older copies in memory. Saves are paused (restore.pending) and
+    // the app restarts so it reads the restored files; it removes the marker on the next start.
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(1500));
+        app.restart();
+    });
+    Ok(out)
 }
 
 /// Switches to one of Lathe's own DNS servers after saving the current setting.
@@ -977,6 +1034,8 @@ pub fn run() {
     tauri::Builder::default()
         .setup(|app| {
             // The updater reads its saved state first, before anything else writes to the data folder.
+            // A finished restore left a marker so nothing overwrote it; this start has read the restored files.
+            let _ = std::fs::remove_file(lathe_data_dir().join(pcopti_core::data_backup::PENDING_FILE));
             tray::start(app.handle());
             updater::start(app.handle().clone());
             // An earlier restore point call may have been killed before it put its setting back.
@@ -989,10 +1048,11 @@ pub fn run() {
             bench::bench_run, bench::bench_list, bench::bench_abort,
             saves::saves_status, saves::saves_download, saves::saves_for_game, saves::saves_backup, saves::saves_restore,
             scan::scan_self_test,
-            scan::get_pending_restart, scan::scan_advice, scan::scan_crash_timeline, scan::get_device_inventory, scan::scan_support_report, scan::scan_report_text, scan::scan_report_save, scan::save_support_report, scan::scan_crash_groups,
+            scan::get_pending_restart, scan::scan_advice, scan::scan_crash_timeline, scan::get_device_inventory, scan::scan_timings, scan::scan_support_report, scan::scan_report_text, scan::scan_report_save, scan::save_support_report, scan::scan_crash_groups,
             get_unlogged_tweak, reset_tweak_to_default,
             history::get_timeline, history::data_export_text, history::data_export_save, history::get_whats_new, history::get_since_fine, history::get_reset_tweaks, history::get_history_snapshots, history::compare_scans, history::mark_fine, history::clear_fine,
             app_version,
+            backup_make, backup_preview, backup_restore,
             get_manual_games, manual_game_candidates, add_manual_game, remove_manual_game,
             get_settings_shortcuts, open_settings_page,
             alerts::get_alerts, readiness::get_game_readiness, alerts::dismiss_alert, alerts::snooze_alert,
@@ -1037,6 +1097,7 @@ pub fn run() {
             monitors::get_monitors,
             wake::get_wake_report,
             drivelat::drivelat_status, drivelat::drivelat_set_enabled, drivelat::drivelat_view, drivelat::drivelat_clear,
+            netlog::netlog_status, netlog::netlog_set_enabled, netlog::netlog_summary, netlog::netlog_clear,
             scan::get_error_digest,
             fan_status,
             fan_setup,

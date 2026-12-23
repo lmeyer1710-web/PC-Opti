@@ -172,6 +172,7 @@ impl Owned {
         crate::schema::try_load(path, "watcher's list")
     }
     pub fn save(&self, path: &std::path::Path) -> Result<(), String> {
+        crate::data_backup::guard(path)?;
         crate::schema::save(path, self, "watcher's list", true)
     }
     pub fn is_empty(&self) -> bool {
