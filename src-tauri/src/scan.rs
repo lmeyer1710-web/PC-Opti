@@ -587,6 +587,8 @@ pub fn scan_feedback_save(path: String) -> Result<String, String> {
     })?;
     f.write_all(scan_feedback_text().as_bytes()).map_err(|e| format!("Could not save the file: {e}"))?;
     Ok(path)
+}
+
 /// Whether Windows is waiting for a restart, and why. Read-only. The screens use it to say "restart first for a fair
 /// result" before a benchmark or before a change is applied.
 #[tauri::command]
