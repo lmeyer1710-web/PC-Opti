@@ -78,6 +78,21 @@ impl Drop for Guard {
     }
 }
 
+/// Runs every collector step once and reports, for each, whether it worked, was not measured or failed, and how long it
+/// took. Nothing is judged, applied, sent or saved: it exists so the first run on a real PC shows in one place what the
+/// collector could and could not read. The text is redacted and safe to paste into a message.
+#[tauri::command]
+pub async fn scan_self_test() -> Result<scan::SelfTest, String> {
+    if RUNNING.swap(true, Ordering::SeqCst) {
+        return Err("A scan is already running.".into());
+    }
+    let _guard = Guard;
+    let collected = crate::blocking(pcopti_win::collector::collect).await?;
+    let file: FactFile = serde_json::from_str(&collected.facts_json).map_err(|e| format!("The scan result could not be read: {e}"))?;
+    let private: Vec<String> = ["USERNAME", "COMPUTERNAME", "USERDOMAIN"].iter().filter_map(|k| std::env::var(k).ok()).collect();
+    Ok(scan::self_test(&file, &private))
+}
+
 #[tauri::command]
 pub async fn scan_collect(options: Options) -> Result<Collect, String> {
     if RUNNING.swap(true, Ordering::SeqCst) {
@@ -126,6 +141,22 @@ pub async fn scan_collect(options: Options) -> Result<Collect, String> {
     let _ = fixes::mark_scanned(&record_path());
     *SESSION.lock().unwrap() = Some(Session { file, report, input, now });
     Ok(Collect { report: view, sent_text: sent, claude_status, ignored: applied.ignored, reappeared: applied.reappeared, fix_notes })
+}
+
+/// The Windows errors that keep coming back, from the last scan. Counts only; never a verdict or a fix.
+#[tauri::command]
+pub fn get_error_digest() -> Result<scan::ErrorDigest, String> {
+    let s = SESSION.lock().map_err(|_| "The last scan could not be read.".to_string())?;
+    let s = s.as_ref().ok_or_else(|| "Run a scan first.".to_string())?;
+    Ok(scan::error_digest(&scan::Facts::new(&s.file, s.now)))
+}
+
+/// How long each recent Windows start took, from the last scan. Numbers only; never a verdict.
+#[tauri::command]
+pub fn get_boot_history() -> Result<scan::BootHistory, String> {
+    let s = SESSION.lock().map_err(|_| "The last scan could not be read.".to_string())?;
+    let s = s.as_ref().ok_or_else(|| "Run a scan first.".to_string())?;
+    Ok(scan::boot_history(&scan::Facts::new(&s.file, s.now)))
 }
 
 #[tauri::command]
@@ -391,6 +422,13 @@ pub async fn scan_left_alone() -> Result<Vec<LeftAlone>, String> {
 
 // ---------------------------------------------------------------- support report and crash groups
 
+/// The view of the last scan, if there is one. Used by the data export.
+pub(crate) fn last_view() -> Option<ScanReportView> {
+    let s = SESSION.lock().ok()?;
+    let s = s.as_ref()?;
+    Some(scan::view(&s.file, &s.report, s.input.as_ref(), s.now, String::new()))
+}
+
 /// Builds the redacted report from the last scan. Used for the preview and again, from scratch, when it is saved.
 fn build_support_report() -> Result<String, String> {
     let s = SESSION.lock().unwrap();
@@ -504,4 +542,11 @@ pub async fn scan_crash_groups() -> Result<Vec<CrashGroupView>, String> {
             driver_resets: g.near_gpu_reset,
         })
         .collect())
+}
+
+/// Whether Windows is waiting for a restart, and why. Read-only. The screens use it to say "restart first for a fair
+/// result" before a benchmark or before a change is applied.
+#[tauri::command]
+pub async fn get_pending_restart() -> Result<pcopti_core::scan::apply::PendingRestart, String> {
+    crate::blocking(|| Ok(pcopti_win::apply_probe::pending_restart())).await
 }

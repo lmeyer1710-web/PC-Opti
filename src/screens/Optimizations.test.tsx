@@ -1,5 +1,6 @@
-import { fireEvent, screen } from "@testing-library/react"
-import { describe, expect, it } from "vitest"
+import { fireEvent, screen, waitFor, within } from "@testing-library/react"
+import { describe, expect, it, vi } from "vitest"
+import { api } from "@/lib/api"
 import { render } from "@/test/render"
 import { Optimizations } from "./Optimizations"
 
@@ -29,5 +30,21 @@ describe("Optimizations", () => {
     for (const gone of ["Prefer maximum performance", "dlssg-to-fsr3", "X3D cache-CCD pinning", "Connected User Experiences", "31 ms faster", "boost clocks"]) {
       expect(document.body.textContent).not.toContain(gone)
     }
+  })
+  it("says a setting Lathe did not make has nothing to undo, and offers a reset only where the default is known", async () => {
+    const reset = vi.spyOn(api, "resetTweakToDefault").mockResolvedValue(1)
+    render(<Optimizations />)
+    const name = await screen.findByText("Hardware-accelerated GPU scheduling")
+    const row = name.closest("tr") as HTMLElement
+    await waitFor(() => expect(within(row).getByText("Lathe didn't set this, so there is nothing to undo.")).toBeTruthy())
+    expect(within(row).queryByRole("button", { name: "Revert" })).toBeNull()
+    fireEvent.click(within(row).getByRole("button", { name: "Reset Hardware-accelerated GPU scheduling to the Windows default" }))
+    const dialog = await screen.findByRole("dialog")
+    expect(within(dialog).getByText(/GraphicsDrivers\\HwSchMode/)).toBeTruthy()
+    expect(within(dialog).queryByText(/Example/)).toBeNull()
+    expect(dialog.textContent).not.toMatch(/restored/i)
+    fireEvent.click(within(dialog).getByRole("button", { name: "Reset to the Windows default" }))
+    await waitFor(() => expect(reset).toHaveBeenCalledWith("hags"))
+    reset.mockRestore()
   })
 })
