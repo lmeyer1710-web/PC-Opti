@@ -2,6 +2,8 @@ import { day } from "@/lib/format"
 import { useEffect, useState } from "react"
 import { Avatar, Button, Grid, Group, NavLink, Stack, Switch, Text, Title } from "@mantine/core"
 import { CrashCards } from "@/components/CrashCards"
+import { GameSavesSection } from "@/components/GameSavesSection"
+import { GameToolsSection } from "@/components/GameToolsSection"
 import { GameUpgradeSection } from "@/components/GameUpgradeSection"
 import { PageHeader } from "@/components/PageHeader"
 import { UpgradePreview } from "@/components/UpgradePreview"
@@ -167,6 +169,14 @@ export function Profiles() {
               <Stack gap="sm">
                 <Title order={3}>Upgrades</Title>
                 <GameUpgradeSection upgrade={gameUpgrade} backups={gameBackups} onPreview={setPreviewing} onRestore={restoreUpgrade} sample={!isTauri()} />
+              </Stack>
+              <Stack gap="sm">
+                <Title order={3}>Saves</Title>
+                <GameSavesSection gameId={game.id} gameName={game.name} />
+              </Stack>
+              <Stack gap="sm">
+                <Title order={3}>Tools</Title>
+                <GameToolsSection gameId={game.id} />
               </Stack>
             </Stack>
           )}
