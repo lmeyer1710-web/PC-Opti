@@ -172,6 +172,7 @@ impl Owned {
         crate::schema::try_load(path, "watcher's list")
     }
     pub fn save(&self, path: &std::path::Path) -> Result<(), String> {
+        crate::data_backup::guard(path)?;
         crate::schema::save(path, self, "watcher's list", true)
     }
     pub fn is_empty(&self) -> bool {
@@ -477,6 +478,56 @@ mod tests {
         assert_eq!(dvr_values(&reg), (Some(RegValue::Dword(1)), None));
         assert!(owned.is_empty());
         assert!(j.entries.iter().all(|e| e.reverted));
+    }
+
+    /// A process that dies while a game's profile is applied: the registry keeps the changed values, the files
+    /// on disk are whatever was last saved, and the next start reads them back and puts the PC as it was.
+    fn killed_at(save_calls_before_death: usize) -> (MemoryRegistry, std::path::PathBuf) {
+        let dir = std::env::temp_dir().join(format!("pcopti-kill-{}-{save_calls_before_death}", std::process::id()));
+        std::fs::remove_dir_all(&dir).ok();
+        std::fs::create_dir_all(&dir).unwrap();
+        let (jpath, opath) = (dir.join("journal.json"), dir.join("owned.json"));
+        let mut reg = MemoryRegistry::default();
+        reg.set(Hive::Hkcu, DVR_PATH, "GameDVR_Enabled", &RegValue::Dword(1)).unwrap();
+        let (mut j, mut owned) = (Journal::default(), Owned::default());
+        let mut calls = 0usize;
+        let died = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            apply_session_saving(&mut reg, &mut j, &mut owned, &strs(&["dvr"]), NOW, &mut |j, o| {
+                if calls >= save_calls_before_death {
+                    panic!("the process was killed here");
+                }
+                calls += 1;
+                o.save(&opath).and(j.save(&jpath))
+            })
+        }));
+        // Reaching the end means the process lived through the apply; it is killed right after.
+        let _ = died;
+        (reg, dir)
+    }
+
+    #[test]
+    fn a_process_killed_mid_profile_is_put_back_at_next_start() {
+        // Death after every save the apply makes, and before each one: every point leaves the PC recoverable.
+        for deaths in 0..4 {
+            let (mut reg, dir) = killed_at(deaths);
+            let (jpath, opath) = (dir.join("journal.json"), dir.join("owned.json"));
+            // "Next start": nothing is in memory, only the files and the registry.
+            let mut journal = Journal::try_load(&jpath).unwrap();
+            let mut owned = Owned::try_load(&opath).unwrap();
+            journal.settle(&reg).unwrap();
+            let tweaks = owned.tweak_ids();
+            release_session(&mut reg, &mut journal, &mut owned, &tweaks);
+            let (first, second) = dvr_values(&reg);
+            if deaths == 0 {
+                // Killed before anything was recorded or written: the registry was never touched.
+                assert_eq!(first, Some(RegValue::Dword(1)), "deaths={deaths}");
+            } else {
+                assert_eq!(first, Some(RegValue::Dword(1)), "the user's own value comes back (deaths={deaths})");
+                assert_eq!(second, None, "a value Lathe added is removed again (deaths={deaths})");
+                assert!(owned.is_empty(), "nothing stays owned (deaths={deaths})");
+            }
+            std::fs::remove_dir_all(&dir).ok();
+        }
     }
 
     #[test]
