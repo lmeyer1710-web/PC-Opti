@@ -182,6 +182,7 @@ fn finding_text(rule: &str) -> (&'static str, &'static str) {
         "disk.system-low" => ("notice", "The Windows drive has less than 11 GB free, below what Microsoft says feature updates typically need."),
         "update.repeated-failure" => ("notice", "Windows logged three or more failed update installs in 14 days."),
         "boot.slower" => ("notice", "The last three Windows starts took at least half as long again, and 20 seconds more, than the earlier starts in the last 30 days."),
+        "display.refresh-below-max" => ("notice", "A screen runs at a lower refresh rate than the highest one Windows lists for it at the same size."),
         "self.tweak-suspect" => ("notice", "The first failure came within 72 hours after a change PC-Opti made."),
         _ => ("notice", "A rule found something."),
     }

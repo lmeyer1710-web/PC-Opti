@@ -177,6 +177,12 @@ export function buildHouse(at: At, detail: number, idBase = 1000): Structure {
     }
     for (let f = 0; f < 5; f++) b.run("board", -L / 2, y0 + H, -W / 2 + f * (W / 5), L, T, W / 5, true)
   }
+  // A stepped gable: three boards along the house, each narrower than the one below, up to a ridge.
+  const roofY = 2 * (H + T)
+  for (let k = 0; k < 3; k++) {
+    const w = W * (0.9 - 0.3 * k)
+    b.run("board", -L / 2, roofY + k * 0.4, -w / 2, L, 0.4, w, true)
+  }
   return b.finish("house")
 }
 
