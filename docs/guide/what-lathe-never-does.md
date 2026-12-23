@@ -25,14 +25,20 @@ Claude, if you turn it on, gives opinions. Lathe never executes anything Claude 
 - Network names are never sent anywhere and are shown as `network-1`, `network-2`.
 - No account, no analytics, no tracking.
 - The only network traffic Lathe starts on its own is a plain request to GitHub's API to check for updates.
+- Since 0.9.2 a test checks that every address Lathe can connect to is on a fixed list, that its window may only connect to itself, and that update requests carry only a generic client name and version. (These are tests in the code, not something you can see in the app.)
+- Since 0.9.2 a second allowlist drops event fields before anything is sent to Claude, so it only ever sees fields on that list. If Claude can't be reached, the app says so instead of failing quietly.
+- Since 0.9.3 Lathe keeps a local log of what it sent to Claude, reads only a limited amount of the event log, and sends a smaller payload. (The log is written; there is no screen for it yet.)
+- The list of where games keep saves (about 18 MB from GitHub) is downloaded only when you click, and nothing else is sent. Backing up saves copies files and never deletes or changes a save.
+- A saved tool must be a full path to an `.exe` on a drive. Lathe refuses stream names, odd characters and network drives.
+- Since 0.9.3 every Lathe data file is written crash-safe (temp file, then rename), so a power cut doesn't leave half a file.
 
 ## It never makes promises about speed
 
-No "up to 20% more FPS". Some tweaks help some PCs a little and some do nothing. The Benchmarks screen is built to judge a change against normal noise, but it doesn't record real runs yet. Newer upscaler files "sometimes look better and sometimes break a game".
+No "up to 20% more FPS". Some tweaks help some PCs a little and some do nothing. The Benchmarks screen is built to judge a change against normal noise, but it can't capture real runs yet. Newer upscaler files "sometimes look better and sometimes break a game".
 
 ## It never shows made-up data as yours
 
-In a browser, the whole app runs on sample data and labels it. The desktop app is mostly real, but a few screens (Benchmarks today) still show sample data, and the sidebar then carries an orange **Mock data** badge. Features that aren't built are marked "Coming in a later version" and can't be applied. A reading Lathe can't get shows as unavailable or "not checked", never as fine.
+In a browser, the whole app runs on sample data and labels it. The desktop app shows none: a test fails if it ever returns browser samples. Where a feature isn't built, the screen says so (Benchmarks says Lathe can't record frame rates yet). A reading Lathe can't get shows as unavailable or "not checked", never as fine.
 
 ## It never pretends to be sure
 
@@ -59,4 +65,4 @@ Anything that needs a kernel driver is opt-in with an explanation, and the rest 
 
 It is open source (MIT). The installer isn't code-signed yet, which is why SmartScreen warns: that is a gap, not a feature, and signing is planned. Updates are checked against GitHub's SHA-256 today, and against a signature once a signing key is in place.
 
-If you find something Lathe does that breaks one of these, that is a bug: report it at <https://github.com/lmeyer1710-web/PC-Opti/issues>.
+If you find something Lathe does that breaks one of these, that is a bug: report it at https://github.com/lmeyer1710-web/PC-Opti/issues.
