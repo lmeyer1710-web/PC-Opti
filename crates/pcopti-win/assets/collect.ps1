@@ -495,6 +495,27 @@ $Collectors['crash.files'] = {
   } catch { Add-Fact 'gpu.live_report_count' $null (Get-FailState $_) 'file:LiveKernelReports' 'send' }
 }
 
+$Collectors['defender'] = {
+  # Folders Windows Security is told not to scan (Get-MpPreference ExclusionPath). Windows only shows them to an
+  # administrator: without admin the answer is a text starting "N/A", which is reported as denied. Only the number of
+  # exclusions and the last two parts of those that sit in a game library are kept, never a user name or a full path.
+  $src = 'ps:Get-MpPreference/ExclusionPath'
+  try {
+    $paths = @((Get-MpPreference -ErrorAction Stop).ExclusionPath | Where-Object { $_ })
+    if ($paths.Count -gt 0 -and ([string]$paths[0]) -like 'N/A*') { Add-Fact 'defender.exclusions' $null 'denied' $src 'local_only' $null 'needs_admin' }
+    else {
+      $games = @()
+      foreach ($p in $paths) {
+        $parts = ([string]$p).TrimEnd('\').Split('\')
+        if (([string]$p) -match '(?i)\\(steamapps|Epic Games|GOG Galaxy\\Games|GOG Games|XboxGames|Riot Games|Battle\.net)(\\|$)' -and $parts.Count -ge 2) {
+          $games += ($parts[($parts.Count - 2)..($parts.Count - 1)] -join '\')
+        }
+      }
+      Add-Fact 'defender.exclusions' ([ordered]@{ count = [int]$paths.Count; game_folders = @($games | Select-Object -First 20) }) 'ok' $src 'local_only'
+    }
+  } catch { Add-Fact 'defender.exclusions' $null (Get-FailState $_) $src 'local_only' }
+}
+
 $Collectors['crash.config'] = {
   $cc = 'SYSTEM\CurrentControlSet\Control\CrashControl'
   Add-RegNumber 'crash.config.dump_type' $cc 'CrashDumpEnabled'
@@ -890,6 +911,7 @@ $Owns = @{
   'crash.events' = @('crash.unclean_restart', 'crash.bugcheck', 'crash.suspected_driver', 'crash.dump_problem', 'hw.thermal_shutdown', 'crash.unexpected_shutdown', 'crash.planned_shutdown', 'crash.dump_setup_failed', 'crash.dump_write_failed', 'hw.whea#*', 'gpu.timeout', 'gpu.driver_event#*', 'app.crash', 'app.hang', 'disk.event#*', 'update.install_failed')
   'errors.recurring' = @('errors.recurring')
   'crash.files' = @('crash.dump_count', 'crash.dump#*', 'crash.full_dump_present', 'gpu.live_report_count')
+  'defender' = @('defender.exclusions')
   'crash.config' = @('crash.config.*', 'gpu.config.*', 'driver.verifier.drivers')
   'memory' = @('ram.*')
   'battery' = @('battery.*')

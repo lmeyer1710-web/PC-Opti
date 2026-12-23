@@ -74,6 +74,7 @@ pub fn evaluate_touching(file: &FactFile, now: Time) -> (Report, Vec<String>) {
         self_tweak_suspect,
         update_repeated_failure,
         disk_system_low,
+        defender_game_exclusions,
     ] {
         if let Some(x) = rule(&f) {
             findings.push(x);
@@ -411,6 +412,16 @@ pub const SYSTEM_FREE_LOW_GB: i64 = 11;
 
 fn disk_system_low(f: &Facts) -> Option<Finding> {
     if f.number("disk.system_free_gb").is_some_and(|gb| gb < SYSTEM_FREE_LOW_GB) { finding("disk.system-low", vec!["disk.system_free_gb".into()]) } else { None }
+}
+
+/// Windows Security is told not to scan one or more folders inside a game library (Steam, Epic, GOG, Xbox and similar).
+/// Many people add these on purpose to stop a game stuttering or a mod being removed. A folder that is not scanned is
+/// not looked at, so a harmful file put there would not be caught; this says only that the exclusion exists. It never
+/// asks anyone to remove it, and never says the exclusion is wrong. Windows shows the list only to an administrator:
+/// without admin the fact is denied and this stays silent and the report says it was not checked.
+fn defender_game_exclusions(f: &Facts) -> Option<Finding> {
+    let n = f.value("defender.exclusions")?.get("game_folders")?.as_array().map_or(0, |a| a.len());
+    if n > 0 { finding("defender.game-exclusions", vec!["defender.exclusions".into()]) } else { None }
 }
 
 /// A laptop battery that now holds under 70% of the charge it was designed for. Both readings must be sane:

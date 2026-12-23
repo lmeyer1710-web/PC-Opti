@@ -173,6 +173,7 @@ fn finding_text(rule: &str) -> (&'static str, &'static str) {
         "boot.nondefault" => ("notice", "A boot option that Windows does not use by default (test signing) is on."),
         "driver.verifier-on" => ("notice", "Driver Verifier is checking one or more drivers."),
         "disk.errors" => ("warning", "The drive reported three or more retries in a week."),
+        "defender.game-exclusions" => ("notice", "Windows Security has one or more game library folders on its exclusion list."),
         "battery.worn" => ("notice", "The battery's full charge is under 70% of its design capacity."),
         "disk.health" => ("warning", "A drive reports a Warning or Unhealthy status, uncorrected errors, or 90% or more of its rated endurance used."),
         "ram.speed-below-rated" => ("notice", "The memory runs at least a tenth slower than the speed its modules report."),
