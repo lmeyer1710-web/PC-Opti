@@ -83,6 +83,19 @@ jobs:
             Get-ChildItem $dir -Recurse | Out-String | Write-Host
             throw "files left behind in $dir"
           }
+          # Beyond the install folder: the registry entry, the fan task, shared folders and shortcuts must be gone too.
+          $left = @()
+          $left += Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall' -ErrorAction SilentlyContinue | Get-ItemProperty | Where-Object { $_.DisplayName -match 'PC-Opti|Lathe' } | ForEach-Object { "uninstall entry $($_.PSChildName)" }
+          if (Get-ScheduledTask -TaskName 'PCOpti Fan Control' -ErrorAction SilentlyContinue) { $left += 'scheduled task PCOpti Fan Control' }
+          foreach ($root in $env:ProgramFiles, $env:ProgramData) {
+            foreach ($name in 'PC-Opti', 'Lathe') {
+              $d = Join-Path $root $name
+              if (Test-Path $d) { $left += "folder $d" }
+            }
+          }
+          $start = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs'
+          $left += Get-ChildItem $start -Recurse -Filter '*.lnk' -ErrorAction SilentlyContinue | Where-Object { $_.BaseName -match 'PC-Opti|Lathe' } | ForEach-Object { "shortcut $($_.FullName)" }
+          if ($left) { $left | ForEach-Object { Write-Host "left behind: $_" }; throw 'the uninstaller left things behind' }
           Write-Host "Uninstalled cleanly"
       - name: Upgrade over the previous release keeps working
         shell: pwsh
