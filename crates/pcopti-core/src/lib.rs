@@ -33,6 +33,7 @@ pub mod saves;
 pub mod saves_manifest;
 pub mod retention;
 pub mod scan;
+pub mod self_check;
 pub mod startup;
 pub mod sent_log;
 pub mod scan_compare;

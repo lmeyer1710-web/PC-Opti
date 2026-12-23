@@ -40,6 +40,32 @@ fn app_version() -> String {
 }
 
 #[tauri::command]
+async fn get_self_check() -> Result<Vec<pcopti_core::self_check::Row>, String> {
+    blocking(|| {
+        use pcopti_core::self_check::{compose, Backup, Inputs};
+        let dir = journal_path().parent().map(|p| p.to_path_buf());
+        let data_file_sizes = dir
+            .and_then(|d| std::fs::read_dir(d).ok())
+            .map(|rd| rd.flatten().filter_map(|e| e.metadata().ok()).filter(|m| m.is_file()).map(|m| m.len()).collect())
+            .unwrap_or_default();
+        let fan_service_installed = std::env::var_os("ProgramFiles")
+            .map(|p| std::path::PathBuf::from(p).join("PC-Opti").join("fan-service").is_dir())
+            .unwrap_or(false);
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+        Ok(compose(&Inputs {
+            version: env!("CARGO_PKG_VERSION").to_string(),
+            data_file_sizes,
+            elevated: winreg_impl::is_elevated(),
+            fan_service_installed,
+            backup: Backup::NotAvailable,
+            last_update_check: updater::last_checked_at(),
+            now,
+        }))
+    })
+    .await
+}
+
+#[tauri::command]
 fn is_elevated() -> bool {
     winreg_impl::is_elevated()
 }
@@ -770,7 +796,7 @@ pub fn run() {
             get_data_sizes, preview_trim, trim_old_data,
             get_gpu_preferences,
             tray::get_tray_enabled, tray::set_tray_enabled, tray::set_tray_status,
-            is_elevated,
+            is_elevated, get_self_check,
             get_system_info,
             get_health,
             get_startup_items,
