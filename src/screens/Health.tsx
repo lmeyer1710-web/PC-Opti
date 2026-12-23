@@ -79,7 +79,6 @@ export function Health() {
             onOpenSettings={() => go("settings")}
             onResume={async () => setReport(await api.resumeScanFixes())}
             onSaveGood={() => notifications.show({ message: "Saved. Later scans will compare with today." })}
-            onCopyReport={() => notifications.show({ message: "Report copied, without names or addresses." })}
             onIgnore={isTauri() ? async (id, reason, revisitOn) => {
               await api.ignoreFinding(id, reason, revisitOn)
               const gone = report.findings.find((f) => f.id === id)
