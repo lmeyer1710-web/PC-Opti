@@ -121,7 +121,14 @@ export interface ScanReport {
   gameRunning: boolean
   /** Plain sentences about fixes that were left alone, came back or failed. Desktop app only. */
   fixNotes?: string[]
+  /** Findings the person chose to ignore, each with the reason: listed, never hidden. Desktop app only. */
+  ignored?: IgnoredFinding[]
+  /** Ignored findings that are back, with the plain reason they came back. */
+  reappeared?: ReappearedFinding[]
 }
+
+export interface IgnoredFinding { id: string; title: string; reason: string; ignoredOn: string; revisitOn: string | null }
+export interface ReappearedFinding { id: string; ignoredOn: string; why: string }
 
 export interface ScanOptions {
   symptoms: string[]
