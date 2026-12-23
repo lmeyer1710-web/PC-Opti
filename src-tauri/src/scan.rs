@@ -128,6 +128,14 @@ pub async fn scan_collect(options: Options) -> Result<Collect, String> {
     Ok(Collect { report: view, sent_text: sent, claude_status, ignored: applied.ignored, reappeared: applied.reappeared, fix_notes })
 }
 
+/// How long each recent Windows start took, from the last scan. Numbers only; never a verdict.
+#[tauri::command]
+pub fn get_boot_history() -> Result<scan::BootHistory, String> {
+    let s = SESSION.lock().map_err(|_| "The last scan could not be read.".to_string())?;
+    let s = s.as_ref().ok_or_else(|| "Run a scan first.".to_string())?;
+    Ok(scan::boot_history(&scan::Facts::new(&s.file, s.now)))
+}
+
 #[tauri::command]
 pub async fn scan_claude() -> Result<ClaudeAnswer, String> {
     let (file, input, now) = {
@@ -136,6 +144,14 @@ pub async fn scan_claude() -> Result<ClaudeAnswer, String> {
         (s.file.clone(), s.input.clone(), s.now)
     };
     let key = crate::blocking(pcopti_win::secret::load).await?.ok_or("No Claude key is saved.")?;
+    // Keep a local record of exactly this text before it leaves. If the record cannot be kept, nothing is sent.
+    if let Some(i) = input.as_ref() {
+        let line = pcopti_core::sent_log::entry(&pcopti_win::now_local(), "opus", &i.to_json());
+        let kept = crate::blocking(move || write_sent_log(&line)).await;
+        if kept.is_err() {
+            return Ok(ClaudeAnswer { opinions: vec![], claude: "failed", note: Some("Lathe could not keep its own record of what it sends, so it sent nothing.".into()) });
+        }
+    }
     let transport = AnthropicTransport::new(key);
     match analyse(&transport, Model::Opus, input.as_ref()).await {
         Analysis::Done { checked, .. } => {
@@ -144,6 +160,25 @@ pub async fn scan_claude() -> Result<ClaudeAnswer, String> {
         }
         Analysis::NotRun { why, .. } => Ok(ClaudeAnswer { opinions: vec![], claude: "failed", note: Some(why.message().into()) }),
     }
+}
+
+fn sent_log_path() -> std::path::PathBuf {
+    crate::journal_path().with_file_name("ai-sent.jsonl")
+}
+
+fn write_sent_log(line: &str) -> Result<(), String> {
+    let path = sent_log_path();
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    }
+    let old = std::fs::read_to_string(&path).unwrap_or_default();
+    std::fs::write(&path, pcopti_core::sent_log::append(&old, line)).map_err(|e| e.to_string())
+}
+
+/// What was sent to the AI and when, newest first. Read from a local file; nothing is sent.
+#[tauri::command]
+pub async fn scan_sent_log() -> Result<Vec<pcopti_core::sent_log::SentEntry>, String> {
+    crate::blocking(|| Ok(pcopti_core::sent_log::read(&std::fs::read_to_string(sent_log_path()).unwrap_or_default()))).await
 }
 
 fn ignore_path() -> std::path::PathBuf {
@@ -219,12 +254,7 @@ pub fn scan_get_level() -> &'static str {
 pub fn scan_set_level(level: String) -> Result<(), String> {
     let l = Level::parse(&level).ok_or("Not one of the choices.")?;
     let path = settings_path();
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    }
-    let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, serde_json::json!({ "level": l.name() }).to_string()).map_err(|e| e.to_string())?;
-    std::fs::rename(&tmp, path).map_err(|e| e.to_string())
+    pcopti_core::atomic::write(&path, serde_json::json!({ "level": l.name() }).to_string().as_bytes())
 }
 
 #[derive(Serialize)]
@@ -369,6 +399,13 @@ pub async fn scan_left_alone() -> Result<Vec<LeftAlone>, String> {
 
 // ---------------------------------------------------------------- support report and crash groups
 
+/// The view of the last scan, if there is one. Used by the data export.
+pub(crate) fn last_view() -> Option<ScanReportView> {
+    let s = SESSION.lock().ok()?;
+    let s = s.as_ref()?;
+    Some(scan::view(&s.file, &s.report, s.input.as_ref(), s.now, String::new()))
+}
+
 /// Builds the redacted report from the last scan. Used for the preview and again, from scratch, when it is saved.
 fn build_support_report() -> Result<String, String> {
     let s = SESSION.lock().unwrap();
@@ -391,25 +428,55 @@ pub fn scan_support_report() -> Result<String, String> {
 /// existing one.
 #[tauri::command]
 pub fn save_support_report(_text: Option<String>) -> Result<String, String> {
+    write_download("Lathe-support-report", "txt", &build_support_report()?)
+}
+
+/// Writes `text` as a new file in Downloads and returns its path. Never replaces a file: a taken name gets a number.
+fn write_download(prefix: &str, ext: &str, text: &str) -> Result<String, String> {
     use std::io::Write;
-    let text = build_support_report()?;
     let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).ok_or("Could not find your user folder.")?;
     let dir = std::path::PathBuf::from(home).join("Downloads");
     std::fs::create_dir_all(&dir).map_err(|e| format!("Could not open Downloads: {e}"))?;
     let stamp = pcopti_win::now_local().replace([' ', ':'], "-");
     for n in 0..100 {
-        let name = if n == 0 { format!("Lathe-support-report-{stamp}.txt") } else { format!("Lathe-support-report-{stamp}-{n}.txt") };
+        let name = if n == 0 { format!("{prefix}-{stamp}.{ext}") } else { format!("{prefix}-{stamp}-{n}.{ext}") };
         let path = dir.join(name);
         match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
             Ok(mut f) => {
-                f.write_all(text.as_bytes()).map_err(|e| format!("Could not save the report: {e}"))?;
+                f.write_all(text.as_bytes()).map_err(|e| format!("Could not save the file: {e}"))?;
                 return Ok(path.display().to_string());
             }
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(e) => return Err(format!("Could not save the report: {e}")),
+            Err(e) => return Err(format!("Could not save the file: {e}")),
         }
     }
     Err("Could not find a free file name in Downloads.".into())
+}
+
+/// The scan report as Markdown (`"md"`) or one HTML page (`"html"`), redacted, built from the last scan. This is the
+/// preview: the saved file is built again by `scan_report_save`, so what is written never depends on the web view.
+fn build_report(format: &str) -> Result<(String, &'static str), String> {
+    let s = SESSION.lock().unwrap();
+    let s = s.as_ref().ok_or("There is no scan to report on. Run a scan first.")?;
+    let view = scan::view(&s.file, &s.report, s.input.as_ref(), s.now, String::new());
+    let private: Vec<String> = ["USERNAME", "COMPUTERNAME", "USERDOMAIN"].iter().filter_map(|k| std::env::var(k).ok()).collect();
+    match format {
+        "md" => Ok((scan::report_markdown(&view, env!("CARGO_PKG_VERSION"), &private), "md")),
+        "html" => Ok((scan::report_html(&view, env!("CARGO_PKG_VERSION"), &private), "html")),
+        _ => Err("Choose Markdown or HTML.".into()),
+    }
+}
+
+#[tauri::command]
+pub fn scan_report_text(format: String) -> Result<String, String> {
+    build_report(&format).map(|(t, _)| t)
+}
+
+/// Saves the report into Downloads and returns where. Nothing is uploaded.
+#[tauri::command]
+pub fn scan_report_save(format: String) -> Result<String, String> {
+    let (text, ext) = build_report(&format)?;
+    write_download("Lathe-scan-report", ext, &text)
 }
 
 #[derive(serde::Serialize)]
@@ -452,4 +519,11 @@ pub async fn scan_crash_groups() -> Result<Vec<CrashGroupView>, String> {
             driver_resets: g.near_gpu_reset,
         })
         .collect())
+}
+
+/// Whether Windows is waiting for a restart, and why. Read-only. The screens use it to say "restart first for a fair
+/// result" before a benchmark or before a change is applied.
+#[tauri::command]
+pub async fn get_pending_restart() -> Result<pcopti_core::scan::apply::PendingRestart, String> {
+    crate::blocking(|| Ok(pcopti_win::apply_probe::pending_restart())).await
 }
