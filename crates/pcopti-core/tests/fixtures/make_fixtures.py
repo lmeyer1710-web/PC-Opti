@@ -9,7 +9,7 @@ from datetime import datetime, timedelta
 ROOT = pathlib.Path(__file__).resolve().parent
 NOW = datetime(2026, 12, 22, 12, 0, 0)
 # Names the collector does not write yet; follow fact-format.md once they are added.
-PROVISIONAL = ("battery.", "disk.health", "disk.wear", "disk.media_errors", "disk.latency_max_ms", "boot.time", "gpu.config.tdr_", "boot.option", "driver.verifier.drivers", "disk.event", "journal.change", "wifi.adapter_reset", "hw.whea#20", "hw.whea#46")
+PROVISIONAL = ("battery.", "disk.health", "disk.wear", "disk.media_errors", "disk.latency_max_ms", "boot.time", "gpu.config.tdr_", "boot.option", "driver.verifier.drivers", "display.max_refresh_millihz", "disk.event", "journal.change", "wifi.adapter_reset", "hw.whea#20", "hw.whea#46")
 STATES = {"ok", "not_set", "denied", "unsupported", "timeout", "error"}
 
 def ts(**ago): return (NOW - timedelta(**ago)).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -123,6 +123,12 @@ def main():
     scan("rules/disk.health/blank-wear", [fact("disk.health#disk-1", "Healthy", "cim:MSFT_PhysicalDisk"), fact("disk.wear#disk-1", None, "cim:MSFT_StorageReliabilityCounter", state="not_set"), fact("disk.media_errors#disk-1", None, "cim:MSFT_StorageReliabilityCounter", state="not_set"), lat(1, None, "not_set")], [], "Wear, errors and latency blank on a Healthy drive: not reported, never read as 0")
     scan("rules/disk.health/usb-disk", [fact("disk.health#disk-1", None, "cim:MSFT_PhysicalDisk", state="unsupported"), fact("disk.wear#disk-1", None, "cim:MSFT_StorageReliabilityCounter", state="not_set"), fact("disk.media_errors#disk-1", None, "cim:MSFT_StorageReliabilityCounter", state="not_set"), lat(1, None, "not_set")], [], "USB disk reports no health and no counters: nothing to say, nothing passed")
     scan("rules/disk.health/denied", [fact("disk.health#disk-1", None, state="denied"), fact("disk.wear#disk-1", None, state="denied")], [], "Reliability counters denied without admin: not checked, never passed")
+    dd = lambda n, cur, mx: [fact(f"display.refresh_millihz#display-{n}", cur, "win32:QueryDisplayConfig", state="ok" if cur else "not_set"), fact(f"display.max_refresh_millihz#display-{n}", mx, "win32:QueryDisplayConfig", state="ok" if mx else "not_set")]
+    pair = lambda n: [f"display.refresh_millihz#display-{n}", f"display.max_refresh_millihz#display-{n}"]
+    rule("display.refresh-below-max", dd(1, 59940, 144000), dd(1, 143981, 144000), pair(1), "59.94 Hz on a screen that lists 144 Hz", "143.981 Hz is 144 Hz: nothing to say")
+    scan("rules/display.refresh-below-max/one-of-two", dd(1, 144000, 144000) + dd(2, 60000, 165000), [("display.refresh-below-max", pair(2))], "Only the second monitor is below its highest rate")
+    scan("rules/display.refresh-below-max/max-unknown", dd(1, 60000, None), [], "The highest rate could not be read: not known, so no finding")
+    scan("rules/display.refresh-below-max/already-highest", dd(1, 60000, 60000), [], "A 60 Hz screen at its only rate")
     bt = lambda recs: group("boot.time", "Microsoft-Windows-Diagnostics-Performance", 100, [(d * 24, dict(BootTime=str(ms))) for d, ms in recs])
     rule("boot.slower", [bt([(1, 90000), (3, 95000), (5, 88000), (8, 40000), (12, 42000), (16, 39000), (20, 41000)])], [bt([(1, 56000), (3, 57000), (5, 55000), (8, 40000), (12, 41000), (16, 39000)])],
          ["boot.time"], "Newest three starts about 90 s after steady 40 s starts", "Newest three 56 s: 1.4 times slower and 16 s more, under both limits")
@@ -246,6 +252,12 @@ def check():
             if not inst: return False
             t = inst[0]; b = len([a for a, _ in dr if a > t]) / max((30 * 24 * H - t) / (24 * H), 1); c = [a for a, _ in dr if a <= t]
             return len(c) >= 5 and len(c) / (t / (24 * H)) >= 2 * b
+        def display_low():
+            for k, v in F.items():
+                if k.startswith("display.refresh_millihz#") and v["state"] == "ok" and v["value"]:
+                    m = F.get("display.max_refresh_millihz#" + k.split("#")[1])
+                    if m and m["state"] == "ok" and (v["value"] + 500) // 1000 < (m["value"] + 500) // 1000: return True
+            return False
         def slower(rs):
             t = [int(x["BootTime"]) for _, x in sorted(rs, key=lambda r: r[0]) if x.get("BootTime", "").isdigit() and int(x["BootTime"]) > 0]
             if len(t) < 6: return False
@@ -263,7 +275,7 @@ def check():
             "wifi.power-saving": val("wifi.adapter.power_off_allowed#adapter-1") == "Enabled" and most(slept), "wifi.new-driver": rose(),
             "svc.disabled": any(v["value"] == 4 for k, v in F.items() if k.startswith("svc.start#")), "boot.nondefault": val("boot.option#testsigning"),
             "driver.verifier-on": val("driver.verifier.drivers"), "disk.errors": len(recs("disk.event#153", 7)) >= 3,
-            "boot.slower": slower(recs("boot.time")),
+            "boot.slower": slower(recs("boot.time")), "display.refresh-below-max": display_low(),
             "self.tweak-suspect": fails and any(timedelta(0) < j - max(fails) <= 72 * H for j, _ in recs("journal.change")),
         }.items() if on}
         want = {x["rule"] for x in e["findings"]}
