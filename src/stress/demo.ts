@@ -9,6 +9,7 @@ import { debrisCap, settingsFor, type DebrisSetting, type LoadSettings } from ".
 import { createEffects } from "./post"
 import { Rubble } from "./rubble"
 import { skyAt } from "./sky"
+import { Smoke } from "./smoke"
 import { buildBridge, buildCrane, buildCrates, buildFence, buildHouse, buildScaffold, buildTank, buildTower, buildWall, type Piece, type Structure } from "./structure"
 
 export const MAX_CHARGES = 8
@@ -179,6 +180,14 @@ export function createDemo(renderer: WebGLRenderer, canvas: HTMLCanvasElement): 
     }
   }
 
+  // Smoke: grey puffs that rise from every blast. Same on/off and cap as the splinters, and fewer with reduced motion.
+  const SMOKE_POOL = 400
+  const smoke = new Smoke(SMOKE_POOL, rand)
+  const smokeMesh = new InstancedMesh(cube, new MeshLambertMaterial({ color: 0x6d6d70, transparent: true, opacity: 0.55, depthWrite: false }), SMOKE_POOL)
+  smokeMesh.frustumCulled = false
+  smokeMesh.count = 0
+  scene.add(smokeMesh)
+
   const bursts: Burst[] = []
   const flashMat = new MeshBasicMaterial({ color: 0xffa640, transparent: true, opacity: 0.9, side: DoubleSide, depthWrite: false })
   const flash = (at: Vector3) => {
@@ -234,6 +243,7 @@ export function createDemo(renderer: WebGLRenderer, canvas: HTMLCanvasElement): 
     rubble.detonate(at, 1)
     flash(at)
     spawnBits(at, Math.min(cap, 60 + settingsFor(lastLevel).passes * 12) )
+    if (cap > 0) smoke.spawn(at, reduced ? 8 : 24, 1.4)
     if (!reduced) view.shake = 0.5
   }
 
@@ -259,7 +269,7 @@ export function createDemo(renderer: WebGLRenderer, canvas: HTMLCanvasElement): 
   return {
     reset(level) {
       for (const c of charges) scene.remove(c.mesh)
-      charges.length = 0; queue = []; used = 0
+      charges.length = 0; queue = []; used = 0; smoke.n = 0
       build(detailFor(level))
       syncPieces()
     },
@@ -345,6 +355,17 @@ export function createDemo(renderer: WebGLRenderer, canvas: HTMLCanvasElement): 
         m4.makeScale(sz, sz, sz).setPosition(bit.p[i * 3], bit.p[i * 3 + 1], bit.p[i * 3 + 2])
         bits.setMatrixAt(i, m4)
       }
+      const smokeCap = Math.min(SMOKE_POOL, Math.round(cap * 0.6))
+      if (smokeCap === 0) smoke.n = 0
+      smoke.step(dt)
+      if (smoke.n > smokeCap) smoke.n = smokeCap
+      for (let i = 0; i < smoke.n; i++) {
+        const sz = smoke.sizeOf(i)
+        m4.makeScale(sz, sz, sz).setPosition(smoke.p[i * 3], smoke.p[i * 3 + 1], smoke.p[i * 3 + 2])
+        smokeMesh.setMatrixAt(i, m4)
+      }
+      smokeMesh.count = smoke.n
+      smokeMesh.instanceMatrix.needsUpdate = true
       bits.count = bit.n
       bits.instanceMatrix.needsUpdate = true
       if (bits.instanceColor) bits.instanceColor.needsUpdate = true
