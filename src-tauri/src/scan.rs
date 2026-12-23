@@ -246,12 +246,7 @@ pub fn scan_get_level() -> &'static str {
 pub fn scan_set_level(level: String) -> Result<(), String> {
     let l = Level::parse(&level).ok_or("Not one of the choices.")?;
     let path = settings_path();
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    }
-    let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, serde_json::json!({ "level": l.name() }).to_string()).map_err(|e| e.to_string())?;
-    std::fs::rename(&tmp, path).map_err(|e| e.to_string())
+    pcopti_core::atomic::write(&path, serde_json::json!({ "level": l.name() }).to_string().as_bytes())
 }
 
 #[derive(Serialize)]

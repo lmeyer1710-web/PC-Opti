@@ -142,6 +142,17 @@ impl Manifest {
     /// Existing save folders and files for an installed game on this PC, most specific only
     /// (a folder inside another found folder is dropped). Empty when the game is not in the manifest.
     pub fn locate(&self, g: &FoundGame, env: &Env) -> Vec<PathBuf> {
+        self.locate_inner(g, env, false)
+    }
+
+    /// Like [`locate`](Self::locate), but a plain path (no `*` or `?`) is returned even if it is gone.
+    /// A restore needs this: the save folder may be missing because the game lost it. A path with a
+    /// wildcard can only be found where something exists.
+    pub fn locate_for_restore(&self, g: &FoundGame, env: &Env) -> Vec<PathBuf> {
+        self.locate_inner(g, env, true)
+    }
+
+    fn locate_inner(&self, g: &FoundGame, env: &Env, keep_missing: bool) -> Vec<PathBuf> {
         let Some(entry) = self.find(g).and_then(|n| self.games.get(n)) else { return vec![] };
         let store = store_key(&g.store);
         let steam = steam_id(g).or(entry.steam.id).map(|i| i.to_string());
@@ -171,7 +182,7 @@ impl Manifest {
             if path.split('/').any(|s| s == "..") {
                 continue;
             }
-            for hit in glob(&path) {
+            for hit in glob(&path, keep_missing) {
                 if !found.contains(&hit) {
                     found.push(hit);
                 }
@@ -251,7 +262,7 @@ fn expand(template: &str, vars: &[(&str, Option<String>)]) -> Option<String> {
 const MAX_HITS: usize = 200;
 
 /// A `/`-separated path where any part may hold `*` or `?`. Only paths that exist are returned.
-fn glob(path: &str) -> Vec<PathBuf> {
+fn glob(path: &str, keep_missing: bool) -> Vec<PathBuf> {
     let parts: Vec<&str> = path.split('/').collect();
     let first_wild = parts.iter().position(|p| p.contains(['*', '?'])).unwrap_or(parts.len());
     // Before the first wildcard the path is fixed (a Windows drive like "C:" keeps its slash).
@@ -275,7 +286,9 @@ fn glob(path: &str) -> Vec<PathBuf> {
         }
         paths = next;
     }
-    paths.retain(|p| std::fs::symlink_metadata(p).is_ok());
+    if !(keep_missing && first_wild == parts.len()) {
+        paths.retain(|p| std::fs::symlink_metadata(p).is_ok());
+    }
     paths
 }
 
@@ -391,6 +404,15 @@ mod tests {
         assert_eq!(m.find(&game("Some-Game", "GOG", "", "")), Some("Some Game"));
         assert_eq!(m.find(&game("Unknown Thing", "Steam", "", "")), None);
         assert_eq!(m.find(&game("Tin", "Steam", "", "")), None, "very short names are never matched by name");
+    }
+
+    #[test]
+    fn a_restore_can_name_a_plain_save_folder_the_game_lost() {
+        let t = Tree::new();
+        let m = Manifest::parse_with_floor(YAML, 1).unwrap();
+        let g = game("Hades", "Steam", "steam://rungameid/1145360", "");
+        assert!(m.locate(&g, &t.env()).is_empty(), "a plain locate only reports what exists");
+        assert_eq!(m.locate_for_restore(&g, &t.env()), vec![t.0.join("home/Documents").join("Saved Games/Hades")]);
     }
 
     #[test]
