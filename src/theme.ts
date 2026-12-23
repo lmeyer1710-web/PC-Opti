@@ -44,7 +44,7 @@ export const theme = createTheme({
     Badge: { defaultProps: { variant: "light", size: "md" }, styles: { root: { textTransform: "none", fontWeight: 500, letterSpacing: 0 } } },
     Table: { defaultProps: { verticalSpacing: "sm", horizontalSpacing: "md", highlightOnHover: true } },
     Tooltip: { defaultProps: { openDelay: 300, maw: 320, multiline: true } },
-    Modal: { defaultProps: { centered: true, size: "lg", overlayProps: { backgroundOpacity: 0.6 } } },
+    Modal: { defaultProps: { centered: true, size: "lg", overlayProps: { backgroundOpacity: 0.6 }, closeButtonProps: { "aria-label": "Close" } } },
     Switch: { defaultProps: { size: "sm" } },
     Checkbox: { defaultProps: { size: "sm" } },
     Stat: { defaultProps: { size: "lg" }, styles: { value: { fontFamily: "var(--mantine-font-family-monospace)", fontWeight: 700 } } },

@@ -48,13 +48,13 @@ const h = (c: string) => c.repeat(64)
 /** Sample for the browser only. The desktop app never shows this. */
 export const sampleUpgrades: GameUpgrade[] = [
   {
-    gameId: "cp", name: "Cyberpunk 2077", online: false, running: false, files: [
+    gameId: "cp2077", name: "Cyberpunk 2077", online: false, running: false, files: [
       { kind: "dlss", file: "nvngx_dlss.dll", version: "3.5.10", sha256: h("a"), refusal: null, offer: { newVersion: "3.7.10", newSha256: h("b"), source: "A newer copy from another game on this PC", backupDir: "%LOCALAPPDATA%\\Lathe\\dll-backups\\Cyberpunk 2077\\" } },
       { kind: "dlss-fg", file: "nvngx_dlssg.dll", version: "3.7.0", sha256: h("c"), refusal: "This is already the newest copy Lathe can verify.", offer: null },
     ],
   },
   { gameId: "bg3", name: "Baldur's Gate 3", online: false, running: false, files: [{ kind: "fsr-dx12", file: "amd_fidelityfx_dx12.dll", version: "2.0.1", sha256: h("d"), refusal: "The file is read-only. Change that yourself if you want it replaced.", offer: null }] },
-  { gameId: "fn", name: "Fortnite", online: true, running: false, files: [{ kind: "dlss", file: "nvngx_dlss.dll", version: "3.1.13", sha256: h("e"), refusal: null, offer: null }] },
+  { gameId: "fortnite", name: "Fortnite", online: true, running: false, files: [{ kind: "dlss", file: "nvngx_dlss.dll", version: "3.1.13", sha256: h("e"), refusal: null, offer: null }] },
 ]
 export const sampleBackups: UpgradeBackup[] = [
   { id: "b1", gameName: "Hades II", file: "nvngx_dlss.dll", time: "2026-12-19T20:15:00Z", backedUpVersion: "3.5.0", canRestore: true, note: null },

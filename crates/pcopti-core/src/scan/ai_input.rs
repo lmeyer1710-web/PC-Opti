@@ -13,6 +13,80 @@ use std::collections::HashSet;
 
 const WINDOW_DAYS: i64 = 30;
 
+/// What may leave the PC from an event fact, by fact kind (the part of the id before `#`). The collector already
+/// keeps only its own list of fields; this is a second, separate list, so a field added to the collector later
+/// (or one a hostile file carries) is dropped here until someone adds it on purpose. Names of networks, adapters'
+/// GUIDs, device names, file names and process names are deliberately not here: no diagnosis needs them.
+pub const EVENT_FIELDS: &[(&str, &[&str])] = &[
+    ("crash.unclean_restart", &["BugcheckCode", "BugcheckParameter1", "BugcheckParameter2", "BugcheckParameter3", "BugcheckParameter4", "PowerButtonTimestamp", "SleepInProgress"]),
+    ("crash.bugcheck", &["StopCode", "Parameters"]),
+    ("crash.planned_shutdown", &["ReasonCode"]),
+    ("crash.suspected_driver", &["SuspectedDriver"]),
+    ("hw.whea", &["ErrorSource", "ErrorType", "ApicId", "MCABank", "MciStat"]),
+    ("gpu.timeout", &["Driver"]),
+    ("app.crash", &["App", "Module", "ExceptionCode"]),
+    ("app.hang", &["App"]),
+    ("wifi.connected", &["PHYType"]),
+    ("wifi.connect_failed", &["ReasonCode", "RSSI"]),
+    ("wifi.disconnected", &["ReasonCode"]),
+    ("wifi.security_event", &["ReasonCode", "Dot11StatusCode"]),
+    ("wifi.driver_installed", &["DriverVersion"]),
+    ("dev.driver_installed", &[]),
+    ("journal.change", &["TweakId"]),
+    ("boot.performance", &["BootTime", "MainPathBootTime", "BootPostBootTime"]),
+    ("power.resume", &["SleepTime", "WakeTime"]),
+];
+const GROUP_KEYS: &[&str] = &["count", "read", "truncated", "first", "last", "records"];
+const RECORD_KEYS: &[&str] = &["eventId", "at", "data"];
+const MAX_TEXT: usize = 200;
+/// The newest records of an event group that go to the model. The group's `count` still says how many there were,
+/// and `truncated` is set when records were left out. Rules see every record; only the model's copy is cut.
+pub const MAX_AI_RECORDS: usize = 50;
+
+/// The value of one fact as it may be sent: event groups keep only the structural keys and the allowed data
+/// fields of their kind; any other object keeps nothing (so a new shape is not sent until it is listed);
+/// strings are cut to a sensible length.
+pub fn allowed_value(id: &str, v: &Value) -> Value {
+    fn cut(s: &str) -> Value {
+        Value::String(s.chars().take(MAX_TEXT).collect())
+    }
+    match v {
+        Value::String(s) => cut(s),
+        Value::Array(a) => Value::Array(a.iter().map(|x| match x { Value::String(s) => cut(s), Value::Number(_) | Value::Bool(_) => x.clone(), _ => Value::Null }).collect()),
+        Value::Object(o) => {
+            let kind = id.split('#').next().unwrap_or(id);
+            let fields: &[&str] = EVENT_FIELDS.iter().find(|(k, _)| *k == kind).map_or(&[], |(_, f)| f);
+            let mut out = serde_json::Map::new();
+            let mut cut_records = false;
+            for (k, x) in o.iter().filter(|(k, _)| GROUP_KEYS.contains(&k.as_str())) {
+                if k == "records" {
+                    let recs = x.as_array().map(|r| r.iter().take(MAX_AI_RECORDS).filter_map(|r| r.as_object()).map(|r| {
+                        let mut rec = serde_json::Map::new();
+                        for (rk, rv) in r.iter().filter(|(rk, _)| RECORD_KEYS.contains(&rk.as_str())) {
+                            if rk == "data" {
+                                let data: serde_json::Map<String, Value> = rv.as_object().map(|d| d.iter().filter(|(dk, _)| fields.contains(&dk.as_str())).map(|(dk, dv)| (dk.clone(), dv.as_str().map_or(Value::Null, cut))).collect()).unwrap_or_default();
+                                rec.insert(rk.clone(), Value::Object(data));
+                            } else {
+                                rec.insert(rk.clone(), rv.clone());
+                            }
+                        }
+                        Value::Object(rec)
+                    }).collect()).unwrap_or_default();
+                    cut_records |= x.as_array().is_some_and(|r| r.len() > MAX_AI_RECORDS);
+                    out.insert(k.clone(), Value::Array(recs));
+                } else {
+                    out.insert(k.clone(), x.clone());
+                }
+            }
+            if cut_records {
+                out.insert("truncated".into(), Value::Bool(true));
+            }
+            Value::Object(out)
+        }
+        other => other.clone(),
+    }
+}
+
 /// A fix or a manual step the model may point at. The wording is ours; the model only picks the id.
 #[derive(Clone, Debug, Serialize)]
 pub struct CatalogItem {
@@ -99,6 +173,8 @@ fn finding_text(rule: &str) -> (&'static str, &'static str) {
         "boot.nondefault" => ("notice", "A boot option that Windows does not use by default (test signing) is on."),
         "driver.verifier-on" => ("notice", "Driver Verifier is checking one or more drivers."),
         "disk.errors" => ("warning", "The drive reported three or more retries in a week."),
+        "battery.worn" => ("notice", "The battery's full charge is under 70% of its design capacity."),
+        "disk.health" => ("warning", "A drive reports a Warning or Unhealthy status, uncorrected errors, or 90% or more of its rated endurance used."),
         "boot.slower" => ("notice", "The last three Windows starts took at least half as long again, and 20 seconds more, than the earlier starts in the last 30 days."),
         "self.tweak-suspect" => ("notice", "The first failure came within 72 hours after a change PC-Opti made."),
         _ => ("notice", "A rule found something."),
@@ -117,6 +193,11 @@ fn why_not_checked(state: Option<FactState>) -> &'static str {
 }
 
 /// Whether a fact may be sent: it was read and is not local-only. One rule for facts, timeline and references.
+/// A reference such as `wifi.disconnected@70` points at a record the model's copy no longer has.
+fn record_in_payload(e: &str) -> bool {
+    e.split_once('@').is_none_or(|(_, i)| i.split('-').next().and_then(|n| n.parse::<usize>().ok()).is_none_or(|n| n < MAX_AI_RECORDS))
+}
+
 fn sent(f: &Facts, id: &str) -> bool {
     f.get(id).is_some_and(|x| x.state.is_read() && x.privacy != Privacy::LocalOnly)
 }
@@ -132,7 +213,8 @@ fn timeline(f: &Facts) -> Vec<TimelineOut> {
     ];
     let mut rows: Vec<(Time, String, &'static str, &'static str, String)> = Vec::new();
     for (id, kind, what) in sources.into_iter().filter(|(id, _, _)| sent(f, id)) {
-        for r in f.records(id, WINDOW_DAYS) {
+        // Only records the model's copy of the fact still has, so every timeline entry points at something it can see.
+        for r in f.records(id, WINDOW_DAYS).into_iter().filter(|r| r.index < MAX_AI_RECORDS) {
             rows.push((r.at, fmt_time(r.at), kind, what, format!("{id}@{}", r.index)));
         }
     }
@@ -140,7 +222,7 @@ fn timeline(f: &Facts) -> Vec<TimelineOut> {
     let mut dev: Vec<&str> = f.ids().filter(|i| i.starts_with("dev.driver_installed#") && sent(f, i)).copied().collect();
     dev.sort();
     for id in dev {
-        for r in f.records(id, WINDOW_DAYS) {
+        for r in f.records(id, WINDOW_DAYS).into_iter().filter(|r| r.index < MAX_AI_RECORDS) {
             rows.push((r.at, fmt_time(r.at), "change", "Device driver installed", format!("{id}@{}", r.index)));
         }
     }
@@ -175,7 +257,7 @@ pub fn build_input(file: &FactFile, report: &Report, now: Time, catalog: &Catalo
         .facts
         .iter()
         .filter(|x| x.state.is_read() && x.privacy != Privacy::LocalOnly)
-        .map(|x| FactOut { id: x.id.clone(), value: x.value.clone().unwrap_or(Value::Null), observed_at: x.observed_at.clone() })
+        .map(|x| FactOut { id: x.id.clone(), value: x.value.as_ref().map_or(Value::Null, |v| allowed_value(&x.id, v)), observed_at: x.observed_at.clone() })
         .collect();
     facts.sort_by(|a, b| a.id.cmp(&b.id));
     let mut log_oldest: Vec<(String, String)> = file
@@ -204,7 +286,7 @@ pub fn build_input(file: &FactFile, report: &Report, now: Time, catalog: &Catalo
         .map(|x| {
             let (severity, text) = finding_text(x.rule);
             // Evidence that points at a fact that is not sent would name something the model cannot see.
-            let evidence = x.evidence.iter().filter(|e| sent(&f, e.split('@').next().unwrap_or(e))).cloned().collect();
+            let evidence = x.evidence.iter().filter(|e| sent(&f, e.split('@').next().unwrap_or(e)) && record_in_payload(e)).cloned().collect();
             FindingOut { id: x.rule.to_string(), severity, text, evidence }
         })
         .collect();
@@ -245,5 +327,62 @@ impl AiInput {
 
     pub fn step_ids(&self) -> HashSet<&str> {
         self.manual_steps.iter().map(|x| x.id.as_str()).collect()
+    }
+}
+
+#[cfg(test)]
+mod allowlist_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_field_that_is_not_on_the_list_never_reaches_the_input() {
+        let v = json!({"count": 1, "truncated": false, "secret": "x", "records": [{"at": "2026-12-22T10:00:00Z", "eventId": 8003, "extra": "y",
+            "data": {"ReasonCode": "3", "SSID": "HomeNet-Louis", "InterfaceGuid": "{abc}", "UserName": "louis", "Unlisted": "z"}}]});
+        let out = allowed_value("wifi.disconnected", &v);
+        let text = out.to_string();
+        for gone in ["secret", "extra", "SSID", "HomeNet-Louis", "InterfaceGuid", "UserName", "louis", "Unlisted"] {
+            assert!(!text.contains(gone), "{gone} must be dropped: {text}");
+        }
+        assert_eq!(out["records"][0]["data"]["ReasonCode"], "3");
+        assert_eq!(out["records"][0]["eventId"], 8003);
+        assert_eq!(out["count"], 1);
+    }
+
+    #[test]
+    fn a_kind_that_is_not_on_the_list_sends_its_structure_but_no_data() {
+        let v = json!({"count": 1, "records": [{"at": "t", "eventId": 1, "data": {"Anything": "a", "Else": "b"}}]});
+        assert_eq!(allowed_value("some.new.kind", &v)["records"][0]["data"], json!({}));
+        // An object with no known keys sends nothing at all.
+        assert_eq!(allowed_value("some.new.kind", &json!({"user": "x"})), json!({}));
+    }
+
+    #[test]
+    fn a_group_with_many_records_sends_only_the_newest_and_says_it_was_cut() {
+        let recs: Vec<Value> = (0..200).map(|i| json!({"at": format!("t{i}"), "eventId": 1, "data": {}})).collect();
+        let out = allowed_value("wifi.disconnected", &json!({"count": 200, "truncated": false, "records": recs}));
+        assert_eq!(out["records"].as_array().unwrap().len(), MAX_AI_RECORDS);
+        assert_eq!(out["records"][0]["at"], "t0", "newest first is kept");
+        assert_eq!(out["count"], 200);
+        assert_eq!(out["truncated"], true);
+        assert!(record_in_payload("wifi.disconnected@49") && !record_in_payload("wifi.disconnected@50") && record_in_payload("wifi.disconnected"));
+    }
+
+    #[test]
+    fn long_text_is_cut_and_plain_values_pass() {
+        let long = "a".repeat(500);
+        assert_eq!(allowed_value("x", &json!(long)).as_str().unwrap().len(), MAX_TEXT);
+        assert_eq!(allowed_value("x", &json!(5)), json!(5));
+        assert_eq!(allowed_value("x", &json!(["a", 1, true, {"n": 1}])), json!(["a", 1, true, null]));
+    }
+
+    #[test]
+    fn the_list_names_no_network_device_file_or_process_field() {
+        let banned = ["SSID", "InterfaceGuid", "PrimaryDeviceName", "DumpFile", "Process", "Device", "Adapter", "UserName", "Computer"];
+        for (kind, fields) in EVENT_FIELDS {
+            for f in *fields {
+                assert!(!banned.contains(f), "{kind} lists {f}");
+            }
+        }
     }
 }

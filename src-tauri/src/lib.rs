@@ -3,6 +3,7 @@
 // queries, restore points and health checks). This file only exposes them to the UI.
 
 mod history;
+mod tray;
 mod scan;
 use pcopti_core::games::{self, FoundGame};
 use pcopti_core::journal::{self, Journal};
@@ -50,9 +51,14 @@ async fn get_system_info() -> Result<SystemInfo, String> {
 async fn get_health() -> Result<Vec<Finding>, String> {
     blocking(|| {
         let raw = system::read_raw()?;
-        Ok(health::findings(&raw, winreg_impl::startup_programs().len(), &pcopti_win::today_local()))
+        Ok(health::findings(&raw, pcopti_win::startup::running_count(), &pcopti_win::today_local()))
     })
     .await
+}
+
+#[tauri::command]
+async fn get_startup_items() -> Result<pcopti_core::startup::StartupList, String> {
+    blocking(|| Ok(pcopti_win::startup::list())).await
 }
 
 #[derive(Serialize)]
@@ -60,6 +66,11 @@ struct TweakState {
     id: &'static str,
     status: TweakStatus,
     changes: Vec<ChangePreview>,
+    /// Whether this PC can have the tweak: available, not measured, not available (and why) or needs admin.
+    availability: pcopti_core::availability::Availability,
+    /// The line to show for `availability`, in the shared wording.
+    #[serde(rename = "availabilityText")]
+    availability_text: String,
 }
 
 /// Current state of every registry tweak, read live from the registry.
@@ -67,9 +78,13 @@ struct TweakState {
 async fn get_registry_tweaks() -> Result<Vec<TweakState>, String> {
     blocking(|| {
         let reg = WinRegistry;
+        let win = pcopti_core::availability::WindowsInfo::read(&reg, winreg_impl::is_elevated());
         tweaks::tweak_defs()
             .iter()
-            .map(|d| Ok(TweakState { id: d.id, status: tweaks::status(&reg, d)?, changes: tweaks::preview(&reg, d)? }))
+            .map(|d| {
+                let availability = pcopti_core::availability::check(d.id, &win);
+                Ok(TweakState { id: d.id, status: tweaks::status(&reg, d)?, changes: tweaks::preview(&reg, d)?, availability_text: availability.text(), availability })
+            })
             .collect()
     })
     .await
@@ -109,6 +124,33 @@ async fn revert_registry_tweak(id: String) -> Result<usize, String> {
             j.save(&path)?;
         }
         let result = journal::revert_tweak(&mut reg, &mut j, &id);
+        j.save(&path)?;
+        result
+    })
+    .await
+}
+
+/// Values that hold a tweak's setting although Lathe has no record of setting them. The screen shows these and
+/// says "Lathe didn't set this, so there is nothing to undo"; a reset is offered only where `default` is set.
+#[tauri::command]
+async fn get_unlogged_tweak(id: String) -> Result<Vec<journal::Unlogged>, String> {
+    blocking(move || {
+        let j = Journal::try_load(&journal_path())?;
+        journal::unlogged(&WinRegistry, &j, &id)
+    })
+    .await
+}
+
+/// Puts the unlogged values of one tweak back to the Windows default, where that default is known. The screen
+/// must first confirm, naming each value that will be replaced. The change is logged and can be undone.
+#[tauri::command]
+async fn reset_tweak_to_default(id: String) -> Result<usize, String> {
+    blocking(move || {
+        let _guard = WRITE_LOCK.lock().map_err(|_| "Another change is running".to_string())?;
+        let path = journal_path();
+        let mut j = Journal::try_load(&path)?;
+        let mut reg = WinRegistry;
+        let result = journal::reset_to_default(&mut reg, &mut j, &id, &pcopti_win::now_local(), &mut |j| j.save(&path));
         j.save(&path)?;
         result
     })
@@ -274,6 +316,18 @@ async fn scan_games() -> Result<Vec<FoundGame>, String> {
     .await
 }
 
+/// The power plans on this PC, the active one, and its processor limits. Read-only: Lathe never switches a plan.
+#[tauri::command]
+async fn get_power_plan() -> Result<pcopti_core::power_plan::PowerPlanView, String> {
+    blocking(pcopti_win::power_plan::read).await
+}
+
+/// How full the graphics card's memory is across the whole PC. Read-only; never one program's counter.
+#[tauri::command]
+async fn get_vram() -> Result<pcopti_core::vram::VramView, String> {
+    blocking(pcopti_win::vram::read).await
+}
+
 /// The scanned games, scanning once if that has not happened yet.
 fn games_scanned() -> Result<Vec<FoundGame>, String> {
     if scanned().lock().unwrap_or_else(|e| e.into_inner()).is_none() {
@@ -295,6 +349,24 @@ async fn get_game_upgrades() -> Result<Vec<pcopti_core::upscaler_view::GameUpgra
         pcopti_win::upscalers::scan(&games, &running)
     })
     .await
+}
+
+/// Known fan, lighting, tuning, monitor and mod-manager programs that are running right now. Read-only.
+#[tauri::command]
+async fn get_running_tools() -> Result<Vec<pcopti_core::conflicts::RunningTool>, String> {
+    blocking(|| Ok(pcopti_core::conflicts::running_tools(&pcopti_win::procs::running_exes()?))).await
+}
+
+/// The warning to show before Lathe touches fans (`"fans"`) or game files (`"gameFiles"`), or nothing.
+#[tauri::command]
+async fn get_conflict_warning(action: String) -> Result<Option<String>, String> {
+    use pcopti_core::conflicts::{warning, Action};
+    let action = match action.as_str() {
+        "fans" => Action::Fans,
+        "gameFiles" => Action::GameFiles,
+        _ => return Err("Unknown action.".into()),
+    };
+    blocking(move || Ok(warning(action, &pcopti_win::procs::running_exes()?))).await
 }
 
 /// Only one swap or restore at a time.
@@ -320,12 +392,19 @@ async fn apply_upgrade(game_id: String, file: String) -> Result<(), String> {
 #[serde(rename_all = "camelCase")]
 struct UpgradeBackup {
     id: String,
+    /// The game's id and the file name: what `apply_upgrade` takes to swap the same file again.
+    game_id: String,
     game_name: String,
     file: String,
     time: String,
     backed_up_version: String,
     can_restore: bool,
     note: Option<String>,
+    /// True when the swap is gone from the game (Steam's verify put the original back, or an update replaced it).
+    /// The screen then offers to apply it again instead of restore.
+    reverted: bool,
+    /// "backToOriginal", "replacedByGame", "inPlace" or "unknown".
+    state: &'static str,
 }
 
 /// Backups of replaced files, newest first, with whether each can be put back right now.
@@ -335,11 +414,21 @@ async fn get_upgrade_backups() -> Result<Vec<UpgradeBackup>, String> {
         let games = games_scanned()?;
         let root = pcopti_win::upscale_apply::backups_dir();
         let running = pcopti_win::procs::running_exes().unwrap_or_default();
+        use pcopti_core::upscalers::SwapState;
         Ok(pcopti_win::upscale_apply::list(&root)
             .into_iter()
+            .filter(|b| !b.superseded)
             .map(|b| {
                 let note = pcopti_win::upscale_apply::restore_blocker(&b, &games, &running, &root);
-                UpgradeBackup { id: b.id, game_name: b.game_name, file: b.file, time: b.time, backed_up_version: b.backed_up_version, can_restore: note.is_none(), note }
+                let st = pcopti_win::upscale_apply::swap_state(&b, &games, &root);
+                let state = match st {
+                    Some(SwapState::InPlace) => "inPlace",
+                    Some(SwapState::BackToOriginal) => "backToOriginal",
+                    Some(SwapState::ReplacedByGame) => "replacedByGame",
+                    _ => "unknown",
+                };
+                let reverted = st.is_some_and(|s| s.is_reverted());
+                UpgradeBackup { game_id: b.manifest.game_id.clone(), id: b.id, game_name: b.game_name, file: b.file, time: b.time, backed_up_version: b.backed_up_version, can_restore: note.is_none(), note, reverted, state }
             })
             .collect())
     })
@@ -371,6 +460,63 @@ async fn get_shader_cache() -> Result<pcopti_core::shader_cache::ShaderCacheRepo
 #[tauri::command]
 async fn launch_game(id: String) -> Result<(), String> {
     blocking(move || pcopti_win::launch::launch(&scanned_game(&id)?)).await
+}
+
+/// Per game: is a Windows graphics preference set, on a PC with two graphics cards. Read-only.
+#[tauri::command]
+async fn get_gpu_preferences() -> Result<pcopti_core::gpu_pref::GpuPrefReport, String> {
+    blocking(|| pcopti_win::gpu_pref::report(&games_scanned()?)).await
+}
+
+/// The installed graphics driver and BIOS, with the maker's page for each. Read-only; Lathe installs nothing.
+#[tauri::command]
+async fn get_driver_info() -> Result<pcopti_core::driver_view::DriverView, String> {
+    blocking(pcopti_win::driver_info::read).await
+}
+
+/// How much room each installed game takes, biggest first. Read-only; there is no delete command.
+#[tauri::command]
+async fn get_disk_report() -> Result<pcopti_core::disk_report::DiskReport, String> {
+    blocking(|| {
+        if scanned().lock().unwrap_or_else(|e| e.into_inner()).is_none() {
+            let found = pcopti_win::games::scan()?;
+            let mut slot = scanned().lock().unwrap_or_else(|e| e.into_inner());
+            if slot.is_none() {
+                *slot = Some(found);
+            }
+        }
+        let games = scanned().lock().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or_default();
+        Ok(pcopti_win::disk_report::report(&games))
+    })
+    .await
+}
+
+/// Opens a scanned game's folder in File Explorer. It only opens: nothing is moved or deleted.
+#[tauri::command]
+async fn open_game_folder(id: String) -> Result<(), String> {
+    blocking(move || pcopti_win::launch::open_folder(&scanned_game(&id)?)).await
+}
+
+/// What Lathe's own data files take on disk.
+#[tauri::command]
+async fn get_data_sizes() -> Result<Vec<pcopti_core::retention::Row>, String> {
+    blocking(|| Ok(pcopti_win::retention::report(&journal_path().parent().map(PathBuf::from).unwrap_or_default()))).await
+}
+
+/// How many old log lines and scan snapshots "older than N days" (30, 90, 180 or 365) would remove. Writes nothing.
+#[tauri::command]
+async fn preview_trim(days: u32) -> Result<pcopti_core::retention::Preview, String> {
+    blocking(move || pcopti_win::retention::preview(&journal_path().parent().map(PathBuf::from).unwrap_or_default(), days)).await
+}
+
+/// Removes them, after the screen showed the numbers. Undoable changes and "PC was fine here" snapshots stay.
+#[tauri::command]
+async fn trim_old_data(days: u32) -> Result<pcopti_core::retention::Preview, String> {
+    blocking(move || {
+        let _g = WRITE_LOCK.lock().map_err(|_| "Lathe is busy. Try again.".to_string())?;
+        pcopti_win::retention::trim(&journal_path().parent().map(PathBuf::from).unwrap_or_default(), days)
+    })
+    .await
 }
 
 fn icon_cache_file(g: &FoundGame) -> PathBuf {
@@ -488,6 +634,23 @@ async fn get_telemetry() -> Result<Option<serde_json::Value>, String> {
     blocking(pcopti_win::telemetry::latest).await
 }
 
+/// What Lathe itself costs right now: its own process and the web view processes it started. The
+/// CPU figure is the share of one core since the previous call, so Settings asks every few seconds.
+#[tauri::command]
+async fn get_self_cost() -> Result<pcopti_core::selfcost::View, String> {
+    use std::sync::{Mutex, OnceLock};
+    use std::time::Instant;
+    static METER: OnceLock<Mutex<pcopti_core::selfcost::CpuMeter>> = OnceLock::new();
+    static START: OnceLock<Instant> = OnceLock::new();
+    blocking(|| {
+        let procs = pcopti_win::selfcost::processes()?;
+        let now = START.get_or_init(Instant::now).elapsed().as_millis() as u64;
+        let mut meter = METER.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
+        Ok(pcopti_core::selfcost::view(&procs, std::process::id(), now, &mut meter))
+    })
+    .await
+}
+
 /// One look at the Wi-Fi radio for the radar screen. Read-only; the screen asks about once a second.
 #[tauri::command]
 async fn radar_sample() -> Result<pcopti_core::radar_view::Snapshot, String> {
@@ -511,6 +674,7 @@ pub fn run() {
     tauri::Builder::default()
         .setup(|app| {
             // The updater reads its saved state first, before anything else writes to the data folder.
+            tray::start(app.handle());
             updater::start(app.handle().clone());
             // An earlier restore point call may have been killed before it put its setting back.
             std::thread::spawn(|| { let _ = restore::repair(); });
@@ -518,11 +682,17 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            history::get_timeline, history::get_since_fine, history::get_reset_tweaks, history::get_history_snapshots, history::mark_fine, history::clear_fine,
+            scan::scan_support_report, scan::scan_report_text, scan::scan_report_save, scan::save_support_report, scan::scan_crash_groups,
+            get_unlogged_tweak, reset_tweak_to_default,
+            history::get_timeline, history::get_whats_new, history::get_since_fine, history::get_reset_tweaks, history::get_history_snapshots, history::compare_scans, history::mark_fine, history::clear_fine,
             app_version,
+            get_data_sizes, preview_trim, trim_old_data,
+            get_gpu_preferences,
+            tray::get_tray_enabled, tray::set_tray_enabled, tray::set_tray_status,
             is_elevated,
             get_system_info,
             get_health,
+            get_startup_items,
             get_registry_tweaks,
             apply_registry_tweaks,
             revert_registry_tweak,
@@ -536,7 +706,7 @@ pub fn run() {
             claude_key_clear,
             scan::scan_collect,
             scan::scan_claude,
-            scan::scan_cancel,
+            scan::scan_cancel, scan::scan_sent_log, scan::scan_ignore, scan::scan_unignore,
             scan::scan_get_level,
             scan::scan_set_level,
             scan::scan_apply_fixes,
@@ -553,10 +723,17 @@ pub fn run() {
             scan_games,
             get_shader_cache,
             get_game_upgrades,
+            get_power_plan,
+            get_vram,
             get_upgrade_backups,
             apply_upgrade,
+            get_running_tools,
+            get_conflict_warning,
             restore_upgrade,
             launch_game,
+            get_driver_info,
+            get_disk_report,
+            open_game_folder,
             game_icon,
             watcher_status,
             watcher_set_profiles,
@@ -569,6 +746,7 @@ pub fn run() {
             open_release_page,
             get_telemetry,
             radar_sample,
+            get_self_cost,
             radar_calibrate,
             radar_sensitivity
         ])
