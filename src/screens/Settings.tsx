@@ -1,3 +1,4 @@
+import { setTempUnit, type TempUnit } from "@/lib/units"
 import { useEffect, useRef, useState } from "react"
 import { Button, Divider, Group, List, Modal, NativeSelect, NumberInput, PasswordInput, SegmentedControl, Stack, Switch, Text, Title } from "@mantine/core"
 import { PageHeader } from "@/components/PageHeader"
@@ -87,9 +88,6 @@ export function SettingsScreen() {
             <Divider />
           </>
         )}
-        <SettingRow label="Restore point before changes" labelFor="rp">
-          <Switch id="rp" checked={s.restorePointFirst} onChange={(e) => up({ restorePointFirst: e.currentTarget.checked })} />
-        </SettingRow>
         </Stack>
       </Stack>
       <Stack gap="xs">
@@ -110,10 +108,6 @@ export function SettingsScreen() {
       <Stack gap="xs">
         <Title order={2}>This PC</Title>
         <Stack gap={0}>
-        <SettingRow label="Start with Windows" labelFor="startup">
-          <Switch id="startup" checked={s.startWithWindows} onChange={(e) => up({ startWithWindows: e.currentTarget.checked })} />
-        </SettingRow>
-        <Divider />
         <SettingRow label="Game watcher" hint="Applies a game's profile when it starts" labelFor="watcher">
           <Switch id="watcher" checked={s.gameWatcher} onChange={(e) => up({ gameWatcher: e.currentTarget.checked })} />
         </SettingRow>
@@ -122,8 +116,8 @@ export function SettingsScreen() {
           <Switch id="motion" checked={motionOn} onChange={(e) => { setMotionOn(e.currentTarget.checked); setMotionSetting(e.currentTarget.checked) }} />
         </SettingRow>
         <Divider />
-        <SettingRow label="Temperature unit">
-          <SegmentedControl size="xs" aria-label="Temperature unit" value={s.tempUnit} onChange={(v) => up({ tempUnit: v as Settings["tempUnit"] })} data={[{ value: "C", label: "°C" }, { value: "F", label: "°F" }]} />
+        <SettingRow label="Temperature unit" hint="Applies to Overview. The fan screen stays in °C, because its targets are set in °C.">
+          <SegmentedControl size="xs" aria-label="Temperature unit" value={s.tempUnit} onChange={(v) => { setTempUnit(v as TempUnit); up({ tempUnit: v as Settings["tempUnit"] }) }} data={[{ value: "C", label: "°C" }, { value: "F", label: "°F" }]} />
         </SettingRow>
         <Divider />
         <SettingRow label="Sensor refresh" labelFor="refresh">

@@ -15,6 +15,8 @@ function ensureFeed() {
       if (!document.hidden) listeners.forEach((l) => l(history!))
     })
     document.addEventListener("visibilitychange", () => { if (!document.hidden && history) listeners.forEach((l) => l(history!)) })
+    // A new refresh rate from Settings takes effect at once: the feed starts again at the new interval.
+    window.addEventListener("pcopti:refresh-changed", () => { stop?.(); stop = null; if (listeners.size) ensureFeed() })
   }
 }
 
