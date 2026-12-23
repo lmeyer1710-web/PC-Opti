@@ -25,6 +25,8 @@ Claude, if you turn it on, gives opinions. Lathe never executes anything Claude 
 - Network names are never sent anywhere and are shown as `network-1`, `network-2`.
 - No account, no analytics, no tracking.
 - The only network traffic Lathe starts on its own is a plain request to GitHub's API to check for updates.
+- Since 0.9.2 a test checks that every address Lathe can connect to is on a fixed list, that its window may only connect to itself, and that update requests carry only a generic client name and version. (These are tests in the code, not something you can see in the app.)
+- Since 0.9.2 a second allowlist drops event fields before anything is sent to Claude, so it only ever sees fields on that list. If Claude can't be reached, the app says so instead of failing quietly.
 
 ## It never makes promises about speed
 
