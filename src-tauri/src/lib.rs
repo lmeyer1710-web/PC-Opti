@@ -680,7 +680,7 @@ pub fn run() {
             history::get_timeline, history::get_since_fine, history::get_reset_tweaks, history::get_history_snapshots, history::compare_scans, history::mark_fine, history::clear_fine,
             scan::scan_support_report, scan::save_support_report, scan::scan_crash_groups,
             get_unlogged_tweak, reset_tweak_to_default,
-            history::get_timeline, history::get_whats_new, history::get_since_fine, history::get_reset_tweaks, history::get_history_snapshots, history::mark_fine, history::clear_fine,
+            history::get_whats_new,
             app_version,
             get_data_sizes, preview_trim, trim_old_data,
             get_gpu_preferences,
