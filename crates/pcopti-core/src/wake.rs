@@ -153,6 +153,53 @@ fn mentions(s: &str, words: &[&str]) -> bool {
     })
 }
 
+/// What the "Who woke my PC" card shows. The raw text is kept so the guess can be checked against it.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WakeView {
+    /// "ok", "needsAdmin" or "unavailable".
+    pub state: &'static str,
+    /// Guesses from the evidence, each one a place to look, not a diagnosis.
+    pub points: Vec<String>,
+    pub last_wake: String,
+    pub timers: String,
+    pub note: Option<String>,
+}
+
+/// Cap on each raw text so a strange answer cannot fill the screen.
+const RAW_MAX: usize = 6000;
+
+fn cap(s: &str) -> String {
+    s.chars().take(RAW_MAX).collect()
+}
+
+/// True when powercfg refused for lack of administrator rights. It prints this in the PC's language, so only the English wording is recognised;
+/// any other refusal comes back as "unavailable" with the reason, never as "ok".
+pub fn needs_admin(text: &str) -> bool {
+    let l = text.to_lowercase();
+    l.contains("administrator") || l.contains("access is denied") || l.contains("access denied")
+}
+
+/// Build the card from the two outputs, or from why one could not be read. `cl` is `/lastwake`, `wt` is `/waketimers`; each is the text or the
+/// refusal. The raw texts go through `clean` first, so a profile path or address in them never reaches the screen.
+pub fn build_view(lastwake: Result<&str, &str>, waketimers: Result<&str, &str>, clean: &dyn Fn(&str) -> String) -> WakeView {
+    let refused = |r: &Result<&str, &str>| match r {
+        Ok(t) => needs_admin(t),
+        Err(e) => needs_admin(e),
+    };
+    if refused(&lastwake) || refused(&waketimers) {
+        return WakeView { state: "needsAdmin", points: vec![], last_wake: String::new(), timers: String::new(), note: Some("Windows only answers this for an administrator. Lathe did not ask for more rights; close it and start it as administrator to read this.".into()) };
+    }
+    let (Ok(lw), wt) = (lastwake, waketimers) else {
+        let why = lastwake.err().unwrap_or("powercfg did not answer.");
+        return WakeView { state: "unavailable", points: vec![], last_wake: String::new(), timers: String::new(), note: Some(clean(why)) };
+    };
+    let timers_text = wt.unwrap_or("");
+    let points = explain(&parse_lastwake(lw), &[], &parse_waketimers(timers_text), &[]);
+    let note = wt.err().map(|e| format!("The wake timers could not be read: {}", clean(e)));
+    WakeView { state: "ok", points, last_wake: cap(&clean(lw)), timers: cap(&clean(timers_text)), note }
+}
+
 /// Plain-words points from the evidence. Each is a guess for the user to check, not a diagnosis.
 pub fn explain(
     last: &[WakeSource],
@@ -222,6 +269,34 @@ pub fn explain(
         }
     }
     out
+}
+
+#[cfg(test)]
+mod view_tests {
+    use super::*;
+    fn id(s: &str) -> String { s.to_string() }
+    #[test]
+    fn admin_refusal_is_its_own_state_and_never_ok() {
+        let v = build_view(Err("You must be an administrator"), Ok(""), &id);
+        assert_eq!(v.state, "needsAdmin");
+        assert!(v.points.is_empty() && v.last_wake.is_empty());
+        let v = build_view(Ok("Access is denied."), Ok(""), &id);
+        assert_eq!(v.state, "needsAdmin");
+    }
+    #[test]
+    fn another_failure_is_unavailable_with_its_reason() {
+        let v = build_view(Err("powercfg did not answer."), Ok(""), &id);
+        assert_eq!(v.state, "unavailable");
+        assert!(v.note.unwrap().contains("did not answer"));
+    }
+    #[test]
+    fn raw_text_is_cleaned_and_capped() {
+        let big = "x".repeat(20000);
+        let v = build_view(Ok(&big), Ok("Timer set by app"), &|s| s.replace("x", "y"));
+        assert_eq!(v.state, "ok");
+        assert_eq!(v.last_wake.len(), 6000);
+        assert!(v.last_wake.starts_with('y'));
+    }
 }
 
 #[cfg(test)]

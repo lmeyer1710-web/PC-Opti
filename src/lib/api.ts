@@ -16,6 +16,7 @@ import { sampleDriveLatency, sampleDriveStatus, type DriveLatencyStatus, type Dr
 import { SPEED_LABEL, sampleSpeed, type SavedSpeed, type SpeedProgress } from "@/lib/pcSpeed"
 import type { PendingRestart } from "@/lib/restart"
 import { getTempUnit, saveRefreshMs, savedRefreshMs, setTempUnit } from "./units"
+import { sampleWake, type WakeView } from "@/lib/wake"
 import { sampleGameSaves, sampleSaveStatus, sampleTools, type GameSaves, type GameTool, type SaveBackup, type SaveListStatus } from "@/lib/gameExtras"
 
 export { toAppError } from "@/lib/appError"
@@ -1131,6 +1132,8 @@ export const api = {
   // Save backup. The save-location list is downloaded only when the user clicks; the browser shows labelled samples.
   async getSaveStatus(): Promise<SaveListStatus> { return isTauri() ? call<SaveListStatus>("saves_status") : { ...sampleSaveStatus } },
   async downloadSaveList(): Promise<SaveListStatus> { return isTauri() ? call<SaveListStatus>("saves_download") : { ...sampleSaveStatus } },
+  /** Who woke the PC last: two read-only Windows commands, run only on a click. Browser preview shows a labelled sample. */
+  async getWakeReport(): Promise<WakeView> { return isTauri() ? call<WakeView>("get_wake_report") : structuredClone(sampleWake) },
   async getGameSaves(gameId: string): Promise<GameSaves> { return isTauri() ? call<GameSaves>("saves_for_game", { id: gameId }) : structuredClone(savesState) },
   async backupSaves(gameId: string): Promise<SaveBackup> {
     if (isTauri()) { const b = await call<SaveBackup>("saves_backup", { id: gameId }); emit("Saves backed up"); return b }

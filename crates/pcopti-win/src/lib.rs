@@ -20,6 +20,7 @@ pub mod drivekind;
 pub mod monitors;
 pub mod pagefile;
 pub mod power_plan;
+pub mod wake;
 pub mod powershell;
 pub mod procs;
 pub mod restore;

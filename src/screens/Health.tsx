@@ -1,12 +1,13 @@
 import { Reveal } from "@/components/Reveal"
 import { RowAction } from "@/components/RowAction"
 import { useEffect, useRef, useState } from "react"
-import { Alert, Anchor, Button, Collapse, Group, Popover, Stack, Table, Text } from "@mantine/core"
+import { Alert, Anchor, Button, Collapse, Group, Popover, Stack, Table, Text, Title } from "@mantine/core"
 import { useDisclosure } from "@mantine/hooks"
 import { notifications } from "@mantine/notifications"
 import { FeedbackList, type FeedbackEntry } from "@/components/FeedbackList"
 import { SupportReportDialog } from "@/components/SupportReportDialog"
 import { ChangeDialog } from "@/components/ChangeDialog"
+import { WakeCheck } from "@/components/WakeCheck"
 import { PcFacts } from "@/components/PcFacts"
 import { PageHeader } from "@/components/PageHeader"
 import { SeverityBadge } from "@/components/Severity"
@@ -235,6 +236,11 @@ function QuickCheck({ onFullScan }: { onFullScan?: () => void }) {
       )}
 
       <PcFacts />
+
+      <Stack gap="sm">
+        <Title order={2}>Who woke my PC</Title>
+        <WakeCheck />
+      </Stack>
 
       <ChangeDialog
         opened={!!fixing}

@@ -9,6 +9,7 @@ mod game_tools;
 mod history;
 mod monitors;
 mod saves;
+mod wake_cmd;
 mod tray;
 mod scan;
 use pcopti_core::games::{self, FoundGame};
@@ -919,6 +920,7 @@ pub fn run() {
             scan::scan_apply_fixes,
             scan::scan_undo_fix,
             scan::scan_left_alone,
+            wake_cmd::get_wake_report,
             scan::get_known_issues, scan::scan_known_status, scan::scan_known_update,
             scan::scan_windows_support,
             scan::get_boot_history,
