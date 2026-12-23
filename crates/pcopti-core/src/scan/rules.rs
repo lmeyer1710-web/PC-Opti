@@ -71,6 +71,7 @@ pub fn evaluate_touching(file: &FactFile, now: Time) -> (Report, Vec<String>) {
         boot_slower,
         battery_worn,
         self_tweak_suspect,
+        update_repeated_failure,
         disk_system_low,
     ] {
         if let Some(x) = rule(&f) {
@@ -374,6 +375,16 @@ fn disk_health(f: &Facts) -> Option<Finding> {
     }
     ev.sort();
     if ev.is_empty() { None } else { finding("disk.health", ev) }
+}
+
+/// WindowsUpdateClient event 20, "Installation failure: Windows failed to install the following update with error",
+/// three or more times in 14 days (Microsoft Learn archive, "Event ID 20 - WUA Update Installation", Windows Server
+/// 2008 page dated 2010-02-02, the only Microsoft page found for the id; the event is still logged by current Windows,
+/// which that page does not say). Counts failed attempts, not different updates: one stuck update retried daily counts
+/// each time. It says updates failed to install, never why, and promises nothing about fixing it.
+/// Info level only, because the source is weak: raise it only after a real scan shows event 20 on a current PC.
+fn update_repeated_failure(f: &Facts) -> Option<Finding> {
+    if f.records("update.install_failed", 14).len() >= 3 { finding("update.repeated-failure", vec!["update.install_failed".into()]) } else { None }
 }
 
 /// Free space on the Windows drive, in whole GB, below what Microsoft says updates typically need: "feature updates
