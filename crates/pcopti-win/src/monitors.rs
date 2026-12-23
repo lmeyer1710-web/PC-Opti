@@ -63,14 +63,22 @@ pub fn hdr_from_bits(bits: u32) -> Hdr {
 /// `\\?\DISPLAY#GSM5B09#5&2b8e6a8&0&UID4352#{e6f07b5f-...}` becomes
 /// `SYSTEM\CurrentControlSet\Enum\DISPLAY\GSM5B09\5&2b8e6a8&0&UID4352`.
 pub fn edid_key(device_path: &str) -> Option<String> {
-    let p = device_path.trim_start_matches(r"\\?\").trim_start_matches(r"\\.\");
+    let p = device_path
+        .trim_start_matches(r"\\?\")
+        .trim_start_matches(r"\\.\");
     let mut parts = p.split('#');
     let (class, model, instance) = (parts.next()?, parts.next()?, parts.next()?);
-    let ok = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '&' | '_' | '-'));
+    let ok = |s: &str| {
+        !s.is_empty()
+            && s.chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '&' | '_' | '-'))
+    };
     if !class.eq_ignore_ascii_case("DISPLAY") || !ok(model) || !ok(instance) {
         return None;
     }
-    Some(format!(r"SYSTEM\CurrentControlSet\Enum\DISPLAY\{model}\{instance}"))
+    Some(format!(
+        r"SYSTEM\CurrentControlSet\Enum\DISPLAY\{model}\{instance}"
+    ))
 }
 
 /// The facts for the scan: numbers and on/off only. Blank readings are `not_set` or `unsupported`, never 0.
@@ -80,11 +88,27 @@ pub fn facts(monitors: &[Monitor], now: &str) -> Vec<Value> {
     let mut out = vec![fact("display.count".into(), json!(monitors.len()), "ok")];
     for (i, m) in monitors.iter().enumerate() {
         let n = i + 1;
-        out.push(fact(format!("display.width#display-{n}"), json!(m.width), "ok"));
-        out.push(fact(format!("display.height#display-{n}"), json!(m.height), "ok"));
+        out.push(fact(
+            format!("display.width#display-{n}"),
+            json!(m.width),
+            "ok",
+        ));
+        out.push(fact(
+            format!("display.height#display-{n}"),
+            json!(m.height),
+            "ok",
+        ));
         match m.refresh_millihz {
-            Some(r) => out.push(fact(format!("display.refresh_millihz#display-{n}"), json!(r), "ok")),
-            None => out.push(fact(format!("display.refresh_millihz#display-{n}"), Value::Null, "not_set")),
+            Some(r) => out.push(fact(
+                format!("display.refresh_millihz#display-{n}"),
+                json!(r),
+                "ok",
+            )),
+            None => out.push(fact(
+                format!("display.refresh_millihz#display-{n}"),
+                Value::Null,
+                "not_set",
+            )),
         }
         let hdr = format!("display.hdr#display-{n}");
         out.push(match m.hdr {
@@ -99,7 +123,9 @@ pub fn facts(monitors: &[Monitor], now: &str) -> Vec<Value> {
 
 /// The facts for a failed read: one `display.count` that says why, so the scan lists it as not checked.
 pub fn failed_facts(now: &str) -> Vec<Value> {
-    vec![json!({"id": "display.count", "value": null, "state": "error", "source": "win32:QueryDisplayConfig", "readAt": now, "observedAt": null, "privacy": "send", "policy": null, "note": null})]
+    vec![
+        json!({"id": "display.count", "value": null, "state": "error", "source": "win32:QueryDisplayConfig", "readAt": now, "observedAt": null, "privacy": "send", "policy": null, "note": null}),
+    ]
 }
 
 #[cfg(windows)]
@@ -118,18 +144,33 @@ mod imp {
         // The set of displays can change between asking for the size and asking for the data; ask again.
         for _ in 0..3 {
             let (mut paths_n, mut modes_n) = (0u32, 0u32);
-            let r = unsafe { GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &mut paths_n, &mut modes_n) };
+            let r = unsafe {
+                GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &mut paths_n, &mut modes_n)
+            };
             if r != ERROR_SUCCESS {
                 return Err(format!("Windows would not list the displays (code {r})."));
             }
-            let mut paths: Vec<DISPLAYCONFIG_PATH_INFO> = vec![unsafe { std::mem::zeroed() }; paths_n as usize];
-            let mut modes: Vec<DISPLAYCONFIG_MODE_INFO> = vec![unsafe { std::mem::zeroed() }; modes_n as usize];
-            let r = unsafe { QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, &mut paths_n, paths.as_mut_ptr(), &mut modes_n, modes.as_mut_ptr(), std::ptr::null_mut()) };
+            let mut paths: Vec<DISPLAYCONFIG_PATH_INFO> =
+                vec![unsafe { std::mem::zeroed() }; paths_n as usize];
+            let mut modes: Vec<DISPLAYCONFIG_MODE_INFO> =
+                vec![unsafe { std::mem::zeroed() }; modes_n as usize];
+            let r = unsafe {
+                QueryDisplayConfig(
+                    QDC_ONLY_ACTIVE_PATHS,
+                    &mut paths_n,
+                    paths.as_mut_ptr(),
+                    &mut modes_n,
+                    modes.as_mut_ptr(),
+                    std::ptr::null_mut(),
+                )
+            };
             if r == ERROR_INSUFFICIENT_BUFFER {
                 continue;
             }
             if r != ERROR_SUCCESS {
-                return Err(format!("Windows would not describe the displays (code {r})."));
+                return Err(format!(
+                    "Windows would not describe the displays (code {r})."
+                ));
             }
             paths.truncate(paths_n as usize);
             modes.truncate(modes_n as usize);
@@ -138,10 +179,15 @@ mod imp {
         Err("The set of displays kept changing.".into())
     }
 
-    fn monitor_of(p: &DISPLAYCONFIG_PATH_INFO, modes: &[DISPLAYCONFIG_MODE_INFO]) -> Option<Monitor> {
+    fn monitor_of(
+        p: &DISPLAYCONFIG_PATH_INFO,
+        modes: &[DISPLAYCONFIG_MODE_INFO],
+    ) -> Option<Monitor> {
         // The desktop size is in the source mode this path points at.
         let idx = unsafe { p.sourceInfo.Anonymous.modeInfoIdx } as usize;
-        let mode = modes.get(idx).filter(|m| m.infoType == DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE)?;
+        let mode = modes
+            .get(idx)
+            .filter(|m| m.infoType == DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE)?;
         let src = unsafe { mode.Anonymous.sourceMode };
         let r = p.targetInfo.refreshRate;
         Some(Monitor {
@@ -176,7 +222,11 @@ mod imp {
         if r != 0 {
             return None;
         }
-        let len = name.monitorDevicePath.iter().position(|c| *c == 0).unwrap_or(name.monitorDevicePath.len());
+        let len = name
+            .monitorDevicePath
+            .iter()
+            .position(|c| *c == 0)
+            .unwrap_or(name.monitorDevicePath.len());
         Some(String::from_utf16_lossy(&name.monitorDevicePath[..len]))
     }
 
@@ -187,7 +237,9 @@ mod imp {
         let k = RegKey::predef(HKEY_LOCAL_MACHINE)
             .open_subkey(format!(r"{key}\Device Parameters"))
             .map_err(|_| "Windows keeps no EDID for this monitor.".to_string())?;
-        let v = k.get_raw_value("EDID").map_err(|_| "Windows keeps no EDID for this monitor.".to_string())?;
+        let v = k
+            .get_raw_value("EDID")
+            .map_err(|_| "Windows keeps no EDID for this monitor.".to_string())?;
         Ok(v.bytes)
     }
 }
@@ -212,12 +264,64 @@ pub fn edid_bytes(_device_path: &str) -> Result<Vec<u8>, String> {
     Err("Reading an EDID needs Windows.".into())
 }
 
+/// One monitor as the Monitor screen shows it: what Windows runs it at, next to what its table says it can do.
+/// Local screen only: it carries the monitor's name and maker, so it never goes into a scan fact.
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MonitorEntry {
+    pub width: u32,
+    pub height: u32,
+    pub current_hz: Option<f32>,
+    /// The table's view, or `None` with `note` saying why it couldn't be read.
+    pub view: Option<pcopti_core::edid::MonitorView>,
+    pub note: Option<String>,
+}
+
+/// Pair each monitor with its parsed table. `read_edid` fetches the raw bytes for a device path.
+pub fn entries(
+    list: Vec<Monitor>,
+    read_edid: impl Fn(&str) -> Result<Vec<u8>, String>,
+) -> Vec<MonitorEntry> {
+    use pcopti_core::edid;
+    list.into_iter()
+        .map(|m| {
+            let current_hz = m.refresh_millihz.map(|r| r as f32 / 1000.0);
+            let parsed = read_edid(&m.device_path).and_then(|b| {
+                edid::parse(&b)
+                    .map_err(|e| format!("The monitor's table could not be read ({e:?})."))
+            });
+            match parsed {
+                Ok(info) => MonitorEntry {
+                    width: m.width,
+                    height: m.height,
+                    current_hz,
+                    view: Some(edid::view(&info, m.width, m.height, m.refresh_millihz)),
+                    note: None,
+                },
+                Err(note) => MonitorEntry {
+                    width: m.width,
+                    height: m.height,
+                    current_hz,
+                    view: None,
+                    note: Some(note),
+                },
+            }
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn mon(w: u32, h: u32, r: Option<u32>, hdr: Hdr) -> Monitor {
-        Monitor { width: w, height: h, refresh_millihz: r, hdr, device_path: r"\\?\DISPLAY#GSM5B09#5&2b8e6a8&0&UID4352#{e6f07b5f}".into() }
+        Monitor {
+            width: w,
+            height: h,
+            refresh_millihz: r,
+            hdr,
+            device_path: r"\\?\DISPLAY#GSM5B09#5&2b8e6a8&0&UID4352#{e6f07b5f}".into(),
+        }
     }
 
     #[test]
@@ -239,7 +343,13 @@ mod tests {
 
     #[test]
     fn the_edid_key_comes_from_the_device_path_and_a_bad_path_gives_none() {
-        assert_eq!(edid_key(r"\\?\DISPLAY#GSM5B09#5&2b8e6a8&0&UID4352#{e6f07b5f-ee97-4a90-b076-33f57bf4eaa7}").as_deref(), Some(r"SYSTEM\CurrentControlSet\Enum\DISPLAY\GSM5B09\5&2b8e6a8&0&UID4352"));
+        assert_eq!(
+            edid_key(
+                r"\\?\DISPLAY#GSM5B09#5&2b8e6a8&0&UID4352#{e6f07b5f-ee97-4a90-b076-33f57bf4eaa7}"
+            )
+            .as_deref(),
+            Some(r"SYSTEM\CurrentControlSet\Enum\DISPLAY\GSM5B09\5&2b8e6a8&0&UID4352")
+        );
         assert_eq!(edid_key(r"\\?\USB#VID_1234#abc#{x}"), None);
         assert_eq!(edid_key(r"\\?\DISPLAY#..\..#abc#{x}"), None);
         assert_eq!(edid_key("DISPLAY"), None);
@@ -248,7 +358,13 @@ mod tests {
 
     #[test]
     fn facts_carry_numbers_only_and_blank_readings_are_never_zero() {
-        let f = facts(&[mon(2560, 1440, Some(143981), Hdr::On), mon(1920, 1080, None, Hdr::Unsupported)], "2026-12-22T12:00:00Z");
+        let f = facts(
+            &[
+                mon(2560, 1440, Some(143981), Hdr::On),
+                mon(1920, 1080, None, Hdr::Unsupported),
+            ],
+            "2026-12-22T12:00:00Z",
+        );
         let by = |id: &str| f.iter().find(|x| x["id"] == id).unwrap();
         assert_eq!(by("display.count")["value"], 2);
         assert_eq!(by("display.width#display-1")["value"], 2560);
@@ -268,5 +384,35 @@ mod tests {
         let f = failed_facts("2026-12-22T12:00:00Z");
         assert_eq!(f.len(), 1);
         assert_eq!(f[0]["state"], "error");
+    }
+
+    #[test]
+    fn an_unreadable_table_gives_a_note_and_keeps_the_current_numbers() {
+        let m = Monitor {
+            width: 1920,
+            height: 1080,
+            refresh_millihz: Some(60_000),
+            hdr: Hdr::Off,
+            device_path: "x".into(),
+        };
+        let e = entries(vec![m], |_| {
+            Err("Windows keeps no EDID for this monitor.".into())
+        });
+        assert!(e[0].view.is_none());
+        assert_eq!(e[0].current_hz, Some(60.0));
+        assert!(e[0].note.as_deref().unwrap().contains("EDID"));
+    }
+
+    #[test]
+    fn junk_bytes_are_refused_with_a_note() {
+        let m = Monitor {
+            width: 1920,
+            height: 1080,
+            refresh_millihz: None,
+            hdr: Hdr::Unknown,
+            device_path: "x".into(),
+        };
+        let e = entries(vec![m], |_| Ok(vec![7u8; 128]));
+        assert!(e[0].view.is_none() && e[0].note.is_some() && e[0].current_hz.is_none());
     }
 }
