@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest"
 import { generateCity, KIND, SIZE } from "./city"
 import { Traffic } from "./traffic"
+import { lightFor } from "./signals"
+import { PERIOD, ROAD } from "./city"
 
 const city = generateCity(3)
 const DIRS = [[1, 0], [0, 1], [-1, 0], [0, -1]]
@@ -32,10 +34,12 @@ describe("traffic", () => {
   it("keeps cars in the same lane from driving through each other, and keeps traffic moving", () => {
     const t = new Traffic(city, 40, 5)
     let moving = 0, samples = 0, closest = Infinity
+    const everMoved = new Set<number>()
     for (let i = 0; i < 30 * 90; i++) {
       t.step(1 / 30, [])
       for (const a of t.cars) {
         moving += a.speed > 0.5 ? 1 : 0; samples++
+        if (a.speed > 0.5) everMoved.add(a.id)
         for (const b of t.cars) {
           if (a.id >= b.id || a.dir !== b.dir) continue
           const [vx, vy] = DIRS[a.dir]
@@ -45,7 +49,9 @@ describe("traffic", () => {
       }
     }
     expect(closest).toBeGreaterThan(1)
-    expect(moving / samples).toBeGreaterThan(0.4)
+    // Cars wait at red lights, so a bit under half of the time they are rolling; none is stuck for good.
+    expect(moving / samples).toBeGreaterThan(0.3)
+    expect(everMoved.size).toBe(t.cars.length)
   }, 60000)
 
   it("stops for something parked in its way", () => {
@@ -64,4 +70,34 @@ describe("traffic", () => {
     expect(t.cars).not.toContain(c)
     expect(t.cars.length).toBe(4)
   })
+
+  it.each([7, 11, 23])("never drives into a crossing on a red light (seed %i)", (seed) => {
+    const t = new Traffic(city, 40, seed)
+    const dt = 1 / 30
+    let clock = 0, entries = 0
+    const prev = new Map(t.cars.map((c) => [c.id, { x: c.x, y: c.y }]))
+    for (let i = 0; i < 30 * 90; i++) {
+      t.step(dt, []); clock += dt
+      for (const c of t.cars) {
+        const p = prev.get(c.id)
+        prev.set(c.id, { x: c.x, y: c.y })
+        if (!p) continue
+        const axis = c.dir % 2 === 0 ? "x" : "y"
+        const before = axis === "x" ? p.x : p.y, after = axis === "x" ? c.x : c.y
+        const cross = axis === "x" ? c.y : c.x
+        const ky = Math.floor(cross / PERIOD)
+        for (let k = 0; k <= 6; k++) {
+          const lo = k * PERIOD, hi = lo + ROAD
+          const wasOut = before < lo || before >= hi, nowIn = after >= lo && after < hi
+          // Only a straight move into the crossing counts; a car that turned onto this road starts inside it.
+          if (wasOut && nowIn && Math.abs(after - before) < 1) {
+            entries++
+            const light = axis === "x" ? lightFor("x", k, ky, clock) : lightFor("y", ky, k, clock)
+            expect(light, `car ${c.id} entered crossing ${k},${ky} at ${clock.toFixed(1)}`).not.toBe("red")
+          }
+        }
+      }
+    }
+    expect(entries).toBeGreaterThan(40)
+  }, 60000)
 })
