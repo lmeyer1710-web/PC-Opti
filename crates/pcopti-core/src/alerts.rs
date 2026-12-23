@@ -19,7 +19,7 @@ pub struct Candidate {
     pub source: String,
     pub title: String,
     pub text: String,
-    /// "warn" or "notice". Anything else is not alert-worthy.
+    /// "problem" or "warn", the two levels the scan gives findings. Anything else is not alert-worthy.
     pub severity: String,
     /// How many pieces of evidence the finding has. An alert needs at least one.
     pub evidence: usize,
@@ -66,7 +66,7 @@ pub struct AlertStore {
 }
 
 fn alert_worthy(c: &Candidate) -> bool {
-    c.evidence >= 1 && !c.key.is_empty() && !c.title.is_empty() && matches!(c.severity.as_str(), "warn" | "notice")
+    c.evidence >= 1 && !c.key.is_empty() && !c.title.is_empty() && matches!(c.severity.as_str(), "problem" | "warn")
 }
 
 impl AlertStore {
@@ -113,7 +113,12 @@ impl AlertStore {
         let keep: Vec<String> = self.suppressed.iter().filter(|k| found.iter().any(|c| &c.key == *k) || self.dismissed_facts_unread(k, was_read)).cloned().collect();
         self.suppressed = keep;
         for c in found {
-            if self.active.iter().any(|a| a.key == c.key) || self.suppressed.contains(&c.key) {
+            if let Some(a) = self.active.iter_mut().find(|a| a.key == c.key) {
+                // Still found: keep when it was first seen and the snooze, but show this version's wording and level.
+                (a.title, a.text, a.severity, a.facts) = (c.title.clone(), c.text.clone(), c.severity.clone(), c.facts.clone());
+                continue;
+            }
+            if self.suppressed.contains(&c.key) {
                 continue;
             }
             self.active.push(Alert { key: c.key.clone(), source: c.source.clone(), title: c.title.clone(), text: c.text.clone(), severity: c.severity.clone(), facts: c.facts.clone(), first_seen: now, snoozed_until: None });
@@ -148,7 +153,7 @@ impl AlertStore {
     /// The alerts to show now: not snoozed, most serious first, then oldest first.
     pub fn visible(&self, now: Time) -> Vec<&Alert> {
         let mut v: Vec<&Alert> = self.active.iter().filter(|a| a.snoozed_until.map_or(true, |t| t <= now)).collect();
-        v.sort_by_key(|a| (a.severity != "warn", a.first_seen));
+        v.sort_by_key(|a| (a.severity != "problem", a.first_seen));
         v
     }
 
@@ -156,6 +161,20 @@ impl AlertStore {
     pub fn count(&self, now: Time) -> usize {
         self.visible(now).len()
     }
+}
+
+/// The scan's findings as alert candidates. Only findings still open count: one the scan has just fixed is not
+/// an alert (and an alert already listed for it is cleared by the sync, if its facts were read).
+pub fn candidates_from_scan(findings: &[crate::scan::FindingView], report: &crate::scan::Report) -> Vec<Candidate> {
+    let base = |id: &str| id.split('@').next().unwrap_or(id).to_string();
+    findings
+        .iter()
+        .filter(|f| f.state == "open")
+        .map(|f| {
+            let facts: Vec<String> = report.findings.iter().filter(|r| r.rule == f.id).flat_map(|r| r.evidence.iter().map(|e| base(e))).collect();
+            Candidate { key: f.id.clone(), source: "scan".into(), title: f.title.to_string(), text: f.line.to_string(), severity: f.severity.to_string(), evidence: f.evidence.len(), facts }
+        })
+        .collect()
 }
 
 /// Whether anything may interrupt the person with a notice. Never while a game runs.
@@ -178,7 +197,7 @@ mod tests {
     #[test]
     fn only_findings_with_evidence_and_a_real_severity_become_alerts() {
         let mut s = AlertStore::default();
-        s.sync(&[c("a", "warn", 1), c("b", "notice", 2), c("c", "warn", 0), c("d", "info", 3), c("", "warn", 1)], &all_read, 100);
+        s.sync(&[c("a", "warn", 1), c("b", "problem", 2), c("c", "warn", 0), c("d", "info", 3), c("", "warn", 1)], &all_read, 100);
         let keys: Vec<_> = s.active.iter().map(|a| a.key.as_str()).collect();
         assert_eq!(keys, ["a", "b"]);
         assert_eq!(s.count(100), 2);

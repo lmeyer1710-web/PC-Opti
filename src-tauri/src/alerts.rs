@@ -34,14 +34,7 @@ fn view(s: &AlertStore) -> AlertsView {
 /// Returns a sentence for the scan notice if the list could not be updated. An alert is cleared only when
 /// every fact behind it was read in this scan, so a partial scan never tells the person a problem went away.
 pub fn sync_from_scan(findings: &[pcopti_core::scan::FindingView], report: &pcopti_core::scan::Report, file: &pcopti_core::scan::FactFile) -> Option<String> {
-    let base = |id: &str| id.split('@').next().unwrap_or(id).to_string();
-    let found: Vec<Candidate> = findings
-        .iter()
-        .map(|f| {
-            let facts: Vec<String> = report.findings.iter().filter(|r| r.rule == f.id).flat_map(|r| r.evidence.iter().map(|e| base(e))).collect();
-            Candidate { key: f.id.clone(), source: "scan".into(), title: f.title.to_string(), text: f.line.to_string(), severity: f.severity.to_string(), evidence: f.evidence.len(), facts }
-        })
-        .collect();
+    let found = pcopti_core::alerts::candidates_from_scan(findings, report);
     let read: std::collections::HashSet<&str> = file.facts.iter().filter(|x| x.state.is_read()).map(|x| x.id.as_str()).collect();
     let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let p = path();
