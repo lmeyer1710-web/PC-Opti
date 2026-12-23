@@ -535,6 +535,24 @@ $Collectors['startup'] = {
     }
     if ($n -eq 0) { Add-Fact 'startup.entry#0' $null 'not_set' $src 'local_only' }
   } catch { Add-Fact 'startup.entry#0' $null (Get-FailState $_) $src 'local_only' }
+$Collectors['reliability'] = {
+  # Windows' own Reliability Monitor records (Win32_ReliabilityRecords): application failures, Windows failures and
+  # other failures, as the "Reliability history" page shows them. Only the source name, the event number and the
+  # product name are kept; the message text is never read. Local only.
+  $src = 'cim:Win32_ReliabilityRecords'
+  try {
+    $dmtf = [Management.ManagementDateTimeConverter]::ToDmtfDateTime($Since)
+    $all = @(Get-CimInstance Win32_ReliabilityRecords -Filter "TimeGenerated >= '$dmtf'" -Property SourceName, EventIdentifier, ProductName, TimeGenerated -ErrorAction Stop | Sort-Object TimeGenerated -Descending)
+    $records = New-Object System.Collections.ArrayList
+    foreach ($r in $all) {
+      if ($records.Count -ge $MaxRecords) { break }
+      [void]$records.Add([ordered]@{ at = (Format-Utc $r.TimeGenerated); eventId = [int]$r.EventIdentifier; data = [ordered]@{ Source = (Limit-Text $r.SourceName); Product = (Limit-Text $r.ProductName) } })
+    }
+    $first = $null; $last = $null
+    if ($records.Count -gt 0) { $last = $records[0].at; $first = $records[$records.Count - 1].at }
+    $value = [ordered]@{ read = [int]$all.Count; count = [int]$records.Count; truncated = [bool]($all.Count -gt $records.Count); first = $first; last = $last; records = @($records) }
+    Add-Fact 'reliability.records' $value 'ok' $src 'local_only' $last
+  } catch { Add-Fact 'reliability.records' $null (Get-FailState $_) $src 'local_only' }
 }
 
 $Collectors['crash.config'] = {
@@ -908,6 +926,7 @@ $Owns = @{
   'errors.recurring' = @('errors.recurring')
   'crash.files' = @('crash.dump_count', 'crash.dump#*', 'crash.full_dump_present', 'gpu.live_report_count')
   'startup' = @('startup.entry#*')
+  'reliability' = @('reliability.records')
   'crash.config' = @('crash.config.*', 'gpu.config.*', 'driver.verifier.drivers')
   'battery' = @('battery.*')
   'storage' = @('disk.health#*', 'disk.wear#*', 'disk.media_errors#*')
