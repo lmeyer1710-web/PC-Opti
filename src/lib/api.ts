@@ -7,6 +7,7 @@ import { sampleReset, sampleScans, sampleSinceFine, sampleTimeline, type ResetTw
 import { getAutoFixLevel, sampleReport, setAutoFixLevel, stepNames, type AutoFixLevel, type IgnoredFinding, type ReappearedFinding, type ScanFinding, type ScanOptions, type ScanReport, type Scenario } from "@/lib/scan"
 import { sampleBackups, sampleUpgrades, type GameUpgrade, type UpgradeBackup } from "@/lib/upgrades"
 import { scenarioParam } from "@/lib/nav"
+import type { AlertsView } from "@/lib/alerts"
 
 export { toAppError } from "@/lib/appError"
 export type { AppError, ErrorCode } from "@/lib/appError"
@@ -604,6 +605,21 @@ export function subscribeTelemetry(cb: (s: Telemetry) => void, intervalMs = sett
 
 // ---------------------------------------------------------------- calls
 
+const NOW_S = Math.floor(Date.now() / 1000)
+let alertsState: AlertsView = {
+  alerts: [
+    { key: "sample-dump", source: "scan", title: "Crash recording is turned off", text: "The next crash would leave no evidence.", severity: "warn", firstSeen: NOW_S - 86_400 },
+    { key: "sample-wifi", source: "scan", title: "Wi-Fi dropped 14 times this week", text: "Most drops were within a minute of each other.", severity: "problem", firstSeen: NOW_S - 3 * 86_400 },
+  ],
+  history: [{ alert: { key: "sample-old", source: "scan", title: "Page file is very small", text: "", severity: "warn", firstSeen: NOW_S - 9 * 86_400 }, how: "cleared", at: NOW_S - 5 * 86_400 }],
+  count: 2,
+}
+const alertsAfter = (key: string, how: "dismissed", at: number): AlertsView => {
+  const gone = alertsState.alerts.find((a) => a.key === key)
+  const alerts = alertsState.alerts.filter((a) => a.key !== key)
+  return { alerts, history: gone ? [{ alert: gone, how, at }, ...alertsState.history] : alertsState.history, count: alerts.length }
+}
+
 export const api = {
   async getSystemInfo(): Promise<SystemInfo> {
     if (isTauri()) return call<SystemInfo>("get_system_info")
@@ -909,6 +925,17 @@ export const api = {
     if (isTauri()) return call<LogEntry[]>("get_log")
     return log.map((l) => ({ ...l })) },
   // "What changed since it was fine?" The browser shows labelled samples; the desktop app only shows what the scan history holds.
+  // Alerts: kept only from real scan findings. The browser shows labelled samples.
+  async getAlerts(): Promise<AlertsView> { return isTauri() ? call<AlertsView>("get_alerts") : structuredClone(alertsState) },
+  async dismissAlert(key: string): Promise<AlertsView> {
+    if (isTauri()) return call<AlertsView>("dismiss_alert", { key })
+    alertsState = alertsAfter(key, "dismissed", Math.floor(Date.now() / 1000)); return structuredClone(alertsState)
+  },
+  async snoozeAlert(key: string, hours: number): Promise<AlertsView> {
+    if (isTauri()) return call<AlertsView>("snooze_alert", { key, hours })
+    const alerts = alertsState.alerts.filter((a) => a.key !== key)
+    alertsState = { ...alertsState, alerts, count: alerts.length }; return structuredClone(alertsState)
+  },
   async getTimeline(): Promise<TimelineEvent[]> { return isTauri() ? call<TimelineEvent[]>("get_timeline") : sampleTimeline.map((e) => ({ ...e })) },
   async getSinceFine(): Promise<SinceFine | null> {
     if (isTauri()) return call<SinceFine | null>("get_since_fine")

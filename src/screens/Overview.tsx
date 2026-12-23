@@ -2,13 +2,15 @@ import { notifications } from "@mantine/notifications"
 import { useEffect, useState } from "react"
 import { Anchor, Button, Collapse, DataList, Group, Stack, Text, Title } from "@mantine/core"
 import { useDisclosure } from "@mantine/hooks"
+import { AlertsList } from "@/components/AlertsList"
 import { GamesStrip } from "@/components/GamesStrip"
 import { Metric } from "@/components/Metric"
 import { NeedsLook } from "@/components/NeedsLook"
 import { Reveal } from "@/components/Reveal"
 import { PageHeader } from "@/components/PageHeader"
 import { TrendChart } from "@/components/TrendChart"
-import { api, type Game, type HealthFinding, type LogEntry, type SystemInfo, type SystemScore, type UpdateStatus } from "@/lib/api"
+import { api, isTauri, type Game, type HealthFinding, type LogEntry, type SystemInfo, type SystemScore, type UpdateStatus } from "@/lib/api"
+import type { AlertsView } from "@/lib/alerts"
 import { homeStatus, needsLook, recentGames } from "@/lib/home"
 import { kindLabel, shortTarget } from "@/components/ChangeList"
 import { when } from "@/lib/format"
@@ -24,6 +26,7 @@ export function Overview() {
   const [healthFailed, setHealthFailed] = useState(false)
   const [update, setUpdate] = useState<UpdateStatus | null>(null)
   const [games, setGames] = useState<Game[]>([])
+  const [alerts, setAlerts] = useState<AlertsView | null>(null)
   const [busy, setBusy] = useState(false)
   const [breakdown, { toggle: toggleBreakdown }] = useDisclosure(false)
   const [sensors, { toggle: toggleSensors }] = useDisclosure(false)
@@ -34,6 +37,7 @@ export function Overview() {
     api.getSystemInfo().then(setSys).catch(fail)
     api.getScore().then(setScore).catch(() => undefined)
     api.getHealth().then(setFindings).catch(() => setHealthFailed(true))
+    api.getAlerts().then(setAlerts).catch(() => undefined)
     api.getUpdateStatus().then(setUpdate).catch(() => undefined)
     api.getGames().then((g) => setGames(recentGames(g))).catch(() => undefined)
     api.getLog().then((l) => setRecent(l.filter((e) => !e.reverted).slice(0, 3))).catch(() => undefined)
@@ -87,6 +91,17 @@ export function Overview() {
           <Title order={2}>Needs a look</Title>
           <NeedsLook items={items} unchecked={findings === null} onOpen={(i) => go(i.screen, i.focus)} onAll={() => go("health")} />
         </Stack></Reveal>
+      )}
+
+      {alerts && (
+        <Reveal index={3}>
+          <AlertsList
+            view={alerts}
+            sample={!isTauri()}
+            onDismiss={(key) => api.dismissAlert(key).then(setAlerts).catch((e) => notifications.show({ color: "red", title: "Could not dismiss that alert", message: String(e) }))}
+            onSnooze={(key, hours) => api.snoozeAlert(key, hours).then(setAlerts).catch((e) => notifications.show({ color: "red", title: "Could not snooze that alert", message: String(e) }))}
+          />
+        </Reveal>
       )}
 
       <Reveal index={4}><Stack gap="md">
