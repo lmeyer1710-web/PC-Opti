@@ -5,6 +5,7 @@
 //! trait; the app implements it with the real registry and the tests with memory.
 
 pub mod data_backup;
+pub mod dns;
 pub mod alerts;
 pub mod bench;
 pub mod game_readiness;
@@ -23,6 +24,7 @@ pub mod data_export;
 pub mod failure_log;
 pub mod game_tools;
 pub mod games;
+pub mod manual_games;
 pub mod gpu_pref;
 pub mod history;
 pub mod journal;
