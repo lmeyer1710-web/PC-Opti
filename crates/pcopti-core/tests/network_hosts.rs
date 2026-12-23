@@ -1,5 +1,10 @@
-//! Every outgoing address in the code must be on an explicit list. A new host fails this test until someone adds
+//! Every address in the code must be on one of two explicit lists. A new host fails this test until someone adds
 //! it here on purpose, with the reason, so a data-sending address cannot arrive unnoticed.
+//!
+//! `ALLOWED` is the hosts Lathe may contact (and the links and test names that have always lived there); a new host here needs
+//! the product manager's approval. `CITATION_ONLY` is hosts that appear only as source links shown to the person, such as
+//! the source of a known-issue entry: a host and a reason are enough, and the test checks that no file that makes web requests
+//! names one of them, so they can never be fetched by accident.
 use std::path::{Path, PathBuf};
 
 /// Hosts the product may contact, and why. Anything else fails.
@@ -35,6 +40,15 @@ const ALLOWED: &[(&str, &str)] = &[
     ("x", "tests"),
     ("x.y", "tests"),
     ("x.test", "tests"),
+];
+
+/// Hosts that are only ever shown as a link the person may click. Lathe never requests them.
+const CITATION_ONLY: &[(&str, &str)] = &[
+    ("www.tomshardware.com", "press article cited as a secondary source for a known issue"),
+    ("pcper.com", "press article cited as a secondary source for a known issue"),
+    ("developer.nvidia.com", "NVIDIA documentation cited as a source"),
+    ("download.nvidia.com", "NVIDIA download page cited as a source; a download from it would belong in ALLOWED with a hash pin"),
+    ("gpuopen.com", "AMD GPUOpen documentation cited as a source"),
 ];
 
 fn repo() -> PathBuf {
@@ -85,13 +99,44 @@ fn every_address_in_the_code_is_on_the_explicit_list() {
         let Ok(text) = std::fs::read_to_string(&f) else { continue };
         for h in hosts_in(&text) {
             seen += 1;
-            if !ALLOWED.iter().any(|(a, _)| *a == h) {
+            if !ALLOWED.iter().chain(CITATION_ONLY.iter()).any(|(a, _)| *a == h) {
                 bad.push(format!("{}: {h}", f.strip_prefix(repo()).unwrap_or(&f).display()));
             }
         }
     }
     assert!(seen > 10, "the scan looked at the code ({seen} addresses)");
     assert!(bad.is_empty(), "addresses not on the list (add them to ALLOWED with a reason, or remove them):\n{}", bad.join("\n"));
+}
+
+/// Text that marks a file as one that makes web requests.
+const REQUEST_MARKS: &[&str] = &["ureq", "reqwest", "hyper::", "invoke-webrequest", "invoke-restmethod", "net.webclient", "start-bitstransfer", "fetch("];
+
+#[test]
+fn a_file_that_makes_web_requests_never_names_a_citation_only_host() {
+    let mut bad = Vec::new();
+    let mut requesters = 0;
+    for f in files() {
+        let Ok(text) = std::fs::read_to_string(&f) else { continue };
+        let lower = text.to_ascii_lowercase();
+        if !REQUEST_MARKS.iter().any(|m| lower.contains(m)) {
+            continue;
+        }
+        requesters += 1;
+        for h in hosts_in(&text) {
+            if CITATION_ONLY.iter().any(|(a, _)| *a == h) {
+                bad.push(format!("{}: {h}", f.strip_prefix(repo()).unwrap_or(&f).display()));
+            }
+        }
+    }
+    assert!(requesters >= 2, "the scan found the files that make requests ({requesters})");
+    assert!(bad.is_empty(), "a citation-only host is named in a file that makes web requests (move it to ALLOWED with approval if Lathe must fetch it):\n{}", bad.join("\n"));
+}
+
+#[test]
+fn no_host_is_on_both_lists() {
+    for (h, why) in CITATION_ONLY {
+        assert!(!why.is_empty() && !ALLOWED.iter().any(|(a, _)| a == h), "{h} is on both lists or has no reason");
+    }
 }
 
 #[test]

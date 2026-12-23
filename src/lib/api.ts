@@ -2,14 +2,18 @@
 // returns realistic mock data; the Tauri build will route the same calls to Rust
 // commands (registry, services, power plans, NVAPI) later.
 
+import type { NetStatus, NetSummary } from "@/lib/netLog"
 import { sampleFastStartup, samplePageFile, sampleRestoreCheck, sampleVram, type FastStartupView, type PageFileView, type RestoreCheckView, type VramView } from "@/lib/pcFacts"
 import { sampleComparison, type Comparison } from "@/lib/scanCompare"
 import { sampleUnlogged, type UnloggedValue } from "@/lib/unlogged"
-import { sampleCrashes, type CrashGroup } from "@/lib/crashes"
+import { sampleCrashes, type CrashGroup, type ProblemDay } from "@/lib/crashes"
 import { sampleReset, sampleScans, sampleSinceFine, sampleTimeline, type ResetTweak, type ScanPoint, type SinceFine, type TimelineEvent } from "@/lib/history"
 import { getAutoFixLevel, sampleReport, setAutoFixLevel, stepNames, type AutoFixLevel, type IgnoredFinding, type ReappearedFinding, type ScanFinding, type ScanOptions, type ScanReport, type Scenario } from "@/lib/scan"
 import { sampleBackups, sampleUpgrades, type GameUpgrade, type UpgradeBackup } from "@/lib/upgrades"
 import { scenarioParam } from "@/lib/nav"
+import { sampleStartup, type StartupItem, type StartupList } from "@/lib/startup"
+import { sampleDriveLatency, sampleDriveStatus, type DriveLatencyStatus, type DriveLatencyView } from "@/lib/driveLatency"
+import { SPEED_LABEL, sampleSpeed, type SavedSpeed, type SpeedProgress } from "@/lib/pcSpeed"
 import type { PendingRestart } from "@/lib/restart"
 import { getTempUnit, saveRefreshMs, savedRefreshMs, setTempUnit } from "./units"
 import { sampleGameSaves, sampleSaveStatus, sampleTools, type GameSaves, type GameTool, type SaveBackup, type SaveListStatus } from "@/lib/gameExtras"
@@ -262,6 +266,10 @@ const SAMPLE_SUPPORT_REPORT = [
 let upgradeState: GameUpgrade[] = structuredClone(sampleUpgrades)
 let backupState: UpgradeBackup[] = structuredClone(sampleBackups)
 
+let startupState: StartupList = structuredClone(sampleStartup)
+let driveLatencyOn = true
+let speedState: SavedSpeed[] = structuredClone(sampleSpeed)
+let speedAbort = false
 let toolState: GameTool[] = structuredClone(sampleTools)
 let savesState: GameSaves = structuredClone(sampleGameSaves)
 
@@ -942,6 +950,19 @@ export const api = {
   async getLog(): Promise<LogEntry[]> {
     if (isTauri()) return call<LogEntry[]>("get_log")
     return log.map((l) => ({ ...l })) },
+  /** Programs that start with Windows. The browser shows labelled samples. */
+  async getStartupItems(): Promise<StartupList> { return isTauri() ? call<StartupList>("get_startup_items") : structuredClone(startupState) },
+  /** Switches one startup entry on or off without deleting it. Returns false when it was already in that state. */
+  async setStartupItem(item: StartupItem, enabled: boolean): Promise<boolean> {
+    if (isTauri()) { const changed = await call<boolean>("set_startup_item", { id: item.id, enabled }); if (changed) emit(enabled ? "Startup item switched on" : "Startup item switched off", "restore"); return changed }
+    await wait(250)
+    const it = startupState.items.find((x) => x.id === item.id)
+    if (!it) return false
+    it.state = enabled ? "enabled" : "disabled"
+    startupState = { ...startupState, running: startupState.items.filter((x) => x.state !== "disabled").length, switchedOff: startupState.items.filter((x) => x.state === "disabled").length }
+    emit(enabled ? "Startup item switched on" : "Startup item switched off", "restore")
+    return true
+  },
   /** "This was wrong" for one finding of the last scan, with a reason. Kept on this PC. Desktop app only. */
   async addScanFeedback(id: string, reason: string): Promise<void> {
     if (!isTauri()) throw new Error("This is recorded by the desktop app, from a real scan.")
@@ -968,6 +989,14 @@ export const api = {
     if (!isTauri()) throw new Error("The export is saved by the desktop app.")
     return call<string>("data_export_save", { format, path })
   },
+  /** The network quality log: whether it is on, and why not if it cannot run. Desktop app only (null in the browser). */
+  async netLogStatus(): Promise<NetStatus | null> { return isTauri() ? call<NetStatus>("netlog_status") : null },
+  /** Switches the router and internet checks on or off; the choice is remembered. Desktop app only. */
+  async netLogSetEnabled(enabled: boolean): Promise<NetStatus | null> { return isTauri() ? call<NetStatus>("netlog_set_enabled", { enabled }) : null },
+  /** Figures and outages for the last 1 to 48 hours. Desktop app only (null in the browser). */
+  async netLogSummary(hours: number): Promise<NetSummary | null> { return isTauri() ? call<NetSummary>("netlog_summary", { hours }) : null },
+  /** Deletes every recorded check. Desktop app only. */
+  async netLogClear(): Promise<void> { if (isTauri()) await call("netlog_clear") },
   /** The redacted support report for the last scan. The browser shows a labelled sample. */
   async getSupportReport(): Promise<string> {
     if (isTauri()) return call<string>("scan_support_report")
@@ -1031,10 +1060,47 @@ export const api = {
     emit("Game file restored")
   },
 
+  // Drive latency: off by default, numbers and times only, nothing leaves the PC. The browser shows labelled samples.
+  async getDriveLatencyStatus(): Promise<DriveLatencyStatus> { return isTauri() ? call<DriveLatencyStatus>("drivelat_status") : { ...sampleDriveStatus, enabled: driveLatencyOn } },
+  async setDriveLatency(enabled: boolean): Promise<DriveLatencyStatus> {
+    if (isTauri()) return call<DriveLatencyStatus>("drivelat_set_enabled", { enabled })
+    driveLatencyOn = enabled
+    return { enabled, problem: null }
+  },
+  async getDriveLatency(hours: number): Promise<DriveLatencyView[]> { return isTauri() ? call<DriveLatencyView[]>("drivelat_view", { hours }) : structuredClone(sampleDriveLatency) },
+  async clearDriveLatency(): Promise<void> { if (isTauri()) await call("drivelat_clear") },
+  // PC speed test: real timings of the processor, memory and disk. The browser shows labelled samples and a pretend run.
+  async getSpeedRuns(): Promise<SavedSpeed[]> { return isTauri() ? call<SavedSpeed[]>("bench_list") : structuredClone(speedState) },
+  /** Runs a capture (about a minute). `onProgress` hears each stage; pass 0 is the warm-up that is thrown away. */
+  async runSpeedTest(label: string, tweaks: string[], onProgress: (p: SpeedProgress) => void): Promise<SavedSpeed> {
+    if (isTauri()) {
+      const { listen } = await import("@tauri-apps/api/event")
+      const off = await listen<SpeedProgress>("bench-progress", (e) => onProgress(e.payload))
+      try { return await call<SavedSpeed>("bench_run", { label, tweaks }) } finally { off() }
+    }
+    speedAbort = false
+    const stages = ["processor, one core", "processor, all cores", "memory", "disk"]
+    for (let pass = 0; pass <= 5; pass++) for (const stage of stages) {
+      if (speedAbort) throw new Error("Stopped. Nothing was saved.")
+      onProgress({ pass, passes: 5, stage })
+      await wait(60)
+    }
+    const base = speedState[speedState.length - 1].capture
+    const run: SavedSpeed = { id: `s${Date.now()}`, when: stamp(new Date()), label, tweaks, capture: { ...structuredClone(base), label: SPEED_LABEL, notes: [] } }
+    speedState = [...speedState, run]
+    return run
+  },
+  /** Stops a running test early. Nothing is saved. */
+  async abortSpeedTest(): Promise<void> { if (isTauri()) { await call("bench_abort"); return } speedAbort = true },
   /** Crashes grouped by program for the last scan. The browser shows labelled samples. */
   async getCrashGroups(): Promise<CrashGroup[]> {
     if (isTauri()) return call<CrashGroup[]>("scan_crash_groups")
     return sampleCrashes.map((c) => ({ ...c }))
+  },
+
+  /** Crashes and hangs per program per day for the last scan. Desktop only: the browser has no scan, so it is empty. */
+  async getCrashTimeline(): Promise<ProblemDay[]> {
+    return isTauri() ? call<ProblemDay[]>("scan_crash_timeline") : []
   },
 
   /** Whether Windows is waiting for a restart, and why. Read-only. `null` in the browser: there is no PC to ask. */
