@@ -16,6 +16,7 @@ pub mod health;
 pub mod launch;
 pub mod netprobe;
 pub mod diskfree;
+pub mod drivekind;
 pub mod monitors;
 pub mod pagefile;
 pub mod power_plan;

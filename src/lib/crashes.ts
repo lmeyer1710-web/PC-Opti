@@ -1,4 +1,14 @@
 /** Game crash explainer: the shape mirrors `scan_crash_groups` (camelCase). Games come first, then newest. */
+/** One program on one day: crashes and hangs Windows logged. Counts only. */
+export interface ProblemDay {
+  /** UTC date, YYYY-MM-DD. */
+  day: string
+  program: string
+  isGame: boolean
+  crashes: number
+  hangs: number
+}
+
 export interface CrashGroup {
   program: string
   isGame: boolean

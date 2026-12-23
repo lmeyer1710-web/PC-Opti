@@ -41,17 +41,18 @@ jobs:
           tagName: ${{ github.ref_type == 'tag' && github.ref_name || 'v__VERSION__' }}
           releaseName: Lathe v__VERSION__ (preview)
           releaseBody: |
-            **Lathe v0.9.4 (preview)**
+            **Lathe v0.9.5 (preview)**
 
-            More screens for things the scan already did, new checks, and a clearer account of what each finding means. Still a preview, and most of it has not run on a real PC yet.
+            More on screen, and a lot of new tests that keep the wording and the facts honest. Still a preview, and most of it has not run on a real PC yet.
 
-            - **Screens:** ignore a finding (with a reason and an optional date), compare two saved scans, export your data as JSON or CSV, a plain first-scan page, and a frame pacing screen with a draw-rate meter and photo test pattern. Start with Windows is off by default and writes one logged entry when you turn it on.
-            - **Severity for every rule:** every rule has a recorded severity and a written reason, and a test fails if one is missing.
-            - **New checks:** the Windows drive running low on free space, Windows updates that keep failing to install, and drive counters (slow requests, temperature, hours).
-            - **No screen of their own yet:** the Windows 10 support-status card, the Fast Startup card, what the monitor says it can do (EDID), recurring errors, who woke the PC, the drive latency timeline, the real benchmark capture (processor, memory, disk timings, no frame rates), the Lathe self-check data and the collector self-test. These are groundwork or feed the scan; do not look for buttons. Save backup (manifest download, list and restore) shows in the Saves section of the Games page.
-            - **Honest wording:** the Game Mode text now says the effect varies and promises nothing.
-            - **Block City:** a repeatable run that stops hard when the GPU throttles or gets hot. It is a test toy, not a benchmark.
-            - **Installer checks:** a stricter uninstall-cleanliness check and a bundle size budget run in CI. Update signing is wired but skips until a key is set up, so updates are still unsigned.
+            - **On screen:** a Monitors screen that lists what each monitor says it can do next to what Windows runs, a "This was wrong" button on a finding and a list of what you reported, a pending-restart notice, crash explainer cards in the scan results, and a Health check section called "More about this PC" with read-only facts.
+            - **Restore point before changes:** the setting is saved and followed.
+            - **Safer data:** every data file carries a version, Lathe refuses a newer file and never overwrites it, a scan can be cancelled, and programs are sent to the AI as file names only.
+            - **New check:** Windows Security skipping game folders. It appears only when the scan ran with admin rights.
+            - **Under the hood, no screen of their own yet:** advice with Microsoft sources for every rule, labels for partial scan results, benchmark results that record power and load and say "conditions differed" (benchmarks still can't record frame rates), the change log grouped by action with undo records, the device inventory and tweak history layouts, and the stale known-issue report script.
+            - **Tests:** an accessibility check over every screen, a rule coverage runner over the fixtures, key rules pinned at their thresholds, and checks that every collected fact is judged or listed and documented.
+            - **Block City:** textures, procedural districts and a day and night sky, and the art models in the game. It is a test toy, not a benchmark.
+            - **Release and CI:** a CycloneDX bill of materials is published with the release, and CI skips jobs a change cannot affect.
 
             Still a preview: the installer isn't code-signed, so Windows SmartScreen will say "Windows protected your PC" (click **More info**, then **Run anyway**). Benchmarks still can't record frame rates, and most tweaks are advice only. Automatic update install stays off by default. Check the log and use Undo or a restore point if anything looks wrong.
           releaseDraft: false
@@ -93,3 +94,13 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "signing $($f.Name) failed" }
             gh release upload $tag $sig --clobber --repo $env:GITHUB_REPOSITORY
           }
+      # SBOM: every Rust crate and npm package that went into this build, as CycloneDX JSON next to the installers.
+      - name: Publish the software bill of materials
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = "${{ github.ref_type == 'tag' && github.ref_name || '' }}"
+          if (-not $tag) { $tag = gh release list --repo $env:GITHUB_REPOSITORY --limit 1 --json tagName --jq '.[0].tagName' }
+          ./scripts/make-sbom.ps1 -Version ($tag -replace '^v', '') -Out lathe-sbom.cdx.json
+          gh release upload $tag lathe-sbom.cdx.json --clobber --repo $env:GITHUB_REPOSITORY
