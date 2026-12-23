@@ -10,6 +10,7 @@ import { PageHeader } from "@/components/PageHeader"
 import { ChangeTimeline } from "@/components/ChangeTimeline"
 import { FineMarker } from "@/components/FineMarker"
 import { ResetList } from "@/components/ResetList"
+import { ScanCompare } from "@/components/ScanCompare"
 import { api, isTauri, type LogEntry, type RestorePoint, type Tweak } from "@/lib/api"
 import type { ResetTweak, ScanPoint, SinceFine, TimelineEvent } from "@/lib/history"
 
@@ -99,6 +100,7 @@ export function RestoreLog() {
           <Stack gap="xl">
             {!isTauri() && <Badge color="orange" variant="light" w="fit-content">Sample data, not from this PC</Badge>}
             <FineMarker scans={scans} since={since} names={tweakNames} onMark={mark} onClear={clear} />
+            <ScanCompare scans={scans} />
             <ResetList items={reset} names={tweakNames} onReapply={(id) => setReapplying(tweaks.find((t) => t.id === id) ?? null)} />
             <Stack gap="sm">
               <Title order={2}>Everything that changed</Title>

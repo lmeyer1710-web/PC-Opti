@@ -18,6 +18,8 @@ export interface RowModel {
   selected?: boolean
   onSelect?: () => void
   action?: RowAction
+  /** Shown at the end of the opened detail, such as the ignore form. */
+  extra?: ReactNode
 }
 
 /** Two table rows: the line itself, and its detail once opened. Put inside a Table.Tbody. */
@@ -56,6 +58,7 @@ export function ScanRow({ row, open, onToggle }: { row: RowModel; open: boolean;
                   <List size="sm" c="dimmed" spacing={2}>{p.items.map((i) => <List.Item key={i}>{i}</List.Item>)}</List>
                 </Stack>
               ))}
+              {row.extra}
             </Stack>
           </Table.Td>
         </Table.Tr>
