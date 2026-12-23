@@ -36,7 +36,11 @@ Plain words for terms Lathe uses.
 
 **Hash (SHA-256).** A fingerprint of a file. If it matches the expected one, the file is the file. Lathe uses hashes to check update installers and upscaler files.
 
+**Hybrid GPU.** A laptop or PC with two graphics chips (usually one built into the CPU and one separate). Windows chooses which one runs each game; Lathe reads that choice and doesn't change it.
+
 **Health check.** The quick check of the usual suspects. The **Full scan** is the deeper one.
+
+**Ignore (a finding).** Tell Lathe to stop raising a finding, with a reason and an optional date to look again. It stays listed, and comes back if it gets worse.
 
 **Load test.** A test that keeps a part busy to watch temperatures and fans. Block City is one. It isn't a score.
 
@@ -60,6 +64,12 @@ Plain words for terms Lathe uses.
 
 **Shader cache.** Compiled graphics code a GPU driver saves so a game doesn't recompile it each time. A too-small or cleared cache can cause stutter the first time you see a scene. A planned check will advise only; Lathe never deletes it by default.
 
+**Support report.** A redacted summary of the PC you can preview and save to share when asking for help. Names, addresses and serial numbers are removed.
+
 **Tweak.** One change in Optimizations, such as a registry value or a service setting. Each shows its exact change and risk.
 
+**VRAM.** The graphics card's own memory. A game that needs more than the card has can stutter badly.
+
 **Wear (drives).** How much of a drive's rated write life is used, as the drive reports it.
+
+**WHEA.** Windows' name for hardware error reports, such as a CPU or memory fault. Lathe counts the specific ones (event IDs 19 and 47) in its hardware error check.
