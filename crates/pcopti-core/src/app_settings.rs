@@ -50,6 +50,16 @@ impl AppSettings {
     }
 }
 
+/// The settings file after "Reset Lathe's settings": every choice back to its default. Only Lathe's own file; Windows is
+/// never touched. A file from a newer Lathe is refused, as everywhere else, so an older version cannot erase what it
+/// does not understand. `existing` is the file's current text (empty when there is none).
+pub fn reset(existing: &str) -> Result<AppSettings, String> {
+    if AppSettings::parse(existing).is_newer() {
+        return Err("The settings file is from a newer Lathe, so it was left as it is.".into());
+    }
+    Ok(AppSettings::default())
+}
+
 /// The sentence shown when the restore point could not be made and the change was therefore not applied. The change
 /// is never made silently without it and never dropped silently either: the person is told what to do.
 pub fn restore_point_failed(reason: &str) -> String {
@@ -89,5 +99,22 @@ mod tests {
     fn the_failure_sentence_says_what_happened_and_what_to_do() {
         let s = restore_point_failed("System Protection is off for C:.");
         assert!(s.contains("nothing was changed") && s.contains("System Protection is off") && s.contains("untick"));
+    }
+
+    #[test]
+    fn reset_gives_the_defaults_from_any_file_that_is_not_newer() {
+        let off = AppSettings { restore_point_first: false, ..AppSettings::default() }.to_text().unwrap();
+        for text in [off.as_str(), "", "   ", "{", "[]", "null", "\u{0}\u{0}", r#"{"restorePointFirst": "yes"}"#, r#"{"schemaVersion": "x"}"#, "{}"] {
+            assert_eq!(reset(text).unwrap(), AppSettings::default(), "{text:?}");
+        }
+        // What reset writes reads back as the defaults, with the restore point ON.
+        let again = AppSettings::parse(&reset(&off).unwrap().to_text().unwrap());
+        assert!(again.restore_point_first && !again.is_newer());
+    }
+
+    #[test]
+    fn reset_leaves_a_newer_file_alone() {
+        let err = reset(r#"{"schemaVersion": 9, "restorePointFirst": false}"#).unwrap_err();
+        assert!(err.contains("newer Lathe"));
     }
 }
