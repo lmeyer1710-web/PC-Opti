@@ -3,7 +3,7 @@
 // commands (registry, services, power plans, NVAPI) later.
 
 import { sampleInventory, type DeviceInventory } from "@/lib/deviceInventory"
-import { sampleReliability, sampleStartup, type ReliabilityTimeline, type StartupList } from "@/lib/extras"
+import { sampleDigest, sampleProblemDays, sampleReliability, sampleStartup, type ErrorDigest, type ReliabilityTimeline, type StartupList } from "@/lib/extras"
 import { sampleComparison, type Comparison } from "@/lib/scanCompare"
 import { sampleUnlogged, type UnloggedValue } from "@/lib/unlogged"
 import { sampleCrashes, type CrashGroup, type ProblemDay } from "@/lib/crashes"
@@ -937,6 +937,8 @@ export const api = {
     await wait(400)
   },
 
+  /** Errors Windows keeps logging on several days, from the last scan. The browser shows a labelled sample. */
+  async getErrorDigest(): Promise<ErrorDigest> { return isTauri() ? call<ErrorDigest>("get_error_digest") : structuredClone(sampleDigest) },
   /** Startup programs and who signed each file, from the last scan. The browser shows a labelled sample. */
   async getStartupEntries(): Promise<StartupList> { return isTauri() ? call<StartupList>("get_startup_entries") : structuredClone(sampleStartup) },
   /** Windows' reliability records per day, from the last scan. The browser shows a labelled sample. */
@@ -1027,7 +1029,7 @@ export const api = {
 
   /** Crashes and hangs per program per day for the last scan. Desktop only: the browser has no scan, so it is empty. */
   async getCrashTimeline(): Promise<ProblemDay[]> {
-    return isTauri() ? call<ProblemDay[]>("scan_crash_timeline") : []
+    return isTauri() ? call<ProblemDay[]>("scan_crash_timeline") : sampleProblemDays.map((d) => ({ ...d }))
   },
 
   /** Ignores one finding of the last scan, with a reason and an optional "YYYY-MM-DD" to look again. Desktop app only. */
