@@ -512,3 +512,10 @@ pub async fn scan_crash_groups() -> Result<Vec<CrashGroupView>, String> {
         })
         .collect())
 }
+
+/// Whether Windows is waiting for a restart, and why. Read-only. The screens use it to say "restart first for a fair
+/// result" before a benchmark or before a change is applied.
+#[tauri::command]
+pub async fn get_pending_restart() -> Result<pcopti_core::scan::apply::PendingRestart, String> {
+    crate::blocking(|| Ok(pcopti_win::apply_probe::pending_restart())).await
+}
