@@ -436,6 +436,7 @@ mod tests {
             width: 1920,
             height: 1080,
             refresh_millihz: Some(60_000),
+            max_refresh_millihz: None,
             hdr: Hdr::Off,
             device_path: "x".into(),
         };
@@ -453,6 +454,7 @@ mod tests {
             width: 1920,
             height: 1080,
             refresh_millihz: None,
+            max_refresh_millihz: None,
             hdr: Hdr::Unknown,
             device_path: "x".into(),
         };
