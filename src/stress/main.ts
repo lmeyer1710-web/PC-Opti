@@ -21,6 +21,7 @@ const $ = (id: string) => document.getElementById(id) as HTMLElement
 const canvas = $("c") as HTMLCanvasElement
 
 function fail(msg: string) {
+  $("loading").style.display = "none"
   const e = $("err"); e.style.display = "flex"; e.textContent = msg
   $("hud").style.display = "none"; $("bar").style.display = "none"
 }
@@ -260,8 +261,10 @@ setMode(mode)
 const stats = $("stats")
 let last = performance.now(), shown = 0
 
+let shownOnce = false
 function frame(now: number) {
   const ms = now - last; last = now
+  if (!shownOnce) { shownOnce = true; requestAnimationFrame(() => { $("loading").style.display = "none" }) }
   const dt = Math.min(0.05, ms / 1000)
   if (ms > 0 && ms < 1000) load.record(ms)
   const runInfo = ms > 0 && ms < 1000 ? runStep(ms) : runNote
