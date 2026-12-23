@@ -12,6 +12,7 @@ import { getAutoFixLevel, sampleReport, setAutoFixLevel, stepNames, type AutoFix
 import { sampleBackups, sampleUpgrades, type GameUpgrade, type UpgradeBackup } from "@/lib/upgrades"
 import { scenarioParam } from "@/lib/nav"
 import type { AlertsView } from "@/lib/alerts"
+import type { SupportCard } from "@/lib/support"
 import { sampleStartup, type StartupItem, type StartupList } from "@/lib/startup"
 import { sampleDriveLatency, sampleDriveStatus, type DriveLatencyStatus, type DriveLatencyView } from "@/lib/driveLatency"
 import { SPEED_LABEL, sampleSpeed, type SavedSpeed, type SpeedProgress } from "@/lib/pcSpeed"
@@ -966,6 +967,11 @@ export const api = {
   async getLog(): Promise<LogEntry[]> {
     if (isTauri()) return call<LogEntry[]>("get_log")
     return log.map((l) => ({ ...l })) },
+  /** Runs every collector step once and says what each could read. Reads only. Desktop app only: the browser has no PC to read. */
+  async scanSelfTest(): Promise<import("@/components/CollectorCheck").SelfTest> {
+    if (!isTauri()) throw new Error("The check reads this PC, so it only runs in the desktop app.")
+    return call("scan_self_test")
+  },
   /** The fuller scan report as text, `md` (Markdown) or `html`, without names or addresses. Desktop app only; it is built from the last scan. */
   async scanReportText(format: "md" | "html"): Promise<string> {
     if (!isTauri()) throw new Error("The report is built by the desktop app, from a real scan.")
@@ -1135,6 +1141,11 @@ export const api = {
     return sampleCrashes.map((c) => ({ ...c }))
   },
 
+  /** Whether Microsoft still supports this PC's version of Windows, from the last scan. `null` in the browser or when there is nothing to say. */
+  async getWindowsSupport(): Promise<SupportCard | null> {
+    if (isTauri()) return call<SupportCard | null>("scan_windows_support")
+    return null
+  },
   /** Crashes and hangs per program per day for the last scan. Desktop only: the browser has no scan, so it is empty. */
   async getCrashTimeline(): Promise<ProblemDay[]> {
     return isTauri() ? call<ProblemDay[]>("scan_crash_timeline") : []
