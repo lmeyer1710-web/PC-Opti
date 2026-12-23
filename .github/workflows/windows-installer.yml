@@ -8,12 +8,15 @@ on:
   # "push", once as "pull_request"), which doubled the load on the runners.
   push:
     branches: [main, 'release/**']
-    paths-ignore: &docs ['**.md', 'docs/**', 'packaging/**', 'LICENSE', 'screenshots/**']
+    # Docs, packaging, screenshots and the licence need no CI, EXCEPT the two docs that tests read (docs/events.md and
+    # docs/fact-format.md: a change to them must run the tests). Later patterns win, so the last two put them back.
+    # scripts/check-ci-ignored.mjs fails when anything built or tested reads another skipped file.
+    paths: &docs ['**', '!**.md', '!docs/**', '!packaging/**', '!screenshots/**', '!LICENSE', 'docs/events.md', 'docs/fact-format.md']
   # Draft PRs skip the installer build; it runs when a PR is marked ready for review, or when the PR carries the
   # "installer" label, and always on main and release branches.
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review, labeled]
-    paths-ignore: *docs
+    paths: *docs
 
 permissions:
   contents: read
