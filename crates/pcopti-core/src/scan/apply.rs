@@ -57,6 +57,10 @@ pub fn level_from_file(path: &std::path::Path) -> Level {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Level::Auto,
         Err(_) => return Level::Ask,
     };
+    // A file from a newer Lathe may mean something else by "level": the cautious choice stands.
+    if crate::schema::refuse_newer(&text, "scan setting").is_err() {
+        return Level::Ask;
+    }
     serde_json::from_str::<serde_json::Value>(&text)
         .ok()
         .and_then(|v| v.get("level").and_then(|l| l.as_str()).and_then(Level::parse))
@@ -68,13 +72,14 @@ pub fn level_from_file(path: &std::path::Path) -> Level {
 pub fn scanned_before(record: &std::path::Path) -> bool {
     std::fs::read_to_string(record)
         .ok()
+        .filter(|t| crate::schema::refuse_newer(t, "scan record").is_ok())
         .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
         .is_some_and(|v| v.get("scanned").and_then(|s| s.as_bool()) == Some(true))
 }
 
 /// Records that a scan finished. Call it after the scan completed, never before.
 pub fn mark_scanned(record: &std::path::Path) -> Result<(), String> {
-    crate::atomic::write(record, br#"{"scanned":true}"#)
+    crate::schema::save(record, &serde_json::json!({ "scanned": true }), "scan record", false)
 }
 
 /// May a scan apply fixes by itself, without the person pressing Fix? Only at auto or tell, and not on the
@@ -330,6 +335,28 @@ fn apply_one(fix_id: &str, reg: &mut dyn Registry, journal: &mut Journal, now: &
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn files_from_a_newer_lathe_fall_back_to_ask_and_are_not_overwritten() {
+        let d = std::env::temp_dir().join(format!("lathe-newer-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let (level, record) = (d.join("scan-settings.json"), d.join("scan-record.json"));
+        std::fs::write(&level, r#"{"schemaVersion":99,"level":"auto"}"#).unwrap();
+        std::fs::write(&record, r#"{"schemaVersion":99,"scanned":true}"#).unwrap();
+        assert_eq!(level_from_file(&level), Level::Ask);
+        assert!(!scanned_before(&record));
+        assert!(mark_scanned(&record).is_err());
+        assert!(std::fs::read_to_string(&record).unwrap().contains("99"));
+        // An older, unstamped file still reads, and the next save stamps it.
+        std::fs::write(&level, r#"{"level":"tell"}"#).unwrap();
+        std::fs::write(&record, r#"{"scanned":true}"#).unwrap();
+        assert_eq!(level_from_file(&level), Level::Tell);
+        assert!(scanned_before(&record));
+        mark_scanned(&record).unwrap();
+        assert!(std::fs::read_to_string(&record).unwrap().contains("schemaVersion"));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
     use super::*;
     use crate::journal::revert_tweak;
     use crate::registry::MemoryRegistry;
