@@ -2,6 +2,8 @@ import { day } from "@/lib/format"
 import { useEffect, useState } from "react"
 import { Avatar, Button, Grid, Group, NavLink, Stack, Switch, Text, Title } from "@mantine/core"
 import { CrashCards } from "@/components/CrashCards"
+import { GameSavesSection } from "@/components/GameSavesSection"
+import { GameToolsSection } from "@/components/GameToolsSection"
 import { GameUpgradeSection } from "@/components/GameUpgradeSection"
 import { SettingsShortcuts } from "@/components/SettingsShortcuts"
 import { PageHeader } from "@/components/PageHeader"
@@ -173,6 +175,14 @@ export function Profiles() {
                 <Title order={3}>Windows settings</Title>
                 <Text size="sm" c="dimmed">Pages in Windows Settings that matter for games. Lathe opens them and changes nothing.</Text>
                 <SettingsShortcuts />
+              </Stack>
+              <Stack gap="sm">
+                <Title order={3}>Saves</Title>
+                <GameSavesSection gameId={game.id} gameName={game.name} />
+              </Stack>
+              <Stack gap="sm">
+                <Title order={3}>Tools</Title>
+                <GameToolsSection gameId={game.id} />
               </Stack>
             </Stack>
           )}
