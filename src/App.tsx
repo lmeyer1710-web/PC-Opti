@@ -5,6 +5,7 @@ import { Fragment } from "react"
 import { api, isTauri, onActivity, startUpdateEvents, startWatcherEvents } from "@/lib/api"
 import { Reveal } from "@/components/Reveal"
 import { ChangelogModal } from "@/components/ChangelogModal"
+import { CommandPalette } from "@/components/CommandPalette"
 import { WelcomeDialog } from "@/components/WelcomeDialog"
 import { go, type ScreenId } from "@/lib/nav"
 import { Overview } from "@/screens/Overview"
@@ -75,6 +76,7 @@ export function App() {
     <>
     <ChangelogModal />
     <WelcomeDialog />
+    <CommandPalette />
     <AppShell navbar={{ width: 216, breakpoint: 0 }} padding="xl">
       <AppShell.Navbar p="sm">
         <AppShell.Section>
@@ -96,6 +98,7 @@ export function App() {
         <AppShell.Section>
           <Group gap="xs" px="sm" py="xs">
             <Text size="xs" c="dimmed">v{version}</Text>
+            <Text size="xs" c="dimmed">Ctrl+K to search</Text>
             {!isTauri() && (
               <Tooltip label="You are looking at the browser preview. Every number and name here is sample data. The desktop app shows what your PC really reports, or says it can't.">
                 <Badge size="sm" color="orange" variant="light">Sample data</Badge>

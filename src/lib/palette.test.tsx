@@ -21,7 +21,7 @@ describe("command palette search", () => {
   })
 
   it("lists the screens first, in order, when nothing is typed", () => {
-    expect(searchPalette(items, "   ", 3).map((i) => i.label)).toEqual(["Overview", "Health check", "Optimize"])
+    expect(searchPalette(items, "   ", 3).map((i) => i.label)).toEqual(["Home", "Health check", "Optimizations"])
   })
 
   it("puts a label that starts with the words ahead of one that only contains them", () => {
@@ -32,8 +32,8 @@ describe("command palette search", () => {
 
   it("matches every typed word, in any order, and hints and keywords find things too", () => {
     expect(labels("explorer restart")).toEqual(["Restart Windows Explorer"])
-    expect(labels("dlss")).toEqual(["Game upgrades"])
-    expect(labels("undo")[0]).toBe("Restore and log")
+    expect(labels("dlss")).toEqual(["Games"])
+    expect(labels("undo")[0]).toBe("Restore & log")
     expect(labels("taskbar")).toEqual(["Restart Windows Explorer"])
   })
 
