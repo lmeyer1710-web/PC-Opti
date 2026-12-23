@@ -2,6 +2,7 @@
 //! saying so, so the app still builds and the UI falls back to sample data.
 
 pub mod apply_probe;
+pub mod bench_conditions;
 pub mod collector;
 pub mod data_backup;
 pub mod driver_info;
@@ -9,6 +10,7 @@ pub mod disk_report;
 pub mod fast_startup;
 pub mod failure_log;
 pub mod fans;
+pub mod drivecounters;
 pub mod games;
 pub mod gpu_pref;
 pub mod health;

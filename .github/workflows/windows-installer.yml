@@ -13,8 +13,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: installer-${{ github.ref }}
-  cancel-in-progress: true
+  # Pull requests replace their own running build; a push to main or a release branch is never cancelled.
+  group: installer-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build-and-smoke-test:
@@ -30,6 +31,7 @@ jobs:
           toolchain: stable
       - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
           workspaces: src-tauri -> target
       - run: npm ci
       - name: Build installers

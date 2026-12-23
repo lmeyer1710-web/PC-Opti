@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react"
 import { Box, Button, Checkbox, Group, Modal, Progress, ScrollArea, Stack, Text } from "@mantine/core"
+import { notifications } from "@mantine/notifications"
 import { ChangeList } from "@/components/ChangeList"
-import type { Change } from "@/lib/api"
+import { api, type Change } from "@/lib/api"
 
 export interface ConfirmOptions {
   createRestorePoint: boolean
@@ -25,13 +26,26 @@ interface Props {
 export function ChangeDialog({ opened, onClose, title, description, changes, confirmLabel, onConfirm, restorePointOption = true, danger }: Props) {
   const [restorePoint, setRestorePoint] = useState(true)
   const [progress, setProgress] = useState<{ done: number; total: number; label: string } | null>(null)
-  useEffect(() => { if (opened) { setRestorePoint(true); setProgress(null) } }, [opened])
+  // The box starts as the Settings choice says (on until the person turned it off), and can be changed for this one change.
+  useEffect(() => {
+    if (!opened) return
+    let alive = true
+    setRestorePoint(true); setProgress(null)
+    api.getSettings().then((s) => { if (alive) setRestorePoint(s.restorePointFirst) }).catch(() => {})
+    return () => { alive = false }
+  }, [opened])
 
   const run = async () => {
     setProgress({ done: 0, total: 1, label: "Starting" })
-    await onConfirm({ createRestorePoint: restorePointOption && restorePoint, onProgress: (done, total, label) => setProgress({ done, total, label }) })
-    setProgress(null)
-    onClose()
+    try {
+      await onConfirm({ createRestorePoint: restorePointOption && restorePoint, onProgress: (done, total, label) => setProgress({ done, total, label }) })
+      setProgress(null)
+      onClose()
+    } catch (e) {
+      // Never fail silently: say what happened. The window stays open so the box can be unticked and the change tried again.
+      setProgress(null)
+      notifications.show({ color: "red", title: "Nothing was changed", message: String(e instanceof Error ? e.message : e), autoClose: false })
+    }
   }
 
   return (

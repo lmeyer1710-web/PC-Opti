@@ -92,17 +92,12 @@ impl History {
     /// A missing file is an empty history. A file that cannot be read or parsed is an error, so nothing about to
     /// be saved overwrites history that could not be read.
     pub fn try_load(path: &std::path::Path) -> Result<History, String> {
-        match std::fs::read_to_string(path) {
-            Ok(s) => serde_json::from_str(&s).map_err(|e| format!("The scan history could not be read ({e}); it was left as it is")),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(History::default()),
-            Err(e) => Err(format!("The scan history could not be read ({e}); it was left as it is")),
-        }
+        crate::schema::try_load(path, "scan history")
     }
 
     pub fn save(&self, path: &std::path::Path) -> Result<(), String> {
         crate::data_backup::guard(path)?;
-        let text = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
-        crate::atomic::write(path, text.as_bytes())
+        crate::schema::save(path, self, "scan history", true)
     }
 
     /// Adds a snapshot as the newest. Beyond `KEEP` the oldest go, but the one marked fine is never dropped.
