@@ -4,6 +4,7 @@
 
 mod game_tools;
 mod history;
+mod monitors;
 mod tray;
 mod saves;
 mod scan;
@@ -822,6 +823,7 @@ pub fn run() {
             scan::scan_undo_fix,
             scan::scan_left_alone,
             scan::get_boot_history,
+            monitors::get_monitors,
             scan::get_error_digest,
             fan_status,
             fan_setup,

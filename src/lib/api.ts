@@ -1192,3 +1192,24 @@ export const api = {
 
 /** True when a tweak edits the registry or a service and must be confirmed first. */
 export const needsConfirmation = (t: Tweak) => t.changes.some((c) => c.kind === "registry" || c.kind === "service")
+
+export interface MonitorMode { width: number; height: number; hz: number }
+export interface MonitorView {
+  name: string | null; maker: string; year: number; widthCm: number; heightCm: number
+  currentWidth: number; currentHeight: number; currentHz: number | null; bestHzHere: number | null
+  topModes: MonitorMode[]; refreshRange: [number, number] | null; hdrSupported: boolean; maxNits: number | null
+  checksumOk: boolean; hints: string[]
+}
+export interface MonitorEntry { width: number; height: number; currentHz: number | null; view: MonitorView | null; note: string | null }
+
+/** What each monitor says it can do, next to what Windows runs it at. The browser gets a made-up monitor; the desktop app never does. */
+export async function getMonitors(): Promise<MonitorEntry[]> {
+  if (isTauri()) return call<MonitorEntry[]>("get_monitors")
+  const view: MonitorView = {
+    name: "Sample Monitor 27", maker: "SMP", year: 2023, widthCm: 60, heightCm: 34, currentWidth: 2560, currentHeight: 1440, currentHz: 60, bestHzHere: 144,
+    topModes: [{ width: 2560, height: 1440, hz: 144 }, { width: 2560, height: 1440, hz: 60 }, { width: 1920, height: 1080, hz: 144 }, { width: 1920, height: 1080, hz: 60 }],
+    refreshRange: [48, 144], hdrSupported: true, maxNits: 400, checksumOk: true,
+    hints: ["Running at 60 Hz, but the monitor lists up to 144 Hz at this size.", "This monitor lists 144 Hz at 2560x1440. If Windows doesn't offer it, look at the cable, dock or KVM, or the graphics driver."],
+  }
+  return [{ width: 2560, height: 1440, currentHz: 60, view, note: null }]
+}
