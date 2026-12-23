@@ -19,6 +19,8 @@ const ALLOWED: &[(&str, &str)] = &[
     ("www.dell.com", "vendor support link"),
     ("support.lenovo.com", "vendor support link"),
     ("support.hp.com", "vendor support link"),
+    ("learn.microsoft.com", "Microsoft help page link in \"What you can do\" (the user clicks it; never fetched by Lathe)"),
+    ("support.microsoft.com", "Microsoft help page link in \"What you can do\" (the user clicks it; never fetched by Lathe)"),
     ("pawnio.eu", "driver the fan feature needs (link / pinned download)"),
     ("api.nuget.org", "pinned fan-service package download"),
     // Not network hosts: local IPC, a schema reference, and invented names used by tests.

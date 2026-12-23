@@ -8,6 +8,7 @@
 //! missing fact is treated the same way.
 
 pub mod apply;
+pub mod advice;
 mod ai_input;
 mod crashes;
 mod boot_view;
@@ -16,11 +17,13 @@ mod digest;
 mod fact;
 pub mod known_issues;
 mod rules;
+mod severity;
 mod self_test;
 mod report_export;
 mod ignore;
 mod support;
 mod view;
+pub mod win_support;
 #[cfg(test)]
 mod wording;
 

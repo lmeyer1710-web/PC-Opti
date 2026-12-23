@@ -78,6 +78,13 @@ impl Drop for Guard {
     }
 }
 
+/// What the person can do about a finding: a few plain steps with Microsoft pages, or "No known safe fix.". Written by
+/// hand; nothing here comes from the AI and nothing is a command.
+#[tauri::command]
+pub fn scan_advice(rule: String) -> Option<scan::advice::AdviceView> {
+    scan::advice::advice_for(&rule)
+}
+
 /// Runs every collector step once and reports, for each, whether it worked, was not measured or failed, and how long it
 /// took. Nothing is judged, applied, sent or saved: it exists so the first run on a real PC shows in one place what the
 /// collector could and could not read. The text is redacted and safe to paste into a message.
@@ -542,6 +549,16 @@ pub async fn scan_crash_groups() -> Result<Vec<CrashGroupView>, String> {
             driver_resets: g.near_gpu_reset,
         })
         .collect())
+}
+
+/// Whether Microsoft still supports this PC's version of Windows, from the last scan's build and edition. `None` when
+/// there is nothing to say (no scan yet, or Windows 11, which is not covered). Read-only; the dates are data in the app
+/// with their source, check date and expiry, and nothing is fetched.
+#[tauri::command]
+pub fn scan_windows_support() -> Option<scan::win_support::SupportCard> {
+    let s = SESSION.lock().unwrap();
+    let s = s.as_ref()?;
+    scan::win_support::card_for_scan(&s.file, now_secs())
 }
 
 /// Whether Windows is waiting for a restart, and why. Read-only. The screens use it to say "restart first for a fair
