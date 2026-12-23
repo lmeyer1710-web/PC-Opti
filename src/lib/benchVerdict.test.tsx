@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { judgeCapture, type CaptureLike } from "@/lib/benchVerdict"
+import { conditionsDiffer, judgeCapture, type CaptureConditions, type CaptureLike } from "@/lib/benchVerdict"
 
 const cap = (cpu: number[], mem: number[]): CaptureLike => ({
   metrics: [
@@ -47,5 +47,47 @@ describe("judgeCapture", () => {
     const withDisk: CaptureLike = { metrics: [...cap([100, 100.2, 99.8], [20, 20, 20.1]).metrics, { id: "disk-write", label: "Disk write", unit: "MB/s", values: [500, 501, 499] }] }
     const j = judgeCapture(withDisk, cap([100, 100.2, 99.8], [20, 20, 20.1]))!
     expect(j.metrics.map((m) => m.id)).toEqual(["cpu-single", "memory-copy"])
+  })
+
+  describe("conditions", () => {
+    const withC = (c: CaptureConditions | null | undefined, fast = false): CaptureLike => ({
+      ...(fast ? cap([112, 112.4, 111.6, 112.1, 111.9], [20, 20.1, 20, 20, 20]) : cap([100, 100.5, 99.5, 100.2, 99.8], [20, 20, 20, 20, 20.1])),
+      conditions: c,
+    })
+    const ac = { powerSource: "ac", plan: "Balanced", batteryPercent: null, backgroundCpuPct: 3 } as const
+
+    it("says conditions differed, with no numbers, when one run was on battery", () => {
+      const j = judgeCapture(withC(ac), withC({ ...ac, powerSource: "battery", batteryPercent: 70 }, true))!
+      expect(j.verdict).toBe("conditions-differ")
+      expect(j.metrics).toEqual([])
+      expect(j.text).toMatch(/^Conditions differed: one ran plugged in and the other on battery\./)
+      expect(j.text).not.toMatch(/%|faster|slower/)
+    })
+
+    it("flags a different power plan, a very different battery charge and a very different background load", () => {
+      expect(conditionsDiffer(ac, { ...ac, plan: "High performance" })).toEqual(["the power plan was different"])
+      expect(conditionsDiffer(ac, { ...ac, plan: " balanced " })).toEqual([])
+      const bat = { ...ac, powerSource: "battery", batteryPercent: 90 } as const
+      expect(conditionsDiffer(bat, { ...bat, batteryPercent: 40 })).toEqual(["the battery charge was very different"])
+      expect(conditionsDiffer(bat, { ...bat, batteryPercent: 80 })).toEqual([])
+      expect(conditionsDiffer(ac, { ...ac, backgroundCpuPct: 40 })).toEqual(["other programs were using a different amount of the processor"])
+      expect(conditionsDiffer(ac, { ...ac, backgroundCpuPct: 10 })).toEqual([])
+    })
+
+    it("never reads a missing condition as different, and says when conditions were unknown", () => {
+      expect(conditionsDiffer(ac, { powerSource: null, plan: null, batteryPercent: null, backgroundCpuPct: null })).toEqual([])
+      expect(conditionsDiffer(ac, null)).toEqual([])
+      expect(conditionsDiffer(undefined, ac)).toEqual([])
+      const j = judgeCapture(withC(undefined), withC(ac, true))!
+      expect(j.verdict).toBe("better")
+      expect(j.conditionsUnknown).toBe(true)
+      expect(j.conditionsDiffered).toEqual([])
+    })
+
+    it("still gives the normal verdict when the conditions match", () => {
+      const j = judgeCapture(withC(ac), withC(ac, true))!
+      expect(j.verdict).toBe("better")
+      expect(j.conditionsUnknown).toBe(false)
+    })
   })
 })

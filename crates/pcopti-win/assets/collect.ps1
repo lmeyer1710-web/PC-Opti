@@ -22,7 +22,9 @@ param(
   [ValidateRange(1, 30)][int]$Days = 30,
   [ValidateRange(5, 300)][int]$CollectorTimeoutSeconds = 45,
   # All collectors together. One that would start after this is skipped and listed as not measured.
-  [ValidateRange(20, 280)][int]$TotalBudgetSeconds = 150
+  [ValidateRange(20, 280)][int]$TotalBudgetSeconds = 150,
+  # If a file appears here, the scan stops cleanly: what was read is kept and the rest is marked cancelled.
+  [string]$CancelFile
 )
 
 $ErrorActionPreference = 'Stop'
@@ -898,7 +900,13 @@ $Owns = @{
 }
 
 $overall = [Diagnostics.Stopwatch]::StartNew()
+$cancelled = $false
 foreach ($id in $Collectors.Keys) {
+  if (-not $cancelled -and $CancelFile -and (Test-Path -LiteralPath $CancelFile)) { $cancelled = $true }
+  if ($cancelled) {
+    [void]$status.Add([ordered]@{ id = $id; state = 'cancelled'; ms = 0; note = 'stopped by the user before it started'; owns = $Owns[$id] })
+    continue
+  }
   $left = $TotalBudgetSeconds - $overall.Elapsed.TotalSeconds
   if ($left -lt 2) {
     # Out of time: not started at all, so everything it owns is "not measured", never "fine".
@@ -916,11 +924,18 @@ foreach ($id in $Collectors.Keys) {
   $ps.Runspace = $rs
   [void]$ps.AddScript($Common.ToString() + "`n" + $Collectors[$id].ToString())
   $run = $ps.BeginInvoke()
-  if ($run.AsyncWaitHandle.WaitOne([int]([Math]::Min($CollectorTimeoutSeconds, $left) * 1000))) {
+  # Waits in short slices so a cancel is noticed within a fifth of a second.
+  $deadline = [datetime]::UtcNow.AddMilliseconds([int]([Math]::Min($CollectorTimeoutSeconds, $left) * 1000))
+  $finished = $false
+  while (-not $finished -and [datetime]::UtcNow -lt $deadline) {
+    if ($run.AsyncWaitHandle.WaitOne(200)) { $finished = $true }
+    elseif ($CancelFile -and (Test-Path -LiteralPath $CancelFile)) { $cancelled = $true; break }
+  }
+  if ($finished) {
     try { [void]$ps.EndInvoke($run) } catch { $state = 'error'; $note = $_.Exception.GetBaseException().GetType().Name }
     $ps.Dispose(); $rs.Dispose()
   } else {
-    $state = 'timeout'
+    $state = $(if ($cancelled) { 'cancelled' } else { 'timeout' })
     # Not waited for: a stuck driver query may never return.
     [void]$ps.BeginStop($null, $null)
   }
@@ -933,7 +948,7 @@ $report = [ordered]@{
   scan = [ordered]@{
     startedAt = $now.ToString($utc, $inv); finishedAt = [datetime]::UtcNow.ToString($utc, $inv); windowDays = $Days
     utcOffsetMinutes = [int][TimeZoneInfo]::Local.GetUtcOffset($now).TotalMinutes
-    elevated = [bool](Test-Elevated); collectorVersion = $CollectorVersion
+    elevated = [bool](Test-Elevated); collectorVersion = $CollectorVersion; partial = $cancelled
   }
   collectors = $status; facts = $facts; aliases = @{}
 }
@@ -957,4 +972,4 @@ if ($OutFile) {
 }
 
 # A collector that never answered may leave a thread that keeps Windows PowerShell 5.1 from exiting.
-if (@($status | Where-Object { $_.state -eq 'timeout' }).Count -gt 0) { [Console]::Out.Flush(); [Environment]::Exit(0) }
+if (@($status | Where-Object { $_.state -in @('timeout', 'cancelled') }).Count -gt 0) { [Console]::Out.Flush(); [Environment]::Exit(0) }
