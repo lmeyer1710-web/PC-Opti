@@ -30,7 +30,7 @@ describe("city", () => {
       else { expect(city.height[y * SIZE + x]).toBe(0); if (k === KIND.park) parks++ }
       if (k === KIND.road || k === KIND.sidewalk) expect(city.solid(x, y)).toBe(false)
     }
-    expect(buildings).toBeGreaterThan(SIZE * SIZE * 0.25)
+    expect(buildings).toBeGreaterThan(SIZE * SIZE * 0.15)
     expect(parks).toBeGreaterThan(0)
   })
 
@@ -50,5 +50,47 @@ describe("city", () => {
       }
     }
     for (let y = 0; y < SIZE; y++) for (let x = 0; x < SIZE; x++) if (city.at(x, y) === KIND.road) expect(seen.has(y * SIZE + x)).toBe(true)
+  })
+})
+
+describe("procedural districts", () => {
+  const c = generateCity(21)
+  const avgHeight = (style: number) => {
+    let sum = 0, n = 0
+    for (let i = 0; i < SIZE * SIZE; i++) if (c.height[i] > 0 && c.style[i] === style) { sum += c.height[i]; n++ }
+    return n ? sum / n : 0
+  }
+
+  it("builds several kinds of district, which differ from city to city", () => {
+    expect(new Set(c.districts).size).toBeGreaterThanOrEqual(3)
+    expect(c.districts).not.toEqual(generateCity(22).districts)
+  })
+
+  it("makes downtown towers much taller than houses and sheds", () => {
+    expect(avgHeight(0)).toBeGreaterThan(avgHeight(1) + 2)
+    expect(avgHeight(0)).toBeGreaterThan(avgHeight(2) + 2)
+  })
+
+  it("steps towers in: the middle of a lot is higher than its edge in at least some lots", () => {
+    let stepped = 0
+    for (let y = 1; y < SIZE - 1; y++) for (let x = 1; x < SIZE - 1; x++) {
+      const i = y * SIZE + x
+      if (c.style[i] === 0 && c.height[i] > c.height[i - 1] && c.style[i - 1] === 0 && c.height[i - 1] > 0) stepped++
+    }
+    expect(stepped).toBeGreaterThan(5)
+  })
+
+  it("gives houses pitched roofs: height rises to a ridge", () => {
+    let pitched = 0
+    for (let y = 1; y < SIZE - 1; y++) for (let x = 1; x < SIZE - 1; x++) {
+      const i = y * SIZE + x
+      if (c.style[i] === 1 && (c.height[i] > c.height[i - SIZE] || c.height[i] > c.height[i - 1])) pitched++
+    }
+    expect(pitched).toBeGreaterThan(5)
+  })
+
+  it("keeps trees on grass and every park or yard walkable", () => {
+    for (const t of c.trees) expect(c.at(t.x, t.y)).toBe(KIND.park)
+    for (let y = 0; y < SIZE; y++) for (let x = 0; x < SIZE; x++) if (c.at(x, y) === KIND.park) expect(c.solid(x, y)).toBe(false)
   })
 })

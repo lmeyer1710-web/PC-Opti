@@ -20,7 +20,9 @@ param(
   [string]$AliasFile,
   # At most 30 days: a longer window only costs time on a noisy PC and no rule looks back further.
   [ValidateRange(1, 30)][int]$Days = 30,
-  [ValidateRange(5, 300)][int]$CollectorTimeoutSeconds = 45
+  [ValidateRange(5, 300)][int]$CollectorTimeoutSeconds = 45,
+  # All collectors together. One that would start after this is skipped and listed as not measured.
+  [ValidateRange(20, 280)][int]$TotalBudgetSeconds = 150
 )
 
 $ErrorActionPreference = 'Stop'
@@ -388,6 +390,8 @@ $Collectors['crash.events'] = {
   # Disk retries and resets. A few are normal; many point to the drive, cable or controller.
   Add-EventGroup 'disk.event#153' 'System' 'disk' 153
   Add-EventGroup 'disk.event#129' 'System' 'disk' 129
+  # Windows failed to install an update. Only the times are kept: no update names, no error text.
+  Add-EventGroup 'update.install_failed' 'System' 'Microsoft-Windows-WindowsUpdateClient' 20
 }
 
 $Collectors['crash.files'] = {
@@ -802,7 +806,7 @@ $status = New-Object Collections.ArrayList
 $Owns = @{
   'system' = @('sys.*')
   'logs' = @('log.oldest#*')
-  'crash.events' = @('crash.unclean_restart', 'crash.bugcheck', 'crash.suspected_driver', 'crash.dump_problem', 'hw.thermal_shutdown', 'crash.unexpected_shutdown', 'crash.planned_shutdown', 'crash.dump_setup_failed', 'crash.dump_write_failed', 'hw.whea#*', 'gpu.timeout', 'gpu.driver_event#*', 'app.crash', 'app.hang', 'disk.event#*')
+  'crash.events' = @('crash.unclean_restart', 'crash.bugcheck', 'crash.suspected_driver', 'crash.dump_problem', 'hw.thermal_shutdown', 'crash.unexpected_shutdown', 'crash.planned_shutdown', 'crash.dump_setup_failed', 'crash.dump_write_failed', 'hw.whea#*', 'gpu.timeout', 'gpu.driver_event#*', 'app.crash', 'app.hang', 'disk.event#*', 'update.install_failed')
   'crash.files' = @('crash.dump_count', 'crash.dump#*', 'crash.full_dump_present', 'gpu.live_report_count')
   'crash.config' = @('crash.config.*', 'gpu.config.*', 'driver.verifier.drivers')
   'battery' = @('battery.*')
@@ -814,7 +818,14 @@ $Owns = @{
   'net.context' = @('power.*', 'net.dhcp_problem', 'net.dns_timeout', 'svc.start#*', 'wifi.power_plan_saving#*')
 }
 
+$overall = [Diagnostics.Stopwatch]::StartNew()
 foreach ($id in $Collectors.Keys) {
+  $left = $TotalBudgetSeconds - $overall.Elapsed.TotalSeconds
+  if ($left -lt 2) {
+    # Out of time: not started at all, so everything it owns is "not measured", never "fine".
+    [void]$status.Add([ordered]@{ id = $id; state = 'skipped'; ms = 0; note = 'total time budget used up'; owns = $Owns[$id] })
+    continue
+  }
   # Each collector has its own list, so one that was stopped cannot add facts to a finished report.
   $sink = [Collections.ArrayList]::Synchronized((New-Object Collections.ArrayList))
   $watch = [Diagnostics.Stopwatch]::StartNew()
@@ -826,7 +837,7 @@ foreach ($id in $Collectors.Keys) {
   $ps.Runspace = $rs
   [void]$ps.AddScript($Common.ToString() + "`n" + $Collectors[$id].ToString())
   $run = $ps.BeginInvoke()
-  if ($run.AsyncWaitHandle.WaitOne($CollectorTimeoutSeconds * 1000)) {
+  if ($run.AsyncWaitHandle.WaitOne([int]([Math]::Min($CollectorTimeoutSeconds, $left) * 1000))) {
     try { [void]$ps.EndInvoke($run) } catch { $state = 'error'; $note = $_.Exception.GetBaseException().GetType().Name }
     $ps.Dispose(); $rs.Dispose()
   } else {
