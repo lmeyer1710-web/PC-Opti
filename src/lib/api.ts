@@ -496,7 +496,7 @@ const leftAlone: string[] = []
 const logChange = (kind: Change["kind"], target: string, from: string, to: string) =>
   log.unshift({ id: `l${Date.now()}${Math.random()}`, time: stamp(new Date()), area: kind, target, from, to, reverted: false })
 
-let settings: Settings = { startWithWindows: true, restorePointFirst: true, refreshMs: savedRefreshMs(), tempUnit: getTempUnit(), gameWatcher: true, autoUpdate: false }
+let settings: Settings = { startWithWindows: false, restorePointFirst: true, refreshMs: savedRefreshMs(), tempUnit: getTempUnit(), gameWatcher: true, autoUpdate: false }
 /** Browser preview only: the real key lives in Windows Credential Manager and never reaches the UI. */
 let mockKeySaved = false
 
@@ -1147,8 +1147,8 @@ export const api = {
   async getSettings(): Promise<Settings> {
     // The game watcher switch lives in the backend, which is what actually obeys it.
     if (isTauri()) {
-      const [w, u] = await Promise.all([call<{ enabled: boolean }>("watcher_status"), call<UpdateStatus>("update_status")])
-      settings = { ...settings, gameWatcher: w.enabled, autoUpdate: u.autoInstall }
+      const [w, u, a] = await Promise.all([call<{ enabled: boolean }>("watcher_status"), call<UpdateStatus>("update_status"), call<{ on: boolean }>("get_start_with_windows")])
+      settings = { ...settings, gameWatcher: w.enabled, autoUpdate: u.autoInstall, startWithWindows: a.on }
     }
     return { ...settings }
   },
@@ -1158,6 +1158,8 @@ export const api = {
     setTempUnit(s.tempUnit)
     const refreshChanged = s.refreshMs !== settings.refreshMs
     saveRefreshMs(s.refreshMs)
+    // Starting with Windows is one Run entry for this user, written only when switched on and undoable from the change log.
+    if (isTauri() && s.startWithWindows !== settings.startWithWindows) emit(await call<string>("set_start_with_windows", { enabled: s.startWithWindows }), "restore")
     settings = { ...s }
     if (refreshChanged) window.dispatchEvent(new Event("pcopti:refresh-changed"))
     await wait(150)

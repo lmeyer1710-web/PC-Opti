@@ -90,6 +90,9 @@ export function SettingsScreen() {
             <Divider />
           </>
         )}
+        <SettingRow label="Restore point before changes" labelFor="rp">
+          <Switch id="rp" checked={s.restorePointFirst} onChange={(e) => up({ restorePointFirst: e.currentTarget.checked })} />
+        </SettingRow>
         </Stack>
       </Stack>
       <Stack gap="xs">
@@ -110,6 +113,10 @@ export function SettingsScreen() {
       <Stack gap="xs">
         <Title order={2}>This PC</Title>
         <Stack gap={0}>
+        <SettingRow label="Start with Windows" hint="Off by default. Adds one startup entry for you only; it is in the change log and in Task Manager too" labelFor="startup">
+          <Switch id="startup" checked={s.startWithWindows} onChange={(e) => up({ startWithWindows: e.currentTarget.checked })} />
+        </SettingRow>
+        <Divider />
         <SettingRow label="Game watcher" hint="Applies a game's profile when it starts" labelFor="watcher">
           <Switch id="watcher" checked={s.gameWatcher} onChange={(e) => up({ gameWatcher: e.currentTarget.checked })} />
         </SettingRow>

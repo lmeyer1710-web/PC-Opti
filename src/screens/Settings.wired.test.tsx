@@ -28,11 +28,11 @@ describe("Settings controls are all wired", () => {
     await waitFor(() => expect(save).toHaveBeenCalledWith(expect.objectContaining({ tempUnit: "F" })), { timeout: 1500 })
   })
 
-  it("does not offer controls that are not built yet", async () => {
+  it("offers the two rows that are now built", async () => {
     render(<SettingsScreen />)
     await screen.findByText("Game watcher")
-    expect(screen.queryByText("Start with Windows")).toBeNull()
-    expect(screen.queryByText("Restore point before changes")).toBeNull()
+    expect(screen.getByText("Start with Windows")).toBeTruthy()
+    expect(screen.getByText("Restore point before changes")).toBeTruthy()
   })
 })
 
