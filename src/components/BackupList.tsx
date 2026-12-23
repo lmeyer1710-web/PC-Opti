@@ -14,7 +14,7 @@ export function BackupList({ backups, onRestore, onReapply }: Props) {
       {backups.map((b, i) => (
         <Reveal key={b.id} index={i}>
           <Group justify="space-between" wrap="nowrap" align="flex-start" py="xs">
-            <Stack gap={0} style={{ flex: 1, minWidth: 0 }}>
+            <Stack gap={0} flex={1} miw={0}>
               <Text size="sm" fw={600}>{b.gameName}: {b.file}</Text>
               <Text size="sm" c="dimmed">Replaced {when(b.time)}. The backup is version {b.backedUpVersion}.</Text>
               {b.reverted && <Text size="sm" c="yellow">The swap was undone. {revertedText[b.state]} Apply it again if you still want it.</Text>}

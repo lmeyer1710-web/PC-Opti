@@ -15,7 +15,7 @@ describe("RowAction", () => {
   })
   it("never shrinks, so a long message beside it cannot cut its label", () => {
     render(<Default />)
-    expect(screen.getByRole("button", { name: "Revert" }).style.flexShrink).toBe("0")
+    expect(screen.getByRole("button", { name: "Revert" }).style.flex).toBe("0 0 auto")
   })
   it("renders the destructive variant", () => {
     render(<Destructive />)
