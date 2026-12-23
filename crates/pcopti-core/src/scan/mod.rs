@@ -19,6 +19,8 @@ mod ignore;
 mod feedback;
 mod support;
 mod view;
+#[cfg(test)]
+mod wording;
 
 pub use fact::{parse_time, Fact, FactFile, FactState, Facts, Privacy, Record, Time};
 pub use ai_input::{build_input, fmt_time, AiInput, Catalog, CatalogItem};
