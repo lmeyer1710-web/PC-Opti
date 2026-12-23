@@ -13,11 +13,11 @@ pub struct TraySetting {
 impl TraySetting {
     /// A missing or damaged file means off. The tray never appears by accident.
     pub fn load(path: &std::path::Path) -> Self {
-        std::fs::read_to_string(path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+        crate::schema::try_load(path, "tray setting").unwrap_or_default()
     }
 
     pub fn save(&self, path: &std::path::Path) -> Result<(), String> {
-        crate::atomic::write(path, serde_json::to_string(self).map_err(|e| e.to_string())?.as_bytes())
+        crate::schema::save(path, self, "tray setting", false)
     }
 }
 

@@ -79,7 +79,7 @@ fn view_with(text: &str) -> ScanReportView {
             state: "open",
             changes: vec![],
             restart: false,
-            work: pcopti_core::scan::WorkView { rule: "x".into(), trigger: "", facts: vec![] },
+            work: pcopti_core::scan::WorkView { rule: "x".into(), trigger: "", evidence_tier: "", facts: vec![] },
         }],
         opinions: vec![],
         claude: "off",
@@ -91,6 +91,7 @@ fn view_with(text: &str) -> ScanReportView {
         blue_screens: None,
         outcomes: vec![],
         sent_text: String::new(),
+        partial: false,
         game_running: false,
     }
 }
