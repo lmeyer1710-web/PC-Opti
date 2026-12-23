@@ -14,6 +14,7 @@ import type { CrashGroup } from "@/lib/crashes"
 import { hasStartedScan, markScanStarted } from "@/lib/firstScan"
 import { api, isTauri, type HealthFinding, type Severity } from "@/lib/api"
 import { ClaudePreview } from "@/components/ClaudePreview"
+import { ReportDialog } from "@/components/ReportDialog"
 import { FirstScanGuide } from "@/components/FirstScanGuide"
 import { ScanOptions } from "@/components/ScanOptions"
 import { WindowsSupportCard } from "@/components/WindowsSupportCard"
@@ -50,6 +51,7 @@ export function Health() {
   useEffect(() => { if (mode === "results") reloadWrong() }, [mode])
   const [steps, setSteps] = useState<Opinion | null>(null)
   const [support, setSupport] = useState<string | null>(null)
+  const [reportOpen, setReportOpen] = useState(false)
   // The first-scan page shows until this PC has started a scan, or the person picks the options first.
   const [guideSkipped, setGuideSkipped] = useState(false)
   const abort = useRef<AbortController | null>(null)
@@ -92,6 +94,7 @@ export function Health() {
             onOpenSettings={() => go("settings")}
             onResume={async () => setReport(await api.resumeScanFixes())}
             onSaveGood={() => notifications.show({ message: "Saved. Later scans will compare with today." })}
+            onShowFullReport={isTauri() ? () => setReportOpen(true) : undefined}
             onReportWrong={desktop ? async (id, reason) => { await api.addScanFeedback(id, reason); reloadWrong() } : undefined}
             onIgnore={isTauri() ? async (id, reason, revisitOn) => {
               await api.ignoreFinding(id, reason, revisitOn)
@@ -123,6 +126,7 @@ export function Health() {
         )}
         {mode === "results" && report && <WindowsSupportCard />}
         <ClaudePreview opened={!!preview} text={preview?.text ?? ""} onSend={() => preview?.answer(true)} onSkip={() => preview?.answer(false)} />
+        <ReportDialog opened={reportOpen} onClose={() => setReportOpen(false)} getText={api.scanReportText} onSave={api.scanReportSave} />
         <StepsDialog opinion={steps} onClose={() => setSteps(null)} />
         <SupportReportDialog
           opened={support !== null}
