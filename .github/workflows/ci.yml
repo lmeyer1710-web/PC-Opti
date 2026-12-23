@@ -25,6 +25,8 @@ jobs:
       - run: npm ci
       - name: Type-check and build
         run: npm run build
+      - name: Bundle size budget
+        run: node scripts/check-bundle.mjs
       - name: Component tests
         run: npm test
       - name: Style rules (computed styles in Chrome)

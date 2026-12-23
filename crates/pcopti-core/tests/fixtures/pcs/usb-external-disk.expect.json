@@ -1,0 +1,11 @@
+{
+ "invented": true,
+ "now": "2026-12-22T12:00:00Z",
+ "why": "A USB disk reports no health and no counters next to a healthy internal drive: the USB disk says nothing, nothing is passed or failed",
+ "findings": [],
+ "automaticFixes": [],
+ "mustNotBlame": [],
+ "notChecked": [
+  "disk.health#disk-1"
+ ]
+}
