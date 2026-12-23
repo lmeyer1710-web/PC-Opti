@@ -41,19 +41,22 @@ jobs:
           tagName: ${{ github.ref_type == 'tag' && github.ref_name || 'v__VERSION__' }}
           releaseName: Lathe v__VERSION__ (preview)
           releaseBody: |
-            **Lathe v0.9.0 (preview)**
+            **Lathe v0.9.3 (preview)**
 
-            The first automatic fixes, a check on whether a tweak really helped, safer updates and fan control, and many new read-only checks. Still a preview, and most of it has not run on a real PC yet.
+            More checks, safer data handling and a few new screens. Still a preview, and most of it has not run on a real PC yet.
 
-            - **Automatic fixes (new):** after a scan, Lathe can fix up to four wrong settings (crash recording off, and the DHCP Client, DNS Client and Windows Event Log services set to Disabled). It never fixes anything on the first scan of a PC, makes a restore point first, waits while a game runs, logs every change and gives each an Undo. Choose how much it does under Settings > Scanning > Automatic fixes.
-            - **Optimizations are more honest:** most tweaks are now shown as advice only, because no measured benefit was found. Three can still be applied (Game Mode on, windowed-game optimizations, multiplane overlay off).
-            - **New checks and screens:** a Timeline of what changed since it was fine, drive health, slower startups, GPU slowdown, Home dashboard, Game upgrades, Desk sonar (experimental) and a first-run welcome. Settings shows what Lathe itself uses (memory and CPU).
-            - **Benchmarks:** the desktop app cannot record frame rates yet and says so. "Did it help?" is groundwork only.
-            - **Block City:** the simple voxel city that replaces the old 3D stress test.
-            - **Safer updates and fan control:** update installers can be verified by signature (the signing key is not built in yet, so this is not enforced), the fan task runs from a locked folder with its script verified, and uninstalling removes it.
-            - **Faster and easier to use:** keyboard-reachable sidebar, quieter charts for screen readers, screens and charts load on demand, long change logs draw 100 at a time.
+            - **Games hub, Saves and Tools:** sections for game saves and for local tools you add per game. A tool path must now be a full path to an .exe on a drive; stream names like `C:\a.exe:x` and odd characters are refused. Tools on network drives are refused.
+            - **Support report preview:** a dialog that shows the redacted report before you save it.
+            - **Save the scan report and export your data (no screen yet):** Markdown or HTML for the report, JSON or CSV for your data.
+            - **What was sent to the AI (no screen yet):** a local log of what Lathe sent, with smaller payloads and limits on how much of the event log is read.
+            - **New checks, no screen of their own yet:** the page file and commit limit, restore point before changes, battery wear, drive latency counters, startup list and startup on/off with undo (core only), and boot history. They feed the scan and the data; do not look for buttons.
+            - **Mouse test:** a screen that reports your mouse's report rate, jitter and late reports.
+            - **Time budget for the scan:** the collector stops at a total time budget and says which facts were not measured.
+            - **Safer to install:** the PawnIO fan installer's signer is pinned, and every Lathe data file is written crash-safe.
+            - **Block City:** demolition mode for plank buildings, and a loading message. It is a test toy, not a benchmark.
+            - **Wording and tests:** banned-phrase tests for the text, tests for malformed input, redaction fuzz tests, and more fixture PCs.
 
-            Still a preview: the installer isn't code-signed, so Windows SmartScreen will say "Windows protected your PC" (click **More info**, then **Run anyway**). Installed 0.6.x to 0.8.0 can't update themselves, so install this version by hand. Automatic update install stays off by default. Check the log and use Undo or a restore point if anything looks wrong.
+            Still a preview: the installer isn't code-signed, so Windows SmartScreen will say "Windows protected your PC" (click **More info**, then **Run anyway**). Benchmarks still can't record frame rates, and most tweaks are advice only. Automatic update install stays off by default. Check the log and use Undo or a restore point if anything looks wrong.
           releaseDraft: false
           prerelease: true
       # Provenance: GitHub signs a statement that these exact files were built by this workflow from this commit.
@@ -75,3 +78,21 @@ jobs:
           $tag = "${{ github.ref_type == 'tag' && github.ref_name || '' }}"
           if (-not $tag) { $tag = gh release list --repo $env:GITHUB_REPOSITORY --limit 1 --json tagName --jq '.[0].tagName' }
           gh release upload $tag SHA256SUMS.txt --clobber --repo $env:GITHUB_REPOSITORY
+      # Signed updates: when the LATHE_SIGNING_KEY repository secret exists, sign each installer and attach <installer>.sig.
+      # Without the secret this step does nothing, so releases keep working until the key is set up (docs/signed-updates.md).
+      - name: Sign installers for the updater
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          LATHE_SIGNING_KEY: ${{ secrets.LATHE_SIGNING_KEY }}
+        run: |
+          if (-not $env:LATHE_SIGNING_KEY) { Write-Host 'LATHE_SIGNING_KEY not set: skipping update signatures.'; exit 0 }
+          $tag = "${{ github.ref_type == 'tag' && github.ref_name || '' }}"
+          if (-not $tag) { $tag = gh release list --repo $env:GITHUB_REPOSITORY --limit 1 --json tagName --jq '.[0].tagName' }
+          $files = Get-ChildItem src-tauri/target/release/bundle/nsis/*-setup.exe, src-tauri/target/release/bundle/msi/*.msi
+          foreach ($f in $files) {
+            $sig = "$($f.FullName).sig"
+            cargo run --release -p pcopti-core --example sign_update -- sign ignored-key-file $tag $f.FullName $sig
+            if ($LASTEXITCODE -ne 0) { throw "signing $($f.Name) failed" }
+            gh release upload $tag $sig --clobber --repo $env:GITHUB_REPOSITORY
+          }

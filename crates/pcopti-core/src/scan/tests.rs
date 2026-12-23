@@ -254,6 +254,74 @@ fn media_errors_or_worn_out_drives_are_findings_with_their_own_evidence() {
     assert!(run(&file(json!(disk_facts(1, "Healthy", Some(89), Some(0))))).findings.is_empty());
 }
 
+fn latency_fact(n: u32, ms: Option<i64>) -> serde_json::Value {
+    match ms {
+        Some(x) => json!({"id":format!("disk.latency_max_ms#disk-{n}"),"state":"ok","value":x}),
+        None => json!({"id":format!("disk.latency_max_ms#disk-{n}"),"state":"not_set","value":null}),
+    }
+}
+
+#[test]
+fn a_single_request_over_ten_seconds_is_a_finding_and_ten_seconds_is_not() {
+    let mut facts = disk_facts(1, "Healthy", Some(10), Some(0));
+    facts.push(latency_fact(1, Some(10_001)));
+    let r = run(&file(json!(facts)));
+    assert_eq!(rules(&r), ["disk.health"]);
+    assert_eq!(r.findings[0].evidence, ["disk.latency_max_ms#disk-1"]);
+    let mut facts = disk_facts(1, "Healthy", Some(10), Some(0));
+    facts.push(latency_fact(1, Some(10_000)));
+    assert!(run(&file(json!(facts))).findings.is_empty());
+}
+
+#[test]
+fn blank_counters_on_a_usb_or_unreporting_drive_are_not_reported_never_zero() {
+    // Health unsupported, every counter blank: no finding, and nothing is read as a 0 that looks fine.
+    let mut facts = vec![json!({"id":"disk.health#disk-1","state":"unsupported","value":null})];
+    facts.extend(disk_facts(1, "Healthy", None, None).into_iter().skip(1));
+    facts.push(latency_fact(1, None));
+    facts.push(json!({"id":"disk.temp#disk-1","state":"not_set","value":null}));
+    let f = file(json!(facts));
+    assert!(run(&f).findings.is_empty());
+    let facts = Facts::new(&f, 0);
+    assert_eq!(facts.number("disk.temp#disk-1"), None);
+    assert_eq!(facts.number("disk.latency_max_ms#disk-1"), None);
+}
+
+#[test]
+fn corrected_errors_hours_and_temperature_alone_never_raise_a_finding() {
+    let mut facts = disk_facts(1, "Healthy", Some(10), Some(0));
+    facts.push(json!({"id":"disk.errors_corrected#disk-1","state":"ok","value":5000}));
+    facts.push(json!({"id":"disk.power_on_hours#disk-1","state":"ok","value":60000}));
+    facts.push(json!({"id":"disk.temp#disk-1","state":"ok","value":68}));
+    assert!(run(&file(json!(facts))).findings.is_empty());
+}
+
+fn update_failures(days_ago: &[i64]) -> serde_json::Value {
+    let recs: Vec<serde_json::Value> = days_ago.iter().map(|d| json!({"at": fmt_time(parse_time(NOW).unwrap() - d * 86_400), "data": {}})).collect();
+    json!({"id":"update.install_failed","state":"ok","value":{"records":recs}})
+}
+
+#[test]
+fn repeated_update_install_failures_are_a_finding_and_a_couple_are_not() {
+    assert!(run(&file(json!([update_failures(&[1, 5])]))).findings.is_empty());
+    assert!(run(&file(json!([update_failures(&[1, 5, 20])]))).findings.is_empty(), "the third is outside 14 days");
+    let r = run(&file(json!([update_failures(&[0, 5, 13])])));
+    assert_eq!(rules(&r), ["update.repeated-failure"]);
+    assert_eq!(r.findings[0].evidence, ["update.install_failed"]);
+}
+
+#[test]
+fn a_nearly_full_windows_drive_is_a_finding_and_an_unread_one_is_not() {
+    let free = |gb: i64| run(&file(json!([{"id":"disk.system_free_gb","state":"ok","value":gb}])));
+    let r = free(10);
+    assert_eq!(rules(&r), ["disk.system-low"]);
+    assert_eq!(r.findings[0].evidence, ["disk.system_free_gb"]);
+    assert!(free(11).findings.is_empty(), "11 GB is the top of Microsoft's range, so it is not below it");
+    assert!(free(250).findings.is_empty());
+    let unread = run(&file(json!([{"id":"disk.system_free_gb","state":"denied","value":null}])));
+    assert!(unread.findings.is_empty(), "an unreadable drive is not a low drive");
+}
+
 #[test]
 fn unknown_health_is_not_checked_not_fine() {
     let f = file(json!([{"id":"disk.health#disk-1","state":"denied","value":null}]));
@@ -270,3 +338,40 @@ fn an_unhealthy_drive_blocks_automatic_fixes() {
     facts.push(json!({"id":"sys.mdm_enrollments","state":"ok","value":0}));
     assert!(run(&file(json!(facts))).automatic_fixes.is_empty());
 }
+
+// ---- battery wear ----
+
+fn battery(design: i64, full: i64) -> serde_json::Value {
+    json!([{"id":"battery.design_capacity","state":"ok","value":design},{"id":"battery.full_capacity","state":"ok","value":full}])
+}
+
+#[test]
+fn a_battery_holding_under_70_percent_is_reported_with_both_readings() {
+    let r = run(&file(battery(50_000, 34_000)));
+    assert_eq!(rules(&r), ["battery.worn"]);
+    assert_eq!(r.findings[0].evidence, ["battery.design_capacity", "battery.full_capacity"]);
+}
+
+#[test]
+fn a_battery_at_70_percent_or_more_is_quiet() {
+    assert!(run(&file(battery(50_000, 35_000))).findings.is_empty());
+    assert!(run(&file(battery(50_000, 49_000))).findings.is_empty());
+}
+
+#[test]
+fn readings_that_cannot_be_true_say_nothing() {
+    assert!(run(&file(battery(0, 0))).findings.is_empty());
+    assert!(run(&file(battery(50_000, 0))).findings.is_empty(), "zero full charge is a failed read, not a dead battery");
+    assert!(run(&file(battery(40_000, 55_000))).findings.is_empty(), "more than the design is a bad reading");
+}
+
+#[test]
+fn an_unread_or_missing_battery_is_not_checked_not_fine() {
+    let f = file(json!([{"id":"battery.design_capacity","state":"denied","value":null},{"id":"battery.full_capacity","state":"ok","value":10}]));
+    let r = run(&f);
+    assert!(r.findings.is_empty());
+    assert!(r.not_checked.contains(&"battery.design_capacity".to_string()));
+    let desktop = file(json!([{"id":"battery.design_capacity","state":"not_set","value":null}]));
+    assert!(run(&desktop).findings.is_empty());
+}
+

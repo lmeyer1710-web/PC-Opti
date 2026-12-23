@@ -33,22 +33,56 @@ pub struct Report {
     pub automatic_fixes: Vec<String>,
     /// Sorted ids of facts that were needed but not read. These are "not checked", never "passed".
     pub not_checked: Vec<String>,
+    /// Sorted ids of facts that at least one rule looked at. A fact that was read but is not here was collected
+    /// and never judged, so it must not be counted as a passed check.
+    pub evaluated: Vec<String>,
 }
 
 /// Run every rule on one scan. `now` is when the scan is judged, in seconds since 1970 UTC.
 pub fn evaluate(file: &FactFile, now: Time) -> Report {
+    evaluate_touching(file, now).0
+}
+
+/// Like [`evaluate`], and also the ids of the facts the rules looked at (not the ones only listed as not
+/// checked afterwards). The coverage test uses it to keep `coverage::EVALUATED` true.
+pub fn evaluate_touching(file: &FactFile, now: Time) -> (Report, Vec<String>) {
     let f = Facts::new(file, now);
     let mut findings = Vec::new();
     for rule in [
-        crash_bugcheck, crash_power_loss, crash_freeze, crash_no_evidence, hw_whea_fatal, hw_whea_corrected, gpu_hang,
-        gpu_tdr_override, gpu_throttle, wifi_driver_drops, wifi_after_sleep, wifi_power_saving, wifi_new_driver, net_upstream_down, svc_disabled,
-        boot_nondefault, driver_verifier_on, disk_errors, disk_health, boot_slower, self_tweak_suspect,
+        crash_bugcheck,
+        crash_power_loss,
+        crash_freeze,
+        crash_no_evidence,
+        hw_whea_fatal,
+        hw_whea_corrected,
+        gpu_hang,
+        gpu_tdr_override,
+        gpu_throttle,
+        wifi_driver_drops,
+        wifi_after_sleep,
+        wifi_power_saving,
+        wifi_new_driver,
+        net_upstream_down,
+        svc_disabled,
+        boot_nondefault,
+        driver_verifier_on,
+        disk_errors,
+        disk_health,
+        boot_slower,
+        battery_worn,
+        self_tweak_suspect,
+        update_repeated_failure,
+        disk_system_low,
     ] {
         if let Some(x) = rule(&f) {
             findings.push(x);
         }
     }
-    Report { automatic_fixes: automatic_fixes(&f, &findings), not_checked: not_checked(&f), findings }
+    let fixes = automatic_fixes(&f, &findings);
+    // Taken before the not-checked list is built: listing what could not be read is not judging it.
+    let touched = f.touched();
+    let not_checked = not_checked(&f);
+    (Report { automatic_fixes: fixes, not_checked, findings, evaluated: touched.clone() }, touched)
 }
 
 fn finding(rule: &'static str, evidence: Vec<String>) -> Option<Finding> {
@@ -138,12 +172,19 @@ fn hw_whea_fatal(f: &Facts) -> Option<Finding> {
 /// Three or more corrected errors in a week. Errors within a minute after boot are the firmware starting up.
 fn hw_whea_corrected(f: &Facts) -> Option<Finding> {
     let boot = f.time("sys.boot_time");
-    let n = f
-        .records("hw.whea#17", 7)
-        .into_iter()
-        .filter(|r| !boot.is_some_and(|b| (0..=MINUTE).contains(&(r.at - b))))
-        .count();
-    if n >= 3 { finding("hw.whea-corrected", vec!["hw.whea#17".into()]) } else { None }
+    // Events 17, 19 and 47 all say "A corrected hardware error has occurred" (19: processor, 47: memory; 17: PCIe).
+    // Source: that event text, as Windows logs it. Microsoft's WHEA documentation describes corrected errors but does
+    // not list event IDs, so the IDs are unsourced there. Information only: nothing is predicted, and a part is never named.
+    let mut ev = Vec::new();
+    let mut n = 0;
+    for id in ["hw.whea#17", "hw.whea#19", "hw.whea#47"] {
+        let k = f.records(id, 7).into_iter().filter(|r| !boot.is_some_and(|b| (0..=MINUTE).contains(&(r.at - b)))).count();
+        if k > 0 {
+            ev.push(id.to_string());
+        }
+        n += k;
+    }
+    if n >= 3 { finding("hw.whea-corrected", ev) } else { None }
 }
 
 fn gpu_hang(f: &Facts) -> Option<Finding> {
@@ -325,6 +366,9 @@ fn disk_health(f: &Facts) -> Option<Finding> {
             f.number(id).is_some_and(|n| n > 0)
         } else if id.starts_with("disk.wear#") {
             f.number(id).is_some_and(|n| n >= 90)
+        } else if id.starts_with("disk.latency_max_ms#") {
+            // Microsoft's own note: a single request over 10 seconds is worth a look.
+            f.number(id).is_some_and(|n| n > 10_000)
         } else {
             false
         };
@@ -335,6 +379,38 @@ fn disk_health(f: &Facts) -> Option<Finding> {
     ev.sort();
     if ev.is_empty() { None } else { finding("disk.health", ev) }
 }
+
+/// WindowsUpdateClient event 20, "Installation failure: Windows failed to install the following update with error",
+/// three or more times in 14 days (Microsoft Learn archive, "Event ID 20 - WUA Update Installation", Windows Server
+/// 2008 page dated 2010-02-02, the only Microsoft page found for the id; the event is still logged by current Windows,
+/// which that page does not say). Counts failed attempts, not different updates: one stuck update retried daily counts
+/// each time. It says updates failed to install, never why, and promises nothing about fixing it.
+/// Info level only, because the source is weak: raise it only after a real scan shows event 20 on a current PC.
+fn update_repeated_failure(f: &Facts) -> Option<Finding> {
+    if f.records("update.install_failed", 14).len() >= 3 { finding("update.repeated-failure", vec!["update.install_failed".into()]) } else { None }
+}
+
+/// Free space on the Windows drive, in whole GB, below what Microsoft says updates typically need: "feature updates
+/// require 6 GB - 11 GB or more of free space, while quality updates require 2 GB - 3 GB or more" (Microsoft Support,
+/// "Free up space for Windows updates", page read 2026-12-22). 11 GB is the top of the feature-update range. This says
+/// space is tight for updating, never that anything is broken or slow; a fact that could not be read does not fire.
+pub const SYSTEM_FREE_LOW_GB: i64 = 11;
+
+fn disk_system_low(f: &Facts) -> Option<Finding> {
+    if f.number("disk.system_free_gb").is_some_and(|gb| gb < SYSTEM_FREE_LOW_GB) { finding("disk.system-low", vec!["disk.system_free_gb".into()]) } else { None }
+}
+
+/// A laptop battery that now holds under 70% of the charge it was designed for. Both readings must be sane:
+/// a zero, or a full charge above the design, is a failed read and says nothing. A battery's wear is normal
+/// ageing, so this is information and never a fault.
+fn battery_worn(f: &Facts) -> Option<Finding> {
+    let (design, full) = (f.number("battery.design_capacity")?, f.number("battery.full_capacity")?);
+    if design <= 0 || full <= 0 || full > design {
+        return None;
+    }
+    if full * 10 < design * 7 { finding("battery.worn", vec!["battery.design_capacity".into(), "battery.full_capacity".into()]) } else { None }
+}
+
 
 /// The first failure came within 72 hours after a change PC-Opti made. This is a flag to look, not a verdict.
 fn self_tweak_suspect(f: &Facts) -> Option<Finding> {
@@ -417,9 +493,9 @@ const REQUIRED_WIFI: &[&str] = &[
 
 fn not_checked(f: &Facts) -> Vec<String> {
     let wifi = f.number("wifi.adapter_count") != Some(0);
-    let mut out: Vec<String> = f.ids().filter(|id| f.get(id).is_some_and(|x| !x.state.is_read())).map(|s| s.to_string()).collect();
+    let mut out: Vec<String> = f.unread_ids();
     for id in REQUIRED.iter().chain(if wifi { REQUIRED_WIFI } else { &[] }.iter()) {
-        if f.get(id).is_none() {
+        if !f.exists(id) {
             out.push(id.to_string());
         }
     }

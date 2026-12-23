@@ -49,23 +49,27 @@ jobs:
           if (-not $setup) { throw "No setup .exe was built" }
           Write-Host "Installer: $($setup.Name) ($([math]::Round($setup.Length / 1MB, 1)) MB)"
           Start-Process $setup.FullName -ArgumentList "/S" -Wait
-          $app = Get-ChildItem "$env:LOCALAPPDATA\PC-Opti", "$env:ProgramFiles\PC-Opti" -Filter *.exe -ErrorAction SilentlyContinue |
+          $app = Get-ChildItem "$env:LOCALAPPDATA\Lathe", "$env:LOCALAPPDATA\PC-Opti", "$env:ProgramFiles\PC-Opti" -Filter *.exe -ErrorAction SilentlyContinue |
             Where-Object { $_.Name -notmatch 'uninstall' } | Select-Object -First 1
           if (-not $app) { throw "Installed app .exe not found" }
           Write-Host "Installed: $($app.FullName)"
+          $paintFile = Join-Path $env:RUNNER_TEMP 'lathe-first-paint.txt'
+          Remove-Item $paintFile -ErrorAction SilentlyContinue
+          $env:LATHE_STARTUP_REPORT = $paintFile
           $p = Start-Process $app.FullName -PassThru
           # Startup: how long until the window exists and until the web view has started. Reported, not enforced:
           # the first runs set the baseline.
           $clock = [Diagnostics.Stopwatch]::StartNew()
-          $windowMs = $null; $viewMs = $null
+          $windowMs = $null; $viewMs = $null; $paintMs = $null
           while ($clock.Elapsed.TotalSeconds -lt 20) {
             $p.Refresh()
             if ($null -eq $windowMs -and $p.MainWindowHandle -ne 0) { $windowMs = [int]$clock.ElapsedMilliseconds }
             if ($null -eq $viewMs -and (Get-CimInstance Win32_Process -Filter "ParentProcessId=$($p.Id)" | Where-Object { $_.Name -eq 'msedgewebview2.exe' })) { $viewMs = [int]$clock.ElapsedMilliseconds }
-            if ($null -ne $windowMs -and $null -ne $viewMs) { break }
+            if ($null -eq $paintMs -and (Test-Path $paintFile)) { $paintMs = [int]$clock.ElapsedMilliseconds }
+            if ($null -ne $windowMs -and $null -ne $viewMs -and $null -ne $paintMs) { break }
             Start-Sleep -Milliseconds 250
           }
-          $startup = "Startup: window after $(if ($null -ne $windowMs) { "$windowMs ms" } else { 'not seen in 20 s' }), web view process after $(if ($null -ne $viewMs) { "$viewMs ms" } else { 'not seen in 20 s' })"
+          $startup = "Startup: window after $(if ($null -ne $windowMs) { "$windowMs ms" } else { 'not seen in 20 s' }), web view process after $(if ($null -ne $viewMs) { "$viewMs ms" } else { 'not seen in 20 s' }), first paint after $(if ($null -ne $paintMs) { "$paintMs ms" } else { 'not seen in 20 s' })"
           Write-Host $startup
           Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value "### Lathe startup`n$startup"
           if ($clock.Elapsed.TotalSeconds -lt 20) { Start-Sleep -Seconds (20 - [int]$clock.Elapsed.TotalSeconds) }
@@ -74,10 +78,24 @@ jobs:
           # Idle cost: the app and its web view, measured while it sits on the Overview screen.
           & "$env:GITHUB_WORKSPACE\scripts\idle-cost.ps1" -RootPid $p.Id
           Stop-Process -Id $p.Id -Force
+          # Second launch, to tell a cold first start (new web view profile, first-run work) from a warm one.
+          Start-Sleep -Seconds 3
+          Remove-Item $paintFile -ErrorAction SilentlyContinue
+          $p2 = Start-Process $app.FullName -PassThru
+          $clock2 = [Diagnostics.Stopwatch]::StartNew()
+          $paint2 = $null
+          while ($clock2.Elapsed.TotalSeconds -lt 20 -and $null -eq $paint2) {
+            if (Test-Path $paintFile) { $paint2 = [int]$clock2.ElapsedMilliseconds } else { Start-Sleep -Milliseconds 250 }
+          }
+          $warm = "Second launch: first paint after $(if ($null -ne $paint2) { "$paint2 ms" } else { 'not seen in 20 s' })"
+          Write-Host $warm
+          Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value $warm
+          Stop-Process -Id $p2.Id -Force -ErrorAction SilentlyContinue
       - name: Uninstall leaves nothing behind
         shell: pwsh
         run: |
-          $dir = Join-Path $env:LOCALAPPDATA 'PC-Opti'
+          $dir = @('Lathe', 'PC-Opti') | ForEach-Object { Join-Path $env:LOCALAPPDATA $_ } | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $dir) { throw 'no install folder found' }
           $un = Get-ChildItem $dir -Filter 'uninstall*.exe' -ErrorAction SilentlyContinue | Select-Object -First 1
           if (-not $un) { throw "uninstaller not found in $dir" }
           Start-Process $un.FullName -ArgumentList '/S' -Wait
@@ -86,6 +104,22 @@ jobs:
             Get-ChildItem $dir -Recurse | Out-String | Write-Host
             throw "files left behind in $dir"
           }
+          # Beyond the install folder: the registry entry, the fan task, shared folders and shortcuts must be gone too.
+          $left = @()
+          $left += Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall' -ErrorAction SilentlyContinue | Get-ItemProperty | Where-Object { $_.DisplayName -match 'PC-Opti|Lathe' } | ForEach-Object { "uninstall entry $($_.PSChildName)" }
+          if (Get-ScheduledTask -TaskName 'PCOpti Fan Control' -ErrorAction SilentlyContinue) { $left += 'scheduled task PCOpti Fan Control' }
+          # The app may keep its own data under ProgramData\PC-Opti (kept on purpose); the fan files and the app's own
+          # folders under Program Files must be gone.
+          foreach ($d in (Join-Path $env:ProgramFiles 'PC-Opti'), (Join-Path $env:ProgramFiles 'Lathe'), (Join-Path $env:ProgramData 'PC-Opti\fans'), (Join-Path $env:ProgramData 'Lathe')) {
+            if (Test-Path $d) { $left += "folder $d" }
+          }
+          if (Test-Path (Join-Path $env:ProgramData 'PC-Opti')) {
+            Write-Host 'kept (informational): ProgramData\PC-Opti contains:'
+            Get-ChildItem (Join-Path $env:ProgramData 'PC-Opti') -Recurse -Force | ForEach-Object { Write-Host "  $($_.FullName)" }
+          }
+          $start = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs'
+          $left += Get-ChildItem $start -Recurse -Filter '*.lnk' -ErrorAction SilentlyContinue | Where-Object { $_.BaseName -match 'PC-Opti|Lathe' } | ForEach-Object { "shortcut $($_.FullName)" }
+          if ($left) { $left | ForEach-Object { Write-Host "left behind: $_" }; throw 'the uninstaller left things behind' }
           Write-Host "Uninstalled cleanly"
       - name: Upgrade over the previous release keeps working
         shell: pwsh
@@ -101,16 +135,25 @@ jobs:
           if (-not $old) { Write-Host "Release $tag has no setup .exe; skipping"; exit 0 }
           Write-Host "Old: $($old.Name)"
           Start-Process $old.FullName -ArgumentList '/S' -Wait
+          Write-Host '--- uninstall entries after the old install:'
+          Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall' | Get-ItemProperty | Where-Object { $_.DisplayName -match 'PC-Opti|Lathe' } | Select-Object PSChildName, DisplayName, InstallLocation, UninstallString | Format-List | Out-String | Write-Host
           $new = Get-ChildItem src-tauri/target/release/bundle/nsis/*-setup.exe | Select-Object -First 1
           Start-Process $new.FullName -ArgumentList '/S','/UPDATE' -Wait
-          $app = Get-ChildItem "$env:LOCALAPPDATA\PC-Opti" -Filter *.exe | Where-Object { $_.Name -notmatch 'uninstall' } | Select-Object -First 1
+          # The rename: after the upgrade there must be exactly one install folder (the pre-install hook removes the old PC-Opti copy).
+          Write-Host '--- uninstall entries after the upgrade:'
+          Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall' | Get-ItemProperty | Where-Object { $_.DisplayName -match 'PC-Opti|Lathe' } | Select-Object PSChildName, DisplayName, InstallLocation | Format-List | Out-String | Write-Host
+          $dirs = @('Lathe', 'PC-Opti') | ForEach-Object { Join-Path $env:LOCALAPPDATA $_ } | Where-Object { Get-ChildItem $_ -Recurse -File -ErrorAction SilentlyContinue }
+          Write-Host "Install folders with files: $($dirs -join ', ')"
+          if (@($dirs).Count -ne 1) { throw "expected exactly one install folder after the upgrade, found $(@($dirs).Count)" }
+          $installDir = @($dirs)[0]
+          $app = Get-ChildItem $installDir -Filter *.exe | Where-Object { $_.Name -notmatch 'uninstall' } | Select-Object -First 1
           if (-not $app) { throw "app missing after upgrade" }
           $p = Start-Process $app.FullName -PassThru
           Start-Sleep -Seconds 15
           if ($p.HasExited) { throw "app exited after upgrade with code $($p.ExitCode)" }
           Stop-Process -Id $p.Id -Force
           Write-Host "Upgrade from $tag works"
-          $un = Get-ChildItem "$env:LOCALAPPDATA\PC-Opti" -Filter 'uninstall*.exe' | Select-Object -First 1
+          $un = Get-ChildItem $installDir -Filter 'uninstall*.exe' -ErrorAction SilentlyContinue | Select-Object -First 1
           if ($un) { Start-Process $un.FullName -ArgumentList '/S' -Wait }
       - name: MSI installs and uninstalls silently
         shell: pwsh

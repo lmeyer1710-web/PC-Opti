@@ -2,15 +2,22 @@
 // returns realistic mock data; the Tauri build will route the same calls to Rust
 // commands (registry, services, power plans, NVAPI) later.
 
+import { sampleComparison, type Comparison } from "@/lib/scanCompare"
+import { sampleUnlogged, type UnloggedValue } from "@/lib/unlogged"
+import { sampleCrashes, type CrashGroup } from "@/lib/crashes"
 import { sampleReset, sampleScans, sampleSinceFine, sampleTimeline, type ResetTweak, type ScanPoint, type SinceFine, type TimelineEvent } from "@/lib/history"
-import { getAutoFixLevel, sampleReport, setAutoFixLevel, stepNames, type AutoFixLevel, type ScanFinding, type ScanOptions, type ScanReport, type Scenario } from "@/lib/scan"
+import { getAutoFixLevel, sampleReport, setAutoFixLevel, stepNames, type AutoFixLevel, type IgnoredFinding, type ReappearedFinding, type ScanFinding, type ScanOptions, type ScanReport, type Scenario } from "@/lib/scan"
 import { sampleBackups, sampleUpgrades, type GameUpgrade, type UpgradeBackup } from "@/lib/upgrades"
 import { scenarioParam } from "@/lib/nav"
+import { sampleGameSaves, sampleSaveStatus, sampleTools, type GameSaves, type GameTool, type SaveBackup, type SaveListStatus } from "@/lib/gameExtras"
+
+export { toAppError } from "@/lib/appError"
+export type { AppError, ErrorCode } from "@/lib/appError"
 
 export type Risk = "low" | "medium" | "high"
 export type TweakStatus = "applied" | "not-applied" | "unavailable"
 export type Category = "Power" | "GPU / NVIDIA" | "CPU / AMD" | "Network" | "Windows services" | "Visual effects"
-export type ChangeKind = "registry" | "service" | "powercfg" | "nvidia" | "setting"
+export type ChangeKind = "registry" | "service" | "powercfg" | "nvidia" | "setting" | "startup"
 
 export interface Change {
   kind: ChangeKind
@@ -240,8 +247,20 @@ export const isTauri = () => typeof window !== "undefined" && "__TAURI_INTERNALS
  * what the PC really reports, or an honest "not available". Nothing in the desktop app may be made up:
  * `src/lib/noMock.test.tsx` fails if an api call returns browser sample data there.
  */
+const SAMPLE_SUPPORT_REPORT = [
+  "SAMPLE REPORT, not from this PC",
+  "Lathe support report",
+  "",
+  "Refresh rate: Display 1 runs at 60 Hz but supports 165 Hz at 2560x1440. State: fixed by Lathe.",
+  "Wi-Fi: 3 drops in 7 days, all after the driver changed (network-1).",
+  "Could not be checked: GPU temperature limits (no admin rights).",
+  "Changes Lathe made: Hardware-accelerated GPU scheduling, off to on.",
+].join("\n")
 let upgradeState: GameUpgrade[] = structuredClone(sampleUpgrades)
 let backupState: UpgradeBackup[] = structuredClone(sampleBackups)
+
+let toolState: GameTool[] = structuredClone(sampleTools)
+let savesState: GameSaves = structuredClone(sampleGameSaves)
 
 async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
   const { invoke } = await import("@tauri-apps/api/core")
@@ -272,7 +291,7 @@ async function runRealScan(o: ScanOptions, hooks: ScanHooks): Promise<ScanReport
   }, 4000)
   const stop = () => { void call("scan_cancel").catch(() => undefined) }
   hooks.signal?.addEventListener("abort", stop, { once: true })
-  let res: { report: ScanReport; sentText: string | null; claudeStatus: ScanReport["claude"]; fixNotes?: string[] }
+  let res: { report: ScanReport; sentText: string | null; claudeStatus: ScanReport["claude"]; fixNotes?: string[]; ignored?: IgnoredFinding[]; reappeared?: ReappearedFinding[] }
   try {
     res = await invokeText("scan_collect", { options: o })
   } catch (e) {
@@ -283,6 +302,8 @@ async function runRealScan(o: ScanOptions, hooks: ScanHooks): Promise<ScanReport
   if (hooks.signal?.aborted) throw abortError()
   const report = res.report
   report.fixNotes = res.fixNotes ?? []
+  report.ignored = res.ignored ?? []
+  report.reappeared = res.reappeared ?? []
   report.claude = "off"
   if (o.ai && res.claudeStatus === "nokey") report.claude = "nokey"
   else if (o.ai && res.sentText != null) {
@@ -362,7 +383,7 @@ const tweaks: Tweak[] = [
     changes: [{ kind: "service", target: "SysMain", from: "Automatic", to: "Manual" }] },
   { id: "dvr", advice: `Advice only until a source is found. No measured effect has been found.`, name: "Xbox Game Bar background recording off", category: "Windows services", summary: "Stops automatic clip capture", risk: "low", status: "applied",
     changes: [{ kind: "registry", target: "HKCU\\System\\GameConfigStore\\GameDVR_Enabled", from: "1", to: "0" }] },
-  { id: "game-mode", recommended: true, name: "Game Mode on", category: "Windows services", summary: "Microsoft says Windows favours the game and holds back driver update installs while it runs. Independent tests found the FPS effect mixed", risk: "low", status: "not-applied",
+  { id: "game-mode", recommended: true, name: "Game Mode on", category: "Windows services", summary: "Microsoft says Windows favours the game and holds back driver update installs while it runs. The effect varies by game and PC: one older PC Gamer test measured between -4% and +3% across games, so Lathe does not promise any change.", risk: "low", status: "not-applied",
     changes: [{ kind: "registry", target: "HKCU\\Software\\Microsoft\\GameBar\\AutoGameModeEnabled", from: "0", to: "1" }, { kind: "registry", target: "HKCU\\Software\\Microsoft\\GameBar\\AllowAutoGameMode", from: "(not set)", to: "1" }] },
   { id: "windowed-opt", recommended: true, name: "Optimizations for windowed games", category: "GPU / NVIDIA", summary: "Microsoft says this lowers frame latency for DX10/11 games in windowed or borderless mode, and it is needed for Auto HDR. No figures given", risk: "low", status: "not-applied",
     changes: [{ kind: "registry", target: "HKCU\\Software\\Microsoft\\DirectX\\UserGpuPreferences\\DirectXUserGlobalSettings", from: "(not set)", to: "SwapEffectUpgradeEnable=1;" }] },
@@ -449,6 +470,7 @@ export async function startUpdateEvents(): Promise<void> {
   })
 }
 
+const resetDone = new Set<string>()
 const restorePoints: RestorePoint[] = ([
   { id: "rp4", created: "2026-12-18 02:10:44", description: "Lathe: before 3 changes", type: "Before change", sizeMb: 412 },
   { id: "rp3", created: "2026-12-17 03:17:02", description: "Lathe daily", type: "Daily", sizeMb: 388 },
@@ -473,7 +495,7 @@ const leftAlone: string[] = []
 const logChange = (kind: Change["kind"], target: string, from: string, to: string) =>
   log.unshift({ id: `l${Date.now()}${Math.random()}`, time: stamp(new Date()), area: kind, target, from, to, reverted: false })
 
-let settings: Settings = { startWithWindows: true, restorePointFirst: true, refreshMs: 1000, tempUnit: "C", gameWatcher: true, autoUpdate: false }
+let settings: Settings = { startWithWindows: false, restorePointFirst: true, refreshMs: 1000, tempUnit: "C", gameWatcher: true, autoUpdate: false }
 /** Browser preview only: the real key lives in Windows Credential Manager and never reaches the UI. */
 let mockKeySaved = false
 
@@ -768,6 +790,20 @@ export const api = {
     emit(`Recorded ${game} · ${label}: ${run.avgFps} FPS average`, "benchmarks")
     return run
   },
+  /** Values that hold a tweak's setting although Lathe has no log entry for it. A build without the command reports none. */
+  async getUnloggedTweak(id: string): Promise<UnloggedValue[]> {
+    if (isTauri()) return call<UnloggedValue[]>("get_unlogged_tweak", { id })
+    return (sampleUnlogged[id] ?? []).filter(() => !resetDone.has(id)).map((v) => ({ ...v }))
+  },
+  /** Puts the unlogged values that have a known Windows default back to it. Logged, so it can be undone. */
+  async resetTweakToDefault(id: string): Promise<number> {
+    if (isTauri()) { const n = await call<number>("reset_tweak_to_default", { id }); emit(`Reset to the Windows default: ${id}`, "restore"); return n }
+    await wait(300)
+    resetDone.add(id)
+    const t = tweaks.find((x) => x.id === id)
+    if (t) t.status = "not-applied"
+    return (sampleUnlogged[id] ?? []).filter((v) => v.default !== null).length
+  },
   async revertTweak(id: string): Promise<void> {
     if (isTauri()) {
       await call("revert_registry_tweak", { id })
@@ -902,6 +938,33 @@ export const api = {
   async getLog(): Promise<LogEntry[]> {
     if (isTauri()) return call<LogEntry[]>("get_log")
     return log.map((l) => ({ ...l })) },
+  /** Your history and the last scan's findings as redacted JSON or CSV text, for a preview. Desktop app only. */
+  async dataExportText(format: "json" | "csv"): Promise<string> {
+    if (!isTauri()) throw new Error("The export is built by the desktop app, from your own scan history.")
+    return call<string>("data_export_text", { format })
+  },
+  /** Writes that export to a file at a full path the person typed. Never replaces an existing file. Returns the path. */
+  async dataExportSave(format: "json" | "csv", path: string): Promise<string> {
+    if (!isTauri()) throw new Error("The export is saved by the desktop app.")
+    return call<string>("data_export_save", { format, path })
+  },
+  /** The redacted support report for the last scan. The browser shows a labelled sample. */
+  async getSupportReport(): Promise<string> {
+    if (isTauri()) return call<string>("scan_support_report")
+    return SAMPLE_SUPPORT_REPORT
+  },
+
+  /** Saves the report text as a file and returns where it went. The desktop app writes it to Downloads; the browser downloads it. */
+  async saveSupportReport(text: string): Promise<string> {
+    if (isTauri()) return call<string>("save_support_report", { text })
+    const url = URL.createObjectURL(new Blob([text], { type: "text/plain" }))
+    const a = document.createElement("a")
+    a.href = url
+    a.download = "lathe-support-report.txt"
+    a.click()
+    URL.revokeObjectURL(url)
+    return "your Downloads folder"
+  },
   // "What changed since it was fine?" The browser shows labelled samples; the desktop app only shows what the scan history holds.
   async getTimeline(): Promise<TimelineEvent[]> { return isTauri() ? call<TimelineEvent[]>("get_timeline") : sampleTimeline.map((e) => ({ ...e })) },
   async getSinceFine(): Promise<SinceFine | null> {
@@ -912,6 +975,10 @@ export const api = {
   async getHistorySnapshots(): Promise<ScanPoint[]> {
     if (isTauri()) return call<ScanPoint[]>("get_history_snapshots")
     return sampleScans.map((s) => ({ ...s, fine: s.takenAt === fineAt }))
+  },
+  async compareScans(a: string, b: string): Promise<Comparison> {
+    if (isTauri()) return call<Comparison>("compare_scans", { a, b })
+    return sampleComparison(a, b, sampleScans[sampleScans.length - 1].takenAt)
   },
   async markFine(takenAt: string): Promise<void> {
     if (isTauri()) { await call("mark_fine", { takenAt }); return }
@@ -943,6 +1010,54 @@ export const api = {
     backupState = backupState.filter((b) => b.id !== id)
     emit("Game file restored")
   },
+
+  /** Crashes grouped by program for the last scan. The browser shows labelled samples. */
+  async getCrashGroups(): Promise<CrashGroup[]> {
+    if (isTauri()) return call<CrashGroup[]>("scan_crash_groups")
+    return sampleCrashes.map((c) => ({ ...c }))
+  },
+
+  /** Ignores one finding of the last scan, with a reason and an optional "YYYY-MM-DD" to look again. Desktop app only. */
+  async ignoreFinding(id: string, reason: string, revisitOn: string | null): Promise<void> {
+    if (!isTauri()) throw new Error("Ignoring a finding is saved by the desktop app.")
+    await call("scan_ignore", { id, reason, revisitOn })
+  },
+  /** Stops ignoring a finding. Desktop app only. */
+  async unignoreFinding(id: string): Promise<void> {
+    if (isTauri()) await call("scan_unignore", { id })
+  },
+
+  // Save backup. The save-location list is downloaded only when the user clicks; the browser shows labelled samples.
+  async getSaveStatus(): Promise<SaveListStatus> { return isTauri() ? call<SaveListStatus>("saves_status") : { ...sampleSaveStatus } },
+  async downloadSaveList(): Promise<SaveListStatus> { return isTauri() ? call<SaveListStatus>("saves_download") : { ...sampleSaveStatus } },
+  async getGameSaves(gameId: string): Promise<GameSaves> { return isTauri() ? call<GameSaves>("saves_for_game", { id: gameId }) : structuredClone(savesState) },
+  async backupSaves(gameId: string): Promise<SaveBackup> {
+    if (isTauri()) { const b = await call<SaveBackup>("saves_backup", { id: gameId }); emit("Saves backed up"); return b }
+    await wait(300)
+    const b: SaveBackup = { dirName: `b${Date.now()}`, takenAt: stamp(new Date()), kind: "manual", files: 14, bytes: 52_428_800 }
+    savesState = { ...savesState, backups: [b, ...savesState.backups] }
+    emit("Saves backed up")
+    return b
+  },
+  async restoreSaves(gameId: string, backup: string): Promise<number> {
+    if (isTauri()) { const n = await call<number>("saves_restore", { id: gameId, backup }); emit("Saves restored"); return n }
+    await wait(300)
+    savesState = { ...savesState, backups: [{ dirName: `r${Date.now()}`, takenAt: stamp(new Date()), kind: "before-restore", files: 14, bytes: 52_428_800 }, ...savesState.backups] }
+    emit("Saves restored")
+    return 14
+  },
+
+  // Tool shortcuts: programs the user adds to a game's page (a mod manager, a trainer for single-player). Lathe only launches them.
+  async getGameTools(gameId: string): Promise<GameTool[]> { return isTauri() ? call<GameTool[]>("get_game_tools", { gameId }) : structuredClone(toolState.filter((t) => t.gameId === gameId)) },
+  async addGameTool(gameId: string, name: string, path: string, args: string): Promise<GameTool> {
+    if (isTauri()) return call<GameTool>("add_game_tool", { gameId, name, path, args })
+    if (!/^[A-Za-z]:\\.+\.exe$/i.test(path.trim())) throw new Error("Use the full path to a program, like C:\\Tools\\tool.exe.")
+    const t: GameTool = { id: `t${Date.now()}`, gameId, name: name.trim(), path: path.trim(), args }
+    toolState = [...toolState, t]
+    return t
+  },
+  async removeGameTool(id: string): Promise<void> { if (isTauri()) { await call("remove_game_tool", { id }); return } toolState = toolState.filter((t) => t.id !== id) },
+  async launchGameTool(gameId: string, id: string): Promise<void> { if (isTauri()) { await call("launch_game_tool", { gameId, id }); return } await wait(200) },
 
   async revert(id: string): Promise<void> {
     if (isTauri()) { await call("revert_log_entry", { id }); emit("Change reverted", "restore"); return }
@@ -1031,14 +1146,16 @@ export const api = {
   async getSettings(): Promise<Settings> {
     // The game watcher switch lives in the backend, which is what actually obeys it.
     if (isTauri()) {
-      const [w, u] = await Promise.all([call<{ enabled: boolean }>("watcher_status"), call<UpdateStatus>("update_status")])
-      settings = { ...settings, gameWatcher: w.enabled, autoUpdate: u.autoInstall }
+      const [w, u, a] = await Promise.all([call<{ enabled: boolean }>("watcher_status"), call<UpdateStatus>("update_status"), call<{ on: boolean }>("get_start_with_windows")])
+      settings = { ...settings, gameWatcher: w.enabled, autoUpdate: u.autoInstall, startWithWindows: a.on }
     }
     return { ...settings }
   },
   async saveSettings(s: Settings): Promise<void> {
     if (isTauri() && s.gameWatcher !== settings.gameWatcher) await call("watcher_set_enabled", { enabled: s.gameWatcher })
     if (isTauri() && s.autoUpdate !== settings.autoUpdate) await call("update_set_auto", { enabled: s.autoUpdate })
+    // Starting with Windows is one Run entry for this user, written only when switched on and undoable from the change log.
+    if (isTauri() && s.startWithWindows !== settings.startWithWindows) emit(await call<string>("set_start_with_windows", { enabled: s.startWithWindows }), "restore")
     settings = { ...s }
     await wait(150)
     emit("Settings saved")
