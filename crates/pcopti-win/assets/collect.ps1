@@ -535,6 +535,8 @@ $Collectors['startup'] = {
     }
     if ($n -eq 0) { Add-Fact 'startup.entry#0' $null 'not_set' $src 'local_only' }
   } catch { Add-Fact 'startup.entry#0' $null (Get-FailState $_) $src 'local_only' }
+}
+
 $Collectors['reliability'] = {
   # Windows' own Reliability Monitor records (Win32_ReliabilityRecords): application failures, Windows failures and
   # other failures, as the "Reliability history" page shows them. Only the source name, the event number and the
@@ -553,6 +555,8 @@ $Collectors['reliability'] = {
     $value = [ordered]@{ read = [int]$all.Count; count = [int]$records.Count; truncated = [bool]($all.Count -gt $records.Count); first = $first; last = $last; records = @($records) }
     Add-Fact 'reliability.records' $value 'ok' $src 'local_only' $last
   } catch { Add-Fact 'reliability.records' $null (Get-FailState $_) $src 'local_only' }
+}
+
 $Collectors['devices'] = {
   # The parts of this PC by model name: graphics, monitors, audio, USB controllers, drives and physical network
   # adapters. Names only. No serial numbers, MAC addresses or IP addresses are asked for. A list that could not
