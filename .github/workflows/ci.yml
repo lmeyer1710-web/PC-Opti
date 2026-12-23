@@ -44,7 +44,9 @@ jobs:
           ui=false; rust=false
           while IFS= read -r f; do
             [ -z "$f" ] && continue
-            if echo "$f" | grep -qE '\.(md|txt)$|^docs/|^LICENSE'; then continue; fi
+            # Same list as paths-ignore above: only these are known to affect no job. A .txt file is NOT here
+            # (the app reads system_prompt.txt), so it runs everything.
+            if echo "$f" | grep -qE '\.md$|^(docs/|packaging/|screenshots/|LICENSE)'; then continue; fi
             if echo "$f" | grep -qE '^scripts/.*\.ps1$|^(crates/|src-tauri/|Cargo\.|rust-toolchain)'; then rust=true; continue; fi
             if echo "$f" | grep -qE '^(src/|public/|scripts/|index\.html$|package(-lock)?\.json$|vite\.config|vitest\.config|tsconfig)'; then ui=true; continue; fi
             ui=true; rust=true
