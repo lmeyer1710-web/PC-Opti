@@ -136,6 +136,14 @@ pub async fn scan_claude() -> Result<ClaudeAnswer, String> {
         (s.file.clone(), s.input.clone(), s.now)
     };
     let key = crate::blocking(pcopti_win::secret::load).await?.ok_or("No Claude key is saved.")?;
+    // Keep a local record of exactly this text before it leaves. If the record cannot be kept, nothing is sent.
+    if let Some(i) = input.as_ref() {
+        let line = pcopti_core::sent_log::entry(&pcopti_win::now_local(), "opus", &i.to_json());
+        let kept = crate::blocking(move || write_sent_log(&line)).await;
+        if kept.is_err() {
+            return Ok(ClaudeAnswer { opinions: vec![], claude: "failed", note: Some("Lathe could not keep its own record of what it sends, so it sent nothing.".into()) });
+        }
+    }
     let transport = AnthropicTransport::new(key);
     match analyse(&transport, Model::Opus, input.as_ref()).await {
         Analysis::Done { checked, .. } => {
@@ -144,6 +152,25 @@ pub async fn scan_claude() -> Result<ClaudeAnswer, String> {
         }
         Analysis::NotRun { why, .. } => Ok(ClaudeAnswer { opinions: vec![], claude: "failed", note: Some(why.message().into()) }),
     }
+}
+
+fn sent_log_path() -> std::path::PathBuf {
+    crate::journal_path().with_file_name("ai-sent.jsonl")
+}
+
+fn write_sent_log(line: &str) -> Result<(), String> {
+    let path = sent_log_path();
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    }
+    let old = std::fs::read_to_string(&path).unwrap_or_default();
+    std::fs::write(&path, pcopti_core::sent_log::append(&old, line)).map_err(|e| e.to_string())
+}
+
+/// What was sent to the AI and when, newest first. Read from a local file; nothing is sent.
+#[tauri::command]
+pub async fn scan_sent_log() -> Result<Vec<pcopti_core::sent_log::SentEntry>, String> {
+    crate::blocking(|| Ok(pcopti_core::sent_log::read(&std::fs::read_to_string(sent_log_path()).unwrap_or_default()))).await
 }
 
 fn ignore_path() -> std::path::PathBuf {
