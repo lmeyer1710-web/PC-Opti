@@ -135,6 +135,8 @@ pub struct ScanReportView {
     pub changes: Vec<ChangeView>,
     /// Facts a rule looked at, that were read, and that no finding cites.
     pub passed: usize,
+    /// The scan was stopped before it finished. What is listed was read; the rest was not measured. No fix is offered.
+    pub partial: bool,
     /// Facts that were read but no rule looked at. Collected, not judged: never counted as passed.
     pub not_evaluated: usize,
     pub wifi_drops: Option<usize>,
@@ -166,6 +168,7 @@ pub(super) fn rule_text(rule: &str) -> (&'static str, &'static str, &'static str
         "driver.verifier-on" => ("Settings", "warn", "Driver Verifier is checking drivers", "It is meant for driver testing.", "It can slow the PC and cause crashes on purpose, to catch faulty drivers."),
         "disk.errors" => ("Stability", "problem", "The drive reported retries", "Three or more in a week.", "A drive that retries is struggling. Back up what matters before anything else."),
         "saves.documents-onedrive" => ("Settings", "info", "Your Documents folder is kept in OneDrive", "Windows reports the Documents folder inside OneDrive.", "Many games keep their saves under Documents. When that folder syncs with OneDrive, a save can be held back while it uploads, or OneDrive can keep a second copy if two PCs disagree. This is where the folder is, not a sign that any save is at risk, and this check has not been run on a real PC yet. Lathe's save backup copies saves to a folder you choose and does not change OneDrive."),
+        "defender.game-exclusions" => ("Settings", "info", "Windows Security skips some game folders", "One or more game library folders are on its exclusion list.", "Windows Security (Defender) is set not to scan these folders. People often add them to stop a game stuttering or a mod being removed. A folder that is not scanned is not looked at, so a harmful file put there would not be caught by it. This only says the exclusions exist; it does not say they are wrong, and Lathe does not add or remove any."),
         "battery.worn" => ("Settings", "warn", "The battery holds less charge than when new", "It holds under 70% of the charge it was designed for.", "Batteries lose capacity as they age; this is normal wear, not a fault, and it only means shorter time away from the charger. A replacement is the only fix. Lathe cannot change it."),
         "disk.health" => ("Stability", "problem", "A drive reports a problem", "Its health status, error count, wear or longest request time is unusually high.", "This is what the drive says about itself, through the summary Windows keeps (not full SMART, and some drives leave fields blank). A quiet drive can still fail without warning, so keep backups either way. Back up what matters before anything else."),
         "disk.system-low" => ("Settings", "warn", "The Windows drive is low on free space", "Less than 11 GB free.", "Microsoft says feature updates typically need 6 GB to 11 GB or more of free space, and monthly (quality) updates 2 GB to 3 GB or more. Updates may fail or wait until there is room. Freeing space is the step; Windows Settings, System, Storage shows what is using it."),
@@ -237,6 +240,7 @@ fn why_not_read(f: &Facts, id: &str) -> &'static str {
     match f.get(id).map(|x| (x.state, x.note.as_deref())) {
         None => match f.collector_problem(id) {
             Some("timeout") => "Windows took too long to answer, so this was not measured.",
+            Some("cancelled") => "You stopped the scan before this check ran, so this was not measured.",
             Some("skipped") => "The scan reached its time limit before this check started, so this was not measured.",
             Some("error") => "This check stopped with an error, so this was not measured.",
             _ => "This check did not finish, so nothing is known about it.",
@@ -278,7 +282,7 @@ pub fn view(file: &FactFile, report: &Report, input: Option<&AiInput>, now: Time
             }
             // A finding with a fix that passed the rules gate is eligible: the app decides whether to apply it
             // by itself, ask first or leave it to a button, from the person's setting.
-            let fixes: Vec<_> = report.automatic_fixes.iter().filter(|fx| apply::finding_for(fx) == Some(x.rule)).filter_map(|fx| apply::fix_text(fx)).collect();
+            let fixes: Vec<_> = report.automatic_fixes.iter().filter(|_| !file.scan.partial).filter(|fx| apply::finding_for(fx) == Some(x.rule)).filter_map(|fx| apply::fix_text(fx)).collect();
             let changes: Vec<Change> = fixes.iter().map(|t| Change { kind: t.kind, target: t.target.to_string(), from: t.from.to_string(), to: t.to.to_string() }).collect();
             let handling = if changes.is_empty() { "none" } else { "auto" };
             FindingView { id: x.rule.to_string(), area, severity, title, line, why, evidence, handling, state: "open", restart: !changes.is_empty(), changes, work: work(&f, x.rule, line, &x.evidence) }
@@ -312,6 +316,7 @@ pub fn view(file: &FactFile, report: &Report, input: Option<&AiInput>, now: Time
         unchecked,
         changes,
         passed,
+        partial: file.scan.partial,
         not_evaluated,
         wifi_drops: count_in(&f, "wifi.disconnected", 7),
         blue_screens: blue,
