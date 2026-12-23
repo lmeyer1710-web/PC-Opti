@@ -31,10 +31,26 @@ check((await first.locator("[role=dialog] .mantine-Button-root:not([data-variant
 await first.close()
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
 // Every other check runs after the welcome has been seen.
-await page.addInitScript(() => window.localStorage.setItem("pcopti.welcomed", "yes"))
+await page.addInitScript(() => {
+  window.localStorage.setItem("pcopti.welcomed", "yes")
+  // A PC that has started a scan before skips the first-scan page; the "scan: first" state keeps it by asking for it.
+  if (!window.sessionStorage.getItem("keepFirstScanPage")) window.localStorage.setItem("pcopti.firstScanStarted", "yes")
+})
 // The full scan: the screens the scan flow shows on Health check, checked with the same rules.
-const scanStates = ["scan: options", "scan: results"]
+const scanStates = ["scan: first", "scan: options", "scan: results"]
 async function reach(name) {
+  if (name === "scan: first") {
+    await page.goto(`${base}/#/health`)
+    await page.evaluate(() => { window.sessionStorage.setItem("keepFirstScanPage", "yes"); window.localStorage.removeItem("pcopti.firstScanStarted") })
+    await page.reload(); await page.waitForTimeout(700)
+    await page.getByRole("button", { name: "Full scan", exact: true }).click()
+    await page.getByRole("button", { name: "Start the first scan" }).waitFor({ timeout: 10000 })
+    await page.waitForTimeout(400)
+    // Back to a PC that has scanned before, for the states that follow (a same-page navigation would not run the init script).
+    await page.evaluate(() => { window.sessionStorage.removeItem("keepFirstScanPage"); window.localStorage.setItem("pcopti.firstScanStarted", "yes") })
+    await page.reload(); await page.waitForTimeout(500)
+    return
+  }
   if (name === "scan: options") { await page.goto(`${base}/#/health`); await page.waitForTimeout(700); await page.getByRole("button", { name: "Full scan", exact: true }).click(); await page.waitForTimeout(400); return }
   await page.goto(`${base}/#/health`); await page.reload(); await page.waitForTimeout(700)
   await page.getByRole("button", { name: "Full scan", exact: true }).click()
@@ -71,6 +87,12 @@ for (const s of [...screens, ...scanStates, "restore: timeline"]) {
   check(r.primaries <= 1, `${s}: ${r.primaries} primary button(s)`)
   check(r.digits === 0, `${s}: tabular figures on every number`)
 }
+// The support report preview, from the scan results.
+await reach("scan: results")
+await page.getByText("Support report", { exact: true }).click()
+await page.getByLabel("Support report text").waitFor()
+check((await page.locator("[role=dialog] .mantine-Button-root:not([data-variant])").count()) === 1, "support report: one primary button")
+await page.keyboard.press("Escape")
 // The game upgrade preview drawer: one primary button.
 await page.goto(`${base}/#/profiles`)
 await page.waitForTimeout(600)
@@ -86,6 +108,30 @@ await page.getByRole("button", { name: /Apply \d+ selected/ }).click()
 await page.waitForTimeout(400)
 check(await page.getByLabel("Create restore point first").isChecked(), "dialog: 'Create restore point first' is checked by default")
 check((await page.locator("[role=dialog] .mantine-Button-root:not([data-variant])").count()) === 1, "dialog: one primary button")
+// The Startup view: no primary button, and the switch-off dialog has one.
+await page.keyboard.press("Escape")
+await page.goto(`${base}/#/optimizations`)
+await page.waitForTimeout(600)
+await page.getByText("Startup", { exact: true }).click()
+await page.getByLabel("Discord starts with Windows").waitFor()
+check((await page.locator(".mantine-Button-root:not([data-variant])").count()) === 0, "startup: no primary button")
+await page.getByLabel("Discord starts with Windows").click()
+await page.getByText("Switch off Discord at startup").waitFor()
+check((await page.locator("[role=dialog] .mantine-Button-root:not([data-variant])").count()) === 1, "startup dialog: one primary button")
+// Drive latency: no primary button, and the clear dialog has one.
+await page.keyboard.press("Escape")
+await page.goto(`${base}/#/benchmarks`)
+await page.waitForTimeout(600)
+await page.getByText("Drive latency", { exact: true }).click()
+await page.getByText("Slowest moments").waitFor()
+check((await page.locator(".mantine-Button-root:not([data-variant])").count()) === 0, "drive latency: no primary button")
+// PC speed test: one primary button (Run test).
+await page.keyboard.press("Escape")
+await page.goto(`${base}/#/benchmarks`)
+await page.waitForTimeout(600)
+await page.getByText("PC speed", { exact: true }).click()
+await page.getByText("Processor, one core", { exact: true }).waitFor()
+check((await page.locator("main .mantine-Button-root:not([data-variant])").count()) === 1, "pc speed: one primary button")
 await browser.close()
 console.log(failed ? `${failed} check(s) failed` : "All checks passed")
 process.exit(failed ? 1 : 0)

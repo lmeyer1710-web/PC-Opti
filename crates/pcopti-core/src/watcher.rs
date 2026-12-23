@@ -24,6 +24,31 @@ pub fn is_session_tweak(id: &str) -> bool {
     SESSION_TWEAKS.contains(&id)
 }
 
+/// Checks the profile list the screen sends before it is saved: a bounded list, plain exe file names (no folder
+/// part, so nothing can name a path), and only tweaks a profile may use. The first problem is returned.
+pub fn validate_profiles(games: &[WatchedGame]) -> Result<(), String> {
+    if games.len() > 500 {
+        return Err("Too many game profiles.".into());
+    }
+    let mut seen = HashSet::new();
+    for g in games {
+        if g.id.is_empty() || g.id.len() > 128 || g.id.chars().any(|c| c.is_control()) || !seen.insert(g.id.as_str()) {
+            return Err("A game profile has a missing, repeated or unusable id.".into());
+        }
+        if g.name.len() > 200 || g.name.chars().any(|c| c.is_control()) {
+            return Err(format!("The name of profile {} is not usable.", g.id));
+        }
+        // Same rule as a launch target: relative to the game's folder, no traversal, no drive or stream.
+        if !g.exe.is_empty() && !crate::games::is_safe_exe_rel(&g.exe) {
+            return Err(format!("The program of profile {} must be a plain .exe path inside the game's folder.", g.id));
+        }
+        if g.tweaks.len() > SESSION_TWEAKS.len() || g.tweaks.iter().any(|t| !is_session_tweak(t)) {
+            return Err(format!("Profile {} lists a setting a game profile cannot use.", g.id));
+        }
+    }
+    Ok(())
+}
+
 /// A game with an active profile, as the watcher needs it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WatchedGame {
@@ -139,24 +164,15 @@ pub struct Owned {
 
 impl Owned {
     pub fn load(path: &std::path::Path) -> Owned {
-        std::fs::read_to_string(path).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+        Owned::try_load(path).unwrap_or_default()
     }
     /// A missing file is an empty list; an unreadable or corrupt one is an error, so the
     /// caller never saves over ids it failed to read.
     pub fn try_load(path: &std::path::Path) -> Result<Owned, String> {
-        match std::fs::read_to_string(path) {
-            Ok(s) => serde_json::from_str(&s).map_err(|e| format!("The watcher's list could not be read ({e}); it was left as it is")),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Owned::default()),
-            Err(e) => Err(format!("The watcher's list could not be read ({e}); it was left as it is")),
-        }
+        crate::schema::try_load(path, "watcher's list")
     }
     pub fn save(&self, path: &std::path::Path) -> Result<(), String> {
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-        }
-        let tmp = path.with_extension("json.tmp");
-        std::fs::write(&tmp, serde_json::to_string_pretty(self).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
-        std::fs::rename(&tmp, path).map_err(|e| e.to_string())
+        crate::schema::save(path, self, "watcher's list", true)
     }
     pub fn is_empty(&self) -> bool {
         self.entries.values().all(|v| v.is_empty())
