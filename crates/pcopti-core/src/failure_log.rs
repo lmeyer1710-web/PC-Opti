@@ -25,7 +25,8 @@ pub fn reason(state: FactState) -> Option<&'static str> {
 /// path replaced, and cut to `MAX_LINE`.
 pub fn clean(text: &str) -> String {
     let first = text.lines().map(str::trim).find(|l| !l.is_empty() && !is_frame(l)).unwrap_or("");
-    let mut out = hide_user(first);
+    // Profile names first, then addresses, e-mail and the like: a log line is local, but it gets pasted into reports.
+    let mut out = hide_user(&crate::scan::redact(first));
     if out.chars().count() > MAX_LINE {
         out = out.chars().take(MAX_LINE - 3).collect::<String>() + "...";
     }
