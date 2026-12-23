@@ -8,6 +8,7 @@
 //! missing fact is treated the same way.
 
 pub mod apply;
+pub mod advice;
 mod ai_input;
 mod crashes;
 mod boot_view;
@@ -42,5 +43,7 @@ pub use ignore::{Applied, IgnoreList, Ignored, IgnoredView, ReappearedView};
 pub use support::{redact, redact_with, support_report};
 pub use support::clean as redact_text;
 
+#[cfg(test)]
+mod boundary;
 #[cfg(test)]
 mod tests;
