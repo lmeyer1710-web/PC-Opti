@@ -4,13 +4,15 @@
 
 import { sampleInventory, type DeviceInventory } from "@/lib/deviceInventory"
 import { sampleReliability, sampleStartup, type ReliabilityTimeline, type StartupList } from "@/lib/extras"
+import { sampleFastStartup, samplePageFile, sampleRestoreCheck, sampleVram, type FastStartupView, type PageFileView, type RestoreCheckView, type VramView } from "@/lib/pcFacts"
 import { sampleComparison, type Comparison } from "@/lib/scanCompare"
 import { sampleUnlogged, type UnloggedValue } from "@/lib/unlogged"
-import { sampleCrashes, type CrashGroup } from "@/lib/crashes"
+import { sampleCrashes, type CrashGroup, type ProblemDay } from "@/lib/crashes"
 import { sampleReset, sampleScans, sampleSinceFine, sampleTimeline, type ResetTweak, type ScanPoint, type SinceFine, type TimelineEvent } from "@/lib/history"
 import { getAutoFixLevel, sampleReport, setAutoFixLevel, stepNames, type AutoFixLevel, type IgnoredFinding, type ReappearedFinding, type ScanFinding, type ScanOptions, type ScanReport, type Scenario } from "@/lib/scan"
 import { sampleBackups, sampleUpgrades, type GameUpgrade, type UpgradeBackup } from "@/lib/upgrades"
 import { scenarioParam } from "@/lib/nav"
+import type { PendingRestart } from "@/lib/restart"
 import { sampleGameSaves, sampleSaveStatus, sampleTools, type GameSaves, type GameTool, type SaveBackup, type SaveListStatus } from "@/lib/gameExtras"
 
 export { toAppError } from "@/lib/appError"
@@ -843,7 +845,8 @@ export const api = {
       if (opts.createRestorePoint) {
         opts.onProgress?.(0, total, "Creating restore point")
         // The Rust side labels a restore point "Before change" by this prefix, so it keeps the old name for now.
-        await call("create_restore_point", { description: `PC-Opti: before ${todo.length} changes` })
+        // If it cannot be made, this throws a plain sentence saying nothing was changed and what to do.
+        await call("create_restore_point_before_changes", { description: `PC-Opti: before ${todo.length} changes` })
       }
       opts.onProgress?.(opts.createRestorePoint ? 1 : 0, total, "Applying")
       await call("apply_registry_tweaks", { ids: todo.map((t) => t.id) })
@@ -946,6 +949,22 @@ export const api = {
   async getLog(): Promise<LogEntry[]> {
     if (isTauri()) return call<LogEntry[]>("get_log")
     return log.map((l) => ({ ...l })) },
+  /** "This was wrong" for one finding of the last scan, with a reason. Kept on this PC. Desktop app only. */
+  async addScanFeedback(id: string, reason: string): Promise<void> {
+    if (!isTauri()) throw new Error("This is recorded by the desktop app, from a real scan.")
+    await call<void>("scan_feedback_add", { id, reason })
+  },
+  async listScanFeedback(): Promise<import("@/components/FeedbackList").FeedbackEntry[]> {
+    return isTauri() ? call("scan_feedback_list") : []
+  },
+  async removeScanFeedback(index: number): Promise<void> {
+    if (isTauri()) await call<boolean>("scan_feedback_remove", { index })
+  },
+  /** The reported findings as redacted JSON text, to read before copying. Nothing is sent. */
+  async scanFeedbackText(): Promise<string> {
+    if (!isTauri()) throw new Error("This is built by the desktop app.")
+    return call<string>("scan_feedback_text")
+  },
   /** Your history and the last scan's findings as redacted JSON or CSV text, for a preview. Desktop app only. */
   async dataExportText(format: "json" | "csv"): Promise<string> {
     if (!isTauri()) throw new Error("The export is built by the desktop app, from your own scan history.")
@@ -1025,6 +1044,16 @@ export const api = {
     return sampleCrashes.map((c) => ({ ...c }))
   },
 
+  /** Crashes and hangs per program per day for the last scan. Desktop only: the browser has no scan, so it is empty. */
+  async getCrashTimeline(): Promise<ProblemDay[]> {
+    return isTauri() ? call<ProblemDay[]>("scan_crash_timeline") : []
+  },
+
+  /** Whether Windows is waiting for a restart, and why. Read-only. `null` in the browser: there is no PC to ask. */
+  async getPendingRestart(): Promise<PendingRestart | null> {
+    if (isTauri()) return call<PendingRestart>("get_pending_restart")
+    return null
+  },
   /** Ignores one finding of the last scan, with a reason and an optional "YYYY-MM-DD" to look again. Desktop app only. */
   async ignoreFinding(id: string, reason: string, revisitOn: string | null): Promise<void> {
     if (!isTauri()) throw new Error("Ignoring a finding is saved by the desktop app.")
@@ -1147,6 +1176,11 @@ export const api = {
     emit("Claude API key removed")
   },
 
+  // Read-only facts. A build without one of these commands makes the call fail, and the card is then left out.
+  async getFastStartup(): Promise<FastStartupView> { return isTauri() ? call<FastStartupView>("get_fast_startup") : { ...sampleFastStartup } },
+  async getPageFile(): Promise<PageFileView> { return isTauri() ? call<PageFileView>("get_page_file") : { ...samplePageFile } },
+  async getVram(): Promise<VramView> { return isTauri() ? call<VramView>("get_vram") : { ...sampleVram } },
+  async getRestoreCheck(): Promise<RestoreCheckView> { return isTauri() ? call<RestoreCheckView>("get_restore_check") : { ...sampleRestoreCheck } },
   async getSelfCost(): Promise<SelfCost> {
     if (isTauri()) return call<SelfCost>("get_self_cost")
     return { processes: 4, memoryMb: 212, cpuPercent: 0.4, memoryBudgetMb: 600, cpuBudgetPercent: 2, overBudget: false, sample: true }
@@ -1154,14 +1188,15 @@ export const api = {
   async getSettings(): Promise<Settings> {
     // The game watcher switch lives in the backend, which is what actually obeys it.
     if (isTauri()) {
-      const [w, u, a] = await Promise.all([call<{ enabled: boolean }>("watcher_status"), call<UpdateStatus>("update_status"), call<{ on: boolean }>("get_start_with_windows")])
-      settings = { ...settings, gameWatcher: w.enabled, autoUpdate: u.autoInstall, startWithWindows: a.on }
+      const [w, u, a, r] = await Promise.all([call<{ enabled: boolean }>("watcher_status"), call<UpdateStatus>("update_status"), call<{ on: boolean }>("get_start_with_windows"), call<{ restorePointFirst: boolean }>("get_app_settings")])
+      settings = { ...settings, gameWatcher: w.enabled, autoUpdate: u.autoInstall, startWithWindows: a.on, restorePointFirst: r.restorePointFirst }
     }
     return { ...settings }
   },
   async saveSettings(s: Settings): Promise<void> {
     if (isTauri() && s.gameWatcher !== settings.gameWatcher) await call("watcher_set_enabled", { enabled: s.gameWatcher })
     if (isTauri() && s.autoUpdate !== settings.autoUpdate) await call("update_set_auto", { enabled: s.autoUpdate })
+    if (isTauri() && s.restorePointFirst !== settings.restorePointFirst) await call("set_restore_point_first", { enabled: s.restorePointFirst })
     // Starting with Windows is one Run entry for this user, written only when switched on and undoable from the change log.
     if (isTauri() && s.startWithWindows !== settings.startWithWindows) emit(await call<string>("set_start_with_windows", { enabled: s.startWithWindows }), "restore")
     settings = { ...s }
@@ -1207,3 +1242,24 @@ export const api = {
 
 /** True when a tweak edits the registry or a service and must be confirmed first. */
 export const needsConfirmation = (t: Tweak) => t.changes.some((c) => c.kind === "registry" || c.kind === "service")
+
+export interface MonitorMode { width: number; height: number; hz: number }
+export interface MonitorView {
+  name: string | null; maker: string; year: number; widthCm: number; heightCm: number
+  currentWidth: number; currentHeight: number; currentHz: number | null; bestHzHere: number | null
+  topModes: MonitorMode[]; refreshRange: [number, number] | null; hdrSupported: boolean; maxNits: number | null
+  checksumOk: boolean; hints: string[]
+}
+export interface MonitorEntry { width: number; height: number; currentHz: number | null; view: MonitorView | null; note: string | null }
+
+/** What each monitor says it can do, next to what Windows runs it at. The browser gets a made-up monitor; the desktop app never does. */
+export async function getMonitors(): Promise<MonitorEntry[]> {
+  if (isTauri()) return call<MonitorEntry[]>("get_monitors")
+  const view: MonitorView = {
+    name: "Sample Monitor 27", maker: "SMP", year: 2023, widthCm: 60, heightCm: 34, currentWidth: 2560, currentHeight: 1440, currentHz: 60, bestHzHere: 144,
+    topModes: [{ width: 2560, height: 1440, hz: 144 }, { width: 2560, height: 1440, hz: 60 }, { width: 1920, height: 1080, hz: 144 }, { width: 1920, height: 1080, hz: 60 }],
+    refreshRange: [48, 144], hdrSupported: true, maxNits: 400, checksumOk: true,
+    hints: ["Running at 60 Hz, but the monitor lists up to 144 Hz at this size.", "This monitor lists 144 Hz at 2560x1440. If Windows doesn't offer it, look at the cable, dock or KVM, or the graphics driver."],
+  }
+  return [{ width: 2560, height: 1440, currentHz: 60, view, note: null }]
+}
