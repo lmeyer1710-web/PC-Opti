@@ -495,6 +495,33 @@ $Collectors['crash.files'] = {
   } catch { Add-Fact 'gpu.live_report_count' $null (Get-FailState $_) 'file:LiveKernelReports' 'send' }
 }
 
+$Collectors['devices'] = {
+  # The parts of this PC by model name: graphics, monitors, audio, USB controllers, drives and physical network
+  # adapters. Names only. No serial numbers, MAC addresses or IP addresses are asked for. A list that could not
+  # be read is null, so the report says "not checked" and never "none".
+  $src = 'cim:devices'
+  function Names($Block) {
+    try { @(& $Block | ForEach-Object { Limit-Text $_ } | Where-Object { $_ } | Select-Object -Unique | Select-Object -First 20) }
+    catch { $null }
+  }
+  $monitors = Names {
+    Get-CimInstance -Namespace root\wmi -ClassName WmiMonitorID -ErrorAction Stop | ForEach-Object {
+      $n = -join ($_.UserFriendlyName | Where-Object { $_ -gt 0 } | ForEach-Object { [char]$_ })
+      $m = -join ($_.ManufacturerName | Where-Object { $_ -gt 0 } | ForEach-Object { [char]$_ })
+      if ($n) { ($m + ' ' + $n).Trim() } elseif ($m) { $m }
+    }
+  }
+  $value = [ordered]@{
+    gpu = Names { (Get-CimInstance Win32_VideoController -Property Name -ErrorAction Stop).Name }
+    monitors = $monitors
+    audio = Names { (Get-CimInstance Win32_SoundDevice -Property Name -ErrorAction Stop).Name }
+    usb_controllers = Names { (Get-CimInstance Win32_USBController -Property Name -ErrorAction Stop).Name }
+    drives = Names { (Get-CimInstance Win32_DiskDrive -Property Model -ErrorAction Stop).Model }
+    network = Names { (Get-NetAdapter -Physical -ErrorAction Stop).InterfaceDescription }
+  }
+  Add-Fact 'device.inventory' $value 'ok' $src 'local_only'
+}
+
 $Collectors['crash.config'] = {
   $cc = 'SYSTEM\CurrentControlSet\Control\CrashControl'
   Add-RegNumber 'crash.config.dump_type' $cc 'CrashDumpEnabled'
@@ -865,6 +892,7 @@ $Owns = @{
   'crash.events' = @('crash.unclean_restart', 'crash.bugcheck', 'crash.suspected_driver', 'crash.dump_problem', 'hw.thermal_shutdown', 'crash.unexpected_shutdown', 'crash.planned_shutdown', 'crash.dump_setup_failed', 'crash.dump_write_failed', 'hw.whea#*', 'gpu.timeout', 'gpu.driver_event#*', 'app.crash', 'app.hang', 'disk.event#*', 'update.install_failed')
   'errors.recurring' = @('errors.recurring')
   'crash.files' = @('crash.dump_count', 'crash.dump#*', 'crash.full_dump_present', 'gpu.live_report_count')
+  'devices' = @('device.inventory')
   'crash.config' = @('crash.config.*', 'gpu.config.*', 'driver.verifier.drivers')
   'battery' = @('battery.*')
   'storage' = @('disk.health#*', 'disk.wear#*', 'disk.media_errors#*')
