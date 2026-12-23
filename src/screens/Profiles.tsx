@@ -5,6 +5,7 @@ import { CrashCards } from "@/components/CrashCards"
 import { GameSavesSection } from "@/components/GameSavesSection"
 import { GameToolsSection } from "@/components/GameToolsSection"
 import { GameUpgradeSection } from "@/components/GameUpgradeSection"
+import { ConflictNotice } from "@/components/ConflictNotice"
 import { PageHeader } from "@/components/PageHeader"
 import { UpgradePreview } from "@/components/UpgradePreview"
 import { notifications } from "@mantine/notifications"
@@ -123,6 +124,7 @@ export function Profiles() {
           </>
         }
       />
+      <ConflictNotice action="gameFiles" />
       <Grid gap="xl">
         <Grid.Col span={4}>
           <Stack gap={2}>
