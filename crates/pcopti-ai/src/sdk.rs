@@ -73,6 +73,7 @@ fn map_error(e: SdkError) -> CallError {
             s => CallError::Other(format!("HTTP {s}")),
         },
         SdkError::Timeout(_) => CallError::Timeout,
+        SdkError::Connection(_) => CallError::Unreachable,
         // The text of other errors can hold request details; keep only the kind.
         _ => CallError::Other("the call failed".into()),
     }

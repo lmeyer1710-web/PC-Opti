@@ -86,7 +86,7 @@ mod imp {
 
     fn err(h: Hive, path: &str, name: &str, e: std::io::Error) -> String {
         if e.kind() == ErrorKind::PermissionDenied {
-            format!("Access denied writing {h}\\{path}\\{name}. Run PC-Opti as administrator.")
+            pcopti_core::registry::NEEDS_ADMIN.to_string()
         } else {
             format!("{h}\\{path}\\{name}: {e}")
         }
