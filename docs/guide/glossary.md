@@ -40,7 +40,7 @@ Plain words for terms Lathe uses.
 
 **Health check.** The quick check of the usual suspects. The **Full scan** is the deeper one.
 
-**Ignore (a finding).** Telling Lathe to stop raising a finding, with a reason and an optional date to look again. It stays listed, and comes back if it gets worse. The scan can do this in 0.9.2; the button isn't in the app yet.
+**Ignore (a finding).** Telling Lathe to stop raising a finding, with a reason and an optional date to look again. It stays listed, and comes back if it gets worse. The scan can do this since 0.9.2; the button isn't in the app yet.
 
 **Load test.** A test that keeps a part busy to watch temperatures and fans. Block City is one. It isn't a score.
 
@@ -64,7 +64,7 @@ Plain words for terms Lathe uses.
 
 **Shader cache.** Compiled graphics code a GPU driver saves so a game doesn't recompile it each time. A too-small or cleared cache can cause stutter the first time you see a scene. A planned check will advise only; Lathe never deletes it by default.
 
-**Support report.** A redacted summary of the PC you can preview and save to share when asking for help. Names, addresses and serial numbers are removed. Built in 0.9.2 but there's no screen for it yet.
+**Support report.** A redacted summary of the PC you can preview and save to share when asking for help. Names, addresses and serial numbers are removed. In Health check, 0.9.3 shows it in a preview dialog before you save it.
 
 **Tweak.** One change in Optimizations, such as a registry value or a service setting. Each shows its exact change and risk.
 
