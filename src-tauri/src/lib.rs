@@ -674,6 +674,22 @@ async fn launch_game(id: String) -> Result<(), String> {
     blocking(move || pcopti_win::launch::launch(&scanned_game(&id)?)).await
 }
 
+/// Times DNS lookups on this PC and says whether a faster server is worth offering. Changes nothing.
+#[tauri::command]
+async fn dns_measure() -> Result<serde_json::Value, String> {
+    blocking(|| {
+        let (cur, verdict, tried) = pcopti_win::dns::measure()?;
+        Ok(serde_json::json!({
+            "adapter": cur.name,
+            "currentServers": cur.servers,
+            "verdict": verdict,
+            "timings": tried,
+            "hasBackup": pcopti_win::dns::saved_backup().is_some(),
+        }))
+    })
+    .await
+}
+
 /// The Windows Settings pages Lathe can open. A fixed list, no changes are made on them.
 #[tauri::command]
 fn get_settings_shortcuts() -> &'static [pcopti_core::settings_links::SettingsPage] {
@@ -713,6 +729,18 @@ async fn get_disk_report() -> Result<pcopti_core::disk_report::DiskReport, Strin
         Ok(pcopti_win::disk_report::report(&games))
     })
     .await
+}
+
+/// Switches to one of Lathe's own DNS servers after saving the current setting.
+#[tauri::command]
+async fn dns_apply(candidate: String) -> Result<(), String> {
+    blocking(move || pcopti_win::dns::apply(&candidate)).await
+}
+
+/// Puts the saved DNS setting back.
+#[tauri::command]
+async fn dns_restore() -> Result<(), String> {
+    blocking(pcopti_win::dns::restore).await
 }
 
 /// The tools the person added to a game's page.
@@ -1014,6 +1042,9 @@ pub fn run() {
             get_conflict_warning,
             restore_upgrade,
             launch_game,
+            dns_measure,
+            dns_apply,
+            dns_restore,
             get_driver_info,
             get_disk_report,
             open_game_folder,
