@@ -106,7 +106,43 @@ pub struct DnsBackup {
 
 /// A plain IPv4 or IPv6 address: nothing a script could read as anything else.
 pub fn valid_address(s: &str) -> bool {
-    s.parse::<std::net::IpAddr>().is_ok()
+    // Checked by hand: this crate must not be able to touch the network API at all (tests/offline.rs), and the
+    // address standard library type lives in it. Only the plain forms are accepted; no zone ids, no ports.
+    valid_ipv4(s) || valid_ipv6(s)
+}
+
+fn valid_ipv4(s: &str) -> bool {
+    let p: Vec<&str> = s.split('.').collect();
+    p.len() == 4
+        && p.iter().all(|x| {
+            !x.is_empty() && x.len() <= 3 && x.bytes().all(|b| b.is_ascii_digit()) && (x.len() == 1 || !x.starts_with('0')) && x.parse::<u16>().is_ok_and(|n| n <= 255)
+        })
+}
+
+fn valid_ipv6(s: &str) -> bool {
+    if !s.contains(':') || !s.bytes().all(|b| b.is_ascii_hexdigit() || b == b':') {
+        return false;
+    }
+    let doubled = s.matches("::").count();
+    if doubled > 1 || s.contains(":::") {
+        return false;
+    }
+    let group = |x: &str| !x.is_empty() && x.len() <= 4;
+    if doubled == 1 {
+        let (head, tail) = s.split_once("::").unwrap_or((s, ""));
+        let side = |t: &str| -> Option<usize> {
+            if t.is_empty() {
+                return Some(0);
+            }
+            let g: Vec<&str> = t.split(':').collect();
+            g.iter().all(|x| group(x)).then_some(g.len())
+        };
+        // "::" stands for at least one group of zeros, so the rest is at most seven groups.
+        matches!((side(head), side(tail)), (Some(a), Some(b)) if a + b <= 7)
+    } else {
+        let g: Vec<&str> = s.split(':').collect();
+        g.len() == 8 && g.iter().all(|x| group(x))
+    }
 }
 
 fn is_guid(s: &str) -> bool {
@@ -240,5 +276,20 @@ mod tests {
         let j = serde_json::to_value(decide(&some(&SLOW), &[t("cloudflare", &[10.0; 6])])).unwrap();
         assert_eq!(j["kind"], "offer");
         assert!(j.get("currentMs").is_some());
+    }
+}
+
+#[cfg(test)]
+mod address_tests {
+    use super::valid_address;
+
+    #[test]
+    fn plain_addresses_pass_and_anything_else_does_not() {
+        for ok in ["1.1.1.1", "8.8.4.4", "192.168.0.1", "0.0.0.0", "255.255.255.255", "2606:4700:4700::1111", "::1", "::", "fe80::1", "2001:db8:0:0:0:0:0:1", "1::"] {
+            assert!(valid_address(ok), "{ok}");
+        }
+        for bad in ["", "1.1.1", "1.1.1.1.1", "256.1.1.1", "01.1.1.1", "1.1.1.-1", " 1.1.1.1", "1.1.1.1 ", "1.1.1.1;calc", "1.1.1.1:53", "dns.example", "::g", "1:2:3:4:5:6:7", "1:2:3:4:5:6:7:8:9", ":::", "1::2::3", "12345::1", "fe80::1%eth0", "1,1,1,1", "$(x)", "1.1.1.1\n8.8.8.8", "::1.2.3.4", "1:2:3:4:5:6:7::8"] {
+            assert!(!valid_address(bad), "{bad:?}");
+        }
     }
 }
