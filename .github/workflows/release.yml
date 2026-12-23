@@ -93,3 +93,13 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "signing $($f.Name) failed" }
             gh release upload $tag $sig --clobber --repo $env:GITHUB_REPOSITORY
           }
+      # SBOM: every Rust crate and npm package that went into this build, as CycloneDX JSON next to the installers.
+      - name: Publish the software bill of materials
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = "${{ github.ref_type == 'tag' && github.ref_name || '' }}"
+          if (-not $tag) { $tag = gh release list --repo $env:GITHUB_REPOSITORY --limit 1 --json tagName --jq '.[0].tagName' }
+          ./scripts/make-sbom.ps1 -Version ($tag -replace '^v', '') -Out lathe-sbom.cdx.json
+          gh release upload $tag lathe-sbom.cdx.json --clobber --repo $env:GITHUB_REPOSITORY
