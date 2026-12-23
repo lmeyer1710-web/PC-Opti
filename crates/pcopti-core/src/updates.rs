@@ -343,11 +343,13 @@ pub struct UpdateState {
     pub last_failure_at: u64,
     /// The version an installer was last started for, and when (unix seconds).
     pub install_attempt: Option<(String, u64)>,
+    /// Unix seconds when a check last reached GitHub and read the release list (0 = never).
+    pub last_checked_at: u64,
 }
 
 impl Default for UpdateState {
     fn default() -> Self {
-        UpdateState { auto_install: false, last_seen_version: None, failures: 0, last_failure_at: 0, install_attempt: None }
+        UpdateState { auto_install: false, last_seen_version: None, failures: 0, last_failure_at: 0, install_attempt: None, last_checked_at: 0 }
     }
 }
 

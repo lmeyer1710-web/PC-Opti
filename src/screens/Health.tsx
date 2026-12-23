@@ -4,13 +4,16 @@ import { useEffect, useRef, useState } from "react"
 import { Alert, Anchor, Button, Collapse, Group, Popover, Stack, Table, Text } from "@mantine/core"
 import { useDisclosure } from "@mantine/hooks"
 import { notifications } from "@mantine/notifications"
+import { FeedbackList, type FeedbackEntry } from "@/components/FeedbackList"
 import { SupportReportDialog } from "@/components/SupportReportDialog"
 import { ChangeDialog } from "@/components/ChangeDialog"
 import { PageHeader } from "@/components/PageHeader"
 import { SeverityBadge } from "@/components/Severity"
 import type { CrashGroup } from "@/lib/crashes"
+import { hasStartedScan, markScanStarted } from "@/lib/firstScan"
 import { api, isTauri, type HealthFinding, type Severity } from "@/lib/api"
 import { ClaudePreview } from "@/components/ClaudePreview"
+import { FirstScanGuide } from "@/components/FirstScanGuide"
 import { ScanOptions } from "@/components/ScanOptions"
 import { ScanProgress } from "@/components/ScanProgress"
 import { ScanResults } from "@/components/ScanResults"
@@ -39,14 +42,21 @@ export function Health() {
   const [preview, setPreview] = useState<{ text: string; answer: (send: boolean) => void } | null>(null)
   const [reviewing, setReviewing] = useState<ScanFinding[] | null>(null)
   const [crashes, setCrashes] = useState<CrashGroup[]>([])
+  // What the person said was wrong, kept on this PC. Only the desktop app has it.
+  const [wrong, setWrong] = useState<FeedbackEntry[]>([])
+  const reloadWrong = () => { if (desktop) api.listScanFeedback().then(setWrong, () => setWrong([])) }
+  useEffect(() => { if (mode === "results") reloadWrong() }, [mode])
   const [steps, setSteps] = useState<Opinion | null>(null)
   const [support, setSupport] = useState<string | null>(null)
+  // The first-scan page shows until this PC has started a scan, or the person picks the options first.
+  const [guideSkipped, setGuideSkipped] = useState(false)
   const abort = useRef<AbortController | null>(null)
   const lastOptions = useRef<Options | null>(null)
 
   const changeLevel = (l: AutoFixLevel) => { setLevel(l); api.setScanLevel(l).catch((e) => notifications.show({ color: "red", message: String(e) })) }
   const startScan = async (o: Options) => {
     lastOptions.current = o
+    markScanStarted()
     abort.current = new AbortController()
     const names = stepNames(o)
     setScan({ steps: names, current: 0 }); setMode("scanning")
@@ -68,6 +78,7 @@ export function Health() {
     return (
       <Stack gap="xl" maw={1100}>
         {mode === "results" && report ? (
+          <>
           <ScanResults
             report={report} level={level ?? "ask"} crashes={crashes}
             onReview={setReviewing}
@@ -79,12 +90,32 @@ export function Health() {
             onOpenSettings={() => go("settings")}
             onResume={async () => setReport(await api.resumeScanFixes())}
             onSaveGood={() => notifications.show({ message: "Saved. Later scans will compare with today." })}
+            onReportWrong={desktop ? async (id, reason) => { await api.addScanFeedback(id, reason); reloadWrong() } : undefined}
+            onIgnore={isTauri() ? async (id, reason, revisitOn) => {
+              await api.ignoreFinding(id, reason, revisitOn)
+              const gone = report.findings.find((f) => f.id === id)
+              setReport({
+                ...report,
+                findings: report.findings.filter((f) => f.id !== id),
+                ignored: [...(report.ignored ?? []).filter((i) => i.id !== id), { id, title: gone?.title ?? id, reason: reason.split(/\s+/).filter(Boolean).join(" "), ignoredOn: new Date().toISOString().slice(0, 10), revisitOn }],
+              })
+            } : undefined}
+            onUnignore={isTauri() ? async (id) => {
+              await api.unignoreFinding(id)
+              setReport({ ...report, ignored: (report.ignored ?? []).filter((i) => i.id !== id), reappeared: (report.reappeared ?? []).filter((i) => i.id !== id) })
+              notifications.show({ message: "It will show in the findings again after the next scan." })
+            } : undefined}
             onShowReport={async () => { try { setSupport(await api.getSupportReport()) } catch (e) { notifications.show({ color: "red", title: "Couldn't build the report", message: String(e) }) } }}
           />
+          {desktop && <FeedbackList entries={wrong} onRemove={async (i) => { await api.removeScanFeedback(i); reloadWrong() }} getText={api.scanFeedbackText} />}
+          </>
         ) : (
           <>
             <PageHeader title="Health check" context={mode === "scanning" ? (scan && scan.steps[scan.current] === "Safe fixes" ? "Applying safe fixes. Each one is logged." : "Scanning. You can keep using your PC.") : "A full scan looks for what's behind crashes, Wi-Fi drops and wrong settings."} actions={<Button variant="default" onClick={() => (mode === "scanning" ? cancelScan() : setMode("quick"))}>{mode === "scanning" ? "Cancel" : "Back to quick check"}</Button>} />
-            {mode === "options" && keySaved !== null && level !== null && <ScanOptions key={String(keySaved)} level={level} onLevelChange={changeLevel} onStart={startScan} claudeAvailable={keySaved} />}
+            {mode === "options" && level !== null && !guideSkipped && !hasStartedScan() && (
+              <FirstScanGuide onStart={() => startScan({ symptoms: [], since: "Not sure", note: "", deep: false, ai: false, level })} onOptions={() => setGuideSkipped(true)} />
+            )}
+            {mode === "options" && keySaved !== null && level !== null && (guideSkipped || hasStartedScan()) && <ScanOptions key={String(keySaved)} level={level} onLevelChange={changeLevel} onStart={startScan} claudeAvailable={keySaved} />}
             {mode === "scanning" && scan && <ScanProgress steps={scan.steps} current={scan.current} waiting={scan.waiting} onCancel={cancelScan} />}
           </>
         )}
