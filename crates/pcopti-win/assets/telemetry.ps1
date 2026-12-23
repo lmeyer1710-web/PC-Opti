@@ -4,6 +4,10 @@ $maxMhz = (Get-CimInstance Win32_Processor | Select-Object -First 1).MaxClockSpe
 $totalMb = [math]::Round((Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory / 1MB)
 $smi = Join-Path $env:SystemRoot 'System32\nvidia-smi.exe'
 $hasSmi = Test-Path $smi
+# The graphics card's "clock event reasons" as one number (NVML bit mask). Newer drivers call the field
+# clocks_event_reasons, older ones clocks_throttle_reasons; the first name that answers is kept, and if neither does
+# the question is never asked again (an older driver or a card that does not report it).
+$reasonFields = @('clocks_event_reasons.active', 'clocks_throttle_reasons.active')
 $counters = '\GPU Engine(*)\Utilization Percentage', '\Processor Information(_Total)\% Processor Utility', '\Processor Information(_Total)\% Processor Performance', '\Memory\Available MBytes'
 $pause = Join-Path $PSScriptRoot 'telemetry.pause'
 while (Get-Process -Id $Parent) {
@@ -25,7 +29,7 @@ while (Get-Process -Id $Parent) {
   $o = [ordered]@{
     cpuLoad = $(if ($null -ne $cpu) { [math]::Min(100, [math]::Round($cpu, 1)) } else { $null })
     cpuClock = $(if ($perf -and $maxMhz) { [math]::Round($maxMhz * $perf / 100) } else { $null })
-    gpuLoad = $gpu; gpuTemp = $null; gpuClock = $null; cpuTemp = $null
+    gpuLoad = $gpu; gpuTemp = $null; gpuClock = $null; cpuTemp = $null; gpuThrottle = $null
     ramUsedGb = $(if ($null -ne $avail) { [math]::Round(($totalMb - $avail) / 1024, 1) } else { $null })
   }
   if ($hasSmi) {
@@ -35,6 +39,16 @@ while (Get-Process -Id $Parent) {
       $o.gpuTemp = [double]$p[0]; $o.gpuClock = [double]$p[1]
       if ($null -eq $o.gpuLoad) { $o.gpuLoad = [double]$p[2] }
     }
+    foreach ($field in $reasonFields) {
+      $r = & $smi "--query-gpu=$field" --format=csv,noheader,nounits 2>$null | Select-Object -First 1
+      # An exact hex number such as 0x0000000000000088, nothing else: "N/A" or an error text stays null.
+      if ($LASTEXITCODE -eq 0 -and ([string]$r).Trim() -match '^0[xX]([0-9a-fA-F]{1,16})$') {
+        $o.gpuThrottle = [double][Convert]::ToUInt64($matches[1], 16)
+        $reasonFields = @($field)
+        break
+      }
+    }
+    if ($null -eq $o.gpuThrottle -and $reasonFields.Count -eq 2) { $reasonFields = @() }
   }
   [Console]::Out.WriteLine(($o | ConvertTo-Json -Compress))
   [Console]::Out.Flush()

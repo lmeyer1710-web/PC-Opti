@@ -1,0 +1,4 @@
+# Lists that every PR appends to: keep both sides on a merge.
+# The registry tests (registry_tests.rs) fail if a module line is lost.
+crates/pcopti-core/src/lib.rs merge=union
+crates/pcopti-win/src/lib.rs merge=union
