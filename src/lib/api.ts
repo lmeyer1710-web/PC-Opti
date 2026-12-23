@@ -2,6 +2,8 @@
 // returns realistic mock data; the Tauri build will route the same calls to Rust
 // commands (registry, services, power plans, NVAPI) later.
 
+import { sampleInventory, type DeviceInventory } from "@/lib/deviceInventory"
+import { sampleReliability, sampleStartup, type ReliabilityTimeline, type StartupList } from "@/lib/extras"
 import { sampleComparison, type Comparison } from "@/lib/scanCompare"
 import { sampleUnlogged, type UnloggedValue } from "@/lib/unlogged"
 import { sampleCrashes, type CrashGroup } from "@/lib/crashes"
@@ -935,6 +937,12 @@ export const api = {
     await wait(400)
   },
 
+  /** Startup programs and who signed each file, from the last scan. The browser shows a labelled sample. */
+  async getStartupEntries(): Promise<StartupList> { return isTauri() ? call<StartupList>("get_startup_entries") : structuredClone(sampleStartup) },
+  /** Windows' reliability records per day, from the last scan. The browser shows a labelled sample. */
+  async getReliabilityTimeline(): Promise<ReliabilityTimeline> { return isTauri() ? call<ReliabilityTimeline>("get_reliability_timeline") : structuredClone(sampleReliability) },
+  /** The parts of this PC by model name, from the last scan. The browser shows a labelled sample. */
+  async getDeviceInventory(): Promise<DeviceInventory> { return isTauri() ? call<DeviceInventory>("get_device_inventory") : structuredClone(sampleInventory) },
   async getLog(): Promise<LogEntry[]> {
     if (isTauri()) return call<LogEntry[]>("get_log")
     return log.map((l) => ({ ...l })) },
