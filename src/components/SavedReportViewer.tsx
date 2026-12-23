@@ -1,5 +1,5 @@
-import { useRef, useState } from "react"
-import { Alert, Button, ScrollArea, Stack, Text, Title } from "@mantine/core"
+import { useState } from "react"
+import { Alert, Button, Code, FileButton, ScrollArea, Stack, Text, Title } from "@mantine/core"
 import { check } from "@/lib/savedReport"
 
 /**
@@ -8,26 +8,27 @@ import { check } from "@/lib/savedReport"
  * never saved or sent.
  */
 export function SavedReportViewer() {
-  const input = useRef<HTMLInputElement>(null)
   const [shown, setShown] = useState<string | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
 
-  const pick = async (file: File | undefined) => {
+  const pick = async (file: File | null) => {
     setProblem(null)
     if (!file) return
     const text = file.size > 1024 * 1024 ? "" : await file.text()
     const r = check(file.name, file.size, text)
     if (r.ok) setShown(r.text)
     else { setShown(null); setProblem(r.reason) }
-    if (input.current) input.current.value = ""
   }
 
   return (
     <Stack gap="xs">
       <Title order={2}>Open a saved report</Title>
       <Text size="sm">Read a report file Lathe made earlier, yours or one a friend sent. It is shown here as plain text and is not mixed with this PC's results.</Text>
-      <input ref={input} type="file" accept=".txt,.md,text/plain,text/markdown" aria-label="Choose a saved report" hidden onChange={(e) => void pick(e.currentTarget.files?.[0])} />
-      {shown === null && <Button size="xs" variant="default" w="fit-content" onClick={() => input.current?.click()}>Choose a report file</Button>}
+      {shown === null && (
+        <FileButton onChange={(f) => void pick(f)} accept=".txt,.md,text/plain,text/markdown">
+          {(props) => <Button {...props} size="xs" variant="default" w="fit-content" aria-label="Choose a saved report">Choose a report file</Button>}
+        </FileButton>
+      )}
       {problem && <Text size="sm" role="alert">{problem}</Text>}
       {shown !== null && (
         <Stack gap="xs">
@@ -35,7 +36,7 @@ export function SavedReportViewer() {
             <Text size="sm">Nothing below comes from a scan of this PC. It was read from the file you chose and is not saved or sent.</Text>
           </Alert>
           <ScrollArea.Autosize mah={420}>
-            <Text size="xs" ff="monospace" style={{ whiteSpace: "pre-wrap" }}>{shown}</Text>
+            <Code block fz="xs">{shown}</Code>
           </ScrollArea.Autosize>
           <Button size="xs" variant="default" w="fit-content" onClick={() => setShown(null)}>Close the report</Button>
         </Stack>
