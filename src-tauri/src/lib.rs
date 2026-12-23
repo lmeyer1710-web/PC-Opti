@@ -2,6 +2,7 @@
 // change journal and revert; tested everywhere) and pcopti-win (the real registry, PowerShell
 // queries, restore points and health checks). This file only exposes them to the UI.
 
+mod app_log;
 mod drivelat;
 mod bench;
 mod game_tools;
@@ -851,6 +852,7 @@ async fn radar_sensitivity(level: u8) -> Result<(), String> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    app_log::write(pcopti_core::applog::Level::Info, &format!("Lathe {} started.", env!("CARGO_PKG_VERSION")));
     tauri::Builder::default()
         .setup(|app| {
             // The updater reads its saved state first, before anything else writes to the data folder.
@@ -863,6 +865,9 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            app_log::get_app_log,
+            app_log::copy_app_log,
+            app_log::open_log_folder,
             bench::bench_run, bench::bench_list, bench::bench_abort,
             saves::saves_status, saves::saves_download, saves::saves_for_game, saves::saves_backup, saves::saves_restore,
             scan::scan_self_test,

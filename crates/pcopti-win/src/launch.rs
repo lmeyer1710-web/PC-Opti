@@ -175,6 +175,28 @@ pub fn open_folder(game: &FoundGame) -> Result<(), String> {
     }
 }
 
+/// Opens one folder in File Explorer. It only opens: nothing is moved or deleted. Used for Lathe's own data folder.
+pub fn open_dir(dir: &std::path::Path) -> Result<(), String> {
+    #[cfg(not(windows))]
+    {
+        let _ = dir;
+        Err(crate::NOT_WINDOWS.into())
+    }
+    #[cfg(windows)]
+    {
+        if !dir.is_dir() {
+            return Err("That folder is not there yet.".into());
+        }
+        let f = sys::wide(&dir.to_string_lossy());
+        let r = unsafe { sys::ShellExecuteW(0, sys::wide("open").as_ptr(), f.as_ptr(), std::ptr::null(), std::ptr::null(), 1) };
+        if r > 32 {
+            Ok(())
+        } else {
+            Err(format!("Windows could not open the folder (code {r})."))
+        }
+    }
+}
+
 /// The game's icon as a "data:image/png;base64,..." URL, taken from its .exe.
 pub fn icon_data_url(game: &FoundGame) -> Result<String, String> {
     #[cfg(not(windows))]

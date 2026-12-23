@@ -973,6 +973,20 @@ export const api = {
     return SAMPLE_SUPPORT_REPORT
   },
 
+  /** Lathe's own log lines at this level or above, newest first. The browser has no log, so it shows nothing. */
+  async appLog(minLevel: LogLevel, hours: number | null): Promise<LogLine[]> {
+    return isTauri() ? call<LogLine[]>("get_app_log", { minLevel, hours }) : []
+  },
+
+  /** The same lines as cleaned text, oldest first, for copying. */
+  async copyAppLog(minLevel: LogLevel, hours: number | null): Promise<string> {
+    return isTauri() ? call<string>("copy_app_log", { minLevel, hours }) : ""
+  },
+
+  async openLogFolder(): Promise<void> {
+    if (isTauri()) await call<void>("open_log_folder")
+  },
+
   /** Saves the report text as a file and returns where it went. The desktop app writes it to Downloads; the browser downloads it. */
   async saveSupportReport(text: string): Promise<string> {
     if (isTauri()) return call<string>("save_support_report", { text })
@@ -1255,3 +1269,7 @@ export async function getMonitors(): Promise<MonitorEntry[]> {
   }
   return [{ width: 2560, height: 1440, currentHz: 60, view, note: null }]
 }
+
+export type LogLevel = "info" | "warn" | "error"
+/** One line of Lathe's own log. `at` is unix seconds. */
+export type LogLine = { at: number; level: LogLevel; text: string }
