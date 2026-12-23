@@ -18,8 +18,13 @@ param(
   [string]$OutFile,
   # Where the real Wi-Fi names and adapter IDs go. Default: next to -OutFile, named *.aliases.json.
   [string]$AliasFile,
-  [ValidateRange(1, 365)][int]$Days = 30,
-  [ValidateRange(5, 300)][int]$CollectorTimeoutSeconds = 45
+  # At most 30 days: a longer window only costs time on a noisy PC and no rule looks back further.
+  [ValidateRange(1, 30)][int]$Days = 30,
+  [ValidateRange(5, 300)][int]$CollectorTimeoutSeconds = 45,
+  # All collectors together. One that would start after this is skipped and listed as not measured.
+  [ValidateRange(20, 280)][int]$TotalBudgetSeconds = 150,
+  # If a file appears here, the scan stops cleanly: what was read is kept and the rest is marked cancelled.
+  [string]$CancelFile
 )
 
 $ErrorActionPreference = 'Stop'
@@ -34,17 +39,21 @@ $Common = {
   $ProgressPreference = 'SilentlyContinue'
   $MaxRecords = 500
   $MaxCount = 5000
+  # One event query may read for this long, then stops and says so. A noisy log cannot hold up the scan.
+  $ReadBudgetSeconds = 10
 
   # ----- The only functions that touch Windows, besides the cmdlets and file reads in the collectors -----
 
   # Newest first. Uses the event reader directly: Get-WinEvent would build the translated message text.
-  function Read-Events([string]$Log, [string]$XPath, [int]$Max, [bool]$OldestFirst) {
+  function Read-Events([string]$Log, [string]$XPath, [int]$Max, [bool]$OldestFirst, $Stopped = $null) {
+    $clock = [System.Diagnostics.Stopwatch]::StartNew()
     $query = New-Object System.Diagnostics.Eventing.Reader.EventLogQuery($Log, [System.Diagnostics.Eventing.Reader.PathType]::LogName, $XPath)
     $query.ReverseDirection = -not $OldestFirst
     $reader = New-Object System.Diagnostics.Eventing.Reader.EventLogReader($query)
     try {
       $n = 0
       while ($n -lt $Max) {
+        if ($clock.Elapsed.TotalSeconds -ge $ReadBudgetSeconds) { if ($null -ne $Stopped) { $Stopped.Value = $true }; break }
         $rec = $reader.ReadEvent()
         if ($null -eq $rec) { break }
         try { [pscustomobject]@{ At = $rec.TimeCreated.ToUniversalTime(); Id = [int]$rec.Id; Xml = $rec.ToXml() } }
@@ -204,7 +213,8 @@ $Common = {
       $xpath = "*[System[Provider[@Name='$Provider']$idPart and TimeCreated[@SystemTime>='$(Format-Utc $Since)']]]"
       $count = 0; $read = 0; $first = $null; $last = $null
       $records = New-Object System.Collections.ArrayList
-      Read-Events $Log $xpath $MaxCount $false | ForEach-Object {
+      $stopped = [ref]$false
+      Read-Events $Log $xpath $MaxCount $false $stopped | ForEach-Object {
         $read++
         $data = & $Project (Read-EventData $_.Xml) $_
         if ($null -ne $data) {
@@ -225,7 +235,7 @@ $Common = {
       }
       # "read" is how many events matched before the field filter. read > 0 with count = 0 means the filter
       # rejected them all, which usually means a field name is wrong.
-      $value = [ordered]@{ read = $read; count = $count; truncated = [bool]($read -ge $MaxCount -or $count -gt $records.Count); first = $first; last = $last; records = $records }
+      $value = [ordered]@{ read = $read; count = $count; truncated = [bool]($read -ge $MaxCount -or $stopped.Value -or $count -gt $records.Count); first = $first; last = $last; records = $records }
       Add-Fact $Id $value 'ok' $src $Privacy $last $note
     } catch { Add-Fact $Id $null (Get-FailState $_) $src $Privacy }
   }
@@ -242,7 +252,11 @@ $Collectors['system'] = {
     $build = [string](Read-Hklm $cv 'CurrentBuildNumber'); $ubr = Read-Hklm $cv 'UBR'
     if ($build -and $null -ne $ubr) { $build = "$build.$ubr" }
     Add-Value 'sys.windows.build' $build "reg:HKLM\$cv\CurrentBuildNumber"
+    Add-Value 'sys.windows.edition' (Read-Hklm $cv 'EditionID') "reg:HKLM\$cv\EditionID"
     Add-Value 'sys.windows.display_version' (Read-Hklm $cv 'DisplayVersion') "reg:HKLM\$cv\DisplayVersion"
+    # The edition id ("Core" is Windows Home, "Professional" is Pro). Lathe reads the id, never the display name,
+    # so a PC in any language gives the same answer.
+    Add-Value 'sys.windows.edition' (Read-Hklm $cv 'EditionID') "reg:HKLM\$cv\EditionID"
   } catch { Add-Fact 'sys.windows.build' $null (Get-FailState $_) "reg:HKLM\$cv\CurrentBuildNumber" 'send' }
 
   try {
@@ -287,6 +301,13 @@ $Collectors['system'] = {
 
   try { Add-Fact 'sys.has_battery' ([bool](@(Get-CimInstance Win32_Battery -Property Availability).Count -gt 0)) 'ok' 'cim:Win32_Battery' 'send' }
   catch { Add-Fact 'sys.has_battery' $null (Get-FailState $_) 'cim:Win32_Battery' 'send' }
+
+  try {
+    $sd = $env:SystemDrive; if (-not $sd) { $sd = 'C:' }
+    $v = Get-CimInstance Win32_LogicalDisk -Filter "DeviceID='$sd'" -Property FreeSpace
+    if ($v -and $null -ne $v.FreeSpace) { Add-Fact 'disk.system_free_gb' ([long][math]::Floor($v.FreeSpace / 1GB)) 'ok' 'cim:Win32_LogicalDisk' 'send' }
+    else { Add-Fact 'disk.system_free_gb' $null 'unsupported' 'cim:Win32_LogicalDisk' 'send' }
+  } catch { Add-Fact 'disk.system_free_gb' $null (Get-FailState $_) 'cim:Win32_LogicalDisk' 'send' }
 
   try { Add-Value 'sys.boot_time' (Format-Utc (Get-CimInstance Win32_OperatingSystem -Property LastBootUpTime).LastBootUpTime) 'cim:Win32_OperatingSystem' }
   catch { Add-Fact 'sys.boot_time' $null (Get-FailState $_) 'cim:Win32_OperatingSystem' 'send' }
@@ -382,6 +403,44 @@ $Collectors['crash.events'] = {
   # Disk retries and resets. A few are normal; many point to the drive, cable or controller.
   Add-EventGroup 'disk.event#153' 'System' 'disk' 153
   Add-EventGroup 'disk.event#129' 'System' 'disk' 129
+  # Windows failed to install an update. Only the times are kept: no update names, no error text.
+  Add-EventGroup 'update.install_failed' 'System' 'Microsoft-Windows-WindowsUpdateClient' 20
+}
+
+$Collectors['errors.recurring'] = {
+  # Every Error-level event of the window in System and Application, counted by log, source and event id.
+  # Only counts, first and last time and the number of different days are kept; no message text and no data.
+  $src = 'event:System,Application/level=2'
+  try {
+    $groups = @{}; $read = 0; $truncated = $false; $last = $null
+    foreach ($log in 'System', 'Application') {
+      $xpath = "*[System[Level=2 and TimeCreated[@SystemTime>='$(Format-Utc $Since)']]]"
+      $n = 0
+      Read-Events $log $xpath $MaxCount $false | ForEach-Object {
+        $n++; $read++
+        $m = [regex]::Match($_.Xml, "<Provider Name=['""]([^'""]*)['""]")
+        if (-not $m.Success) { return }
+        $name = Limit-Text $m.Groups[1].Value
+        $key = "$log|$name|$($_.Id)"
+        $at = Format-Utc $_.At
+        if (-not $groups.ContainsKey($key)) {
+          $groups[$key] = @{ log = $log; source = $name; eventId = $_.Id; count = 0; days = (New-Object 'System.Collections.Generic.HashSet[string]'); first = $at; last = $at }
+        }
+        $g = $groups[$key]
+        $g.count++
+        [void]$g.days.Add($at.Substring(0, 10))
+        # Newest first, so the first event seen is the latest and the one seen now is the earliest so far.
+        $g.first = $at
+        if ($null -eq $last -or $at -gt $last) { $last = $at }
+      }
+      if ($n -ge $MaxCount) { $truncated = $true }
+    }
+    $top = @($groups.Values | Sort-Object { $_.count } -Descending | Select-Object -First 200 | ForEach-Object {
+      [ordered]@{ log = $_.log; source = $_.source; eventId = $_.eventId; count = $_.count; days = $_.days.Count; first = $_.first; last = $_.last }
+    })
+    $value = [ordered]@{ read = $read; truncated = $truncated; groups = $top }
+    Add-Fact 'errors.recurring' $value 'ok' $src 'local_only' $last
+  } catch { Add-Fact 'errors.recurring' $null (Get-FailState $_) $src 'local_only' }
 }
 
 $Collectors['crash.files'] = {
@@ -441,6 +500,27 @@ $Collectors['crash.files'] = {
   } catch { Add-Fact 'gpu.live_report_count' $null (Get-FailState $_) 'file:LiveKernelReports' 'send' }
 }
 
+$Collectors['defender'] = {
+  # Folders Windows Security is told not to scan (Get-MpPreference ExclusionPath). Windows only shows them to an
+  # administrator: without admin the answer is a text starting "N/A", which is reported as denied. Only the number of
+  # exclusions and the last two parts of those that sit in a game library are kept, never a user name or a full path.
+  $src = 'ps:Get-MpPreference/ExclusionPath'
+  try {
+    $paths = @((Get-MpPreference -ErrorAction Stop).ExclusionPath | Where-Object { $_ })
+    if ($paths.Count -gt 0 -and ([string]$paths[0]) -like 'N/A*') { Add-Fact 'defender.exclusions' $null 'denied' $src 'local_only' $null 'needs_admin' }
+    else {
+      $games = @()
+      foreach ($p in $paths) {
+        $parts = ([string]$p).TrimEnd('\').Split('\')
+        if (([string]$p) -match '(?i)\\(steamapps|Epic Games|GOG Galaxy\\Games|GOG Games|XboxGames|Riot Games|Battle\.net)(\\|$)' -and $parts.Count -ge 2) {
+          $games += ($parts[($parts.Count - 2)..($parts.Count - 1)] -join '\')
+        }
+      }
+      Add-Fact 'defender.exclusions' ([ordered]@{ count = [int]$paths.Count; game_folders = @($games | Select-Object -First 20) }) 'ok' $src 'local_only'
+    }
+  } catch { Add-Fact 'defender.exclusions' $null (Get-FailState $_) $src 'local_only' }
+}
+
 $Collectors['crash.config'] = {
   $cc = 'SYSTEM\CurrentControlSet\Control\CrashControl'
   Add-RegNumber 'crash.config.dump_type' $cc 'CrashDumpEnabled'
@@ -497,13 +577,42 @@ $Collectors['storage'] = {
         if ($null -ne $r.ReadErrorsUncorrected -or $null -ne $r.WriteErrorsUncorrected) {
           Add-Fact "disk.media_errors#$id" ([long]$r.ReadErrorsUncorrected + [long]$r.WriteErrorsUncorrected) 'ok' 'cim:MSFT_StorageReliabilityCounter' 'send'
         } else { Add-Fact "disk.media_errors#$id" $null 'not_set' 'cim:MSFT_StorageReliabilityCounter' 'send' }
+        # Not full SMART: the summary Windows keeps. Any field can be blank (USB drives, some NVMe); a blank is
+        # "not set", never 0. Only uncorrected errors, wear and a very long single request (over 10 s) raise a finding.
+        $src = 'cim:MSFT_StorageReliabilityCounter'
+        if ($null -ne $r.Temperature) { Add-Fact "disk.temp#$id" ([long]$r.Temperature) 'ok' $src 'send' } else { Add-Fact "disk.temp#$id" $null 'not_set' $src 'send' }
+        if ($null -ne $r.PowerOnHours) { Add-Fact "disk.power_on_hours#$id" ([long]$r.PowerOnHours) 'ok' $src 'send' } else { Add-Fact "disk.power_on_hours#$id" $null 'not_set' $src 'send' }
+        $cor = @($r.ReadErrorsCorrected, $r.WriteErrorsCorrected) | Where-Object { $null -ne $_ }   # sum only what the drive reported
+        if (@($cor).Count -gt 0) {
+          Add-Fact "disk.errors_corrected#$id" ([long](($cor | Measure-Object -Sum).Sum)) 'ok' $src 'send'
+        } else { Add-Fact "disk.errors_corrected#$id" $null 'not_set' $src 'send' }
+        $lat = @($r.ReadLatencyMax, $r.WriteLatencyMax) | Where-Object { $null -ne $_ } | ForEach-Object { [long]$_ } | Sort-Object -Descending | Select-Object -First 1
+        if ($null -ne $lat) { Add-Fact "disk.latency_max_ms#$id" $lat 'ok' $src 'send' } else { Add-Fact "disk.latency_max_ms#$id" $null 'not_set' $src 'send' }
       } catch {
         $st = Get-FailState $_
         Add-Fact "disk.wear#$id" $null $st 'cim:MSFT_StorageReliabilityCounter' 'send'
         Add-Fact "disk.media_errors#$id" $null $st 'cim:MSFT_StorageReliabilityCounter' 'send'
+        foreach ($x in 'temp', 'power_on_hours', 'errors_corrected', 'latency_max_ms') { Add-Fact "disk.$x#$id" $null $st 'cim:MSFT_StorageReliabilityCounter' 'send' }
       }
     }
   } catch { Add-Fact 'disk.health#disk-1' $null (Get-FailState $_) 'cim:MSFT_PhysicalDisk' 'send' }
+}
+
+# Battery wear: what the battery was designed to hold against what it holds now (milliwatt-hours). A PC with no
+# battery has no such records and the facts read "not set". Nothing is written.
+$Collectors['battery'] = {
+  try {
+    $d = @(Get-CimInstance -Namespace 'root/wmi' -ClassName BatteryStaticData) | Select-Object -First 1
+    $f = @(Get-CimInstance -Namespace 'root/wmi' -ClassName BatteryFullChargedCapacity) | Select-Object -First 1
+    if ($null -ne $d -and $null -ne $d.DesignedCapacity) { Add-Fact 'battery.design_capacity' ([long]$d.DesignedCapacity) 'ok' 'cim:BatteryStaticData' 'send' }
+    else { Add-Fact 'battery.design_capacity' $null 'not_set' 'cim:BatteryStaticData' 'send' }
+    if ($null -ne $f -and $null -ne $f.FullChargedCapacity) { Add-Fact 'battery.full_capacity' ([long]$f.FullChargedCapacity) 'ok' 'cim:BatteryFullChargedCapacity' 'send' }
+    else { Add-Fact 'battery.full_capacity' $null 'not_set' 'cim:BatteryFullChargedCapacity' 'send' }
+  } catch {
+    $st = Get-FailState $_
+    Add-Fact 'battery.design_capacity' $null $st 'cim:BatteryStaticData' 'send'
+    Add-Fact 'battery.full_capacity' $null $st 'cim:BatteryFullChargedCapacity' 'send'
+  }
 }
 
 $Collectors['wifi.adapters'] = {
@@ -777,11 +886,14 @@ $status = New-Object Collections.ArrayList
 # The facts each collector is meant to write. A trailing * matches the rest of the name. When a collector
 # fails or times out, these are what was not checked.
 $Owns = @{
-  'system' = @('sys.*')
+  'system' = @('sys.*', 'disk.system_free_gb')
   'logs' = @('log.oldest#*')
-  'crash.events' = @('crash.unclean_restart', 'crash.bugcheck', 'crash.suspected_driver', 'crash.dump_problem', 'hw.thermal_shutdown', 'crash.unexpected_shutdown', 'crash.planned_shutdown', 'crash.dump_setup_failed', 'crash.dump_write_failed', 'hw.whea#*', 'gpu.timeout', 'gpu.driver_event#*', 'app.crash', 'app.hang', 'disk.event#*')
+  'crash.events' = @('crash.unclean_restart', 'crash.bugcheck', 'crash.suspected_driver', 'crash.dump_problem', 'hw.thermal_shutdown', 'crash.unexpected_shutdown', 'crash.planned_shutdown', 'crash.dump_setup_failed', 'crash.dump_write_failed', 'hw.whea#*', 'gpu.timeout', 'gpu.driver_event#*', 'app.crash', 'app.hang', 'disk.event#*', 'update.install_failed')
+  'errors.recurring' = @('errors.recurring')
   'crash.files' = @('crash.dump_count', 'crash.dump#*', 'crash.full_dump_present', 'gpu.live_report_count')
+  'defender' = @('defender.exclusions')
   'crash.config' = @('crash.config.*', 'gpu.config.*', 'driver.verifier.drivers')
+  'battery' = @('battery.*')
   'storage' = @('disk.health#*', 'disk.wear#*', 'disk.media_errors#*')
   'boot' = @('boot.time')
   'wifi.adapters' = @('wifi.adapter_count', 'wifi.adapter.*', 'net.virtual_adapters')
@@ -790,7 +902,20 @@ $Owns = @{
   'net.context' = @('power.*', 'net.dhcp_problem', 'net.dns_timeout', 'svc.start#*', 'wifi.power_plan_saving#*')
 }
 
+$overall = [Diagnostics.Stopwatch]::StartNew()
+$cancelled = $false
 foreach ($id in $Collectors.Keys) {
+  if (-not $cancelled -and $CancelFile -and (Test-Path -LiteralPath $CancelFile)) { $cancelled = $true }
+  if ($cancelled) {
+    [void]$status.Add([ordered]@{ id = $id; state = 'cancelled'; ms = 0; note = 'stopped by the user before it started'; owns = $Owns[$id] })
+    continue
+  }
+  $left = $TotalBudgetSeconds - $overall.Elapsed.TotalSeconds
+  if ($left -lt 2) {
+    # Out of time: not started at all, so everything it owns is "not measured", never "fine".
+    [void]$status.Add([ordered]@{ id = $id; state = 'skipped'; ms = 0; note = 'total time budget used up'; owns = $Owns[$id] })
+    continue
+  }
   # Each collector has its own list, so one that was stopped cannot add facts to a finished report.
   $sink = [Collections.ArrayList]::Synchronized((New-Object Collections.ArrayList))
   $watch = [Diagnostics.Stopwatch]::StartNew()
@@ -802,11 +927,18 @@ foreach ($id in $Collectors.Keys) {
   $ps.Runspace = $rs
   [void]$ps.AddScript($Common.ToString() + "`n" + $Collectors[$id].ToString())
   $run = $ps.BeginInvoke()
-  if ($run.AsyncWaitHandle.WaitOne($CollectorTimeoutSeconds * 1000)) {
+  # Waits in short slices so a cancel is noticed within a fifth of a second.
+  $deadline = [datetime]::UtcNow.AddMilliseconds([int]([Math]::Min($CollectorTimeoutSeconds, $left) * 1000))
+  $finished = $false
+  while (-not $finished -and [datetime]::UtcNow -lt $deadline) {
+    if ($run.AsyncWaitHandle.WaitOne(200)) { $finished = $true }
+    elseif ($CancelFile -and (Test-Path -LiteralPath $CancelFile)) { $cancelled = $true; break }
+  }
+  if ($finished) {
     try { [void]$ps.EndInvoke($run) } catch { $state = 'error'; $note = $_.Exception.GetBaseException().GetType().Name }
     $ps.Dispose(); $rs.Dispose()
   } else {
-    $state = 'timeout'
+    $state = $(if ($cancelled) { 'cancelled' } else { 'timeout' })
     # Not waited for: a stuck driver query may never return.
     [void]$ps.BeginStop($null, $null)
   }
@@ -819,7 +951,7 @@ $report = [ordered]@{
   scan = [ordered]@{
     startedAt = $now.ToString($utc, $inv); finishedAt = [datetime]::UtcNow.ToString($utc, $inv); windowDays = $Days
     utcOffsetMinutes = [int][TimeZoneInfo]::Local.GetUtcOffset($now).TotalMinutes
-    elevated = [bool](Test-Elevated); collectorVersion = $CollectorVersion
+    elevated = [bool](Test-Elevated); collectorVersion = $CollectorVersion; partial = $cancelled
   }
   collectors = $status; facts = $facts; aliases = @{}
 }
@@ -843,4 +975,4 @@ if ($OutFile) {
 }
 
 # A collector that never answered may leave a thread that keeps Windows PowerShell 5.1 from exiting.
-if (@($status | Where-Object { $_.state -eq 'timeout' }).Count -gt 0) { [Console]::Out.Flush(); [Environment]::Exit(0) }
+if (@($status | Where-Object { $_.state -in @('timeout', 'cancelled') }).Count -gt 0) { [Console]::Out.Flush(); [Environment]::Exit(0) }

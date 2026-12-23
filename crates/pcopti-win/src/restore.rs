@@ -66,6 +66,9 @@ pub fn repair() -> Result<(), String> {
 /// call and the previous setting is put back afterwards. The old value is written to a marker file first, so a
 /// killed process cannot leave it at 0: `repair` restores it at the next start.
 pub fn create(description: &str) -> Result<(), String> {
+    if description.trim().is_empty() || description.chars().count() > 100 || description.chars().any(|c| c.is_control()) {
+        return Err("The restore point's name must be 1 to 100 characters on one line.".into());
+    }
     let m = marker();
     pcopti_core::restore_frequency::lift(&mut crate::winreg_impl::WinRegistry, &m)?;
     let script = format!("Checkpoint-Computer -Description {} -RestorePointType MODIFY_SETTINGS -ErrorAction Stop", quote(description));

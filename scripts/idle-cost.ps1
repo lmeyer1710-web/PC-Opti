@@ -15,13 +15,22 @@ param(
 $ErrorActionPreference = 'Stop'
 
 function Get-Family([int]$Root) {
-  $all = @(Get-CimInstance Win32_Process -Property ProcessId, ParentProcessId)
+  $all = @(Get-CimInstance Win32_Process -Property ProcessId, ParentProcessId, CreationDate)
+  $made = @{}
+  foreach ($p in $all) { $made[[int]$p.ProcessId] = $p.CreationDate }
   $ids = New-Object 'System.Collections.Generic.HashSet[int]'
   [void]$ids.Add($Root)
   do {
     $grew = $false
     foreach ($p in $all) {
-      if ($ids.Contains([int]$p.ParentProcessId) -and $ids.Add([int]$p.ProcessId)) { $grew = $true }
+      $parent = [int]$p.ParentProcessId
+      if (-not $ids.Contains($parent) -or $ids.Contains([int]$p.ProcessId)) { continue }
+      # Windows reuses process ids: a process whose recorded parent died and whose id was handed to someone
+      # else points at the wrong tree. A real child is never older than its parent.
+      if ($p.CreationDate -and $made[$parent] -and $p.CreationDate -lt $made[$parent]) { continue }
+      # And nothing that started before the app itself can be part of it.
+      if ($p.CreationDate -and $made[$Root] -and $p.CreationDate -lt $made[$Root]) { continue }
+      [void]$ids.Add([int]$p.ProcessId); $grew = $true
     }
   } while ($grew)
   $ids
@@ -42,12 +51,21 @@ if (-not (Get-Process -Id $RootPid -ErrorAction SilentlyContinue)) { throw "Proc
 Start-Sleep -Seconds $SettleSeconds
 $a = Read-Cost $RootPid
 $clock = [Diagnostics.Stopwatch]::StartNew()
-Start-Sleep -Seconds $MeasureSeconds
-$b = Read-Cost $RootPid
+# Memory is the median of readings taken every 5 s across the window, so one moment when the web view
+# is busy (same code measured 538 MB in one run and 844 MB in another) does not decide the result.
+$memReadings = @($a.MemoryMb)
+$b = $a
+while ($clock.Elapsed.TotalSeconds -lt $MeasureSeconds) {
+  Start-Sleep -Seconds ([math]::Min(5, [math]::Max(1, $MeasureSeconds - [int]$clock.Elapsed.TotalSeconds)))
+  $b = Read-Cost $RootPid
+  $memReadings += $b.MemoryMb
+}
 $elapsedMs = $clock.Elapsed.TotalMilliseconds
 $cpu = [math]::Max(0, ($b.CpuMs - $a.CpuMs) * 100.0 / $elapsedMs)
-$mem = [math]::Max($a.MemoryMb, $b.MemoryMb)
-$line = "Idle cost over $MeasureSeconds s after $SettleSeconds s settling: $($b.Count) processes, $mem MB, $([math]::Round($cpu, 2))% of one core (ceilings $MemoryMb MB, $CpuPercent%)"
+$sorted = @($memReadings | Sort-Object)
+$mem = $sorted[[int][math]::Floor(($sorted.Count - 1) / 2)]
+$peak = $sorted[-1]
+$line = "Idle cost over $MeasureSeconds s after $SettleSeconds s settling: $($b.Count) processes, $mem MB, $([math]::Round($cpu, 2))% of one core (ceilings $MemoryMb MB, $CpuPercent%; median of $($sorted.Count) readings, peak $peak MB)"
 Write-Host $line
 $short = $b.Count -lt 2
 if ($short) { $line += " (WARNING: only $($b.Count) process found, the web view may not have started, so this figure is too low to trust)" }

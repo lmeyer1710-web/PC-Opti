@@ -1,9 +1,16 @@
 import { useState, type ReactNode } from "react"
 import { Alert, Anchor, Button, Collapse, Group, Stack, Table, Text, Title } from "@mantine/core"
+import { isTauri } from "@/lib/api"
+import { IgnoreForm } from "@/components/IgnoreForm"
+import { WrongForm } from "@/components/WrongForm"
+import { IgnoredList } from "@/components/IgnoredList"
+import { CrashCards } from "@/components/CrashCards"
 import { Metric } from "@/components/Metric"
 import { PageHeader } from "@/components/PageHeader"
 import { FindingBadge, OpinionBadge, VerdictBadge } from "@/components/ScanBadges"
 import { ScanRow, type RowModel } from "@/components/ScanRow"
+import { workLines } from "@/lib/showWork"
+import type { CrashGroup } from "@/lib/crashes"
 import type { AutoFixLevel, Opinion, ScanArea, ScanFinding, ScanReport } from "@/lib/scan"
 
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`
@@ -21,7 +28,16 @@ export interface ScanResultsProps {
   onOpenSettings: () => void
   onResume: () => void
   onSaveGood: () => void
-  onCopyReport: () => void
+  onShowReport: () => void
+  /** Opens the fuller report (Markdown or HTML). Only the desktop app can build it, so the browser leaves this out. */
+  onShowFullReport?: () => void
+  /** Crashes grouped by program, from the same scan. */
+  crashes?: CrashGroup[]
+  /** Ignore an open finding with a reason. Only given where the app can save it (the desktop app). */
+  onIgnore?: (id: string, reason: string, revisitOn: string | null) => Promise<void>
+  /** Says a finding was wrong, with a reason. Desktop app only; the browser leaves it out. */
+  onReportWrong?: (id: string, reason: string) => Promise<void>
+  onUnignore?: (id: string) => void
 }
 
 interface Section { name: string; note: string; rows: RowModel[] }
@@ -46,7 +62,13 @@ export function ScanResults(p: ScanResultsProps) {
       : done && c ? `${c.target}: ${c.from} → ${c.to}${restart}` : f.line
     return {
       id: f.id, title: f.title, line, badge: <FindingBadge finding={f} />, why: f.why,
-      parts: [{ head: "What the scan read", items: f.evidence }, ...(f.changes.length ? [{ head: done ? "What changed" : "What the fix changes", items: asOf(f) }] : [])],
+      parts: [{ head: "What the scan read", items: f.evidence }, { head: "How Lathe decided", items: workLines(f.work) }, ...(f.changes.length ? [{ head: done ? "What changed" : "What the fix changes", items: asOf(f) }] : [])],
+      extra: f.state === "open" && (p.onIgnore || p.onReportWrong) ? (
+        <Stack gap="xs">
+          {p.onIgnore && <IgnoreForm title={f.title} onIgnore={(reason, date) => p.onIgnore!(f.id, reason, date)} />}
+          {p.onReportWrong && <WrongForm title={f.title} onReport={(reason) => p.onReportWrong!(f.id, reason)} />}
+        </Stack>
+      ) : undefined,
       selectable: isSel(f), selected: picked.has(f.id), onSelect: () => setPicked((s) => flip(s, f.id)),
       action: done ? { label: "Undo", aria: `Undo: ${f.title}`, onClick: () => p.onUndo(f.id) }
         : f.state === "waiting" ? { label: "Leave as is", aria: `Leave as is: ${f.title}`, onClick: () => p.onUndo(f.id) } : undefined,
@@ -115,6 +137,7 @@ export function ScanResults(p: ScanResultsProps) {
         <Metric value={r.wifiDrops} label="Wi-Fi drops in 7 days" />
         <Metric value={r.blueScreens} label={r.blueScreens == null ? "Blue screens: could not be read" : "Blue screens in 30 days"} />
         <Metric value={r.passed} label="Checks passed" />
+        <Metric value={r.notEvaluated} label="Collected, not evaluated" />
       </Group>
       {healthy && (
         <Stack gap="sm" maw={720}>
@@ -130,6 +153,8 @@ export function ScanResults(p: ScanResultsProps) {
           </Table>
         </Stack>
       ))}
+      {p.onUnignore && <IgnoredList ignored={r.ignored ?? []} reappeared={r.reappeared} onUnignore={p.onUnignore} />}
+      <CrashCards groups={p.crashes ?? []} sample={!isTauri()} />
       <Stack gap="sm">
         {drawers.map((d) => (
           <Stack key={d.id} gap="xs">
@@ -137,7 +162,8 @@ export function ScanResults(p: ScanResultsProps) {
             <Collapse expanded={more.has(d.id)}>{d.body}</Collapse>
           </Stack>
         ))}
-        <Anchor size="sm" component="button" w="fit-content" onClick={p.onCopyReport}>Copy report</Anchor>
+        <Anchor size="sm" component="button" w="fit-content" onClick={p.onShowReport}>Support report</Anchor>
+        {p.onShowFullReport && <Anchor size="sm" component="button" w="fit-content" onClick={p.onShowFullReport}>Full report (Markdown or HTML)</Anchor>}
       </Stack>
     </Stack>
   )
