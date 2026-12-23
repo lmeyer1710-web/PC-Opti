@@ -234,6 +234,17 @@ async fn get_restore_points() -> Result<Vec<RestorePoint>, String> {
     blocking(restore::list).await
 }
 
+/// Is there a recent restore point? Read-only; "unknown" when the list cannot be read. The screen offers
+/// the existing create_restore_point command when `offerCreate` is true.
+#[tauri::command]
+async fn get_restore_check() -> Result<pcopti_core::restore_check::RestoreCheck, String> {
+    blocking(|| {
+        let points: Option<Vec<(String, String)>> = restore::list().ok().map(|v| v.into_iter().map(|p| (p.created, p.description)).collect());
+        Ok(pcopti_core::restore_check::check(points.as_deref(), &pcopti_win::now_local()))
+    })
+    .await
+}
+
 #[tauri::command]
 async fn create_restore_point(description: String) -> Result<(), String> {
     blocking(move || restore::create(&description)).await
@@ -751,9 +762,9 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             saves::saves_status, saves::saves_download, saves::saves_for_game, saves::saves_backup, saves::saves_restore,
-            scan::scan_support_report, scan::scan_report_text, scan::scan_report_save, scan::save_support_report, scan::scan_crash_groups,
+            scan::get_pending_restart, scan::scan_support_report, scan::scan_report_text, scan::scan_report_save, scan::save_support_report, scan::scan_crash_groups,
             get_unlogged_tweak, reset_tweak_to_default,
-            history::get_timeline, history::get_whats_new, history::get_since_fine, history::get_reset_tweaks, history::get_history_snapshots, history::compare_scans, history::mark_fine, history::clear_fine,
+            history::get_timeline, history::data_export_text, history::data_export_save, history::get_whats_new, history::get_since_fine, history::get_reset_tweaks, history::get_history_snapshots, history::compare_scans, history::mark_fine, history::clear_fine,
             app_version,
             get_data_sizes, preview_trim, trim_old_data,
             get_gpu_preferences,
@@ -769,6 +780,7 @@ pub fn run() {
             get_log,
             revert_log_entry,
             get_restore_points,
+            get_restore_check,
             create_restore_point,
             restore_to_point,
             claude_key_status,
