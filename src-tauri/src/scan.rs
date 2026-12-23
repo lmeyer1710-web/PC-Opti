@@ -41,6 +41,10 @@ pub struct Collect {
     report: ScanReportView,
     sent_text: Option<String>,
     claude_status: &'static str,
+    /// Findings the person chose to ignore, with their reasons: listed, never hidden silently.
+    ignored: Vec<scan::IgnoredView>,
+    /// Ignored findings that are back (worse, or the date came), so the screen can say why.
+    reappeared: Vec<scan::ReappearedView>,
     /// Messages about fixes that were tried at the end of the scan (failed, left alone, came back), for a notice.
     fix_notes: Vec<String>,
 }
@@ -91,6 +95,8 @@ pub async fn scan_collect(options: Options) -> Result<Collect, String> {
     let input = scan::build_input(&file, &report, now, &scan::catalog(&steps), &description(&options));
     let sent = (options.ai && key_saved).then(|| input.as_ref().map(|i| i.to_json())).flatten();
     let mut view = scan::view(&file, &report, input.as_ref(), now, sent.clone().unwrap_or_default());
+    // Ignored findings move to their own list, and an ignored finding is never fixed behind the person's back.
+    let applied = ignore_list().apply(&mut view.findings, now);
     let claude_status = if !options.ai { "off" } else if !key_saved { "nokey" } else { "ok" };
     // At "fix automatically" and "fix and tell me after", eligible fixes apply now. At "ask first" and "off"
     // nothing changes until the person presses the button.
@@ -101,7 +107,8 @@ pub async fn scan_collect(options: Options) -> Result<Collect, String> {
         fix_notes.push("This is the first scan on this PC, so nothing was changed. Press Fix to apply what is listed. Later scans follow your Automatic fixes setting.".to_string());
     } else if eligible && fixes::may_apply_by_itself(level(), &record_path()) {
         let f = file.clone();
-        match crate::blocking(move || apply_now(&f, None, true)).await {
+        let shown: Vec<String> = view.findings.iter().filter(|x| x.handling == "auto").map(|x| x.id.clone()).collect();
+        match crate::blocking(move || apply_now(&f, Some(&shown), true)).await {
             Ok(done) => {
                 view.game_running = done.game_running;
                 for r in &done.results {
@@ -115,10 +122,10 @@ pub async fn scan_collect(options: Options) -> Result<Collect, String> {
         }
     }
     // Recorded only now that the scan completed. A failure to save it just means the next scan counts as the first.
-    crate::history::remember_scan(&file);
+    crate::history::remember_scan(&file, &report);
     let _ = fixes::mark_scanned(&record_path());
     *SESSION.lock().unwrap() = Some(Session { file, report, input, now });
-    Ok(Collect { report: view, sent_text: sent, claude_status, fix_notes })
+    Ok(Collect { report: view, sent_text: sent, claude_status, ignored: applied.ignored, reappeared: applied.reappeared, fix_notes })
 }
 
 #[tauri::command]
@@ -137,6 +144,48 @@ pub async fn scan_claude() -> Result<ClaudeAnswer, String> {
         }
         Analysis::NotRun { why, .. } => Ok(ClaudeAnswer { opinions: vec![], claude: "failed", note: Some(why.message().into()) }),
     }
+}
+
+fn ignore_path() -> std::path::PathBuf {
+    crate::journal_path().with_file_name("ignored-findings.json")
+}
+
+fn ignore_list() -> scan::IgnoreList {
+    scan::IgnoreList::parse(&std::fs::read_to_string(ignore_path()).unwrap_or_default())
+}
+
+fn save_ignore_list(l: &scan::IgnoreList) -> Result<(), String> {
+    let path = ignore_path();
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    }
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, l.to_json()).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, path).map_err(|e| e.to_string())
+}
+
+/// Ignores one finding of the last scan, with a reason and an optional date to look again (`YYYY-MM-DD`).
+#[tauri::command]
+pub fn scan_ignore(id: String, reason: String, revisit_on: Option<String>) -> Result<(), String> {
+    let finding = {
+        let s = SESSION.lock().unwrap();
+        let s = s.as_ref().ok_or("There is no scan to ignore a finding from. Run a scan first.")?;
+        scan::view(&s.file, &s.report, s.input.as_ref(), s.now, String::new()).findings.into_iter().find(|f| f.id == id).ok_or("That finding is not in the last scan.")?
+    };
+    let mut list = ignore_list();
+    list.ignore(&finding, &reason, revisit_on.as_deref(), now_secs())?;
+    save_ignore_list(&list)
+}
+
+/// Stops ignoring a finding. Returns whether it was on the list.
+#[tauri::command]
+pub fn scan_unignore(id: String) -> Result<bool, String> {
+    let mut list = ignore_list();
+    let was = list.unignore(&id);
+    if was {
+        save_ignore_list(&list)?;
+    }
+    Ok(was)
 }
 
 /// Stops the collector if a scan is running. Harmless otherwise.
