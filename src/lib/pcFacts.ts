@@ -13,6 +13,8 @@ export interface PageFileView {
   notes: string[]
 }
 export interface VramView { state: "ok" | "close" | "notMeasured"; usedMb: number | null; totalMb: number | null; percent: number | null; note: string }
+/** Graphics memory over the last day, for the whole PC. `rising` is a climb, never a verdict, and no program is named. */
+export interface VramWatchView { state: "notEnough" | "steady" | "rising"; samples: number; hours: number | null; fromMb: number | null; toMb: number | null; note: string }
 export interface RestoreCheckView {
   state: "ready" | "old" | "none" | "unknown"
   newest: string | null
@@ -49,6 +51,7 @@ export const samplePageFile: PageFileView = {
   notes: ["Windows chooses the page file size on every drive."],
 }
 export const sampleVram: VramView = { state: "ok", usedMb: 5120, totalMb: 12288, percent: 42, note: "5.0 of 12.0 GB of graphics memory is in use by all programs together." }
+export const sampleVramWatch: VramWatchView = { state: "steady", samples: 96, hours: 8, fromMb: 4980, toMb: 5120, note: "Graphics memory in use did not climb steadily over the last 8 hours (about 4980 MB at the start, about 5120 MB now)." }
 export const sampleRestoreCheck: RestoreCheckView = {
   state: "ready",
   newest: "2026-12-18 02:10:00",

@@ -50,6 +50,7 @@ pub mod tweaks;
 pub mod updates;
 pub mod wake;
 pub mod vram;
+pub mod vram_watch;
 pub mod upscaler_view;
 pub mod upscalers;
 pub mod watcher;

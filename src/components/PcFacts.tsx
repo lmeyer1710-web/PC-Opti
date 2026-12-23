@@ -2,7 +2,7 @@ import { useEffect, useState, type ReactNode } from "react"
 import { Badge, Button, Stack, Table, Text, Title } from "@mantine/core"
 import { notifications } from "@mantine/notifications"
 import { api, isTauri } from "@/lib/api"
-import { gb, modeText, type FastStartupView, type PageFileView, type RestoreCheckView, type VramView } from "@/lib/pcFacts"
+import { gb, modeText, type FastStartupView, type PageFileView, type RestoreCheckView, type VramView, type VramWatchView } from "@/lib/pcFacts"
 
 interface Row { id: string; label: string; body: ReactNode }
 
@@ -21,11 +21,17 @@ export function PcFacts() {
   const [fast, setFast] = useState<FastStartupView | null>(null)
   const [page, setPage] = useState<PageFileView | null>(null)
   const [vram, setVram] = useState<VramView | null>(null)
+  const [watch, setWatch] = useState<VramWatchView | null>(null)
   const [restore, setRestore] = useState<RestoreCheckView | null>(null)
   const [missed, setMissed] = useState(0)
   useEffect(() => {
     const miss = () => setMissed((n) => n + 1)
+    // One reading now and one every five minutes while this page is open: the history only grows while Lathe is running.
+    const sample = () => load(api.vramWatchSample, setWatch)
+    sample()
+    const timer = window.setInterval(sample, 5 * 60 * 1000)
     load(api.getFastStartup, setFast, miss); load(api.getPageFile, setPage, miss); load(api.getVram, setVram, miss); load(api.getRestoreCheck, setRestore, miss)
+    return () => window.clearInterval(timer)
   }, [])
 
   const makePoint = async () => {
@@ -40,6 +46,7 @@ export function PcFacts() {
     rows.push({ id: "page", label: "Page file", body: lines(`${modeText[page.mode]}. ${gb(page.ramBytes)} of RAM Windows can use.`, used, page.warning, ...page.notes) })
   }
   if (vram) rows.push({ id: "vram", label: "Graphics memory", body: lines(vram.note) })
+  if (watch) rows.push({ id: "vramwatch", label: "Graphics memory, last day", body: lines(watch.note, watch.state === "notEnough" ? "Lathe only records while it is open." : null) })
   if (restore) {
     rows.push({
       id: "restore",

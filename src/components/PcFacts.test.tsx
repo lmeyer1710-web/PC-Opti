@@ -31,4 +31,16 @@ describe("PcFacts", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Create a restore point" }))
     await waitFor(() => expect(make).toHaveBeenCalled())
   })
+  it("shows what the last day of graphics memory readings says without naming a program or calling it a leak", async () => {
+    vi.spyOn(api, "vramWatchSample").mockResolvedValue({ state: "rising", samples: 40, hours: 6, fromMb: 2000, toMb: 3900, note: "Graphics memory in use rose from about 2000 MB to about 3900 MB over 6 hours. This is for the whole PC: Lathe cannot tell which program holds it." })
+    render(<PcFacts />)
+    expect(await screen.findByText("Graphics memory, last day")).toBeTruthy()
+    expect(screen.getByText(/rose from about 2000 MB to about 3900 MB/)).toBeTruthy()
+    expect(document.body.textContent).not.toMatch(/leak|faulty|broken/i)
+  })
+  it("says it only records while open when there are too few readings", async () => {
+    vi.spyOn(api, "vramWatchSample").mockResolvedValue({ state: "notEnough", samples: 2, hours: null, fromMb: null, toMb: null, note: "Not enough readings yet." })
+    render(<PcFacts />)
+    expect(await screen.findByText("Lathe only records while it is open.")).toBeTruthy()
+  })
 })

@@ -475,6 +475,44 @@ async fn get_vram() -> Result<pcopti_core::vram::VramView, String> {
     blocking(pcopti_win::vram::read).await
 }
 
+fn vram_watch_path() -> PathBuf {
+    journal_path().with_file_name("vram-watch.json")
+}
+
+fn vram_watch_lock() -> &'static std::sync::Mutex<()> {
+    static L: std::sync::OnceLock<std::sync::Mutex<()>> = std::sync::OnceLock::new();
+    L.get_or_init(|| std::sync::Mutex::new(()))
+}
+
+fn unix_now() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
+}
+
+/// Takes one system-level graphics memory reading and adds it to the short local history. Nothing leaves the PC and no
+/// program is named. A reading Windows does not give (more than one card, no counter) adds nothing.
+#[tauri::command]
+async fn vram_watch_sample() -> Result<pcopti_core::vram_watch::WatchView, String> {
+    let v = blocking(pcopti_win::vram::read).await?;
+    let _guard = vram_watch_lock().lock().unwrap_or_else(|e| e.into_inner());
+    let path = vram_watch_path();
+    let mut list = pcopti_core::vram_watch::parse(&std::fs::read_to_string(&path).unwrap_or_default());
+    let now = unix_now();
+    if let (Some(used), Some(total)) = (v.used_mb, v.total_mb) {
+        pcopti_core::vram_watch::add(&mut list, pcopti_core::vram_watch::Sample { at: now, used_mb: used, total_mb: total });
+        let text = serde_json::to_string(&list).map_err(|e| e.to_string())?;
+        pcopti_core::atomic::write(&path, text.as_bytes())?;
+    }
+    Ok(pcopti_core::vram_watch::summary(&list, now))
+}
+
+/// What the saved graphics memory readings say: not enough yet, steady, or rising.
+#[tauri::command]
+fn vram_watch_summary() -> pcopti_core::vram_watch::WatchView {
+    let _guard = vram_watch_lock().lock().unwrap_or_else(|e| e.into_inner());
+    let list = pcopti_core::vram_watch::parse(&std::fs::read_to_string(vram_watch_path()).unwrap_or_default());
+    pcopti_core::vram_watch::summary(&list, unix_now())
+}
+
 /// The scanned games, scanning once if that has not happened yet.
 fn games_scanned() -> Result<Vec<FoundGame>, String> {
     if scanned().lock().unwrap_or_else(|e| e.into_inner()).is_none() {
@@ -927,6 +965,8 @@ pub fn run() {
             get_power_plan,
             get_page_file,
             get_vram,
+            vram_watch_sample,
+            vram_watch_summary,
             get_upgrade_backups,
             apply_upgrade,
             get_running_tools,
