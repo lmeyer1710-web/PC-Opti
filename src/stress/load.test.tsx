@@ -55,3 +55,13 @@ describe("load level", () => {
     c.set(99); expect(c.level).toBe(MAX_LEVEL)
   })
 })
+
+describe("debris cap", () => {
+  it("is zero when off, fixed by name, and follows the level on auto", async () => {
+    const { debrisCap, settingsFor } = await import("./load")
+    expect(debrisCap("off", 30)).toBe(0)
+    expect(debrisCap("heavy", 1)).toBe(2500)
+    expect([debrisCap("auto", 10), debrisCap("auto", 11), debrisCap("auto", 21)]).toEqual([300, 1000, 2500])
+    expect(settingsFor(15).debris).toBe(1000)
+  })
+})
