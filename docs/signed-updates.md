@@ -50,3 +50,7 @@ Setup, done by Louis once (it needs his GitHub account, so it cannot be done fro
 3. Send the printed public key to the release engineer, who puts it in `UPDATE_PUBLIC_KEYS` and then updates are verified.
 
 The key must be in place before the release whose installers should be updatable by signature, and `UPDATE_PUBLIC_KEYS` must only be filled in once that release has been signed (older releases have no `.sig` and would be refused).
+
+## latest.json (groundwork)
+
+Each release also carries `latest.json`: version, tag, and for each installer its address, size, SHA-256 and, once the signing key exists, the hex signature (`"signed": true`). Without the key it is unsigned (`"signed": false`, signature `null`). The app does not read it yet; it still uses the GitHub API and the `<installer>.sig` asset. The file adds no trust of its own: the SHA-256 and signature are verified exactly as before.
