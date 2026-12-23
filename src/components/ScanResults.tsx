@@ -6,6 +6,7 @@ import { Metric } from "@/components/Metric"
 import { PageHeader } from "@/components/PageHeader"
 import { FindingBadge, OpinionBadge, VerdictBadge } from "@/components/ScanBadges"
 import { ScanRow, type RowModel } from "@/components/ScanRow"
+import { workLines } from "@/lib/showWork"
 import type { CrashGroup } from "@/lib/crashes"
 import type { AutoFixLevel, Opinion, ScanArea, ScanFinding, ScanReport } from "@/lib/scan"
 
@@ -24,7 +25,7 @@ export interface ScanResultsProps {
   onOpenSettings: () => void
   onResume: () => void
   onSaveGood: () => void
-  onCopyReport: () => void
+  onShowReport: () => void
   /** Crashes grouped by program, from the same scan. */
   crashes?: CrashGroup[]
 }
@@ -51,7 +52,7 @@ export function ScanResults(p: ScanResultsProps) {
       : done && c ? `${c.target}: ${c.from} → ${c.to}${restart}` : f.line
     return {
       id: f.id, title: f.title, line, badge: <FindingBadge finding={f} />, why: f.why,
-      parts: [{ head: "What the scan read", items: f.evidence }, ...(f.changes.length ? [{ head: done ? "What changed" : "What the fix changes", items: asOf(f) }] : [])],
+      parts: [{ head: "What the scan read", items: f.evidence }, { head: "How Lathe decided", items: workLines(f.work) }, ...(f.changes.length ? [{ head: done ? "What changed" : "What the fix changes", items: asOf(f) }] : [])],
       selectable: isSel(f), selected: picked.has(f.id), onSelect: () => setPicked((s) => flip(s, f.id)),
       action: done ? { label: "Undo", aria: `Undo: ${f.title}`, onClick: () => p.onUndo(f.id) }
         : f.state === "waiting" ? { label: "Leave as is", aria: `Leave as is: ${f.title}`, onClick: () => p.onUndo(f.id) } : undefined,
@@ -144,7 +145,7 @@ export function ScanResults(p: ScanResultsProps) {
             <Collapse expanded={more.has(d.id)}>{d.body}</Collapse>
           </Stack>
         ))}
-        <Anchor size="sm" component="button" w="fit-content" onClick={p.onCopyReport}>Copy report</Anchor>
+        <Anchor size="sm" component="button" w="fit-content" onClick={p.onShowReport}>Support report</Anchor>
       </Stack>
     </Stack>
   )

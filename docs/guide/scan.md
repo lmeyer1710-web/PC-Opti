@@ -1,6 +1,6 @@
 # Full scan
 
-The full scan looks for what is behind crashes, Wi-Fi drops and wrong settings. **The scan itself only reads.** Reading changes no setting, service, driver, log or registry value. Since the next release (not in 0.8.5), it can also fix a short list of wrong settings afterwards. See "Automatic fixes" below; you choose how much it does by itself.
+The full scan looks for what is behind crashes, Wi-Fi drops and wrong settings. **The scan itself only reads.** Reading changes no setting, service, driver, log or registry value. Since 0.9.0 it can also fix a short list of wrong settings afterwards. See "Automatic fixes" below; you choose how much it does by itself.
 
 Open it from **Health check > Full scan**. (The quick check on the same screen is a shorter look at the usual suspects: refresh rate, Resizable BAR, drivers, RAM speed, game drive, startup load.)
 

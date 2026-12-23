@@ -33,11 +33,13 @@ A small voxel city used as a GPU load test for the fan test. See [Block City](bl
 ### Desk sonar
 Uses a tone above most people's hearing from your speaker and the microphone to notice movement near the desk. See [Desk sonar](desk-sonar.md). Limits: depends on speaker, mic and room; pets can hear the tone; headphones don't work; a still person can look like an empty room.
 
+### Mouse test (0.9.3)
+In the Check group. Shows your mouse's real report rate, jitter and late reports. Indicative only: Windows may batch reports at very high rates. A preview, not tried on a range of mice.
+
 ## Planned (nothing to try yet)
 
 These are approved ideas, in the order the team plans to build them. None of them is in a release, and each will get its own page when it lands.
 
-- **Mouse report-rate tester:** your mouse's real report rate and the gaps between reports. Indicative only: Windows may batch reports at very high rates.
 - **Monitor "why can't I pick 144 Hz":** reads the monitor's own capability data and gives hints (cable, dock, KVM). It never edits it.
 - **Who woke my PC:** reads Windows' wake records and gives a plain guess, labelled as a guess.
 - **Bluetooth nearby (your own devices):** signal strength of paired devices. Coarse; not distance.

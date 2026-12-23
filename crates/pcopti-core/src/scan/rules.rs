@@ -49,9 +49,28 @@ pub fn evaluate_touching(file: &FactFile, now: Time) -> (Report, Vec<String>) {
     let f = Facts::new(file, now);
     let mut findings = Vec::new();
     for rule in [
-        crash_bugcheck, crash_power_loss, crash_freeze, crash_no_evidence, hw_whea_fatal, hw_whea_corrected, gpu_hang,
-        gpu_tdr_override, gpu_throttle, wifi_driver_drops, wifi_after_sleep, wifi_power_saving, wifi_new_driver, net_upstream_down, svc_disabled,
-        boot_nondefault, driver_verifier_on, disk_errors, disk_health, boot_slower, self_tweak_suspect,
+        crash_bugcheck,
+        crash_power_loss,
+        crash_freeze,
+        crash_no_evidence,
+        hw_whea_fatal,
+        hw_whea_corrected,
+        gpu_hang,
+        gpu_tdr_override,
+        gpu_throttle,
+        wifi_driver_drops,
+        wifi_after_sleep,
+        wifi_power_saving,
+        wifi_new_driver,
+        net_upstream_down,
+        svc_disabled,
+        boot_nondefault,
+        driver_verifier_on,
+        disk_errors,
+        disk_health,
+        boot_slower,
+        battery_worn,
+        self_tweak_suspect,
     ] {
         if let Some(x) = rule(&f) {
             findings.push(x);
@@ -355,6 +374,18 @@ fn disk_health(f: &Facts) -> Option<Finding> {
     ev.sort();
     if ev.is_empty() { None } else { finding("disk.health", ev) }
 }
+
+/// A laptop battery that now holds under 70% of the charge it was designed for. Both readings must be sane:
+/// a zero, or a full charge above the design, is a failed read and says nothing. A battery's wear is normal
+/// ageing, so this is information and never a fault.
+fn battery_worn(f: &Facts) -> Option<Finding> {
+    let (design, full) = (f.number("battery.design_capacity")?, f.number("battery.full_capacity")?);
+    if design <= 0 || full <= 0 || full > design {
+        return None;
+    }
+    if full * 10 < design * 7 { finding("battery.worn", vec!["battery.design_capacity".into(), "battery.full_capacity".into()]) } else { None }
+}
+
 
 /// The first failure came within 72 hours after a change PC-Opti made. This is a flag to look, not a verdict.
 fn self_tweak_suspect(f: &Facts) -> Option<Finding> {
