@@ -144,8 +144,11 @@ pub async fn scan_collect(options: Options) -> Result<Collect, String> {
         }
     }
     // Recorded only now that the scan completed. A failure to save it just means the next scan counts as the first.
-    crate::history::remember_scan(&file, &report);
-    let _ = fixes::mark_scanned(&record_path());
+    // A scan that was stopped part-way is shown but never remembered: later scans must not be compared with it.
+    if !file.scan.partial {
+        crate::history::remember_scan(&file, &report);
+        let _ = fixes::mark_scanned(&record_path());
+    }
     *SESSION.lock().unwrap() = Some(Session { file, report, input, now });
     Ok(Collect { report: view, sent_text: sent, claude_status, ignored: applied.ignored, reappeared: applied.reappeared, fix_notes })
 }
@@ -316,6 +319,10 @@ fn describe(o: &Outcome) -> String {
 /// journal-first writing and read-back all happen in `scan::apply::run`.
 fn apply_now(file: &FactFile, only: Option<&[String]>, automatic: bool) -> Result<ApplyDone, String> {
     let _guard = crate::WRITE_LOCK.lock().map_err(|_| "Another change is running".to_string())?;
+    // A scan that was stopped part-way proves too little to change anything on.
+    if file.scan.partial {
+        return Ok(ApplyDone { results: vec![], game_running: false });
+    }
     let report = scan::evaluate(file, now_secs());
     let fix_ids: Vec<String> = report
         .automatic_fixes
