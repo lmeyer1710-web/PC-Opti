@@ -26,7 +26,7 @@ export interface ScanResultsProps {
   onOpenSettings: () => void
   onResume: () => void
   onSaveGood: () => void
-  onCopyReport: () => void
+  onShowReport: () => void
   /** Crashes grouped by program, from the same scan. */
   crashes?: CrashGroup[]
   /** Ignore an open finding with a reason. Only given where the app can save it (the desktop app). */
@@ -151,7 +151,7 @@ export function ScanResults(p: ScanResultsProps) {
             <Collapse expanded={more.has(d.id)}>{d.body}</Collapse>
           </Stack>
         ))}
-        <Anchor size="sm" component="button" w="fit-content" onClick={p.onCopyReport}>Copy report</Anchor>
+        <Anchor size="sm" component="button" w="fit-content" onClick={p.onShowReport}>Support report</Anchor>
       </Stack>
     </Stack>
   )
