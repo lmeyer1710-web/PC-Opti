@@ -4,9 +4,15 @@ name: Windows installer
 # Windows machine and checks the installed app starts and stays running. The installers
 # are kept as workflow artifacts, so a build can be checked before a release is published.
 on:
+  # Branches get their run from the pull request. A push trigger on every branch ran each push twice (once as
+  # "push", once as "pull_request"), which doubled the load on the runners.
   push:
+    branches: [main, 'release/**']
     paths-ignore: &docs ['**.md', 'docs/**', 'packaging/**', 'LICENSE', 'screenshots/**']
+  # Draft PRs skip the installer build; it runs when a PR is marked ready for review, or when the PR carries the
+  # "installer" label, and always on main and release branches.
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, labeled]
     paths-ignore: *docs
 
 permissions:
@@ -19,6 +25,7 @@ concurrency:
 
 jobs:
   build-and-smoke-test:
+    if: (github.event_name != 'pull_request' || github.event.pull_request.draft == false || contains(github.event.pull_request.labels.*.name, 'installer')) && !(github.event.action == 'labeled' && github.event.label.name != 'installer')
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4

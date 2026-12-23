@@ -144,9 +144,13 @@ pub async fn scan_collect(options: Options) -> Result<Collect, String> {
         }
     }
     // Recorded only now that the scan completed. A failure to save it just means the next scan counts as the first.
-    // A scan that was stopped part-way is shown but never remembered: later scans must not be compared with it.
+    // A scan that was stopped part-way is shown but never remembered: later scans must not be compared with it,
+    // and it must not raise or clear alerts either.
     if !file.scan.partial {
         crate::history::remember_scan(&file, &report);
+        if let Some(note) = crate::alerts::sync_from_scan(&view.findings, &report, &file) {
+            fix_notes.push(note);
+        }
         let _ = fixes::mark_scanned(&record_path());
     }
     *SESSION.lock().unwrap() = Some(Session { file, report, input, now });
@@ -556,6 +560,33 @@ pub async fn scan_crash_groups() -> Result<Vec<CrashGroupView>, String> {
             exception_note: Some(g.exception_text).filter(|t| !t.is_empty()),
             driver_resets: g.near_gpu_reset,
         })
+        .collect())
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProblemDayView {
+    day: String,
+    program: String,
+    is_game: bool,
+    crashes: usize,
+    hangs: usize,
+}
+
+/// Program crashes and hangs of the last 30 days from the last scan, counted per program per day, newest day first.
+/// Counts only: no module, no cause, no advice.
+#[tauri::command]
+pub async fn scan_crash_timeline() -> Result<Vec<ProblemDayView>, String> {
+    let (file, now) = {
+        let s = SESSION.lock().unwrap();
+        let s = s.as_ref().ok_or("There is no scan to explain. Run a scan first.")?;
+        (s.file.clone(), s.now)
+    };
+    let games: Vec<String> = crate::blocking(|| Ok(pcopti_win::games::scan().unwrap_or_default())).await?.into_iter().map(|g| g.exe).filter(|e| !e.is_empty()).collect();
+    let facts = scan::Facts::new(&file, now);
+    Ok(scan::app_problem_timeline(&facts, 30, &games)
+        .into_iter()
+        .map(|d| ProblemDayView { day: d.day, program: d.app, is_game: d.is_game, crashes: d.crashes, hangs: d.hangs })
         .collect())
 }
 
