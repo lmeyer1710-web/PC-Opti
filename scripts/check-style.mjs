@@ -48,6 +48,7 @@ async function reach(name) {
     await page.waitForTimeout(400)
     // Back to a PC that has scanned before, for the states that follow (a same-page navigation would not run the init script).
     await page.evaluate(() => { window.sessionStorage.removeItem("keepFirstScanPage"); window.localStorage.setItem("pcopti.firstScanStarted", "yes") })
+    await page.reload(); await page.waitForTimeout(500)
     return
   }
   if (name === "scan: options") { await page.goto(`${base}/#/health`); await page.waitForTimeout(700); await page.getByRole("button", { name: "Full scan", exact: true }).click(); await page.waitForTimeout(400); return }
