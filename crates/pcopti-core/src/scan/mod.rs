@@ -22,6 +22,7 @@ mod severity;
 mod self_test;
 mod report_export;
 mod ignore;
+mod fixture_tool;
 mod feedback;
 mod support;
 mod view;
@@ -41,9 +42,9 @@ pub use rules::{evaluate, evaluate_touching, Finding, Report};
 pub use self_test::{summarize as self_test, SelfTest, SelfTestStep};
 pub use report_export::{html as report_html, markdown as report_markdown};
 pub use ignore::{Applied, IgnoreList, Ignored, IgnoredView, ReappearedView};
+pub use fixture_tool::{make_fixture, Fixture};
+pub use support::{clean as redact_text, redact, redact_with, support_report};
 pub use feedback::{Entry as FeedbackEntry, Feedback};
-pub use support::{redact, redact_with, support_report};
-pub use support::clean as redact_text;
 
 #[cfg(test)]
 mod boundary;
