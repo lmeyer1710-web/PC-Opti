@@ -173,7 +173,7 @@ mod tests {
     use super::*;
 
     fn finding(id: &str, severity: &'static str, evidence: usize) -> FindingView {
-        FindingView { id: id.into(), area: "Network", severity, title: "A finding", line: "l", why: "w", evidence: (0..evidence).map(|i| format!("e{i}")).collect(), handling: "manual", state: "open", changes: vec![], restart: false, work: crate::scan::view::WorkView { rule: id.into(), trigger: "", facts: vec![] } }
+        FindingView { id: id.into(), area: "Network", severity, title: "A finding", line: "l", why: "w", evidence: (0..evidence).map(|i| format!("e{i}")).collect(), handling: "manual", state: "open", changes: vec![], restart: false, work: crate::scan::view::WorkView { rule: id.into(), trigger: "", evidence_tier: "", facts: vec![] } }
     }
 
     const NOW: Time = 1_797_000_000; // 2026-12-11 or so; only relative dates matter
