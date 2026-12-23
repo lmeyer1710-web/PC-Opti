@@ -54,14 +54,8 @@ fn saved() -> &'static Mutex<Saved> {
 
 fn save(st: &UpdateState) {
     let path = state_path();
-    if let Some(dir) = path.parent() {
-        let _ = std::fs::create_dir_all(dir);
-    }
     if let Ok(text) = serde_json::to_string_pretty(st) {
-        let tmp = path.with_extension("json.tmp");
-        if std::fs::write(&tmp, text).is_ok() {
-            let _ = std::fs::rename(&tmp, path);
-        }
+        let _ = pcopti_core::atomic::write(&path, text.as_bytes());
     }
 }
 

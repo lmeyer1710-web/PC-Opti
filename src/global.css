@@ -1,2 +1,5 @@
 /* The only global CSS: tabular figures so numbers line up as they update. */
 body { font-variant-numeric: tabular-nums; }
+
+/* The mouse test box: crosshair, and no touch scrolling so the pointer events keep coming. */
+.mouse-pad { cursor: crosshair; touch-action: none; place-items: center; }
