@@ -175,6 +175,8 @@ fn finding_text(rule: &str) -> (&'static str, &'static str) {
         "driver.verifier-on" => ("notice", "Driver Verifier is checking one or more drivers."),
         "game.anticheat" => ("notice", "Secure Boot is off or the TPM is missing or older than 2.0, which some online games' anti-cheat requires."),
         "disk.errors" => ("warning", "The drive reported three or more retries in a week."),
+        "memory.low-virtual" => ("notice", "Windows logged a low virtual memory condition in the last 30 days."),
+        "memory.low-virtual-repeated" => ("warning", "Windows logged a low virtual memory condition three or more times in the last 30 days."),
         "defender.game-exclusions" => ("notice", "Windows Security has one or more game library folders on its exclusion list."),
         "battery.worn" => ("notice", "The battery's full charge is under 70% of its design capacity."),
         "disk.health" => ("warning", "A drive reports a Warning or Unhealthy status, uncorrected errors, or 90% or more of its rated endurance used."),

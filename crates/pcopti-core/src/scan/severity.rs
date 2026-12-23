@@ -32,6 +32,8 @@ pub const TABLE: &[(&str, &str, &str)] = &[
     ("game.anticheat", "warn", "Secure Boot is off, or there is no TPM 2.0; some newer online games check for both; a setting, never a fault"),
     ("display.refresh-below-max", "info", "Windows lists a higher refresh rate for the screen at the same size than the one set; a setting, not a fault"),
     ("update.repeated-failure", "info", "Three or more failed update installs in 14 days; the source is a weak archive page, so info only"),
+    ("memory.low-virtual", "info", "Windows logged one or two low virtual memory events in 30 days; a note, not a fault"),
+    ("memory.low-virtual-repeated", "warn", "Windows logged low virtual memory three or more times in 30 days; a trend"),
     ("defender.game-exclusions", "info", "Windows Security skips a game library folder; it is not scanned, which may be on purpose"),
 ];
 
