@@ -128,6 +128,41 @@ pub fn app_crash_groups(f: &Facts, days: i64, games: &[String]) -> Vec<CrashGrou
     out
 }
 
+/// One program on one day: how many crashes and hangs Windows logged. Counts only; no verdict.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProblemDay {
+    /// The day in UTC, `YYYY-MM-DD`.
+    pub day: String,
+    pub app: String,
+    pub is_game: bool,
+    pub crashes: usize,
+    pub hangs: usize,
+}
+
+/// Program crashes (Application Error 1000) and hangs (Application Hang 1002) of the last `days` days, counted per
+/// program per day, newest day first and games first within a day. This is a timeline of what Windows logged, and
+/// never says why: it adds no module notes and no cause.
+pub fn app_problem_timeline(f: &Facts, days: i64, games: &[String]) -> Vec<ProblemDay> {
+    let mut by: BTreeMap<(String, String), ProblemDay> = BTreeMap::new();
+    for (id, hang) in [("app.crash", false), ("app.hang", true)] {
+        for r in f.records(id, days) {
+            let Some(app) = r.data.get("App").map(|a| a.trim().to_string()).filter(|a| !a.is_empty()) else { continue };
+            let day: String = super::fmt_time(r.at).chars().take(10).collect();
+            let d = by.entry((day.clone(), app.to_ascii_lowercase())).or_insert_with(|| ProblemDay {
+                day,
+                is_game: games.iter().any(|x| x.eq_ignore_ascii_case(&app)),
+                app: app.clone(),
+                crashes: 0,
+                hangs: 0,
+            });
+            if hang { d.hangs += 1 } else { d.crashes += 1 }
+        }
+    }
+    let mut out: Vec<ProblemDay> = by.into_values().collect();
+    out.sort_by(|a, b| b.day.cmp(&a.day).then(b.is_game.cmp(&a.is_game)).then(a.app.cmp(&b.app)));
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -214,5 +249,26 @@ mod tests {
             let t = kind_of_module("game.exe", m).to_lowercase();
             assert!(!t.contains("caused by") && !t.contains("is the cause") && !t.contains("will fix"), "{m}: {t}");
         }
+    }
+
+    #[test]
+    fn the_timeline_counts_crashes_and_hangs_per_program_per_day_without_a_cause() {
+        let crash = |at: &str, app: &str| format!(r#"{{"at":"{at}","eventId":1000,"data":{{"App":"{app}","Module":"x.dll"}}}}"#);
+        let hang = |at: &str, app: &str| format!(r#"{{"at":"{at}","eventId":1002,"data":{{"App":"{app}"}}}}"#);
+        let file: FactFile = serde_json::from_str(&format!(
+            r#"{{"format":"pcopti.facts","version":1,"facts":[
+              {{"id":"app.crash","value":{{"count":0,"truncated":false,"records":[{},{},{},{}]}},"state":"ok"}},
+              {{"id":"app.hang","value":{{"count":0,"truncated":false,"records":[{},{}]}},"state":"ok"}}]}}"#,
+            crash("2026-12-21T20:00:00Z", "Game.exe"), crash("2026-12-21T21:00:00Z", "game.exe"), crash("2026-12-21T09:00:00Z", "tool.exe"),
+            crash("2026-10-01T09:00:00Z", "game.exe"),
+            hang("2026-12-21T22:00:00Z", "game.exe"), hang("2026-12-20T22:00:00Z", "game.exe"),
+        ))
+        .unwrap();
+        let now = parse_time("2026-12-22T12:00:00Z").unwrap();
+        let t = app_problem_timeline(&Facts::new(&file, now), 30, &["game.exe".to_string()]);
+        assert_eq!(t.len(), 3, "the October crash is outside 30 days");
+        assert_eq!((t[0].day.as_str(), t[0].app.as_str(), t[0].crashes, t[0].hangs, t[0].is_game), ("2026-12-21", "Game.exe", 2, 1, true));
+        assert_eq!((t[1].app.as_str(), t[1].crashes, t[1].hangs, t[1].is_game), ("tool.exe", 1, 0, false));
+        assert_eq!((t[2].day.as_str(), t[2].crashes, t[2].hangs), ("2026-12-20", 0, 1));
     }
 }
