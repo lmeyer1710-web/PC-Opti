@@ -14,6 +14,9 @@
 //!   as on only when advanced colour is on and wide colour is not what is being enforced. Newer Windows 11
 //!   builds have a second, more exact query; this reader does not use it yet.
 //! - A monitor the driver does not describe has no refresh rate: that is `None`, never 0.
+//! - The highest rate is read from the modes Windows lists for the monitor (the same list as Settings > Display >
+//!   Advanced display), at the size the monitor runs now. It is what the driver and the monitor report, not a
+//!   promise that a cable or a port can carry it.
 
 use serde_json::{json, Value};
 
@@ -33,6 +36,10 @@ pub struct Monitor {
     pub height: u32,
     /// Refresh rate in thousandths of a hertz (143 981 = 143.981 Hz), if the driver reports one.
     pub refresh_millihz: Option<u32>,
+    /// The highest refresh rate (thousandths of a hertz) Windows lists for this monitor at the size it is running
+    /// now, if it could be read. Lower sizes can list higher rates; those are not counted, so the two numbers
+    /// can be compared.
+    pub max_refresh_millihz: Option<u32>,
     pub hdr: Hdr,
     /// Windows' device path for the monitor, kept only so its EDID can be found. Never put in a fact.
     pub device_path: String,
@@ -109,6 +116,10 @@ pub fn facts(monitors: &[Monitor], now: &str) -> Vec<Value> {
                 Value::Null,
                 "not_set",
             )),
+        }
+        match m.max_refresh_millihz {
+            Some(r) => out.push(fact(format!("display.max_refresh_millihz#display-{n}"), json!(r), "ok")),
+            None => out.push(fact(format!("display.max_refresh_millihz#display-{n}"), Value::Null, "not_set")),
         }
         let hdr = format!("display.hdr#display-{n}");
         out.push(match m.hdr {
@@ -194,9 +205,38 @@ mod imp {
             width: src.width,
             height: src.height,
             refresh_millihz: refresh_millihz(r.Numerator, r.Denominator),
+            max_refresh_millihz: max_refresh_millihz(p, src.width, src.height),
             hdr: hdr_of(p),
             device_path: device_path_of(p).unwrap_or_default(),
         })
+    }
+
+    /// The highest refresh rate Windows lists for this monitor at `width` x `height`. `None` if the list cannot be read.
+    fn max_refresh_millihz(p: &DISPLAYCONFIG_PATH_INFO, width: u32, height: u32) -> Option<u32> {
+        use windows_sys::Win32::Graphics::Gdi::{EnumDisplaySettingsW, DEVMODEW};
+        // The display's Windows name (`\\.\DISPLAY1`) comes from the source of this path.
+        let mut name: DISPLAYCONFIG_SOURCE_DEVICE_NAME = unsafe { std::mem::zeroed() };
+        name.header.r#type = DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME;
+        name.header.size = size_of::<DISPLAYCONFIG_SOURCE_DEVICE_NAME>() as u32;
+        name.header.adapterId = p.sourceInfo.adapterId;
+        name.header.id = p.sourceInfo.id;
+        if unsafe { DisplayConfigGetDeviceInfo(&mut name.header) } != 0 {
+            return None;
+        }
+        // Without the "raw modes" flag, only modes this display supports are listed.
+        let mut best: Option<u32> = None;
+        for i in 0..4096u32 {
+            let mut dm: DEVMODEW = unsafe { std::mem::zeroed() };
+            dm.dmSize = size_of::<DEVMODEW>() as u16;
+            if unsafe { EnumDisplaySettingsW(name.viewGdiDeviceName.as_ptr(), i, &mut dm) } == 0 {
+                break;
+            }
+            // 0 and 1 mean "the hardware default"; not a rate.
+            if dm.dmPelsWidth == width && dm.dmPelsHeight == height && dm.dmDisplayFrequency > 1 {
+                best = best.max(Some(dm.dmDisplayFrequency));
+            }
+        }
+        best.map(|hz| hz.saturating_mul(1000))
     }
 
     fn hdr_of(p: &DISPLAYCONFIG_PATH_INFO) -> Hdr {
@@ -319,6 +359,7 @@ mod tests {
             width: w,
             height: h,
             refresh_millihz: r,
+            max_refresh_millihz: r.map(|v| v.div_ceil(1000) * 1000),
             hdr,
             device_path: r"\\?\DISPLAY#GSM5B09#5&2b8e6a8&0&UID4352#{e6f07b5f}".into(),
         }
@@ -370,6 +411,9 @@ mod tests {
         assert_eq!(by("display.width#display-1")["value"], 2560);
         assert_eq!(by("display.refresh_millihz#display-1")["value"], 143981);
         assert_eq!(by("display.hdr#display-1")["value"], "on");
+        assert_eq!(by("display.max_refresh_millihz#display-1")["value"], 144000);
+        assert_eq!(by("display.max_refresh_millihz#display-2")["state"], "not_set");
+        assert!(by("display.max_refresh_millihz#display-2")["value"].is_null());
         assert_eq!(by("display.refresh_millihz#display-2")["state"], "not_set");
         assert!(by("display.refresh_millihz#display-2")["value"].is_null());
         assert_eq!(by("display.hdr#display-2")["state"], "unsupported");
@@ -392,6 +436,7 @@ mod tests {
             width: 1920,
             height: 1080,
             refresh_millihz: Some(60_000),
+            max_refresh_millihz: None,
             hdr: Hdr::Off,
             device_path: "x".into(),
         };
@@ -409,6 +454,7 @@ mod tests {
             width: 1920,
             height: 1080,
             refresh_millihz: None,
+            max_refresh_millihz: None,
             hdr: Hdr::Unknown,
             device_path: "x".into(),
         };
