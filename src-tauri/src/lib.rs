@@ -2,10 +2,11 @@
 // change journal and revert; tested everywhere) and pcopti-win (the real registry, PowerShell
 // queries, restore points and health checks). This file only exposes them to the UI.
 
+mod bench;
 mod game_tools;
 mod history;
-mod tray;
 mod saves;
+mod tray;
 mod scan;
 use pcopti_core::games::{self, FoundGame};
 use pcopti_core::journal::{self, Journal};
@@ -40,6 +41,32 @@ fn app_version() -> String {
 }
 
 #[tauri::command]
+async fn get_self_check() -> Result<Vec<pcopti_core::self_check::Row>, String> {
+    blocking(|| {
+        use pcopti_core::self_check::{compose, Backup, Inputs};
+        let dir = journal_path().parent().map(|p| p.to_path_buf());
+        let data_file_sizes = dir
+            .and_then(|d| std::fs::read_dir(d).ok())
+            .map(|rd| rd.flatten().filter_map(|e| e.metadata().ok()).filter(|m| m.is_file()).map(|m| m.len()).collect())
+            .unwrap_or_default();
+        let fan_service_installed = std::env::var_os("ProgramFiles")
+            .map(|p| std::path::PathBuf::from(p).join("PC-Opti").join("fan-service").is_dir())
+            .unwrap_or(false);
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+        Ok(compose(&Inputs {
+            version: env!("CARGO_PKG_VERSION").to_string(),
+            data_file_sizes,
+            elevated: winreg_impl::is_elevated(),
+            fan_service_installed,
+            backup: Backup::NotAvailable,
+            last_update_check: updater::last_checked_at(),
+            now,
+        }))
+    })
+    .await
+}
+
+#[tauri::command]
 fn is_elevated() -> bool {
     winreg_impl::is_elevated()
 }
@@ -61,6 +88,30 @@ async fn get_health() -> Result<Vec<Finding>, String> {
 #[tauri::command]
 async fn get_startup_items() -> Result<pcopti_core::startup::StartupList, String> {
     blocking(|| Ok(pcopti_win::startup::list())).await
+}
+
+/// Switches one startup program on or off, the way Task Manager does, and records it in the change log.
+/// The list is read again here, so only an entry that exists right now, and is not protected, can change.
+#[tauri::command]
+async fn set_startup_item(id: String, enabled: bool) -> Result<bool, String> {
+    blocking(move || {
+        let _guard = WRITE_LOCK.lock().map_err(|_| "Another change is running".to_string())?;
+        let item = pcopti_win::startup::list().items.into_iter().find(|i| i.id == id).ok_or("That program is no longer in the startup list.")?;
+        let path = journal_path();
+        let mut j = Journal::try_load(&path)?;
+        let mut reg = WinRegistry;
+        if j.settle(&reg)? {
+            j.save(&path)?;
+        }
+        // Windows FILETIME: 100 ns ticks since 1601.
+        let filetime = (std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs()) + 11_644_473_600) * 10_000_000;
+        let result = pcopti_core::startup::switch(&mut reg, &mut j, &item, enabled, winreg_impl::is_elevated(), &pcopti_win::now_local(), filetime, &mut |j| j.save(&path));
+        let saved = j.save(&path);
+        let changed = result?;
+        saved?;
+        Ok(changed)
+    })
+    .await
 }
 
 #[derive(Serialize)]
@@ -179,7 +230,10 @@ async fn get_log() -> Result<Vec<LogRow>, String> {
             .iter()
             // A change still being written has not happened yet.
             .filter(|e| !e.pending)
-            .map(|e| LogRow { id: e.id.clone(), time: e.time.clone(), area: "registry", target: e.target(), from: e.before_text(), to: e.after.to_string(), reverted: e.reverted })
+            .map(|e| match pcopti_core::startup::describe(e) {
+                Some((target, from, to)) => LogRow { id: e.id.clone(), time: e.time.clone(), area: "startup", target, from, to, reverted: e.reverted },
+                None => LogRow { id: e.id.clone(), time: e.time.clone(), area: "registry", target: e.target(), from: e.before_text(), to: e.after.to_string(), reverted: e.reverted },
+            })
             .collect())
     })
     .await
@@ -205,6 +259,17 @@ async fn revert_log_entry(id: String) -> Result<(), String> {
 #[tauri::command]
 async fn get_restore_points() -> Result<Vec<RestorePoint>, String> {
     blocking(restore::list).await
+}
+
+/// Is there a recent restore point? Read-only; "unknown" when the list cannot be read. The screen offers
+/// the existing create_restore_point command when `offerCreate` is true.
+#[tauri::command]
+async fn get_restore_check() -> Result<pcopti_core::restore_check::RestoreCheck, String> {
+    blocking(|| {
+        let points: Option<Vec<(String, String)>> = restore::list().ok().map(|v| v.into_iter().map(|p| (p.created, p.description)).collect());
+        Ok(pcopti_core::restore_check::check(points.as_deref(), &pcopti_win::now_local()))
+    })
+    .await
 }
 
 #[tauri::command]
@@ -322,6 +387,12 @@ async fn scan_games() -> Result<Vec<FoundGame>, String> {
 #[tauri::command]
 async fn get_power_plan() -> Result<pcopti_core::power_plan::PowerPlanView, String> {
     blocking(pcopti_win::power_plan::read).await
+}
+
+/// RAM, page file setting and commit use. Read-only: Lathe never resizes the page file.
+#[tauri::command]
+async fn get_page_file() -> Result<pcopti_core::pagefile::PageFileView, String> {
+    blocking(pcopti_win::pagefile::read).await
 }
 
 /// How full the graphics card's memory is across the whole PC. Read-only; never one program's counter.
@@ -660,6 +731,15 @@ async fn get_telemetry() -> Result<Option<serde_json::Value>, String> {
     blocking(pcopti_win::telemetry::latest).await
 }
 
+/// Startup measurement for CI: when the environment variable LATHE_STARTUP_REPORT names a file, the first
+/// paint writes the page's own timing there. Without the variable (every real run) it does nothing at all.
+#[tauri::command]
+fn startup_mark(ms: f64) {
+    if let Some(path) = std::env::var_os("LATHE_STARTUP_REPORT") {
+        let _ = std::fs::write(path, format!("{:.0}", ms));
+    }
+}
+
 /// What Lathe itself costs right now: its own process and the web view processes it started. The
 /// CPU figure is the share of one core since the previous call, so Settings asks every few seconds.
 #[tauri::command]
@@ -708,24 +788,28 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            bench::bench_run, bench::bench_list, bench::bench_abort,
             saves::saves_status, saves::saves_download, saves::saves_for_game, saves::saves_backup, saves::saves_restore,
-            scan::scan_support_report, scan::scan_report_text, scan::scan_report_save, scan::save_support_report, scan::scan_crash_groups,
+            scan::scan_self_test,
+            scan::get_pending_restart, scan::scan_support_report, scan::scan_report_text, scan::scan_report_save, scan::save_support_report, scan::scan_crash_groups,
             get_unlogged_tweak, reset_tweak_to_default,
-            history::get_timeline, history::get_whats_new, history::get_since_fine, history::get_reset_tweaks, history::get_history_snapshots, history::compare_scans, history::mark_fine, history::clear_fine,
+            history::get_timeline, history::data_export_text, history::data_export_save, history::get_whats_new, history::get_since_fine, history::get_reset_tweaks, history::get_history_snapshots, history::compare_scans, history::mark_fine, history::clear_fine,
             app_version,
             get_data_sizes, preview_trim, trim_old_data,
             get_gpu_preferences,
             tray::get_tray_enabled, tray::set_tray_enabled, tray::set_tray_status,
-            is_elevated,
+            is_elevated, get_self_check,
             get_system_info,
             get_health,
             get_startup_items,
+            set_startup_item,
             get_registry_tweaks,
             apply_registry_tweaks,
             revert_registry_tweak,
             get_log,
             revert_log_entry,
             get_restore_points,
+            get_restore_check,
             create_restore_point,
             restore_to_point,
             claude_key_status,
@@ -739,6 +823,9 @@ pub fn run() {
             scan::scan_apply_fixes,
             scan::scan_undo_fix,
             scan::scan_left_alone,
+            scan::scan_windows_support,
+            scan::get_boot_history,
+            scan::get_error_digest,
             fan_status,
             fan_setup,
             fan_start_test,
@@ -755,6 +842,7 @@ pub fn run() {
             get_shader_cache,
             get_game_upgrades,
             get_power_plan,
+            get_page_file,
             get_vram,
             get_upgrade_backups,
             apply_upgrade,
@@ -778,6 +866,7 @@ pub fn run() {
             get_telemetry,
             radar_sample,
             get_self_cost,
+            startup_mark,
             radar_calibrate,
             radar_sensitivity
         ])

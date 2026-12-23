@@ -56,7 +56,7 @@ pub struct ListStatus {
 fn status_now() -> Result<ListStatus, String> {
     let m = manifest()?;
     let updated_at = std::fs::metadata(manifest_path()).and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs());
-    Ok(ListStatus { downloaded: m.is_some(), games: m.map_or(0, |m| m.len()), updated_at, credit: "Save locations come from the Ludusavi manifest, compiled from PCGamingWiki." })
+    Ok(ListStatus { downloaded: m.is_some(), games: m.map_or(0, |m| m.len()), updated_at, credit: "Save locations come from the Ludusavi manifest (MIT licence, by mtkennerly), compiled from PCGamingWiki. Downloaded when you ask, never changed." })
 }
 
 #[tauri::command]
@@ -81,6 +81,8 @@ pub struct Folder {
     path: String,
     files: usize,
     bytes: u64,
+    /// Set when this one folder could not be looked at (too big, unreadable). The other folders still show.
+    problem: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -111,8 +113,10 @@ pub struct GameSaves {
     running: bool,
 }
 
+/// Whether the game may be running. When the list of programs cannot be read this says yes, the same as the
+/// backup and restore commands, which refuse in that case.
 fn is_running(exe: &str) -> bool {
-    !exe.trim().is_empty() && pcopti_win::procs::running_exes().map(|r| r.contains(&exe.trim().to_ascii_lowercase())).unwrap_or(false)
+    !exe.trim().is_empty() && pcopti_win::procs::running_exes().map(|r| r.contains(&exe.trim().to_ascii_lowercase())).unwrap_or(true)
 }
 
 fn folders_of(g: &pcopti_core::games::FoundGame, m: &Manifest) -> Result<Vec<PathBuf>, String> {
@@ -131,8 +135,11 @@ pub async fn saves_for_game(id: String) -> Result<GameSaves, String> {
         let known = m.find(&g).is_some();
         let mut folders = Vec::new();
         for p in folders_of(&g, &m)? {
-            let pv = saves::preview(std::slice::from_ref(&p))?;
-            folders.push(Folder { path: p.display().to_string(), files: pv.files, bytes: pv.bytes });
+            let path = p.display().to_string();
+            match saves::preview(std::slice::from_ref(&p)) {
+                Ok(pv) => folders.push(Folder { path, files: pv.files, bytes: pv.bytes, problem: None }),
+                Err(e) => folders.push(Folder { path, files: 0, bytes: 0, problem: Some(e) }),
+            }
         }
         Ok(GameSaves { list_downloaded: true, known, folders, backups, running: is_running(&g.exe) })
     })
@@ -140,10 +147,8 @@ pub async fn saves_for_game(id: String) -> Result<GameSaves, String> {
 }
 
 fn guard(g: &pcopti_core::games::FoundGame) -> Result<(), String> {
-    if is_running(&g.exe) {
-        return Err(format!("{} is running. Close it first, so no save is half-written while Lathe copies.", g.name));
-    }
-    Ok(())
+    let running = pcopti_win::procs::running_exes().ok();
+    saves::may_touch(&g.name, &g.exe, running.as_ref())
 }
 
 /// Copies the game's save folders into a new backup.
@@ -158,16 +163,23 @@ pub async fn saves_backup(id: String) -> Result<Backup, String> {
         if folders.is_empty() {
             return Err(format!("Lathe did not find a save folder for {} on this PC.", g.name));
         }
-        let note = saves::backup(&g.name, &folders, &backups_root(), &pcopti_win::now_local())?;
-        let dir = saves::list(&backups_root(), &g.name).into_iter().find(|l| l.note == note).map(|l| l.dir_name).unwrap_or_default();
+        let (dir, note) = saves::backup_named(&g.name, &folders, &backups_root(), &pcopti_win::now_local())?;
         Ok(backup_of(dir, &note))
     })
     .await
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RestoreResult {
+    files: usize,
+    /// The folder name of the copy of what was there before, so the screen can offer to undo.
+    safety_backup: Option<String>,
+}
+
 /// Puts a backup back. What is there now is copied to a "before-restore" backup first.
 #[tauri::command]
-pub async fn saves_restore(id: String, backup: String) -> Result<usize, String> {
+pub async fn saves_restore(id: String, backup: String) -> Result<RestoreResult, String> {
     blocking(move || {
         let _w = WORKING.lock().map_err(|_| "Another backup is running".to_string())?;
         let g = scanned_game(&id)?;
@@ -175,7 +187,8 @@ pub async fn saves_restore(id: String, backup: String) -> Result<usize, String> 
         let m = manifest()?.ok_or("Download the save-location list first.")?;
         // Where the game keeps its saves now, from a fresh look: never from the backup's own note.
         let current = m.locate_for_restore(&g, &pcopti_win::saves::env());
-        Ok(saves::restore(&backups_root(), &g.name, &backup, &current, &pcopti_win::now_local())?.files)
+        let r = saves::restore(&backups_root(), &g.name, &backup, &current, &pcopti_win::now_local())?;
+        Ok(RestoreResult { files: r.files, safety_backup: r.safety_backup })
     })
     .await
 }
