@@ -1,0 +1,16 @@
+{
+ "invented": true,
+ "now": "2026-12-22T12:00:00Z",
+ "why": "Healthy drive with one request that took 12 s: over Microsoft's 10 s note",
+ "findings": [
+  {
+   "rule": "disk.health",
+   "evidence": [
+    "disk.latency_max_ms#disk-1"
+   ]
+  }
+ ],
+ "automaticFixes": [],
+ "mustNotBlame": [],
+ "notChecked": []
+}
