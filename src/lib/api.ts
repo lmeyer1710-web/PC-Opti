@@ -921,6 +921,11 @@ export const api = {
   async getLog(): Promise<LogEntry[]> {
     if (isTauri()) return call<LogEntry[]>("get_log")
     return log.map((l) => ({ ...l })) },
+  /** Runs every collector step once and says what each could read. Reads only. Desktop app only: the browser has no PC to read. */
+  async scanSelfTest(): Promise<import("@/components/CollectorCheck").SelfTest> {
+    if (!isTauri()) throw new Error("The check reads this PC, so it only runs in the desktop app.")
+    return call("scan_self_test")
+  },
   /** The redacted support report for the last scan. The browser shows a labelled sample. */
   async getSupportReport(): Promise<string> {
     if (isTauri()) return call<string>("scan_support_report")

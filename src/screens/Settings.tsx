@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react"
 import { Button, Divider, Group, List, Modal, NativeSelect, NumberInput, PasswordInput, SegmentedControl, Stack, Switch, Text, Title } from "@mantine/core"
+import { CollectorCheck } from "@/components/CollectorCheck"
 import { PageHeader } from "@/components/PageHeader"
 import { SettingRow } from "@/components/SettingRow"
 import { api, type SelfCost, type Settings, type UpdateStatus } from "@/lib/api"
@@ -136,6 +137,10 @@ export function SettingsScreen() {
               {cost.memoryMb} MB · {cost.cpuPercent === null ? "measuring" : `${cost.cpuPercent.toFixed(1)}% CPU`}
             </Text>
           )}
+        </SettingRow>
+        <Divider />
+        <SettingRow label="What Lathe can read" hint="Runs each scan step once and lists what it could and could not read on this PC. Nothing is changed, sent or saved.">
+          <CollectorCheck run={api.scanSelfTest} />
         </SettingRow>
         </Stack>
       </Stack>
