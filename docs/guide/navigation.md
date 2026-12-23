@@ -5,7 +5,7 @@ The sidebar is grouped by what you are doing:
 | Group | Screens |
 |---|---|
 | This PC | **Home**, **Games** |
-| Check | **Health check**, **Wi-Fi radar**, **Desk sonar** (see [Desk sonar](desk-sonar.md)), **Mouse test** (report rate, jitter and late reports of your mouse) and **Benchmarks** (can't record yet) |
+| Check | **Health check**, **Wi-Fi radar**, **Desk sonar** (see [Desk sonar](desk-sonar.md)), **Mouse test** (report rate, jitter and late reports of your mouse), **Frame pacing** (see below) and **Benchmarks** (can't record yet) |
 | Change | **Optimizations**, **Fans** |
 | Undo | **Restore & log**, **Settings** |
 
@@ -35,3 +35,27 @@ One page per game, in five parts: its **profile** (tweaks applied only while it 
 ### Crash cards
 
 When a program crashed, Lathe groups the crashes by program and shows how many, when, and any clue: the module it crashed in ("It crashed inside nvwgf2umx.dll, the NVIDIA graphics driver, in all 4 crashes"), the error code in plain words, and how many crashes had a graphics driver reset within two minutes. This points at a likely cause. It doesn't prove one.
+
+## Frame pacing (0.9.4)
+
+A draw-rate meter and a full-screen photo test pattern. The meter shows the typical frame, the slowest 1 in 100 and the longest frame, and what one frame should take on your display. Keep the window in front while it measures. The pattern is for a camera: take a 1/20 s photo of the screen and count the lit cells. It is a rough check of this window, not of a game, and not an fps number.
+
+## Ignoring a finding (0.9.4)
+
+On a finding in Health check, **Ignore this finding** asks why and, optionally, a date to look at it again. The finding stays listed under **Ignored by you** with your reason, Lathe never fixes it, and it tells you if it comes back worse. **Stop ignoring** undoes it.
+
+## Comparing two scans (0.9.4)
+
+In **Restore & log**, pick two saved scans (Lathe saves one each time you scan) to see what is new, what is gone and what changed. If a check found nothing this time, that doesn't prove the cause is gone.
+
+## First scan page (0.9.4)
+
+Before your first scan, Health check shows a plain page: what the scan reads, what needs administrator rights, that nothing leaves the PC, that Claude is optional and off until you turn it on, and that nothing changes on a first scan.
+
+## Export your data (0.9.4)
+
+In **Settings**, **Export your data** builds a JSON or CSV copy of what Lathe has stored. You read it first, then copy it or save it to a file you name. If Windows won't let Lathe copy it, save it to a file instead.
+
+## Start with Windows (0.9.4)
+
+In **Settings**, off by default. Turning it on adds one startup entry for you only; it is in the change log and in Task Manager too.

@@ -22,7 +22,7 @@ Find it on a game's own page under **Games** (in the command-center layout), or 
 
 ## When a swap is undone behind your back
 
-Steam's "verify files" or a game update can put the old file back. Lathe can notice that a swapped file has been reverted and offer to apply the swap again. It never does it silently.
+Steam's "verify files" or a game update can put the old file back. Lathe's code can notice that a swapped file has been reverted, and it would never re-apply a swap silently. No screen shows or offers this yet: if the old file comes back, open the game's page and run the swap again yourself.
 
 ## Restoring
 

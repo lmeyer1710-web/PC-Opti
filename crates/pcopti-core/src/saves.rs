@@ -222,10 +222,15 @@ fn on_disk(source: &Path, rel: &str) -> PathBuf {
 /// Copies the saves into `<dest_root>/<game>/<time>/`, writes the note last, and returns it.
 /// A failure part-way removes the half-made backup folder (the only thing it ever deletes: its own).
 pub fn backup(game: &str, sources: &[PathBuf], dest_root: &Path, taken_at: &str) -> Result<Note, String> {
+    backup_named(game, sources, dest_root, taken_at).map(|(_, n)| n)
+}
+
+/// Like `backup`, also returning the name of the backup folder it made.
+pub fn backup_named(game: &str, sources: &[PathBuf], dest_root: &Path, taken_at: &str) -> Result<(String, Note), String> {
     backup_kind(game, sources, dest_root, taken_at, "manual")
 }
 
-fn backup_kind(game: &str, sources: &[PathBuf], dest_root: &Path, taken_at: &str, kind: &str) -> Result<Note, String> {
+fn backup_kind(game: &str, sources: &[PathBuf], dest_root: &Path, taken_at: &str, kind: &str) -> Result<(String, Note), String> {
     for s in sources {
         check_source(s)?;
         if inside(dest_root, s) || inside(s, dest_root) {
@@ -244,7 +249,7 @@ fn backup_kind(game: &str, sources: &[PathBuf], dest_root: &Path, taken_at: &str
     }
     fs::create_dir_all(&dir).map_err(|e| format!("The backup folder could not be made: {e}"))?;
     match copy_all(game, sources, &dir, taken_at, kind) {
-        Ok(note) => Ok(note),
+        Ok(note) => Ok((name, note)),
         Err(e) => {
             let _ = fs::remove_dir_all(&dir);
             Err(e)
@@ -293,6 +298,21 @@ pub fn list(dest_root: &Path, game: &str) -> Vec<Listed> {
         .collect();
     out.sort_by(|a, b| b.dir_name.cmp(&a.dir_name));
     out
+}
+
+/// Whether a backup or restore may go ahead. `running` is `None` when Lathe could not read the
+/// list of running programs. A game whose program is not known, or a list that cannot be read,
+/// is refused: that is exactly when a half-written save is most likely.
+pub fn may_touch(game: &str, exe: &str, running: Option<&std::collections::HashSet<String>>) -> Result<(), String> {
+    let exe = exe.trim().to_ascii_lowercase();
+    if exe.is_empty() {
+        return Err(format!("Lathe could not tell which program starts {game}, so it cannot tell whether the game is closed. Close {game} completely and add it with its program, then try again."));
+    }
+    match running {
+        None => Err("Lathe could not read which programs are running, so it did not touch your saves.".into()),
+        Some(r) if r.contains(&exe) => Err(format!("{game} is running. Close it first, so no save is half-written while Lathe copies.")),
+        Some(_) => Ok(()),
+    }
 }
 
 /// A relative path from a note is only used if it stays inside its source.
@@ -496,6 +516,17 @@ mod tests {
             assert!(restore(&d.backups, "My Game", "20261222-070000", &[d.saves.clone()], T2).is_err(), "{bad}");
         }
         assert!(!d.root.join("docs").join("My Game").join("escape.txt").exists());
+    }
+
+    #[test]
+    fn a_game_is_only_touched_when_lathe_can_tell_it_is_closed() {
+        use std::collections::HashSet;
+        let run: HashSet<String> = ["hades.exe".to_string()].into();
+        assert!(may_touch("Hades", "Hades.exe", Some(&run)).unwrap_err().contains("is running"));
+        assert!(may_touch("Hades", "other.exe", Some(&run)).is_ok());
+        assert!(may_touch("Hades", "", Some(&run)).unwrap_err().contains("could not tell which program"), "unknown program: refused");
+        assert!(may_touch("Hades", "  ", Some(&run)).is_err());
+        assert!(may_touch("Hades", "hades.exe", None).unwrap_err().contains("could not read"), "unreadable process list: refused");
     }
 
     #[test]
