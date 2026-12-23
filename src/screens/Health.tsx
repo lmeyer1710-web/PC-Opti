@@ -4,8 +4,10 @@ import { useEffect, useRef, useState } from "react"
 import { Alert, Anchor, Button, Collapse, Group, Popover, Stack, Table, Text } from "@mantine/core"
 import { useDisclosure } from "@mantine/hooks"
 import { notifications } from "@mantine/notifications"
+import { FeedbackList, type FeedbackEntry } from "@/components/FeedbackList"
 import { SupportReportDialog } from "@/components/SupportReportDialog"
 import { ChangeDialog } from "@/components/ChangeDialog"
+import { PcFacts } from "@/components/PcFacts"
 import { PageHeader } from "@/components/PageHeader"
 import { SeverityBadge } from "@/components/Severity"
 import type { CrashGroup } from "@/lib/crashes"
@@ -42,6 +44,10 @@ export function Health() {
   const [preview, setPreview] = useState<{ text: string; answer: (send: boolean) => void } | null>(null)
   const [reviewing, setReviewing] = useState<ScanFinding[] | null>(null)
   const [crashes, setCrashes] = useState<CrashGroup[]>([])
+  // What the person said was wrong, kept on this PC. Only the desktop app has it.
+  const [wrong, setWrong] = useState<FeedbackEntry[]>([])
+  const reloadWrong = () => { if (desktop) api.listScanFeedback().then(setWrong, () => setWrong([])) }
+  useEffect(() => { if (mode === "results") reloadWrong() }, [mode])
   const [steps, setSteps] = useState<Opinion | null>(null)
   const [support, setSupport] = useState<string | null>(null)
   const [reportOpen, setReportOpen] = useState(false)
@@ -75,6 +81,7 @@ export function Health() {
     return (
       <Stack gap="xl" maw={1100}>
         {mode === "results" && report ? (
+          <>
           <ScanResults
             report={report} level={level ?? "ask"} crashes={crashes}
             onReview={setReviewing}
@@ -87,6 +94,7 @@ export function Health() {
             onResume={async () => setReport(await api.resumeScanFixes())}
             onSaveGood={() => notifications.show({ message: "Saved. Later scans will compare with today." })}
             onShowFullReport={isTauri() ? () => setReportOpen(true) : undefined}
+            onReportWrong={desktop ? async (id, reason) => { await api.addScanFeedback(id, reason); reloadWrong() } : undefined}
             onIgnore={isTauri() ? async (id, reason, revisitOn) => {
               await api.ignoreFinding(id, reason, revisitOn)
               const gone = report.findings.find((f) => f.id === id)
@@ -103,6 +111,8 @@ export function Health() {
             } : undefined}
             onShowReport={async () => { try { setSupport(await api.getSupportReport()) } catch (e) { notifications.show({ color: "red", title: "Couldn't build the report", message: String(e) }) } }}
           />
+          {desktop && <FeedbackList entries={wrong} onRemove={async (i) => { await api.removeScanFeedback(i); reloadWrong() }} getText={api.scanFeedbackText} />}
+          </>
         ) : (
           <>
             <PageHeader title="Health check" context={mode === "scanning" ? (scan && scan.steps[scan.current] === "Safe fixes" ? "Applying safe fixes. Each one is logged." : "Scanning. You can keep using your PC.") : "A full scan looks for what's behind crashes, Wi-Fi drops and wrong settings."} actions={<Button variant="default" onClick={() => (mode === "scanning" ? cancelScan() : setMode("quick"))}>{mode === "scanning" ? "Cancel" : "Back to quick check"}</Button>} />
@@ -223,6 +233,8 @@ function QuickCheck({ onFullScan }: { onFullScan?: () => void }) {
           </Collapse>
         </Stack>
       )}
+
+      <PcFacts />
 
       <ChangeDialog
         opened={!!fixing}

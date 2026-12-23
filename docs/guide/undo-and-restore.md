@@ -12,7 +12,6 @@ An applied tweak shows as Applied and has its own **Revert**.
 
 ## The change log
 
-![Restore and log screen](../img/08-restore-and-log.png)
 _Screenshot from the browser preview with sample data._
 
 **Restore & log** keeps a timestamped log of every registry and setting change Lathe has made, with what it was before and what it is now. Each line has a **Revert** that puts that one value back. A reverted line is greyed out.

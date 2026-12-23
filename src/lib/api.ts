@@ -2,12 +2,19 @@
 // returns realistic mock data; the Tauri build will route the same calls to Rust
 // commands (registry, services, power plans, NVAPI) later.
 
+import type { NetStatus, NetSummary } from "@/lib/netLog"
+import { sampleFastStartup, samplePageFile, sampleRestoreCheck, sampleVram, type FastStartupView, type PageFileView, type RestoreCheckView, type VramView } from "@/lib/pcFacts"
+import { sampleComparison, type Comparison } from "@/lib/scanCompare"
 import { sampleUnlogged, type UnloggedValue } from "@/lib/unlogged"
-import { sampleCrashes, type CrashGroup } from "@/lib/crashes"
+import { sampleCrashes, type CrashGroup, type ProblemDay } from "@/lib/crashes"
 import { sampleReset, sampleScans, sampleSinceFine, sampleTimeline, type ResetTweak, type ScanPoint, type SinceFine, type TimelineEvent } from "@/lib/history"
 import { getAutoFixLevel, sampleReport, setAutoFixLevel, stepNames, type AutoFixLevel, type IgnoredFinding, type ReappearedFinding, type ScanFinding, type ScanOptions, type ScanReport, type Scenario } from "@/lib/scan"
 import { sampleBackups, sampleUpgrades, type GameUpgrade, type UpgradeBackup } from "@/lib/upgrades"
 import { scenarioParam } from "@/lib/nav"
+import { sampleStartup, type StartupItem, type StartupList } from "@/lib/startup"
+import { sampleDriveLatency, sampleDriveStatus, type DriveLatencyStatus, type DriveLatencyView } from "@/lib/driveLatency"
+import { SPEED_LABEL, sampleSpeed, type SavedSpeed, type SpeedProgress } from "@/lib/pcSpeed"
+import type { PendingRestart } from "@/lib/restart"
 import { sampleGameSaves, sampleSaveStatus, sampleTools, type GameSaves, type GameTool, type SaveBackup, type SaveListStatus } from "@/lib/gameExtras"
 
 export { toAppError } from "@/lib/appError"
@@ -258,6 +265,10 @@ const SAMPLE_SUPPORT_REPORT = [
 let upgradeState: GameUpgrade[] = structuredClone(sampleUpgrades)
 let backupState: UpgradeBackup[] = structuredClone(sampleBackups)
 
+let startupState: StartupList = structuredClone(sampleStartup)
+let driveLatencyOn = true
+let speedState: SavedSpeed[] = structuredClone(sampleSpeed)
+let speedAbort = false
 let toolState: GameTool[] = structuredClone(sampleTools)
 let savesState: GameSaves = structuredClone(sampleGameSaves)
 
@@ -382,7 +393,7 @@ const tweaks: Tweak[] = [
     changes: [{ kind: "service", target: "SysMain", from: "Automatic", to: "Manual" }] },
   { id: "dvr", advice: `Advice only until a source is found. No measured effect has been found.`, name: "Xbox Game Bar background recording off", category: "Windows services", summary: "Stops automatic clip capture", risk: "low", status: "applied",
     changes: [{ kind: "registry", target: "HKCU\\System\\GameConfigStore\\GameDVR_Enabled", from: "1", to: "0" }] },
-  { id: "game-mode", recommended: true, name: "Game Mode on", category: "Windows services", summary: "Microsoft says Windows favours the game and holds back driver update installs while it runs. Independent tests found the FPS effect mixed", risk: "low", status: "not-applied",
+  { id: "game-mode", recommended: true, name: "Game Mode on", category: "Windows services", summary: "Microsoft says Windows favours the game and holds back driver update installs while it runs. The effect varies by game and PC: one older PC Gamer test measured between -4% and +3% across games, so Lathe does not promise any change.", risk: "low", status: "not-applied",
     changes: [{ kind: "registry", target: "HKCU\\Software\\Microsoft\\GameBar\\AutoGameModeEnabled", from: "0", to: "1" }, { kind: "registry", target: "HKCU\\Software\\Microsoft\\GameBar\\AllowAutoGameMode", from: "(not set)", to: "1" }] },
   { id: "windowed-opt", recommended: true, name: "Optimizations for windowed games", category: "GPU / NVIDIA", summary: "Microsoft says this lowers frame latency for DX10/11 games in windowed or borderless mode, and it is needed for Auto HDR. No figures given", risk: "low", status: "not-applied",
     changes: [{ kind: "registry", target: "HKCU\\Software\\Microsoft\\DirectX\\UserGpuPreferences\\DirectXUserGlobalSettings", from: "(not set)", to: "SwapEffectUpgradeEnable=1;" }] },
@@ -494,7 +505,7 @@ const leftAlone: string[] = []
 const logChange = (kind: Change["kind"], target: string, from: string, to: string) =>
   log.unshift({ id: `l${Date.now()}${Math.random()}`, time: stamp(new Date()), area: kind, target, from, to, reverted: false })
 
-let settings: Settings = { startWithWindows: true, restorePointFirst: true, refreshMs: 1000, tempUnit: "C", gameWatcher: true, autoUpdate: false }
+let settings: Settings = { startWithWindows: false, restorePointFirst: true, refreshMs: 1000, tempUnit: "C", gameWatcher: true, autoUpdate: false }
 /** Browser preview only: the real key lives in Windows Credential Manager and never reaches the UI. */
 let mockKeySaved = false
 
@@ -840,7 +851,8 @@ export const api = {
       if (opts.createRestorePoint) {
         opts.onProgress?.(0, total, "Creating restore point")
         // The Rust side labels a restore point "Before change" by this prefix, so it keeps the old name for now.
-        await call("create_restore_point", { description: `PC-Opti: before ${todo.length} changes` })
+        // If it cannot be made, this throws a plain sentence saying nothing was changed and what to do.
+        await call("create_restore_point_before_changes", { description: `PC-Opti: before ${todo.length} changes` })
       }
       opts.onProgress?.(opts.createRestorePoint ? 1 : 0, total, "Applying")
       await call("apply_registry_tweaks", { ids: todo.map((t) => t.id) })
@@ -947,6 +959,35 @@ export const api = {
     if (!isTauri()) throw new Error("The report is saved by the desktop app.")
     return call<string>("scan_report_save", { format })
   },
+  /** Programs that start with Windows. The browser shows labelled samples. */
+  async getStartupItems(): Promise<StartupList> { return isTauri() ? call<StartupList>("get_startup_items") : structuredClone(startupState) },
+  /** Switches one startup entry on or off without deleting it. Returns false when it was already in that state. */
+  async setStartupItem(item: StartupItem, enabled: boolean): Promise<boolean> {
+    if (isTauri()) { const changed = await call<boolean>("set_startup_item", { id: item.id, enabled }); if (changed) emit(enabled ? "Startup item switched on" : "Startup item switched off", "restore"); return changed }
+    await wait(250)
+    const it = startupState.items.find((x) => x.id === item.id)
+    if (!it) return false
+    it.state = enabled ? "enabled" : "disabled"
+    startupState = { ...startupState, running: startupState.items.filter((x) => x.state !== "disabled").length, switchedOff: startupState.items.filter((x) => x.state === "disabled").length }
+    emit(enabled ? "Startup item switched on" : "Startup item switched off", "restore")
+    return true
+  },
+  /** "This was wrong" for one finding of the last scan, with a reason. Kept on this PC. Desktop app only. */
+  async addScanFeedback(id: string, reason: string): Promise<void> {
+    if (!isTauri()) throw new Error("This is recorded by the desktop app, from a real scan.")
+    await call<void>("scan_feedback_add", { id, reason })
+  },
+  async listScanFeedback(): Promise<import("@/components/FeedbackList").FeedbackEntry[]> {
+    return isTauri() ? call("scan_feedback_list") : []
+  },
+  async removeScanFeedback(index: number): Promise<void> {
+    if (isTauri()) await call<boolean>("scan_feedback_remove", { index })
+  },
+  /** The reported findings as redacted JSON text, to read before copying. Nothing is sent. */
+  async scanFeedbackText(): Promise<string> {
+    if (!isTauri()) throw new Error("This is built by the desktop app.")
+    return call<string>("scan_feedback_text")
+  },
   /** Your history and the last scan's findings as redacted JSON or CSV text, for a preview. Desktop app only. */
   async dataExportText(format: "json" | "csv"): Promise<string> {
     if (!isTauri()) throw new Error("The export is built by the desktop app, from your own scan history.")
@@ -957,6 +998,14 @@ export const api = {
     if (!isTauri()) throw new Error("The export is saved by the desktop app.")
     return call<string>("data_export_save", { format, path })
   },
+  /** The network quality log: whether it is on, and why not if it cannot run. Desktop app only (null in the browser). */
+  async netLogStatus(): Promise<NetStatus | null> { return isTauri() ? call<NetStatus>("netlog_status") : null },
+  /** Switches the router and internet checks on or off; the choice is remembered. Desktop app only. */
+  async netLogSetEnabled(enabled: boolean): Promise<NetStatus | null> { return isTauri() ? call<NetStatus>("netlog_set_enabled", { enabled }) : null },
+  /** Figures and outages for the last 1 to 48 hours. Desktop app only (null in the browser). */
+  async netLogSummary(hours: number): Promise<NetSummary | null> { return isTauri() ? call<NetSummary>("netlog_summary", { hours }) : null },
+  /** Deletes every recorded check. Desktop app only. */
+  async netLogClear(): Promise<void> { if (isTauri()) await call("netlog_clear") },
   /** The redacted support report for the last scan. The browser shows a labelled sample. */
   async getSupportReport(): Promise<string> {
     if (isTauri()) return call<string>("scan_support_report")
@@ -984,6 +1033,10 @@ export const api = {
   async getHistorySnapshots(): Promise<ScanPoint[]> {
     if (isTauri()) return call<ScanPoint[]>("get_history_snapshots")
     return sampleScans.map((s) => ({ ...s, fine: s.takenAt === fineAt }))
+  },
+  async compareScans(a: string, b: string): Promise<Comparison> {
+    if (isTauri()) return call<Comparison>("compare_scans", { a, b })
+    return sampleComparison(a, b, sampleScans[sampleScans.length - 1].takenAt)
   },
   async markFine(takenAt: string): Promise<void> {
     if (isTauri()) { await call("mark_fine", { takenAt }); return }
@@ -1016,12 +1069,54 @@ export const api = {
     emit("Game file restored")
   },
 
+  // Drive latency: off by default, numbers and times only, nothing leaves the PC. The browser shows labelled samples.
+  async getDriveLatencyStatus(): Promise<DriveLatencyStatus> { return isTauri() ? call<DriveLatencyStatus>("drivelat_status") : { ...sampleDriveStatus, enabled: driveLatencyOn } },
+  async setDriveLatency(enabled: boolean): Promise<DriveLatencyStatus> {
+    if (isTauri()) return call<DriveLatencyStatus>("drivelat_set_enabled", { enabled })
+    driveLatencyOn = enabled
+    return { enabled, problem: null }
+  },
+  async getDriveLatency(hours: number): Promise<DriveLatencyView[]> { return isTauri() ? call<DriveLatencyView[]>("drivelat_view", { hours }) : structuredClone(sampleDriveLatency) },
+  async clearDriveLatency(): Promise<void> { if (isTauri()) await call("drivelat_clear") },
+  // PC speed test: real timings of the processor, memory and disk. The browser shows labelled samples and a pretend run.
+  async getSpeedRuns(): Promise<SavedSpeed[]> { return isTauri() ? call<SavedSpeed[]>("bench_list") : structuredClone(speedState) },
+  /** Runs a capture (about a minute). `onProgress` hears each stage; pass 0 is the warm-up that is thrown away. */
+  async runSpeedTest(label: string, tweaks: string[], onProgress: (p: SpeedProgress) => void): Promise<SavedSpeed> {
+    if (isTauri()) {
+      const { listen } = await import("@tauri-apps/api/event")
+      const off = await listen<SpeedProgress>("bench-progress", (e) => onProgress(e.payload))
+      try { return await call<SavedSpeed>("bench_run", { label, tweaks }) } finally { off() }
+    }
+    speedAbort = false
+    const stages = ["processor, one core", "processor, all cores", "memory", "disk"]
+    for (let pass = 0; pass <= 5; pass++) for (const stage of stages) {
+      if (speedAbort) throw new Error("Stopped. Nothing was saved.")
+      onProgress({ pass, passes: 5, stage })
+      await wait(60)
+    }
+    const base = speedState[speedState.length - 1].capture
+    const run: SavedSpeed = { id: `s${Date.now()}`, when: stamp(new Date()), label, tweaks, capture: { ...structuredClone(base), label: SPEED_LABEL, notes: [] } }
+    speedState = [...speedState, run]
+    return run
+  },
+  /** Stops a running test early. Nothing is saved. */
+  async abortSpeedTest(): Promise<void> { if (isTauri()) { await call("bench_abort"); return } speedAbort = true },
   /** Crashes grouped by program for the last scan. The browser shows labelled samples. */
   async getCrashGroups(): Promise<CrashGroup[]> {
     if (isTauri()) return call<CrashGroup[]>("scan_crash_groups")
     return sampleCrashes.map((c) => ({ ...c }))
   },
 
+  /** Crashes and hangs per program per day for the last scan. Desktop only: the browser has no scan, so it is empty. */
+  async getCrashTimeline(): Promise<ProblemDay[]> {
+    return isTauri() ? call<ProblemDay[]>("scan_crash_timeline") : []
+  },
+
+  /** Whether Windows is waiting for a restart, and why. Read-only. `null` in the browser: there is no PC to ask. */
+  async getPendingRestart(): Promise<PendingRestart | null> {
+    if (isTauri()) return call<PendingRestart>("get_pending_restart")
+    return null
+  },
   /** Ignores one finding of the last scan, with a reason and an optional "YYYY-MM-DD" to look again. Desktop app only. */
   async ignoreFinding(id: string, reason: string, revisitOn: string | null): Promise<void> {
     if (!isTauri()) throw new Error("Ignoring a finding is saved by the desktop app.")
@@ -1144,6 +1239,11 @@ export const api = {
     emit("Claude API key removed")
   },
 
+  // Read-only facts. A build without one of these commands makes the call fail, and the card is then left out.
+  async getFastStartup(): Promise<FastStartupView> { return isTauri() ? call<FastStartupView>("get_fast_startup") : { ...sampleFastStartup } },
+  async getPageFile(): Promise<PageFileView> { return isTauri() ? call<PageFileView>("get_page_file") : { ...samplePageFile } },
+  async getVram(): Promise<VramView> { return isTauri() ? call<VramView>("get_vram") : { ...sampleVram } },
+  async getRestoreCheck(): Promise<RestoreCheckView> { return isTauri() ? call<RestoreCheckView>("get_restore_check") : { ...sampleRestoreCheck } },
   async getSelfCost(): Promise<SelfCost> {
     if (isTauri()) return call<SelfCost>("get_self_cost")
     return { processes: 4, memoryMb: 212, cpuPercent: 0.4, memoryBudgetMb: 600, cpuBudgetPercent: 2, overBudget: false, sample: true }
@@ -1151,14 +1251,17 @@ export const api = {
   async getSettings(): Promise<Settings> {
     // The game watcher switch lives in the backend, which is what actually obeys it.
     if (isTauri()) {
-      const [w, u] = await Promise.all([call<{ enabled: boolean }>("watcher_status"), call<UpdateStatus>("update_status")])
-      settings = { ...settings, gameWatcher: w.enabled, autoUpdate: u.autoInstall }
+      const [w, u, a, r] = await Promise.all([call<{ enabled: boolean }>("watcher_status"), call<UpdateStatus>("update_status"), call<{ on: boolean }>("get_start_with_windows"), call<{ restorePointFirst: boolean }>("get_app_settings")])
+      settings = { ...settings, gameWatcher: w.enabled, autoUpdate: u.autoInstall, startWithWindows: a.on, restorePointFirst: r.restorePointFirst }
     }
     return { ...settings }
   },
   async saveSettings(s: Settings): Promise<void> {
     if (isTauri() && s.gameWatcher !== settings.gameWatcher) await call("watcher_set_enabled", { enabled: s.gameWatcher })
     if (isTauri() && s.autoUpdate !== settings.autoUpdate) await call("update_set_auto", { enabled: s.autoUpdate })
+    if (isTauri() && s.restorePointFirst !== settings.restorePointFirst) await call("set_restore_point_first", { enabled: s.restorePointFirst })
+    // Starting with Windows is one Run entry for this user, written only when switched on and undoable from the change log.
+    if (isTauri() && s.startWithWindows !== settings.startWithWindows) emit(await call<string>("set_start_with_windows", { enabled: s.startWithWindows }), "restore")
     settings = { ...s }
     await wait(150)
     emit("Settings saved")
@@ -1202,3 +1305,24 @@ export const api = {
 
 /** True when a tweak edits the registry or a service and must be confirmed first. */
 export const needsConfirmation = (t: Tweak) => t.changes.some((c) => c.kind === "registry" || c.kind === "service")
+
+export interface MonitorMode { width: number; height: number; hz: number }
+export interface MonitorView {
+  name: string | null; maker: string; year: number; widthCm: number; heightCm: number
+  currentWidth: number; currentHeight: number; currentHz: number | null; bestHzHere: number | null
+  topModes: MonitorMode[]; refreshRange: [number, number] | null; hdrSupported: boolean; maxNits: number | null
+  checksumOk: boolean; hints: string[]
+}
+export interface MonitorEntry { width: number; height: number; currentHz: number | null; view: MonitorView | null; note: string | null }
+
+/** What each monitor says it can do, next to what Windows runs it at. The browser gets a made-up monitor; the desktop app never does. */
+export async function getMonitors(): Promise<MonitorEntry[]> {
+  if (isTauri()) return call<MonitorEntry[]>("get_monitors")
+  const view: MonitorView = {
+    name: "Sample Monitor 27", maker: "SMP", year: 2023, widthCm: 60, heightCm: 34, currentWidth: 2560, currentHeight: 1440, currentHz: 60, bestHzHere: 144,
+    topModes: [{ width: 2560, height: 1440, hz: 144 }, { width: 2560, height: 1440, hz: 60 }, { width: 1920, height: 1080, hz: 144 }, { width: 1920, height: 1080, hz: 60 }],
+    refreshRange: [48, 144], hdrSupported: true, maxNits: 400, checksumOk: true,
+    hints: ["Running at 60 Hz, but the monitor lists up to 144 Hz at this size.", "This monitor lists 144 Hz at 2560x1440. If Windows doesn't offer it, look at the cable, dock or KVM, or the graphics driver."],
+  }
+  return [{ width: 2560, height: 1440, currentHz: 60, view, note: null }]
+}
