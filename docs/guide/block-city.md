@@ -1,4 +1,3 @@
-<!-- Needs PR #69 (Block City) merged. -->
 # Block City (the 3D test for fans and the GPU)
 
 **Block City** is the 3D window the fan test opens when you choose **Block City (3D)**. It replaces the earlier abstract 3D test with a small voxel city you can walk and drive in. Its job is to keep your graphics card busy while Lathe watches temperatures and fan response. It is a load test, not a game and not a score.
@@ -31,6 +30,14 @@ The HUD shows frames per second, frame time and the **load level**. In **Auto** 
 
 The HUD says it is a load test, not a score. Frames per second here means nothing about how a real game will run, because the city is built to be heavy, not realistic.
 
+## Temperatures and repeatable runs
+
+The HUD also shows CPU and GPU temperature, from the same sensors as the rest of Lathe. When a sensor can't be read it shows as unavailable, not as zero.
+
+For comparing one run with another, Block City can do a **repeatable run**: one warm-up pass that is thrown away, then several equal passes, each measured on its own, so you can see how much the numbers vary between passes. Compare only against your own earlier runs.
+
+Pedestrians walk the sidewalks.
+
 ## What is preview
 
-Block City has not been run on a real PC yet, so the level it settles at on a real card is unknown. Temperature and fan readouts inside the city window, and a repeatable multi-pass mode, are planned and not there yet. There are no pedestrians.
+Block City has not been run on a real PC yet, so the load level it settles at on a real card is unknown, and the repeatable run's spread on real hardware is unmeasured.

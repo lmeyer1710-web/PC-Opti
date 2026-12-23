@@ -7,7 +7,7 @@ It is preview software. The scan only reads. Changes happen only after you confi
 The installer isn't code-signed yet, so SmartScreen doesn't know the publisher. Click **More info**, then **Run anyway**. GitHub shows a SHA-256 for each release file if you want to check the download first. A code-signing plan exists; it needs a certificate that doesn't exist yet.
 
 ## Will it make my games faster?
-Lathe makes no promise of more frames. Some tweaks help some PCs a little, and some do nothing. Benchmarks measures your own PC before and after, and says when a change is within normal noise.
+Lathe makes no promise of more frames. Some tweaks help some PCs a little, and some do nothing. Benchmarks is meant to compare your own runs before and after and say when a change is within normal noise, but it can't capture frame rates yet, so use a tool like PresentMon for now.
 
 ## What does the scan send anywhere?
 Nothing, unless you turn on "Ask Claude" and save your own API key. Then you see the exact text first, with your name, PC name, Wi-Fi names, addresses and serial numbers left out, and you press Send or Skip. See [Full scan](scan.md).
@@ -46,4 +46,4 @@ It was built for an NVIDIA GPU with an AMD CPU. The scan, restore points, Wi-Fi 
 No. Windows 10 and 11 only. In a browser, the app shows labelled sample data.
 
 ## Where do I report a problem?
-Open an issue at <https://github.com/lmeyer1710-web/PC-Opti/issues>. Don't paste a Claude API key or your Wi-Fi name. The scan's report can be copied without names or addresses.
+Open an issue at https://github.com/lmeyer1710-web/PC-Opti/issues. Don't paste a Claude API key or your Wi-Fi name. The scan's report can be copied without names or addresses.
