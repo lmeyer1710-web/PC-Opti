@@ -75,7 +75,7 @@ fn work(f: &Facts, rule: &'static str, trigger: &'static str, evidence: &[String
             None => (e.as_str(), None),
         };
         let fact = f.get(base);
-        let happened = rec.and_then(|n| f.records(base, 3650).into_iter().find(|r| r.index == n)).map(|r| fmt_time(r.at));
+        let happened = rec.and_then(|n| f.record(base, n, 3650)).map(|r| fmt_time(r.at));
         let item = WorkFact {
             id: e.clone(),
             label: label(e),
