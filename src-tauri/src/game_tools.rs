@@ -1,6 +1,6 @@
 //! The per-game tool list: stored on this PC, started on request, never for a game with online anti-cheat.
 
-use pcopti_core::game_tools::{may_launch, GameTool, ToolStore};
+use pcopti_core::game_tools::{may_launch, GameTool, ToolStore, ToolView};
 use pcopti_core::games::FoundGame;
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
@@ -29,8 +29,19 @@ fn lock() -> std::sync::MutexGuard<'static, ToolStore> {
     store().lock().unwrap_or_else(|e| e.into_inner())
 }
 
-pub fn list(game_id: &str) -> Vec<GameTool> {
-    lock().for_game(game_id).into_iter().cloned().collect()
+/// The game's tools, each marked when its program file is no longer where the path says.
+pub fn list(game_id: &str) -> Vec<ToolView> {
+    let tools: Vec<GameTool> = lock().for_game(game_id).into_iter().cloned().collect();
+    pcopti_core::game_tools::view(tools, &|p| std::path::Path::new(p).is_file())
+}
+
+pub fn edit(id: &str, name: &str, path: &str, args: &str) -> Result<GameTool, String> {
+    let mut s = lock();
+    let mut next = s.clone();
+    let tool = next.edit(id, name, path, args)?;
+    save(&next)?;
+    *s = next;
+    Ok(tool)
 }
 
 pub fn add(game_id: &str, name: &str, path: &str, args: &str) -> Result<GameTool, String> {
@@ -61,6 +72,9 @@ pub fn launch(id: &str, game: &FoundGame) -> Result<(), String> {
     }
     if tool.game_id != game.id {
         return Err("That tool belongs to another game.".into());
+    }
+    if !std::path::Path::new(&tool.path).is_file() {
+        return Err("That program is not there any more. Edit its path or remove it from the list.".into());
     }
     may_launch(pcopti_core::upscalers::is_online_game(&pcopti_win::upscalers::walk(std::path::Path::new(&game.install_dir)).names))?;
     pcopti_win::launch::launch_tool(&tool.path, &tool.args)
