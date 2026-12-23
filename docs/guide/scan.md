@@ -35,7 +35,7 @@ Each finding has a plain title, how sure Lathe is, and an evidence list you can 
 
 Treat the findings as leads. Compare a count you're surprised by with Windows itself (Event Viewer > System; Kernel-Power 41 and BugCheck 1001 are the crash records) before you act on it.
 
-## Automatic fixes (next release, not in 0.8.5)
+## Automatic fixes (since 0.9.0)
 
 Only four fixes exist, each for a setting that has one documented right value:
 

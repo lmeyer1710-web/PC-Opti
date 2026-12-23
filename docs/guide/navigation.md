@@ -1,6 +1,3 @@
-> **Not released yet.** This describes the new navigation and Games hub (PR #62), which hasn't landed. The Home screen has merged; the sidebar layout below hasn't.
-
-<!-- Needs PR #62 (command center and Games hub) and PR #63 (Home) merged. -->
 # Finding your way around
 
 The sidebar is grouped by what you are doing:
@@ -8,7 +5,7 @@ The sidebar is grouped by what you are doing:
 | Group | Screens |
 |---|---|
 | This PC | **Home**, **Games** |
-| Check | **Health check**, **Wi-Fi radar**, **Benchmarks** (can't record yet), and **Desk sonar** if its PR has landed: see [Desk sonar](desk-sonar.md) |
+| Check | **Health check**, **Wi-Fi radar**, **Benchmarks** (can't record yet), and **Desk sonar**: see [Desk sonar](desk-sonar.md) |
 | Change | **Optimizations**, **Fans** |
 | Undo | **Restore & log**, **Settings** |
 

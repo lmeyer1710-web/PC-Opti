@@ -1,4 +1,3 @@
-<!-- Needs PRs #61 (apply and restore), #58 or #62 (screens) merged. #55 (planning core) is already on main. -->
 # Game upgrades (DLSS, FSR and XeSS files)
 
 Many games ship their own copy of an upscaler library: DLSS (`nvngx_dlss.dll`, frame generation, ray reconstruction), FSR (`amd_fidelityfx_dx12.dll`, `amd_fidelityfx_vk.dll`) or XeSS (`libxess.dll`). The copy can be older than the newest one. Lathe can replace a game's copy with a newer one it can verify. It is a preview feature.

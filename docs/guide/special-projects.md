@@ -25,7 +25,7 @@ Special projects are the fringe tools: things your PC's own hardware can do that
 ### WiFi radar
 Senses movement near the PC from how your Wi-Fi signal wobbles. See [WiFi radar](radar.md). Limits: it senses movement, not people, and can false-alarm on a noisy link.
 
-## Built, arriving in the next release
+## Built, in 0.9
 
 ### Block City
 A small voxel city used as a GPU load test for the fan test. See [Block City](block-city.md). Limits: a load test, not a score; its FPS says nothing about real games.

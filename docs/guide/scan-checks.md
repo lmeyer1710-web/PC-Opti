@@ -1,4 +1,4 @@
-> These checks are on main and arrive in the next release.
+> These checks are in Lathe 0.9 and later. Most have not run on a real PC yet.
 
 # Checks the scan makes
 

@@ -1,4 +1,4 @@
-> Built and on main; arrives in the next release.
+> In Lathe since 0.9.0. A preview: it has not been tried on a real PC.
 
 # Desk sonar (experimental)
 

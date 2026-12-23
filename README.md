@@ -11,7 +11,8 @@ Project site: <https://lmeyer1710-web.github.io/PC-Opti/> (once GitHub Pages is 
 ## What it does
 
 - **Health check.** A quick check of the usual suspects (refresh rate, Resizable BAR, drivers, RAM speed, game drive, startup load, Memory Integrity), each with a plain explanation and what to do about it.
-- **Full scan.** A deeper look at crashes, Wi-Fi drops, disk and driver trouble. The scan itself is **read-only**: it reports and explains. After it, Lathe can fix up to four wrong settings (next release), never on the first scan of a PC, with a restore point first and an Undo for each. [How the scan works](docs/guide/scan.md).
+- **Full scan.** A deeper look at crashes, Wi-Fi drops, disk and driver trouble. The scan itself is **read-only**: it reports and explains. After it, Lathe can fix up to four wrong settings (since 0.9.0), never on the first scan of a PC, with a restore point first and an Undo for each. [How the scan works](docs/guide/scan.md).
+- **Findings show their work (0.9.2).** Each finding lists the rule that fired and the facts it read. You can ignore a finding with a reason and an optional date to look again; it stays listed and comes back if it gets worse.
 - **Optimizations.** A list of tweaks (power, NVIDIA, AMD, network, services, visual effects). Three can be applied today; the others are shown as advice only, with the reason. Each applicable tweak shows exactly what it changes, how risky it is and whether it is applied. Nothing is applied until you press **Apply selected** and read the list of exact changes. [Optimizations](docs/guide/undo-and-restore.md#applying-tweaks).
 - **Restore & log.** Windows restore points, plus a log of every change Lathe made, each with a **Revert**. [Undo and restore points](docs/guide/undo-and-restore.md).
 - **Game profiles.** Tweaks that apply only while a given game runs, and are put back when it closes.
@@ -21,7 +22,7 @@ Project site: <https://lmeyer1710-web.github.io/PC-Opti/> (once GitHub Pages is 
 
 ## Install
 
-1. Open the [Releases page](https://github.com/lmeyer1710-web/PC-Opti/releases) and download the newest `PC-Opti_<version>_x64-setup.exe` (the installer keeps the old name for now). An `.msi` may be attached as well; the setup `.exe` is the one to use.
+1. Open the [Releases page](https://github.com/lmeyer1710-web/PC-Opti/releases) and download the newest `Lathe_<version>_x64-setup.exe` (versions before 0.9.2 are named `PC-Opti_<version>_x64-setup.exe`). An `.msi` may be attached as well; the setup `.exe` is the one to use.
 2. Run it. It installs for your user only, to `%LOCALAPPDATA%\PC-Opti`, with no administrator prompt.
 3. **Windows SmartScreen will say "Windows protected your PC".** The installer is not code-signed yet, so Windows doesn't know the publisher. Click **More info**, then **Run anyway**. If you'd rather check first, GitHub shows a SHA-256 next to each file on the release page; compare it with `Get-FileHash <file>` in PowerShell.
 4. Start Lathe from the Start menu. The first time, a short welcome says that Lathe checks the PC, makes a restore point before changing anything, and lets you revert changes. **Run a health check** or **Not now**.
@@ -52,11 +53,11 @@ Lathe is moving from a list of tweaks to a place you run your PC from. What that
 
 | Part | State |
 |---|---|
-| **Home:** one sentence about the PC, what needs a look, quick actions, recent changes, your games | Built, next release |
-| **Games:** one page per game with its profile, upscaler files and last crash | In review |
-| **Game upgrades:** newer DLSS, FSR and XeSS files, verified, backed up and reversible | Built, next release |
-| **Timeline:** what changed since the PC was fine | Built, next release |
-| **Special projects:** WiFi radar, Desk sonar, Block City load test and more | Radar, Desk sonar and the Block City load test built (the last two next release); others planned. [Details](docs/guide/special-projects.md) |
+| **Home:** one sentence about the PC, what needs a look, quick actions, recent changes, your games | In 0.9 |
+| **Games:** one page per game with its profile, upscaler files and last crash | In 0.9.1 |
+| **Game upgrades:** newer DLSS, FSR and XeSS files, verified, backed up and reversible | In 0.9 |
+| **Timeline:** what changed since the PC was fine | In 0.9 |
+| **Special projects:** WiFi radar, Desk sonar, Block City load test and more | Radar, Desk sonar and the Block City load test are in 0.9; others planned. [Details](docs/guide/special-projects.md) |
 | **Startup manager, support report, save backup, tool launcher** | Planned |
 
 What stays fixed as it grows: nothing changes without showing you first, everything has an undo, nothing leaves the PC without your say-so. [What Lathe never does](docs/guide/what-lathe-never-does.md).
@@ -65,7 +66,7 @@ What stays fixed as it grows: nothing changes without showing you first, everyth
 
 Said plainly, so nothing here surprises you:
 
-- **Automatic fixes are new** (next release) and have not run on a real PC yet. The scan itself only reads.
+- **Automatic fixes are new** (since 0.9.0) and have not run on a real PC yet. The scan itself only reads.
 - **Little has been run on real Windows PCs so far.** The scan, the radar and the automatic update install were built and tested mostly on test machines and by reading the code. Compare what the scan reports with what you see in Windows (Event Viewer, Device Manager) before you act on it.
 - **The radar is a preview.** It senses movement near the PC from how the signal wobbles. It doesn't know who or what moved, and it can false-alarm on a noisy link.
 - **Not code-signed.** SmartScreen will warn, and antivirus may too.

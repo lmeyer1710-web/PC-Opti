@@ -4,7 +4,7 @@
 
 > **Today Lathe can't capture frame rates**, so the screen says "No benchmark runs yet" and has nothing to show. It will fill in once frame capture (planned with PresentMon) is added. Until then, treat everything below as how it will work, and measure with your own tool.
 
-## Did it help? (next release, not in 0.8.5)
+## Did it help? (since 0.9.0)
 
 After you turn tweaks on or off, Benchmarks compares the runs before and after and says whether the difference is bigger than normal run-to-run noise. Each change set gets one answer:
 
