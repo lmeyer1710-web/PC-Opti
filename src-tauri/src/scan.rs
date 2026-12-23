@@ -391,6 +391,13 @@ pub async fn scan_left_alone() -> Result<Vec<LeftAlone>, String> {
 
 // ---------------------------------------------------------------- support report and crash groups
 
+/// The view of the last scan, if there is one. Used by the data export.
+pub(crate) fn last_view() -> Option<ScanReportView> {
+    let s = SESSION.lock().ok()?;
+    let s = s.as_ref()?;
+    Some(scan::view(&s.file, &s.report, s.input.as_ref(), s.now, String::new()))
+}
+
 /// Builds the redacted report from the last scan. Used for the preview and again, from scratch, when it is saved.
 fn build_support_report() -> Result<String, String> {
     let s = SESSION.lock().unwrap();
