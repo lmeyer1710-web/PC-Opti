@@ -2,11 +2,12 @@
 // change journal and revert; tested everywhere) and pcopti-win (the real registry, PowerShell
 // queries, restore points and health checks). This file only exposes them to the UI.
 
+mod bench;
 mod game_tools;
 mod history;
 mod netlog;
-mod tray;
 mod saves;
+mod tray;
 mod scan;
 use pcopti_core::games::{self, FoundGame};
 use pcopti_core::journal::{self, Journal};
@@ -789,7 +790,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            netlog::netlog_status, netlog::netlog_set_enabled, netlog::netlog_summary, netlog::netlog_clear,
+            bench::bench_run, bench::bench_list, bench::bench_abort,
             saves::saves_status, saves::saves_download, saves::saves_for_game, saves::saves_backup, saves::saves_restore,
             scan::scan_self_test,
             scan::get_pending_restart, scan::scan_support_report, scan::scan_report_text, scan::scan_report_save, scan::save_support_report, scan::scan_crash_groups,
@@ -824,7 +825,9 @@ pub fn run() {
             scan::scan_apply_fixes,
             scan::scan_undo_fix,
             scan::scan_left_alone,
+            scan::scan_windows_support,
             scan::get_boot_history,
+            netlog::netlog_status, netlog::netlog_set_enabled, netlog::netlog_summary, netlog::netlog_clear,
             scan::get_error_digest,
             fan_status,
             fan_setup,
