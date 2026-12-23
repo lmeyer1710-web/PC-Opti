@@ -50,6 +50,7 @@ pub mod tray;
 pub mod tweak_history;
 pub mod tweaks;
 pub mod updates;
+pub mod usb_map;
 pub mod wake;
 pub mod vram;
 pub mod upscaler_view;
