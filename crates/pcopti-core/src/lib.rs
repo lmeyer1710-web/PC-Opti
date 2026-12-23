@@ -27,6 +27,7 @@ pub mod saves_manifest;
 pub mod retention;
 pub mod scan;
 pub mod settings_links;
+pub mod startup;
 pub mod sent_log;
 pub mod scan_compare;
 pub mod selfcost;

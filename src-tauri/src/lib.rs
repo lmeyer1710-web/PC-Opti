@@ -51,9 +51,14 @@ async fn get_system_info() -> Result<SystemInfo, String> {
 async fn get_health() -> Result<Vec<Finding>, String> {
     blocking(|| {
         let raw = system::read_raw()?;
-        Ok(health::findings(&raw, winreg_impl::startup_programs().len(), &pcopti_win::today_local()))
+        Ok(health::findings(&raw, pcopti_win::startup::running_count(), &pcopti_win::today_local()))
     })
     .await
+}
+
+#[tauri::command]
+async fn get_startup_items() -> Result<pcopti_core::startup::StartupList, String> {
+    blocking(|| Ok(pcopti_win::startup::list())).await
 }
 
 #[derive(Serialize)]
@@ -700,6 +705,7 @@ pub fn run() {
             is_elevated,
             get_system_info,
             get_health,
+            get_startup_items,
             get_registry_tweaks,
             apply_registry_tweaks,
             revert_registry_tweak,
