@@ -8,6 +8,7 @@ import {
 import { debrisCap, settingsFor, type DebrisSetting, type LoadSettings } from "./load"
 import { createEffects } from "./post"
 import { Rubble } from "./rubble"
+import { caught } from "./chain"
 import { skyAt } from "./sky"
 import { Smoke } from "./smoke"
 import { buildBridge, buildCrane, buildCrates, buildFence, buildHouse, buildScaffold, buildTank, buildTower, buildWall, type Piece, type Structure } from "./structure"
@@ -247,6 +248,9 @@ export function createDemo(renderer: WebGLRenderer, canvas: HTMLCanvasElement): 
     const at = new Vector3(c.x, c.y, c.z)
     didFire = true
     scene.remove(c.mesh)
+    // Charges waiting close to this one are caught in the blast: they jump the line and go off a beat later.
+    const near = caught(c, queue)
+    if (near.length) { const hit = near.map((i) => queue[i]); queue = [...hit, ...queue.filter((_, i) => !near.includes(i))]; clock = FUSE_GAP - 0.12 }
     rubble.detonate(at, 1)
     flash(at)
     spawnBits(at, Math.min(cap, 60 + settingsFor(lastLevel).passes * 12) )
