@@ -153,29 +153,69 @@ fn redact_word(word: &str) -> String {
     out
 }
 
-/// One run of address characters. Leading and trailing `.`, `:` and `-` stay (they are punctuation around it).
-fn redact_run(run: &str) -> String {
-    let core = run.trim_matches(|c: char| matches!(c, '.' | ':' | '-'));
-    if core.is_empty() {
-        return run.to_string();
-    }
-    let lead = &run[..run.find(core).unwrap_or(0)];
-    let trail = &run[lead.len() + core.len()..];
-    // A `:port` after an IPv4 address.
+/// What kind of address a candidate is, with a `:port` after it left out.
+fn address_tag(core: &str) -> Option<(&'static str, usize)> {
+    // A `:port` after an IPv4 address or a dotted MAC.
     let (addr, port) = match core.rsplit_once(':') {
-        Some((a, p)) if is_ipv4(a) && !p.is_empty() && p.len() <= 5 && p.bytes().all(|b| b.is_ascii_digit()) => (a, &core[a.len()..]),
-        _ => (core, ""),
+        Some((a, p)) if (is_ipv4(a) || is_mac(a)) && !p.is_empty() && p.len() <= 5 && p.bytes().all(|b| b.is_ascii_digit()) => (a, core.len() - a.len()),
+        _ => (core, 0),
     };
-    let tag = if is_ipv4(addr) {
-        "<ip>"
-    } else if is_ipv6(addr) {
+    let tag = if is_ipv4(addr) || is_ipv6(addr) {
         "<ip>"
     } else if is_mac(addr) {
         "<mac>"
     } else {
-        return run.to_string();
+        return None;
     };
-    format!("{lead}{tag}{port}{trail}")
+    Some((tag, port))
+}
+
+/// One run of address characters. Leading and trailing `.`, `:` and `-` stay (they are punctuation around it).
+/// An address can be glued to hex-looking text through a `-` or `:` (`a-aa:bb:...`), so every piece of the run that
+/// starts after such a character is tried too, longest first.
+fn redact_run(run: &str) -> String {
+    if run.len() > 96 {
+        return run.to_string();
+    }
+    let starts: Vec<usize> = std::iter::once(0).chain(run.char_indices().filter(|(_, c)| matches!(c, '-' | ':' | '.')).map(|(i, _)| i + 1)).filter(|&i| i < run.len()).collect();
+    let mut out = String::new();
+    let mut at = 0;
+    while at < run.len() {
+        let mut hit = None;
+        'find: for &st in starts.iter().filter(|&&s| s >= at) {
+            let tail = &run[st..];
+            let core = tail.trim_end_matches(|c: char| matches!(c, '.' | ':' | '-'));
+            // Longest first: shorten the end at each separator.
+            let mut ends: Vec<usize> = vec![core.len()];
+            ends.extend(core.char_indices().filter(|(_, c)| matches!(c, '-' | ':')).map(|(i, _)| i));
+            // A full stop that ends a sentence right before a port (`1.2.3.4.:80`).
+            ends.extend(core.match_indices(".:").map(|(i, _)| i));
+            ends.sort_unstable_by(|a, b| b.cmp(a));
+            for e in ends {
+                let cand = &core[..e];
+                if cand.is_empty() || cand.starts_with(|c: char| matches!(c, '.' | ':' | '-')) {
+                    continue;
+                }
+                if let Some((tag, port)) = address_tag(cand) {
+                    hit = Some((st, st + cand.len() - port, tag, st + cand.len()));
+                    break 'find;
+                }
+            }
+        }
+        match hit {
+            Some((st, addr_end, tag, end)) => {
+                out.push_str(&run[at..st]);
+                out.push_str(tag);
+                out.push_str(&run[addr_end..end]);
+                at = end;
+            }
+            None => {
+                out.push_str(&run[at..]);
+                break;
+            }
+        }
+    }
+    out
 }
 
 fn is_email(s: &str) -> bool {
@@ -270,6 +310,12 @@ fn redact_known(text: &str, private: &[String]) -> String {
         out = result;
     }
     out
+}
+
+/// Any piece of text on its way into a report: personal names the caller knows removed, then addresses, e-mail and
+/// profile paths. Shared by the support report and the saved report so both are cleaned the same way.
+pub fn clean(text: &str, private: &[String]) -> String {
+    redact(&redact_known(text, private))
 }
 
 /// The report as plain text, already redacted. `private` is what the caller knows to be personal on this PC
