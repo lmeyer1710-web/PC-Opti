@@ -610,6 +610,18 @@ async fn launch_game(id: String) -> Result<(), String> {
     blocking(move || pcopti_win::launch::launch(&scanned_game(&id)?)).await
 }
 
+/// The Windows Settings pages Lathe can open. A fixed list, no changes are made on them.
+#[tauri::command]
+fn get_settings_shortcuts() -> &'static [pcopti_core::settings_links::SettingsPage] {
+    pcopti_core::settings_links::PAGES
+}
+
+/// Opens one page from that list by id.
+#[tauri::command]
+async fn open_settings_page(id: String) -> Result<(), String> {
+    blocking(move || pcopti_win::launch::open_settings_page(&id)).await
+}
+
 /// Per game: is a Windows graphics preference set, on a PC with two graphics cards. Read-only.
 #[tauri::command]
 async fn get_gpu_preferences() -> Result<pcopti_core::gpu_pref::GpuPrefReport, String> {
@@ -871,6 +883,7 @@ pub fn run() {
             get_unlogged_tweak, reset_tweak_to_default,
             history::get_timeline, history::data_export_text, history::data_export_save, history::get_whats_new, history::get_since_fine, history::get_reset_tweaks, history::get_history_snapshots, history::compare_scans, history::mark_fine, history::clear_fine,
             app_version,
+            get_settings_shortcuts, open_settings_page,
             alerts::get_alerts, alerts::dismiss_alert, alerts::snooze_alert,
             get_data_sizes, preview_trim, trim_old_data,
             get_gpu_preferences,
