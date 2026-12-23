@@ -2,6 +2,7 @@
 // returns realistic mock data; the Tauri build will route the same calls to Rust
 // commands (registry, services, power plans, NVAPI) later.
 
+import { sampleUnlogged, type UnloggedValue } from "@/lib/unlogged"
 import { sampleCrashes, type CrashGroup } from "@/lib/crashes"
 import { sampleReset, sampleScans, sampleSinceFine, sampleTimeline, type ResetTweak, type ScanPoint, type SinceFine, type TimelineEvent } from "@/lib/history"
 import { getAutoFixLevel, sampleReport, setAutoFixLevel, stepNames, type AutoFixLevel, type IgnoredFinding, type ReappearedFinding, type ScanFinding, type ScanOptions, type ScanReport, type Scenario } from "@/lib/scan"
@@ -468,6 +469,7 @@ export async function startUpdateEvents(): Promise<void> {
   })
 }
 
+const resetDone = new Set<string>()
 const restorePoints: RestorePoint[] = ([
   { id: "rp4", created: "2026-12-18 02:10:44", description: "Lathe: before 3 changes", type: "Before change", sizeMb: 412 },
   { id: "rp3", created: "2026-12-17 03:17:02", description: "Lathe daily", type: "Daily", sizeMb: 388 },
@@ -786,6 +788,20 @@ export const api = {
     benchmarks.push(run)
     emit(`Recorded ${game} · ${label}: ${run.avgFps} FPS average`, "benchmarks")
     return run
+  },
+  /** Values that hold a tweak's setting although Lathe has no log entry for it. A build without the command reports none. */
+  async getUnloggedTweak(id: string): Promise<UnloggedValue[]> {
+    if (isTauri()) return call<UnloggedValue[]>("get_unlogged_tweak", { id })
+    return (sampleUnlogged[id] ?? []).filter(() => !resetDone.has(id)).map((v) => ({ ...v }))
+  },
+  /** Puts the unlogged values that have a known Windows default back to it. Logged, so it can be undone. */
+  async resetTweakToDefault(id: string): Promise<number> {
+    if (isTauri()) { const n = await call<number>("reset_tweak_to_default", { id }); emit(`Reset to the Windows default: ${id}`, "restore"); return n }
+    await wait(300)
+    resetDone.add(id)
+    const t = tweaks.find((x) => x.id === id)
+    if (t) t.status = "not-applied"
+    return (sampleUnlogged[id] ?? []).filter((v) => v.default !== null).length
   },
   async revertTweak(id: string): Promise<void> {
     if (isTauri()) {
