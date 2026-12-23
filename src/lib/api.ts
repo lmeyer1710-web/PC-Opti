@@ -2,6 +2,7 @@
 // returns realistic mock data; the Tauri build will route the same calls to Rust
 // commands (registry, services, power plans, NVAPI) later.
 
+import { sampleUnlogged, type UnloggedValue } from "@/lib/unlogged"
 import { sampleCrashes, type CrashGroup } from "@/lib/crashes"
 import { sampleReset, sampleScans, sampleSinceFine, sampleTimeline, type ResetTweak, type ScanPoint, type SinceFine, type TimelineEvent } from "@/lib/history"
 import { getAutoFixLevel, sampleReport, setAutoFixLevel, stepNames, type AutoFixLevel, type IgnoredFinding, type ReappearedFinding, type ScanFinding, type ScanOptions, type ScanReport, type Scenario } from "@/lib/scan"
@@ -16,7 +17,7 @@ export type { AppError, ErrorCode } from "@/lib/appError"
 export type Risk = "low" | "medium" | "high"
 export type TweakStatus = "applied" | "not-applied" | "unavailable"
 export type Category = "Power" | "GPU / NVIDIA" | "CPU / AMD" | "Network" | "Windows services" | "Visual effects"
-export type ChangeKind = "registry" | "service" | "powercfg" | "nvidia" | "setting"
+export type ChangeKind = "registry" | "service" | "powercfg" | "nvidia" | "setting" | "startup"
 
 export interface Change {
   kind: ChangeKind
@@ -469,6 +470,7 @@ export async function startUpdateEvents(): Promise<void> {
   })
 }
 
+const resetDone = new Set<string>()
 const restorePoints: RestorePoint[] = ([
   { id: "rp4", created: "2026-12-18 02:10:44", description: "Lathe: before 3 changes", type: "Before change", sizeMb: 412 },
   { id: "rp3", created: "2026-12-17 03:17:02", description: "Lathe daily", type: "Daily", sizeMb: 388 },
@@ -788,6 +790,20 @@ export const api = {
     emit(`Recorded ${game} · ${label}: ${run.avgFps} FPS average`, "benchmarks")
     return run
   },
+  /** Values that hold a tweak's setting although Lathe has no log entry for it. A build without the command reports none. */
+  async getUnloggedTweak(id: string): Promise<UnloggedValue[]> {
+    if (isTauri()) return call<UnloggedValue[]>("get_unlogged_tweak", { id })
+    return (sampleUnlogged[id] ?? []).filter(() => !resetDone.has(id)).map((v) => ({ ...v }))
+  },
+  /** Puts the unlogged values that have a known Windows default back to it. Logged, so it can be undone. */
+  async resetTweakToDefault(id: string): Promise<number> {
+    if (isTauri()) { const n = await call<number>("reset_tweak_to_default", { id }); emit(`Reset to the Windows default: ${id}`, "restore"); return n }
+    await wait(300)
+    resetDone.add(id)
+    const t = tweaks.find((x) => x.id === id)
+    if (t) t.status = "not-applied"
+    return (sampleUnlogged[id] ?? []).filter((v) => v.default !== null).length
+  },
   async revertTweak(id: string): Promise<void> {
     if (isTauri()) {
       await call("revert_registry_tweak", { id })
@@ -922,6 +938,16 @@ export const api = {
   async getLog(): Promise<LogEntry[]> {
     if (isTauri()) return call<LogEntry[]>("get_log")
     return log.map((l) => ({ ...l })) },
+  /** Your history and the last scan's findings as redacted JSON or CSV text, for a preview. Desktop app only. */
+  async dataExportText(format: "json" | "csv"): Promise<string> {
+    if (!isTauri()) throw new Error("The export is built by the desktop app, from your own scan history.")
+    return call<string>("data_export_text", { format })
+  },
+  /** Writes that export to a file at a full path the person typed. Never replaces an existing file. Returns the path. */
+  async dataExportSave(format: "json" | "csv", path: string): Promise<string> {
+    if (!isTauri()) throw new Error("The export is saved by the desktop app.")
+    return call<string>("data_export_save", { format, path })
+  },
   /** The redacted support report for the last scan. The browser shows a labelled sample. */
   async getSupportReport(): Promise<string> {
     if (isTauri()) return call<string>("scan_support_report")
@@ -992,6 +1018,15 @@ export const api = {
   async openSettingsPage(id: string): Promise<void> {
     if (isTauri()) { await call("open_settings_page", { id }); return }
     throw new Error("Windows Settings opens only in the desktop app.")
+  },
+  /** Ignores one finding of the last scan, with a reason and an optional "YYYY-MM-DD" to look again. Desktop app only. */
+  async ignoreFinding(id: string, reason: string, revisitOn: string | null): Promise<void> {
+    if (!isTauri()) throw new Error("Ignoring a finding is saved by the desktop app.")
+    await call("scan_ignore", { id, reason, revisitOn })
+  },
+  /** Stops ignoring a finding. Desktop app only. */
+  async unignoreFinding(id: string): Promise<void> {
+    if (isTauri()) await call("scan_unignore", { id })
   },
 
   // Save backup. The save-location list is downloaded only when the user clicks; the browser shows labelled samples.
