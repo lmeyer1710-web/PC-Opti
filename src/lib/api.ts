@@ -952,6 +952,16 @@ export const api = {
     emit(enabled ? "Startup item switched on" : "Startup item switched off", "restore")
     return true
   },
+  /** Your history and the last scan's findings as redacted JSON or CSV text, for a preview. Desktop app only. */
+  async dataExportText(format: "json" | "csv"): Promise<string> {
+    if (!isTauri()) throw new Error("The export is built by the desktop app, from your own scan history.")
+    return call<string>("data_export_text", { format })
+  },
+  /** Writes that export to a file at a full path the person typed. Never replaces an existing file. Returns the path. */
+  async dataExportSave(format: "json" | "csv", path: string): Promise<string> {
+    if (!isTauri()) throw new Error("The export is saved by the desktop app.")
+    return call<string>("data_export_save", { format, path })
+  },
   /** The redacted support report for the last scan. The browser shows a labelled sample. */
   async getSupportReport(): Promise<string> {
     if (isTauri()) return call<string>("scan_support_report")
