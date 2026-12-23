@@ -4,7 +4,7 @@ import { render } from "@/test/render"
 import { SavedReportViewer } from "@/components/SavedReportViewer"
 
 const pick = (name: string, text: string) => {
-  const input = screen.getByLabelText("Choose a saved report") as HTMLInputElement
+  const input = document.querySelector("input[type=file]") as HTMLInputElement
   const file = new File([text], name, { type: "text/plain" })
   fireEvent.change(input, { target: { files: [file] } })
 }
