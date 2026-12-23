@@ -2,6 +2,7 @@
 // returns realistic mock data; the Tauri build will route the same calls to Rust
 // commands (registry, services, power plans, NVAPI) later.
 
+import { sampleFastStartup, samplePageFile, sampleRestoreCheck, sampleVram, type FastStartupView, type PageFileView, type RestoreCheckView, type VramView } from "@/lib/pcFacts"
 import { sampleComparison, type Comparison } from "@/lib/scanCompare"
 import { sampleUnlogged, type UnloggedValue } from "@/lib/unlogged"
 import { sampleCrashes, type CrashGroup } from "@/lib/crashes"
@@ -9,6 +10,7 @@ import { sampleReset, sampleScans, sampleSinceFine, sampleTimeline, type ResetTw
 import { getAutoFixLevel, sampleReport, setAutoFixLevel, stepNames, type AutoFixLevel, type IgnoredFinding, type ReappearedFinding, type ScanFinding, type ScanOptions, type ScanReport, type Scenario } from "@/lib/scan"
 import { sampleBackups, sampleUpgrades, type GameUpgrade, type UpgradeBackup } from "@/lib/upgrades"
 import { scenarioParam } from "@/lib/nav"
+import type { PendingRestart } from "@/lib/restart"
 import { sampleGameSaves, sampleSaveStatus, sampleTools, type GameSaves, type GameTool, type SaveBackup, type SaveListStatus } from "@/lib/gameExtras"
 
 export { toAppError } from "@/lib/appError"
@@ -1034,6 +1036,11 @@ export const api = {
     return sampleCrashes.map((c) => ({ ...c }))
   },
 
+  /** Whether Windows is waiting for a restart, and why. Read-only. `null` in the browser: there is no PC to ask. */
+  async getPendingRestart(): Promise<PendingRestart | null> {
+    if (isTauri()) return call<PendingRestart>("get_pending_restart")
+    return null
+  },
   /** Ignores one finding of the last scan, with a reason and an optional "YYYY-MM-DD" to look again. Desktop app only. */
   async ignoreFinding(id: string, reason: string, revisitOn: string | null): Promise<void> {
     if (!isTauri()) throw new Error("Ignoring a finding is saved by the desktop app.")
@@ -1156,6 +1163,11 @@ export const api = {
     emit("Claude API key removed")
   },
 
+  // Read-only facts. A build without one of these commands makes the call fail, and the card is then left out.
+  async getFastStartup(): Promise<FastStartupView> { return isTauri() ? call<FastStartupView>("get_fast_startup") : { ...sampleFastStartup } },
+  async getPageFile(): Promise<PageFileView> { return isTauri() ? call<PageFileView>("get_page_file") : { ...samplePageFile } },
+  async getVram(): Promise<VramView> { return isTauri() ? call<VramView>("get_vram") : { ...sampleVram } },
+  async getRestoreCheck(): Promise<RestoreCheckView> { return isTauri() ? call<RestoreCheckView>("get_restore_check") : { ...sampleRestoreCheck } },
   async getSelfCost(): Promise<SelfCost> {
     if (isTauri()) return call<SelfCost>("get_self_cost")
     return { processes: 4, memoryMb: 212, cpuPercent: 0.4, memoryBudgetMb: 600, cpuBudgetPercent: 2, overBudget: false, sample: true }

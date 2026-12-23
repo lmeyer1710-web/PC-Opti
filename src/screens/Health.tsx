@@ -7,6 +7,7 @@ import { notifications } from "@mantine/notifications"
 import { FeedbackList, type FeedbackEntry } from "@/components/FeedbackList"
 import { SupportReportDialog } from "@/components/SupportReportDialog"
 import { ChangeDialog } from "@/components/ChangeDialog"
+import { PcFacts } from "@/components/PcFacts"
 import { PageHeader } from "@/components/PageHeader"
 import { SeverityBadge } from "@/components/Severity"
 import type { CrashGroup } from "@/lib/crashes"
@@ -228,6 +229,8 @@ function QuickCheck({ onFullScan }: { onFullScan?: () => void }) {
           </Collapse>
         </Stack>
       )}
+
+      <PcFacts />
 
       <ChangeDialog
         opened={!!fixing}
