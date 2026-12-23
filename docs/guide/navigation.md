@@ -5,7 +5,7 @@ The sidebar is grouped by what you are doing:
 | Group | Screens |
 |---|---|
 | This PC | **Home**, **Games** |
-| Check | **Health check**, **Wi-Fi radar**, **Benchmarks** (can't record yet), and **Desk sonar**: see [Desk sonar](desk-sonar.md) |
+| Check | **Health check**, **Wi-Fi radar**, **Desk sonar** (see [Desk sonar](desk-sonar.md)), **Mouse test** (report rate, jitter and late reports of your mouse) and **Benchmarks** (can't record yet) |
 | Change | **Optimizations**, **Fans** |
 | Undo | **Restore & log**, **Settings** |
 
@@ -24,7 +24,11 @@ One sentence about the PC, such as "Two things are worth a look" or "Nothing nee
 
 ## Games
 
-One page per game, in three parts: its **profile** (tweaks applied only while it runs), its **upscaler files** (see [Game upgrades](game-upgrades.md)) and its **last crash**, if one was recorded.
+One page per game, in five parts: its **profile** (tweaks applied only while it runs), its **upscaler files** (see [Game upgrades](game-upgrades.md)), its **last crash**, if one was recorded, its **saves** and its **tools** (since 0.9.3).
+
+**Saves** needs a list of where games keep saves. Downloading it fetches about 18 MB from GitHub, once, and only when you click. You can then back up a game's saves (a copy, never a deletion) and restore one; Lathe keeps what was there as its own backup first. Close the game first. If Lathe finds no save folder for a game, it says so.
+
+**Tools** lists programs you add for a game, such as a mod manager. Give the full path to an `.exe` on a drive (like `C:\Tools\tool.exe`); stream names, odd characters and network drives are refused.
 
 **Launch with its profile** starts the game with the profile applied, and the profile undoes itself when you quit. **Save profile** keeps your choices.
 
