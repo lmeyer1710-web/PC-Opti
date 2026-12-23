@@ -11,6 +11,7 @@ import type { CrashGroup } from "@/lib/crashes"
 import { api, isTauri, type HealthFinding, type Severity } from "@/lib/api"
 import { ClaudePreview } from "@/components/ClaudePreview"
 import { ScanOptions } from "@/components/ScanOptions"
+import { WindowsSupportCard } from "@/components/WindowsSupportCard"
 import { ScanProgress } from "@/components/ScanProgress"
 import { ScanResults } from "@/components/ScanResults"
 import { StepsDialog } from "@/components/StepsDialog"
@@ -86,6 +87,7 @@ export function Health() {
             {mode === "scanning" && scan && <ScanProgress steps={scan.steps} current={scan.current} waiting={scan.waiting} onCancel={cancelScan} />}
           </>
         )}
+        {mode === "results" && report && <WindowsSupportCard />}
         <ClaudePreview opened={!!preview} text={preview?.text ?? ""} onSend={() => preview?.answer(true)} onSkip={() => preview?.answer(false)} />
         <StepsDialog opinion={steps} onClose={() => setSteps(null)} />
         <ChangeDialog
