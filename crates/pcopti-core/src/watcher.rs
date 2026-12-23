@@ -24,6 +24,31 @@ pub fn is_session_tweak(id: &str) -> bool {
     SESSION_TWEAKS.contains(&id)
 }
 
+/// Checks the profile list the screen sends before it is saved: a bounded list, plain exe file names (no folder
+/// part, so nothing can name a path), and only tweaks a profile may use. The first problem is returned.
+pub fn validate_profiles(games: &[WatchedGame]) -> Result<(), String> {
+    if games.len() > 500 {
+        return Err("Too many game profiles.".into());
+    }
+    let mut seen = HashSet::new();
+    for g in games {
+        if g.id.is_empty() || g.id.len() > 128 || g.id.chars().any(|c| c.is_control()) || !seen.insert(g.id.as_str()) {
+            return Err("A game profile has a missing, repeated or unusable id.".into());
+        }
+        if g.name.len() > 200 || g.name.chars().any(|c| c.is_control()) {
+            return Err(format!("The name of profile {} is not usable.", g.id));
+        }
+        // Same rule as a launch target: relative to the game's folder, no traversal, no drive or stream.
+        if !g.exe.is_empty() && !crate::games::is_safe_exe_rel(&g.exe) {
+            return Err(format!("The program of profile {} must be a plain .exe path inside the game's folder.", g.id));
+        }
+        if g.tweaks.len() > SESSION_TWEAKS.len() || g.tweaks.iter().any(|t| !is_session_tweak(t)) {
+            return Err(format!("Profile {} lists a setting a game profile cannot use.", g.id));
+        }
+    }
+    Ok(())
+}
+
 /// A game with an active profile, as the watcher needs it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WatchedGame {

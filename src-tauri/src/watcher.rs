@@ -78,6 +78,7 @@ pub fn status() -> Status {
 }
 
 pub fn set_profiles(games: Vec<WatchedGame>) -> Result<(), String> {
+    pcopti_core::watcher::validate_profiles(&games)?;
     let mut c = lock(config());
     c.games = games;
     save_config(&c)

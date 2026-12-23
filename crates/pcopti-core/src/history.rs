@@ -47,6 +47,21 @@ pub struct Snapshot {
     /// "PC was fine here", chosen by the person.
     #[serde(default)]
     pub fine: bool,
+    /// The findings of that scan: rule id to its evidence (fact names and counts only). Scans saved before this
+    /// field existed have `findings_saved` false, so a comparison says "not saved" rather than "no findings".
+    #[serde(default)]
+    pub findings: BTreeMap<String, Vec<String>>,
+    #[serde(default)]
+    pub findings_saved: bool,
+}
+
+impl Snapshot {
+    /// Remembers which findings this scan had, so two scans can be compared later.
+    pub fn with_findings(mut self, report: &crate::scan::Report) -> Snapshot {
+        self.findings = report.findings.iter().map(|f| (f.rule.to_string(), f.evidence.clone())).collect();
+        self.findings_saved = true;
+        self
+    }
 }
 
 /// The tracked facts of one scan. Only facts that were read and are text or numbers are kept; one that could
@@ -64,7 +79,7 @@ pub fn snapshot_of(file: &FactFile, taken_at: &str) -> Snapshot {
         };
         facts.insert(f.id.clone(), text);
     }
-    Snapshot { taken_at: taken_at.to_string(), facts, fine: false }
+    Snapshot { taken_at: taken_at.to_string(), facts, fine: false, findings: BTreeMap::new(), findings_saved: false }
 }
 
 #[derive(Default, Debug, Serialize, Deserialize)]
@@ -269,7 +284,7 @@ mod tests {
     use crate::registry::{Hive, MemoryRegistry, RegValue};
 
     fn snap(at: &str, f: &[(&str, &str)]) -> Snapshot {
-        Snapshot { taken_at: at.into(), facts: f.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(), fine: false }
+        Snapshot { taken_at: at.into(), facts: f.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(), fine: false, findings: BTreeMap::new(), findings_saved: false }
     }
 
     fn entry(time: &str, tweak: &str, after: u32, reverted: bool) -> JournalEntry {
