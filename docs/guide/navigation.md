@@ -65,3 +65,7 @@ Watches how much graphics memory the whole PC is using and says whether it keeps
 ## Network quality log (on main, for 0.9.6)
 
 On the **Wi-Fi radar** screen, off until you switch it on. It keeps figures for the router and the internet and the outages it saw, so you can tell a router problem from an internet one. You can clear it, after a confirmation.
+
+## Startup manager (on main, for 0.9.6)
+
+On the **Optimizations** screen. Lists what starts with Windows from the places Lathe can read: filter by All, Starts with Windows or Switched off, or search by name. Each row has a switch. Turning one off keeps the entry, so you can switch it back on; it takes effect the next time you sign in, and each change is logged and can be reverted from Restore & log. Entries Windows needs show a lock and "Always on". Some entries need administrator rights to change; those say so. "Startup impact" says "Not measured" when Lathe has no figure.
