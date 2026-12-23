@@ -1,7 +1,10 @@
 name: CI
 
 on:
+  # Branches get their run from the pull request. A push trigger on every branch ran each push twice (once as
+  # "push", once as "pull_request"), which doubled the load on the runners.
   push:
+    branches: [main, 'release/**']
     paths-ignore: &docs ['**.md', 'docs/**', 'packaging/**', 'LICENSE', 'screenshots/**']
   pull_request:
     paths-ignore: *docs
