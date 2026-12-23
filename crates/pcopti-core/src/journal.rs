@@ -78,44 +78,65 @@ pub fn apply_saving(reg: &mut dyn Registry, journal: &mut Journal, ids: &[String
         for op in def.ops {
             let before = reg.get(op.hive, op.path, op.name)?;
             let after = op.desired(before.as_ref());
-            if before.as_ref() == Some(&after) {
-                continue;
+            if write_logged(reg, journal, tweak_id, op.hive, op.path, op.name, before, after, now, save)? {
+                written += 1;
             }
-            journal.entries.insert(
-                0,
-                JournalEntry {
-                    id: format!("j{}-{}", now.replace([' ', ':', '-'], ""), journal.entries.len()),
-                    time: now.to_string(),
-                    tweak_id: tweak_id.clone(),
-                    hive: op.hive,
-                    path: op.path.to_string(),
-                    name: op.name.to_string(),
-                    before,
-                    after: after.clone(),
-                    reverted: false,
-                    pending: true,
-                },
-            );
-            if let Err(e) = save(journal) {
-                journal.entries.remove(0);
-                return Err(format!("The change log could not be saved, so nothing was changed: {e}"));
-            }
-            if let Err(e) = reg.set(op.hive, op.path, op.name, &after) {
-                // Refused or failed: the value was not changed, so it must not be in the log as changed.
-                journal.entries.remove(0);
-                return match save(journal) {
-                    Ok(()) => Err(e),
-                    Err(e2) => Err(format!("{e}; the change log could not be cleaned up afterwards: {e2}")),
-                };
-            }
-            // The value is written: the entry stops being pending. If this save fails the entry is only
-            // pending on disk, which `settle` sorts out after a restart, and the caller's final save retries.
-            journal.entries[0].pending = false;
-            let _ = save(journal);
-            written += 1;
         }
     }
     Ok(written)
+}
+
+/// Writes one value the crash-safe way: the entry goes into the log (pending) and onto disk first, then the value
+/// is written, then the entry stops being pending. Returns false, writing and logging nothing, when the value
+/// already holds `after`. This is the one place that order lives; every journaled write goes through it.
+#[allow(clippy::too_many_arguments)]
+pub fn write_logged(
+    reg: &mut dyn Registry,
+    journal: &mut Journal,
+    tweak_id: &str,
+    hive: Hive,
+    path: &str,
+    name: &str,
+    before: Option<RegValue>,
+    after: RegValue,
+    now: &str,
+    save: &mut dyn FnMut(&Journal) -> Result<(), String>,
+) -> Result<bool, String> {
+    if before.as_ref() == Some(&after) {
+        return Ok(false);
+    }
+    journal.entries.insert(
+        0,
+        JournalEntry {
+            id: format!("j{}-{}", now.replace([' ', ':', '-'], ""), journal.entries.len()),
+            time: now.to_string(),
+            tweak_id: tweak_id.to_string(),
+            hive,
+            path: path.to_string(),
+            name: name.to_string(),
+            before,
+            after: after.clone(),
+            reverted: false,
+            pending: true,
+        },
+    );
+    if let Err(e) = save(journal) {
+        journal.entries.remove(0);
+        return Err(format!("The change log could not be saved, so nothing was changed: {e}"));
+    }
+    if let Err(e) = reg.set(hive, path, name, &after) {
+        // Refused or failed: the value was not changed, so it must not be in the log as changed.
+        journal.entries.remove(0);
+        return match save(journal) {
+            Ok(()) => Err(e),
+            Err(e2) => Err(format!("{e}; the change log could not be cleaned up afterwards: {e2}")),
+        };
+    }
+    // The value is written: the entry stops being pending. If this save fails the entry is only
+    // pending on disk, which `settle` sorts out after a restart, and the caller's final save retries.
+    journal.entries[0].pending = false;
+    let _ = save(journal);
+    Ok(true)
 }
 
 impl Journal {
@@ -175,8 +196,9 @@ pub fn revert(reg: &mut dyn Registry, journal: &mut Journal, entry_id: &str) -> 
     }
     let e = &mut journal.entries[pos];
     // The journal file is user-writable, so only ever write to a place a known tweak owns, or to
-    // a startup flag of the exact shape `startup::owns` accepts (those are not in the catalogue).
-    let startup_flag = crate::startup::owns(e);
+    // a startup flag of the exact shape `startup::owns` accepts, or to Lathe's own Run entry (`autostart::owns`);
+    // neither is in the catalogue.
+    let startup_flag = crate::startup::owns(e) || crate::autostart::owns(e);
     let op = if startup_flag { None } else { find(&e.tweak_id).and_then(|d| d.ops.into_iter().find(|op| op.hive == e.hive && op.path.eq_ignore_ascii_case(&e.path) && op.name.eq_ignore_ascii_case(&e.name))) };
     if op.is_none() && !startup_flag {
         return Err(format!("{} is not a registry value PC-Opti changes, so it was not touched", e.target()));

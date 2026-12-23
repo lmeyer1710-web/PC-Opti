@@ -8,6 +8,7 @@ pub mod disk_report;
 pub mod fast_startup;
 pub mod failure_log;
 pub mod fans;
+pub mod drivecounters;
 pub mod games;
 pub mod gpu_pref;
 pub mod health;
