@@ -1,4 +1,4 @@
-export type ScreenId = "overview" | "health" | "optimizations" | "benchmarks" | "profiles" | "upgrades" | "fans" | "radar" | "sonar" | "mouse" | "restore" | "settings"
+export type ScreenId = "overview" | "health" | "optimizations" | "benchmarks" | "profiles" | "upgrades" | "fans" | "radar" | "sonar" | "mouse" | "tempsound" | "restore" | "settings"
 
 export const go = (id: ScreenId, focus?: string) => {
   window.location.hash = focus ? `#/${id}?focus=${encodeURIComponent(focus)}` : `#/${id}`
