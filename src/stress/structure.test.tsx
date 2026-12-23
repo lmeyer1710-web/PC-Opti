@@ -1,0 +1,85 @@
+import { describe, expect, it } from "vitest"
+import { blast, buildCrane, buildTank, buildTower, buildBridge, buildHouse, components, type Structure } from "./structure"
+
+const bounds = (s: Structure) => {
+  let minY = Infinity, maxY = -Infinity
+  for (const p of s.pieces) { minY = Math.min(minY, p.y - p.sy / 2); maxY = Math.max(maxY, p.y + p.sy / 2) }
+  return { minY, maxY }
+}
+
+describe("buildings made of planks and beams", () => {
+  const all = [["tower", buildTower], ["house", buildHouse], ["bridge", buildBridge], ["crane", buildCrane], ["tank", buildTank]] as const
+
+  it("rest on the ground, and each is one connected piece to begin with", () => {
+    for (const [name, build] of all) {
+      const s = build({ x: 0, z: 0 }, 1)
+      expect(bounds(s).minY, name).toBeCloseTo(0, 5)
+      const parts = components(s.pieces.map((p) => p.id), s.joints)
+      expect(parts.length, name).toBe(1)
+    }
+  })
+
+  it("never has two pieces occupying the same space", () => {
+    for (const [name, build] of all) {
+      const s = build({ x: 0, z: 0 }, 1)
+      for (let i = 0; i < s.pieces.length; i++) for (let j = i + 1; j < s.pieces.length; j++) {
+        const a = s.pieces[i], b = s.pieces[j]
+        const ox = Math.min(a.x + a.sx / 2, b.x + b.sx / 2) - Math.max(a.x - a.sx / 2, b.x - b.sx / 2)
+        const oy = Math.min(a.y + a.sy / 2, b.y + b.sy / 2) - Math.max(a.y - a.sy / 2, b.y - b.sy / 2)
+        const oz = Math.min(a.z + a.sz / 2, b.z + b.sz / 2) - Math.max(a.z - a.sz / 2, b.z - b.sz / 2)
+        expect(ox > 0.02 && oy > 0.02 && oz > 0.02, `${name} ${a.id}/${b.id}`).toBe(false)
+      }
+    }
+  })
+
+  it("has more, smaller planks at a higher detail level, with the same total weight", () => {
+    const a = buildTower({ x: 0, z: 0 }, 1), b = buildTower({ x: 0, z: 0 }, 3)
+    expect(b.pieces.length).toBeGreaterThan(a.pieces.length * 1.8)
+    const mass = (s: Structure) => s.pieces.reduce((t, p) => t + p.mass, 0)
+    expect(mass(b)).toBeCloseTo(mass(a), 3)
+  })
+
+  it("is placed where you ask", () => {
+    const s = buildTower({ x: 20, z: -10 }, 1)
+    const cx = s.pieces.reduce((t, p) => t + p.x, 0) / s.pieces.length, cz = s.pieces.reduce((t, p) => t + p.z, 0) / s.pieces.length
+    expect(cx).toBeCloseTo(20, 0); expect(cz).toBeCloseTo(-10, 0)
+  })
+})
+
+describe("the crane", () => {
+  it("balances over the middle of its base, so it only falls when the base is damaged", () => {
+    const s = buildCrane({ x: 5, z: 3 }, 1)
+    const m = s.pieces.reduce((t, p) => t + p.mass, 0)
+    expect(s.pieces.reduce((t, p) => t + p.mass * p.x, 0) / m).toBeCloseTo(5, 0)
+    expect(s.pieces.reduce((t, p) => t + p.mass * p.z, 0) / m).toBeCloseTo(3, 0)
+  })
+})
+
+describe("blasts", () => {
+  it("destroy the planks right next to the charge and weaken joints a little further out, but leave far-off parts alone", () => {
+    const s = buildTower({ x: 0, z: 0 }, 1)
+    const target = s.pieces.find((p) => p.kind === "post")!
+    const r = blast(s, { x: target.x, y: target.y, z: target.z }, 1)
+    expect(r.destroyed).toContain(target.id)
+    expect(r.destroyed.length).toBeLessThan(s.pieces.length / 3)
+    const far = s.pieces.reduce((best, p) => (p.y > best.y ? p : best), s.pieces[0])
+    expect(r.destroyed).not.toContain(far.id)
+  })
+
+  it("add up: a joint that survives one charge can fail under the next one", () => {
+    const s = buildTower({ x: 0, z: 0 }, 1)
+    const p = s.pieces.find((q) => q.kind === "post")!
+    const at = { x: p.x + 2.6, y: p.y, z: p.z }
+    const first = blast(s, at, 1), second = blast(s, at, 1), third = blast(s, at, 1)
+    expect(first.brokenJoints + second.brokenJoints + third.brokenJoints).toBeGreaterThan(first.brokenJoints)
+  })
+
+  it("throws pieces away from the charge, harder when they are close", () => {
+    const s = buildTower({ x: 0, z: 0 }, 1)
+    const p = s.pieces.find((q) => q.kind === "post")!
+    const r = blast(s, { x: p.x - 0.6, y: p.y, z: p.z }, 1)
+    const hit = r.impulses.get(p.id)!
+    expect(hit.x).toBeGreaterThan(0)
+    expect(Math.hypot(hit.x, hit.y, hit.z)).toBeGreaterThan(2)
+  })
+})
