@@ -71,8 +71,10 @@ pub fn evaluate_touching(file: &FactFile, now: Time) -> (Report, Vec<String>) {
         boot_slower,
         battery_worn,
         self_tweak_suspect,
+        display_refresh_below_max,
         update_repeated_failure,
         disk_system_low,
+        defender_game_exclusions,
     ] {
         if let Some(x) = rule(&f) {
             findings.push(x);
@@ -366,6 +368,9 @@ fn disk_health(f: &Facts) -> Option<Finding> {
             f.number(id).is_some_and(|n| n > 0)
         } else if id.starts_with("disk.wear#") {
             f.number(id).is_some_and(|n| n >= 90)
+        } else if id.starts_with("disk.latency_max_ms#") {
+            // Microsoft's own note: a single request over 10 seconds is worth a look.
+            f.number(id).is_some_and(|n| n > 10_000)
         } else {
             false
         };
@@ -375,6 +380,30 @@ fn disk_health(f: &Facts) -> Option<Finding> {
     }
     ev.sort();
     if ev.is_empty() { None } else { finding("disk.health", ev) }
+}
+
+/// Whole hertz, from thousandths of a hertz: 143 981 and 144 000 are both "144 Hz" to a person.
+fn whole_hz(millihz: i64) -> i64 {
+    (millihz + 500) / 1000
+}
+
+/// A monitor runs at a lower refresh rate than the highest one Windows lists for it at the same size. Both numbers
+/// must have been read; a blank one is "not known", never a pass and never a finding. Each monitor is judged alone.
+fn display_refresh_below_max(f: &Facts) -> Option<Finding> {
+    let mut ev: Vec<String> = Vec::new();
+    let mut ids: Vec<&str> = f.ids().copied().filter(|id| id.starts_with("display.refresh_millihz#")).collect();
+    ids.sort();
+    for id in ids {
+        let which = &id["display.refresh_millihz#".len()..];
+        let max_id = format!("display.max_refresh_millihz#{which}");
+        if let (Some(cur), Some(max)) = (f.number(id), f.number(&max_id)) {
+            if cur > 0 && whole_hz(cur) < whole_hz(max) {
+                ev.push(id.to_string());
+                ev.push(max_id);
+            }
+        }
+    }
+    if ev.is_empty() { None } else { finding("display.refresh-below-max", ev) }
 }
 
 /// WindowsUpdateClient event 20, "Installation failure: Windows failed to install the following update with error",
@@ -395,6 +424,16 @@ pub const SYSTEM_FREE_LOW_GB: i64 = 11;
 
 fn disk_system_low(f: &Facts) -> Option<Finding> {
     if f.number("disk.system_free_gb").is_some_and(|gb| gb < SYSTEM_FREE_LOW_GB) { finding("disk.system-low", vec!["disk.system_free_gb".into()]) } else { None }
+}
+
+/// Windows Security is told not to scan one or more folders inside a game library (Steam, Epic, GOG, Xbox and similar).
+/// Many people add these on purpose to stop a game stuttering or a mod being removed. A folder that is not scanned is
+/// not looked at, so a harmful file put there would not be caught; this says only that the exclusion exists. It never
+/// asks anyone to remove it, and never says the exclusion is wrong. Windows shows the list only to an administrator:
+/// without admin the fact is denied and this stays silent and the report says it was not checked.
+fn defender_game_exclusions(f: &Facts) -> Option<Finding> {
+    let n = f.value("defender.exclusions")?.get("game_folders")?.as_array().map_or(0, |a| a.len());
+    if n > 0 { finding("defender.game-exclusions", vec!["defender.exclusions".into()]) } else { None }
 }
 
 /// A laptop battery that now holds under 70% of the charge it was designed for. Both readings must be sane:
