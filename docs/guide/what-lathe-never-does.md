@@ -25,6 +25,12 @@ Claude, if you turn it on, gives opinions. Lathe never executes anything Claude 
 - Network names are never sent anywhere and are shown as `network-1`, `network-2`.
 - No account, no analytics, no tracking.
 - The only network traffic Lathe starts on its own is a plain request to GitHub's API to check for updates.
+- Since 0.9.2 a test checks that every address Lathe can connect to is on a fixed list, that its window may only connect to itself, and that update requests carry only a generic client name and version. (These are tests in the code, not something you can see in the app.)
+- Since 0.9.2 a second allowlist drops event fields before anything is sent to Claude, so it only ever sees fields on that list. If Claude can't be reached, the app says so instead of failing quietly.
+- Since 0.9.3 Lathe keeps a local log of what it sent to Claude, reads only a limited amount of the event log, and sends a smaller payload. (The log is written; there is no screen for it yet.)
+- The list of where games keep saves (about 18 MB from GitHub) is downloaded only when you click, and nothing else is sent. Backing up saves copies files and never deletes or changes a save.
+- A saved tool must be a full path to an `.exe` on a drive. Lathe refuses stream names, odd characters and network drives.
+- Since 0.9.3 every Lathe data file is written crash-safe (temp file, then rename), so a power cut doesn't leave half a file.
 
 ## It never makes promises about speed
 
