@@ -4,6 +4,7 @@
 
 import { sampleInventory, type DeviceInventory } from "@/lib/deviceInventory"
 import { sampleReliability, sampleStartupEntries, type ReliabilityTimeline, type StartupEntries } from "@/lib/extras"
+import { sampleSelfCheck, type SelfCheckRow } from "@/lib/selfCheck"
 import type { NetStatus, NetSummary } from "@/lib/netLog"
 import { sampleFastStartup, samplePageFile, sampleRestoreCheck, sampleVram, type FastStartupView, type PageFileView, type RestoreCheckView, type VramView } from "@/lib/pcFacts"
 import { sampleComparison, type Comparison } from "@/lib/scanCompare"
@@ -1259,6 +1260,10 @@ export const api = {
     emit("Claude API key removed")
   },
 
+  async getSelfCheck(): Promise<SelfCheckRow[]> {
+    if (isTauri()) return call<SelfCheckRow[]>("get_self_check")
+    return sampleSelfCheck.map((r) => ({ ...r }))
+  },
   // Read-only facts. A build without one of these commands makes the call fail, and the card is then left out.
   async getFastStartup(): Promise<FastStartupView> { return isTauri() ? call<FastStartupView>("get_fast_startup") : { ...sampleFastStartup } },
   async getPageFile(): Promise<PageFileView> { return isTauri() ? call<PageFileView>("get_page_file") : { ...samplePageFile } },
