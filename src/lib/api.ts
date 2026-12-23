@@ -2,6 +2,7 @@
 // returns realistic mock data; the Tauri build will route the same calls to Rust
 // commands (registry, services, power plans, NVAPI) later.
 
+import { sampleSelfCheck, type SelfCheckRow } from "@/lib/selfCheck"
 import type { NetStatus, NetSummary } from "@/lib/netLog"
 import { sampleFastStartup, samplePageFile, sampleRestoreCheck, sampleVram, type FastStartupView, type PageFileView, type RestoreCheckView, type VramView } from "@/lib/pcFacts"
 import { sampleComparison, type Comparison } from "@/lib/scanCompare"
@@ -16,7 +17,8 @@ import { sampleStartup, type StartupItem, type StartupList } from "@/lib/startup
 import { sampleDriveLatency, sampleDriveStatus, type DriveLatencyStatus, type DriveLatencyView } from "@/lib/driveLatency"
 import { SPEED_LABEL, sampleSpeed, type SavedSpeed, type SpeedProgress } from "@/lib/pcSpeed"
 import type { PendingRestart } from "@/lib/restart"
-import { getTempUnit, saveRefreshMs, savedRefreshMs, setTempUnit } from "./units"
+import { setMotionSetting } from "@/lib/motion"
+import { getTempUnit, resetDisplayDefaults, saveRefreshMs, savedRefreshMs, setTempUnit } from "./units"
 import { sampleGameSaves, sampleSaveStatus, sampleTools, type GameSaves, type GameTool, type SaveBackup, type SaveListStatus } from "@/lib/gameExtras"
 
 export { toAppError } from "@/lib/appError"
@@ -635,6 +637,8 @@ export function subscribeTelemetry(cb: (s: Telemetry) => void, intervalMs = sett
 
 // ---------------------------------------------------------------- calls
 
+export type ConflictAction = "fans" | "gameFiles"
+
 export const api = {
   async getSystemInfo(): Promise<SystemInfo> {
     if (isTauri()) return call<SystemInfo>("get_system_info")
@@ -1129,6 +1133,11 @@ export const api = {
     return isTauri() ? call<ProblemDay[]>("scan_crash_timeline") : []
   },
 
+  /** The warning to show before Lathe touches fans or game files because another program controls the same thing, or null. Read-only. Null in the browser: there is no PC to ask. */
+  async getConflictWarning(action: ConflictAction): Promise<string | null> {
+    if (isTauri()) return call<string | null>("get_conflict_warning", { action })
+    return null
+  },
   /** Whether Windows is waiting for a restart, and why. Read-only. `null` in the browser: there is no PC to ask. */
   async getPendingRestart(): Promise<PendingRestart | null> {
     if (isTauri()) return call<PendingRestart>("get_pending_restart")
@@ -1171,6 +1180,16 @@ export const api = {
     if (!/^[A-Za-z]:\\.+\.exe$/i.test(path.trim())) throw new Error("Use the full path to a program, like C:\\Tools\\tool.exe.")
     const t: GameTool = { id: `t${Date.now()}`, gameId, name: name.trim(), path: path.trim(), args }
     toolState = [...toolState, t]
+    return t
+  },
+  async updateGameTool(id: string, name: string, path: string, args: string): Promise<GameTool> {
+    if (isTauri()) return call<GameTool>("update_game_tool", { id, name, path, args })
+    if (!/^[A-Za-z]:\\.+\.exe$/i.test(path.trim())) throw new Error("Use the full path to a program, like C:\\Tools\\tool.exe.")
+    const old = toolState.find((t) => t.id === id)
+    if (!old) throw new Error("That tool is not on the list.")
+    const t: GameTool = { ...old, name: name.trim(), path: path.trim(), args }
+    delete t.missing
+    toolState = toolState.map((x) => (x.id === id ? t : x))
     return t
   },
   async removeGameTool(id: string): Promise<void> { if (isTauri()) { await call("remove_game_tool", { id }); return } toolState = toolState.filter((t) => t.id !== id) },
@@ -1256,6 +1275,10 @@ export const api = {
     emit("Claude API key removed")
   },
 
+  async getSelfCheck(): Promise<SelfCheckRow[]> {
+    if (isTauri()) return call<SelfCheckRow[]>("get_self_check")
+    return sampleSelfCheck.map((r) => ({ ...r }))
+  },
   // Read-only facts. A build without one of these commands makes the call fail, and the card is then left out.
   async getFastStartup(): Promise<FastStartupView> { return isTauri() ? call<FastStartupView>("get_fast_startup") : { ...sampleFastStartup } },
   async getPageFile(): Promise<PageFileView> { return isTauri() ? call<PageFileView>("get_page_file") : { ...samplePageFile } },
@@ -1271,6 +1294,18 @@ export const api = {
       const [w, u, a, r] = await Promise.all([call<{ enabled: boolean }>("watcher_status"), call<UpdateStatus>("update_status"), call<{ on: boolean }>("get_start_with_windows"), call<{ restorePointFirst: boolean }>("get_app_settings")])
       settings = { ...settings, gameWatcher: w.enabled, autoUpdate: u.autoInstall, startWithWindows: a.on, restorePointFirst: r.restorePointFirst }
     }
+    return { ...settings }
+  },
+  /**
+   * Puts Lathe's own choices back to their defaults: the restore-point box, temperature unit, sensor refresh and
+   * animations. It never touches Windows, the startup entry, the game watcher or automatic updates.
+   */
+  async resetLatheSettings(): Promise<Settings> {
+    if (isTauri()) await call("reset_app_settings")
+    resetDisplayDefaults()
+    setMotionSetting(true)
+    settings = { ...settings, restorePointFirst: true, refreshMs: savedRefreshMs(), tempUnit: getTempUnit() }
+    if (isTauri()) emit("Lathe's own settings reset to their defaults", "restore")
     return { ...settings }
   },
   async saveSettings(s: Settings): Promise<void> {
@@ -1346,4 +1381,21 @@ export async function getMonitors(): Promise<MonitorEntry[]> {
     hints: ["Running at 60 Hz, but the monitor lists up to 144 Hz at this size.", "This monitor lists 144 Hz at 2560x1440. If Windows doesn't offer it, look at the cable, dock or KVM, or the graphics driver."],
   }
   return [{ width: 2560, height: 1440, currentHz: 60, view, note: null }]
+}
+
+export interface WakeReport { raw: { command: string; text: string }[]; guesses: string[]; notes: string[] }
+
+/** What woke the PC and what could wake it, from powercfg. `ask` lets Windows show its administrator prompt; without it the desktop app only says it needs one. */
+export async function getWakeReport(ask: boolean): Promise<WakeReport> {
+  if (isTauri()) return call<WakeReport>("get_wake_report", { ask })
+  return {
+    raw: [
+      { command: "powercfg /lastwake", text: "Wake History Count - 1\nWake History [0]\n  Wake Source Count - 1\n  Wake Source [0]\n    Type: Device\n    Instance Path: PCI\\VEN_10EC&DEV_8168\n    Friendly Name: Realtek PCIe GbE Family Controller" },
+      { command: "powercfg /devicequery wake_armed", text: "Realtek PCIe GbE Family Controller\nHID-compliant mouse" },
+      { command: "powercfg /waketimers", text: "There are no active wake timers in the system." },
+      { command: "powercfg /requests", text: "DISPLAY:\nNone." },
+    ],
+    guesses: ["Possibly: the last wake came from the network adapter (Realtek PCIe GbE Family Controller). A network message can wake it when \"Wake on LAN\" is on: turn that off for the adapter in Device Manager, Power Management, if you don't use it."],
+    notes: ["Read in English only: powercfg prints in the language of the PC, so on another language the guesses may be empty. The raw answers are still shown."],
+  }
 }
