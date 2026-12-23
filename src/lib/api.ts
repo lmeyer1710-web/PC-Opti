@@ -16,6 +16,7 @@ import { sampleDriveLatency, sampleDriveStatus, type DriveLatencyStatus, type Dr
 import { SPEED_LABEL, sampleSpeed, type SavedSpeed, type SpeedProgress } from "@/lib/pcSpeed"
 import type { PendingRestart } from "@/lib/restart"
 import { getTempUnit, saveRefreshMs, savedRefreshMs, setTempUnit } from "./units"
+import { sampleAlerts, type AlertsView } from "@/lib/alerts"
 import { sampleGameSaves, sampleSaveStatus, sampleTools, type GameSaves, type GameTool, type SaveBackup, type SaveListStatus } from "@/lib/gameExtras"
 
 export { toAppError } from "@/lib/appError"
@@ -272,6 +273,9 @@ let speedState: SavedSpeed[] = structuredClone(sampleSpeed)
 let speedAbort = false
 let toolState: GameTool[] = structuredClone(sampleTools)
 let savesState: GameSaves = structuredClone(sampleGameSaves)
+let alertsSample: AlertsView = structuredClone(sampleAlerts)
+const alertsState = (): AlertsView => structuredClone(alertsSample)
+const dropAlert = (key: string): AlertsView => { const alerts = alertsSample.alerts.filter((a) => a.key !== key); return { ...alertsSample, alerts, count: alerts.length } }
 
 async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
   const { invoke } = await import("@tauri-apps/api/core")
@@ -1131,6 +1135,18 @@ export const api = {
   // Save backup. The save-location list is downloaded only when the user clicks; the browser shows labelled samples.
   async getSaveStatus(): Promise<SaveListStatus> { return isTauri() ? call<SaveListStatus>("saves_status") : { ...sampleSaveStatus } },
   async downloadSaveList(): Promise<SaveListStatus> { return isTauri() ? call<SaveListStatus>("saves_download") : { ...sampleSaveStatus } },
+  /** The alerts list on Home, filled from scan findings. Browser preview shows labelled samples that can be dismissed for the session. */
+  async getAlerts(): Promise<AlertsView> { return isTauri() ? call<AlertsView>("get_alerts") : alertsState() },
+  async dismissAlert(key: string): Promise<AlertsView> {
+    if (isTauri()) return call<AlertsView>("dismiss_alert", { key })
+    alertsSample = dropAlert(key)
+    return alertsState()
+  },
+  async snoozeAlert(key: string, hours: number): Promise<AlertsView> {
+    if (isTauri()) return call<AlertsView>("snooze_alert", { key, hours })
+    alertsSample = dropAlert(key)
+    return alertsState()
+  },
   async getGameSaves(gameId: string): Promise<GameSaves> { return isTauri() ? call<GameSaves>("saves_for_game", { id: gameId }) : structuredClone(savesState) },
   async backupSaves(gameId: string): Promise<SaveBackup> {
     if (isTauri()) { const b = await call<SaveBackup>("saves_backup", { id: gameId }); emit("Saves backed up"); return b }

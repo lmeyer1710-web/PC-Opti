@@ -3,6 +3,7 @@ import { notifications } from "@mantine/notifications"
 import { useEffect, useState } from "react"
 import { Anchor, Button, Collapse, DataList, Group, Stack, Text, Title } from "@mantine/core"
 import { useDisclosure } from "@mantine/hooks"
+import { AlertsList } from "@/components/AlertsList"
 import { GamesStrip } from "@/components/GamesStrip"
 import { Metric } from "@/components/Metric"
 import { NeedsLook } from "@/components/NeedsLook"
@@ -90,6 +91,11 @@ export function Overview() {
           <NeedsLook items={items} unchecked={findings === null} onOpen={(i) => go(i.screen, i.focus)} onAll={() => go("health")} />
         </Stack></Reveal>
       )}
+
+      <Reveal index={3}><Stack gap="sm">
+        <Title order={2}>Alerts</Title>
+        <AlertsList onOpen={() => go("health")} />
+      </Stack></Reveal>
 
       <Reveal index={4}><Stack gap="md">
         <Title order={2}>Right now</Title>
