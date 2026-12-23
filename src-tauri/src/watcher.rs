@@ -56,6 +56,7 @@ fn running() -> &'static Mutex<Vec<String>> {
 
 fn save_config(c: &Config) -> Result<(), String> {
     let path = config_path();
+    pcopti_core::data_backup::guard(&path)?;
     pcopti_core::schema::save(&path, c, "game watcher settings", true)
 }
 

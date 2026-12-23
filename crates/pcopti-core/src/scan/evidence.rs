@@ -34,6 +34,7 @@ pub const TABLE: &[(&str, &str, &str)] = &[
     ("self.tweak-suspect", "measured", "Failure times and Lathe's own change log, both on this PC"),
     ("disk.system-low", "documented", "Microsoft states the free space a feature update typically needs"),
     ("gpu.driver-old", "measured", "The driver date is read from Windows; the one-year cut-off is Lathe's own and is only a note"),
+    ("saves.documents-onedrive", "measured", "The Documents folder location is read from Windows; whether it matters for a save is unverified"),
     ("memory.low-virtual", "documented", "Microsoft documents Resource-Exhaustion-Detector event 2004 for low virtual memory"),
     ("memory.low-virtual-repeated", "documented", "Same documented event, shown as needs-attention only when it repeats"),
     ("display.refresh-below-max", "measured", "The refresh rate set and the rates Windows lists for the screen, both read on this PC"),

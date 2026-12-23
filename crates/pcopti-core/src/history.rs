@@ -96,6 +96,7 @@ impl History {
     }
 
     pub fn save(&self, path: &std::path::Path) -> Result<(), String> {
+        crate::data_backup::guard(path)?;
         crate::schema::save(path, self, "scan history", true)
     }
 

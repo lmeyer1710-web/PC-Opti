@@ -78,6 +78,24 @@ impl Drop for Guard {
     }
 }
 
+fn timings_path() -> std::path::PathBuf {
+    crate::journal_path().with_file_name("scan-timings.json")
+}
+
+/// Keeps the step timings of the latest scan, redacted, so the About page can show them without scanning again.
+/// A write failure is ignored: timings are a convenience.
+fn record_timings(t: &scan::SelfTest) {
+    let doc = serde_json::json!({"at": pcopti_core::scan::fmt_time(now_secs()), "selfTest": t});
+    // The shared atomic writer (temp file, flush, rename), so a crash never leaves half a file.
+    let _ = pcopti_core::atomic::write(&timings_path(), serde_json::to_string(&doc).unwrap_or_default().as_bytes());
+}
+
+/// The step timings of the latest scan (`{at, selfTest}`), or nothing if no scan has run yet.
+#[tauri::command]
+pub fn scan_timings() -> Option<serde_json::Value> {
+    serde_json::from_str(&std::fs::read_to_string(timings_path()).ok()?).ok()
+}
+
 /// What the person can do about a finding: a few plain steps with Microsoft pages, or "No known safe fix.". Written by
 /// hand; nothing here comes from the AI and nothing is a command.
 #[tauri::command]
@@ -97,7 +115,9 @@ pub async fn scan_self_test() -> Result<scan::SelfTest, String> {
     let collected = crate::blocking(pcopti_win::collector::collect).await?;
     let file: FactFile = serde_json::from_str(&collected.facts_json).map_err(|e| format!("The scan result could not be read: {e}"))?;
     let private: Vec<String> = ["USERNAME", "COMPUTERNAME", "USERDOMAIN"].iter().filter_map(|k| std::env::var(k).ok()).collect();
-    Ok(scan::self_test(&file, &private))
+    let t = scan::self_test(&file, &private);
+    record_timings(&t);
+    Ok(t)
 }
 
 #[tauri::command]
@@ -109,6 +129,8 @@ pub async fn scan_collect(options: Options) -> Result<Collect, String> {
     let collected = crate::blocking(pcopti_win::collector::collect).await?;
     let file: FactFile = serde_json::from_str(&collected.facts_json).map_err(|e| format!("The scan result could not be read: {e}"))?;
     let now = now_secs();
+    let private: Vec<String> = ["USERNAME", "COMPUTERNAME", "USERDOMAIN"].iter().filter_map(|k| std::env::var(k).ok()).collect();
+    record_timings(&scan::self_test(&file, &private));
     // One readable line per check that could not be read, in Lathe's own log. A write failure is ignored.
     let _ = pcopti_win::failure_log::write(&crate::journal_path().with_file_name("lathe.log"), &pcopti_core::failure_log::lines(&file));
     let report = scan::evaluate(&file, now);
@@ -342,6 +364,7 @@ pub fn scan_get_level() -> &'static str {
 pub fn scan_set_level(level: String) -> Result<(), String> {
     let l = Level::parse(&level).ok_or("Not one of the choices.")?;
     let path = settings_path();
+    pcopti_core::data_backup::guard(&path)?;
     pcopti_core::schema::save(&path, &serde_json::json!({ "level": l.name() }), "scan setting", false)
 }
 
