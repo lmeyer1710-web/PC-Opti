@@ -296,6 +296,13 @@ $Collectors['system'] = {
   try { Add-Fact 'sys.has_battery' ([bool](@(Get-CimInstance Win32_Battery -Property Availability).Count -gt 0)) 'ok' 'cim:Win32_Battery' 'send' }
   catch { Add-Fact 'sys.has_battery' $null (Get-FailState $_) 'cim:Win32_Battery' 'send' }
 
+  try {
+    $sd = $env:SystemDrive; if (-not $sd) { $sd = 'C:' }
+    $v = Get-CimInstance Win32_LogicalDisk -Filter "DeviceID='$sd'" -Property FreeSpace
+    if ($v -and $null -ne $v.FreeSpace) { Add-Fact 'disk.system_free_gb' ([long][math]::Floor($v.FreeSpace / 1GB)) 'ok' 'cim:Win32_LogicalDisk' 'send' }
+    else { Add-Fact 'disk.system_free_gb' $null 'unsupported' 'cim:Win32_LogicalDisk' 'send' }
+  } catch { Add-Fact 'disk.system_free_gb' $null (Get-FailState $_) 'cim:Win32_LogicalDisk' 'send' }
+
   try { Add-Value 'sys.boot_time' (Format-Utc (Get-CimInstance Win32_OperatingSystem -Property LastBootUpTime).LastBootUpTime) 'cim:Win32_OperatingSystem' }
   catch { Add-Fact 'sys.boot_time' $null (Get-FailState $_) 'cim:Win32_OperatingSystem' 'send' }
 }
@@ -390,6 +397,44 @@ $Collectors['crash.events'] = {
   # Disk retries and resets. A few are normal; many point to the drive, cable or controller.
   Add-EventGroup 'disk.event#153' 'System' 'disk' 153
   Add-EventGroup 'disk.event#129' 'System' 'disk' 129
+  # Windows failed to install an update. Only the times are kept: no update names, no error text.
+  Add-EventGroup 'update.install_failed' 'System' 'Microsoft-Windows-WindowsUpdateClient' 20
+}
+
+$Collectors['errors.recurring'] = {
+  # Every Error-level event of the window in System and Application, counted by log, source and event id.
+  # Only counts, first and last time and the number of different days are kept; no message text and no data.
+  $src = 'event:System,Application/level=2'
+  try {
+    $groups = @{}; $read = 0; $truncated = $false; $last = $null
+    foreach ($log in 'System', 'Application') {
+      $xpath = "*[System[Level=2 and TimeCreated[@SystemTime>='$(Format-Utc $Since)']]]"
+      $n = 0
+      Read-Events $log $xpath $MaxCount $false | ForEach-Object {
+        $n++; $read++
+        $m = [regex]::Match($_.Xml, "<Provider Name=['""]([^'""]*)['""]")
+        if (-not $m.Success) { return }
+        $name = Limit-Text $m.Groups[1].Value
+        $key = "$log|$name|$($_.Id)"
+        $at = Format-Utc $_.At
+        if (-not $groups.ContainsKey($key)) {
+          $groups[$key] = @{ log = $log; source = $name; eventId = $_.Id; count = 0; days = (New-Object 'System.Collections.Generic.HashSet[string]'); first = $at; last = $at }
+        }
+        $g = $groups[$key]
+        $g.count++
+        [void]$g.days.Add($at.Substring(0, 10))
+        # Newest first, so the first event seen is the latest and the one seen now is the earliest so far.
+        $g.first = $at
+        if ($null -eq $last -or $at -gt $last) { $last = $at }
+      }
+      if ($n -ge $MaxCount) { $truncated = $true }
+    }
+    $top = @($groups.Values | Sort-Object { $_.count } -Descending | Select-Object -First 200 | ForEach-Object {
+      [ordered]@{ log = $_.log; source = $_.source; eventId = $_.eventId; count = $_.count; days = $_.days.Count; first = $_.first; last = $_.last }
+    })
+    $value = [ordered]@{ read = $read; truncated = $truncated; groups = $top }
+    Add-Fact 'errors.recurring' $value 'ok' $src 'local_only' $last
+  } catch { Add-Fact 'errors.recurring' $null (Get-FailState $_) $src 'local_only' }
 }
 
 $Collectors['crash.files'] = {
@@ -802,9 +847,10 @@ $status = New-Object Collections.ArrayList
 # The facts each collector is meant to write. A trailing * matches the rest of the name. When a collector
 # fails or times out, these are what was not checked.
 $Owns = @{
-  'system' = @('sys.*')
+  'system' = @('sys.*', 'disk.system_free_gb')
   'logs' = @('log.oldest#*')
-  'crash.events' = @('crash.unclean_restart', 'crash.bugcheck', 'crash.suspected_driver', 'crash.dump_problem', 'hw.thermal_shutdown', 'crash.unexpected_shutdown', 'crash.planned_shutdown', 'crash.dump_setup_failed', 'crash.dump_write_failed', 'hw.whea#*', 'gpu.timeout', 'gpu.driver_event#*', 'app.crash', 'app.hang', 'disk.event#*')
+  'crash.events' = @('crash.unclean_restart', 'crash.bugcheck', 'crash.suspected_driver', 'crash.dump_problem', 'hw.thermal_shutdown', 'crash.unexpected_shutdown', 'crash.planned_shutdown', 'crash.dump_setup_failed', 'crash.dump_write_failed', 'hw.whea#*', 'gpu.timeout', 'gpu.driver_event#*', 'app.crash', 'app.hang', 'disk.event#*', 'update.install_failed')
+  'errors.recurring' = @('errors.recurring')
   'crash.files' = @('crash.dump_count', 'crash.dump#*', 'crash.full_dump_present', 'gpu.live_report_count')
   'crash.config' = @('crash.config.*', 'gpu.config.*', 'driver.verifier.drivers')
   'battery' = @('battery.*')
