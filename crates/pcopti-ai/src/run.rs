@@ -70,6 +70,8 @@ pub enum CallError {
     /// 429 or 529 after the SDK's own retries.
     Busy,
     Timeout,
+    /// The service could not be reached at all (no network, blocked, DNS).
+    Unreachable,
     Other(String),
 }
 
@@ -90,6 +92,8 @@ pub enum NotRun {
     KeyRejected,
     NotAvailable,
     Busy,
+    /// No connection to the service. Everything else on this PC still worked.
+    Offline,
     Failed,
 }
 
@@ -101,6 +105,7 @@ impl NotRun {
             NotRun::KeyRejected => "The key was rejected. Check it in Settings.",
             NotRun::NotAvailable => "The service rejected the request. This can be a setting on your account, or a fault in PC-Opti.",
             NotRun::Busy => "The service is busy. Try again later.",
+            NotRun::Offline => "Lathe could not reach the AI service, so the AI part did not run. Every other check ran on this PC and is not affected.",
             _ => "The AI part didn't run. The findings above come from fixed rules and are not affected.",
         }
     }
@@ -144,6 +149,7 @@ pub async fn analyse<T: Transport>(transport: &T, model: Model, input: Option<&A
                     CallError::KeyRejected => NotRun::KeyRejected,
                     CallError::BadRequest(_) => NotRun::NotAvailable,
                     CallError::Busy => NotRun::Busy,
+                    CallError::Unreachable => NotRun::Offline,
                     CallError::Timeout | CallError::Other(_) => NotRun::Failed,
                 };
                 return Analysis::NotRun { why, cost, request_id: None };
