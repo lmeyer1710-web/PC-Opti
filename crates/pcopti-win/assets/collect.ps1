@@ -254,6 +254,9 @@ $Collectors['system'] = {
     Add-Value 'sys.windows.build' $build "reg:HKLM\$cv\CurrentBuildNumber"
     Add-Value 'sys.windows.edition' (Read-Hklm $cv 'EditionID') "reg:HKLM\$cv\EditionID"
     Add-Value 'sys.windows.display_version' (Read-Hklm $cv 'DisplayVersion') "reg:HKLM\$cv\DisplayVersion"
+    # The edition id ("Core" is Windows Home, "Professional" is Pro). Lathe reads the id, never the display name,
+    # so a PC in any language gives the same answer.
+    Add-Value 'sys.windows.edition' (Read-Hklm $cv 'EditionID') "reg:HKLM\$cv\EditionID"
   } catch { Add-Fact 'sys.windows.build' $null (Get-FailState $_) "reg:HKLM\$cv\CurrentBuildNumber" 'send' }
 
   try {
@@ -402,6 +405,9 @@ $Collectors['crash.events'] = {
   Add-EventGroup 'disk.event#129' 'System' 'disk' 129
   # The firmware says it is limiting the processor (Warning). Only the count and times matter; no data is kept.
   Add-EventGroup 'cpu.firmware_limited' 'System' 'Microsoft-Windows-Kernel-Processor-Power' 37
+  # Windows says it diagnosed a low virtual memory condition (Resource-Exhaustion-Detector 2004). Only the times matter;
+  # the event also names the biggest memory users, and none of that is kept.
+  Add-EventGroup 'mem.low_virtual' 'System' 'Microsoft-Windows-Resource-Exhaustion-Detector' 2004
   # Windows failed to install an update. Only the times are kept: no update names, no error text.
   Add-EventGroup 'update.install_failed' 'System' 'Microsoft-Windows-WindowsUpdateClient' 20
 }
@@ -497,6 +503,33 @@ $Collectors['crash.files'] = {
     catch { if ($_.Exception.GetBaseException() -isnot [IO.DirectoryNotFoundException]) { throw } }
     Add-Fact 'gpu.live_report_count' $live.Count 'ok' 'file:LiveKernelReports' 'send'
   } catch { Add-Fact 'gpu.live_report_count' $null (Get-FailState $_) 'file:LiveKernelReports' 'send' }
+}
+
+$Collectors['devices'] = {
+  # The parts of this PC by model name: graphics, monitors, audio, USB controllers, drives and physical network
+  # adapters. Names only. No serial numbers, MAC addresses or IP addresses are asked for. A list that could not
+  # be read is null, so the report says "not checked" and never "none".
+  $src = 'cim:devices'
+  function Names($Block) {
+    try { @(& $Block | ForEach-Object { Limit-Text $_ } | Where-Object { $_ } | Select-Object -Unique | Select-Object -First 20) }
+    catch { $null }
+  }
+  $monitors = Names {
+    Get-CimInstance -Namespace root\wmi -ClassName WmiMonitorID -ErrorAction Stop | ForEach-Object {
+      $n = -join ($_.UserFriendlyName | Where-Object { $_ -gt 0 } | ForEach-Object { [char]$_ })
+      $m = -join ($_.ManufacturerName | Where-Object { $_ -gt 0 } | ForEach-Object { [char]$_ })
+      if ($n) { ($m + ' ' + $n).Trim() } elseif ($m) { $m }
+    }
+  }
+  $value = [ordered]@{
+    gpu = Names { (Get-CimInstance Win32_VideoController -Property Name -ErrorAction Stop).Name }
+    monitors = $monitors
+    audio = Names { (Get-CimInstance Win32_SoundDevice -Property Name -ErrorAction Stop).Name }
+    usb_controllers = Names { (Get-CimInstance Win32_USBController -Property Name -ErrorAction Stop).Name }
+    drives = Names { (Get-CimInstance Win32_DiskDrive -Property Model -ErrorAction Stop).Model }
+    network = Names { (Get-NetAdapter -Physical -ErrorAction Stop).InterfaceDescription }
+  }
+  Add-Fact 'device.inventory' $value 'ok' $src 'local_only'
 }
 
 $Collectors['defender'] = {
@@ -887,9 +920,10 @@ $status = New-Object Collections.ArrayList
 $Owns = @{
   'system' = @('sys.*', 'disk.system_free_gb')
   'logs' = @('log.oldest#*')
-  'crash.events' = @('crash.unclean_restart', 'crash.bugcheck', 'crash.suspected_driver', 'crash.dump_problem', 'hw.thermal_shutdown', 'crash.unexpected_shutdown', 'crash.planned_shutdown', 'crash.dump_setup_failed', 'crash.dump_write_failed', 'hw.whea#*', 'gpu.timeout', 'gpu.driver_event#*', 'app.crash', 'app.hang', 'cpu.firmware_limited', 'disk.event#*', 'update.install_failed')
+  'crash.events' = @('crash.unclean_restart', 'crash.bugcheck', 'crash.suspected_driver', 'crash.dump_problem', 'hw.thermal_shutdown', 'crash.unexpected_shutdown', 'crash.planned_shutdown', 'crash.dump_setup_failed', 'crash.dump_write_failed', 'hw.whea#*', 'gpu.timeout', 'gpu.driver_event#*', 'app.crash', 'app.hang', 'cpu.firmware_limited', 'disk.event#*', 'update.install_failed', 'mem.low_virtual')
   'errors.recurring' = @('errors.recurring')
   'crash.files' = @('crash.dump_count', 'crash.dump#*', 'crash.full_dump_present', 'gpu.live_report_count')
+  'devices' = @('device.inventory')
   'defender' = @('defender.exclusions')
   'crash.config' = @('crash.config.*', 'gpu.config.*', 'driver.verifier.drivers')
   'battery' = @('battery.*')

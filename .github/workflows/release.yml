@@ -41,18 +41,16 @@ jobs:
           tagName: ${{ github.ref_type == 'tag' && github.ref_name || 'v__VERSION__' }}
           releaseName: Lathe v__VERSION__ (preview)
           releaseBody: |
-            **Lathe v0.9.5 (preview)**
+            **Lathe v0.9.6 (preview)**
 
-            More on screen, and a lot of new tests that keep the wording and the facts honest. Still a preview, and most of it has not run on a real PC yet.
+            More screens for what Lathe already measures, and a few new read-only checks. Still a preview, and most of it has not run on a real PC yet.
 
-            - **On screen:** a Monitors screen that lists what each monitor says it can do next to what Windows runs, a "This was wrong" button on a finding and a list of what you reported, a pending-restart notice, crash explainer cards in the scan results, and a Health check section called "More about this PC" with read-only facts.
-            - **Restore point before changes:** the setting is saved and followed.
-            - **Safer data:** every data file carries a version, Lathe refuses a newer file and never overwrites it, a scan can be cancelled, and programs are sent to the AI as file names only.
-            - **New check:** Windows Security skipping game folders. It appears only when the scan ran with admin rights.
-            - **Under the hood, no screen of their own yet:** advice with Microsoft sources for every rule, labels for partial scan results, benchmark results that record power and load and say "conditions differed" (benchmarks still can't record frame rates), the change log grouped by action with undo records, the device inventory and tweak history layouts, and the stale known-issue report script.
-            - **Tests:** an accessibility check over every screen, a rule coverage runner over the fixtures, key rules pinned at their thresholds, and checks that every collected fact is judged or listed and documented.
-            - **Block City:** textures, procedural districts and a day and night sky, and the art models in the game. It is a test toy, not a benchmark.
-            - **Release and CI:** a CycloneDX bill of materials is published with the release, and CI skips jobs a change cannot affect.
+            - **On screen:** a Startup manager on the Optimizations screen (switch a startup program off or on; it takes effect at the next sign-in, and protected entries are locked), a PC speed test on the Benchmarks screen (a synthetic test of raw speed, not frame rates; it uses every core for about a minute and writes one temporary 256 MB file that it deletes), a drive latency view (opt-in, off until you switch it on), a Network quality log on the Wi-Fi radar screen (off until you switch it on), a GPU memory watcher that can say video memory keeps climbing but never which program holds it, and "How Lathe decided" now shows how strong the evidence is for each finding.
+            - **New check:** the screen running below its highest listed refresh rate (information only).
+            - **Under the hood, no screen of their own yet:** a check for which kind of drive a game is on (hard drive or SSD; nothing shows it yet and Lathe never moves files), the alerts list behind Home (real findings only, snooze and dismiss), a per-program crash and hang timeline, a tool that turns a redacted scan into a test file, and open-only shortcuts to six Windows settings pages (buttons still to come).
+            - **Docs:** the guides now cover the screens above and the in-app Help shapes.
+            - **Block City:** a stepped gable roof on the demolition house. It is a test toy, not a benchmark.
+            - **CI:** a push no longer runs every check twice.
 
             Still a preview: the installer isn't code-signed, so Windows SmartScreen will say "Windows protected your PC" (click **More info**, then **Run anyway**). Benchmarks still can't record frame rates, and most tweaks are advice only. Automatic update install stays off by default. Check the log and use Undo or a restore point if anything looks wrong.
           releaseDraft: false
@@ -104,3 +102,16 @@ jobs:
           if (-not $tag) { $tag = gh release list --repo $env:GITHUB_REPOSITORY --limit 1 --json tagName --jq '.[0].tagName' }
           ./scripts/make-sbom.ps1 -Version ($tag -replace '^v', '') -Out lathe-sbom.cdx.json
           gh release upload $tag lathe-sbom.cdx.json --clobber --repo $env:GITHUB_REPOSITORY
+      # latest.json: version, address, size, SHA-256 and (once the signing key exists) signature of each installer.
+      # Nothing reads it yet; it is the groundwork for a manifest-based updater. Unsigned until LATHE_SIGNING_KEY is set.
+      - name: Publish latest.json
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = "${{ github.ref_type == 'tag' && github.ref_name || '' }}"
+          if (-not $tag) { $tag = gh release list --repo $env:GITHUB_REPOSITORY --limit 1 --json tagName --jq '.[0].tagName' }
+          $files = Get-ChildItem src-tauri/target/release/bundle/nsis/*-setup.exe, src-tauri/target/release/bundle/msi/*.msi | ForEach-Object { $_.FullName }
+          ./scripts/make-update-manifest.ps1 -Tag $tag -Repo $env:GITHUB_REPOSITORY -Installer $files -Out latest.json
+          Get-Content latest.json
+          gh release upload $tag latest.json --clobber --repo $env:GITHUB_REPOSITORY
