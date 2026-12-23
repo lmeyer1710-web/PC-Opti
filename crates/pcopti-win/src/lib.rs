@@ -33,6 +33,7 @@ pub mod selfcost;
 pub mod shader_cache;
 pub mod system;
 pub mod updater;
+pub mod wake_report;
 pub mod vram;
 pub mod upscale_apply;
 pub mod upscalers;

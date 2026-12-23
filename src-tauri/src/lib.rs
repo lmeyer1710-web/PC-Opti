@@ -19,6 +19,7 @@ use pcopti_win::restore::{self, RestorePoint};
 use pcopti_win::system::{self, SystemInfo};
 use pcopti_win::winreg_impl::{self, WinRegistry};
 mod updater;
+mod wake;
 mod watcher;
 
 use serde::Serialize;
@@ -54,6 +55,17 @@ async fn set_restore_point_first(enabled: bool) -> Result<(), String> {
         }
         s.restore_point_first = enabled;
         pcopti_core::atomic::write(&path, s.to_text()?.as_bytes())
+    })
+    .await
+}
+
+/// Puts Lathe's own settings file back to its defaults. Nothing in Windows is touched; a file from a newer Lathe is left as it is.
+#[tauri::command]
+async fn reset_app_settings() -> Result<(), String> {
+    blocking(|| {
+        let path = app_settings_path();
+        let fresh = pcopti_core::app_settings::reset(&std::fs::read_to_string(&path).unwrap_or_default())?;
+        pcopti_core::atomic::write(&path, fresh.to_text()?.as_bytes())
     })
     .await
 }
@@ -801,7 +813,7 @@ async fn dns_restore() -> Result<(), String> {
 
 /// The tools the person added to a game's page.
 #[tauri::command]
-fn get_game_tools(game_id: String) -> Vec<pcopti_core::game_tools::GameTool> {
+fn get_game_tools(game_id: String) -> Vec<pcopti_core::game_tools::ToolView> {
     game_tools::list(&game_id)
 }
 
@@ -810,6 +822,11 @@ fn get_game_tools(game_id: String) -> Vec<pcopti_core::game_tools::GameTool> {
 fn add_game_tool(game_id: String, name: String, path: String, args: Option<String>) -> Result<pcopti_core::game_tools::GameTool, String> {
     scanned_game(&game_id)?;
     game_tools::add(&game_id, &name, &path, args.as_deref().unwrap_or(""))
+}
+
+#[tauri::command]
+fn update_game_tool(id: String, name: String, path: String, args: Option<String>) -> Result<pcopti_core::game_tools::GameTool, String> {
+    game_tools::edit(&id, &name, &path, args.as_deref().unwrap_or(""))
 }
 
 #[tauri::command]
@@ -1029,7 +1046,7 @@ pub fn run() {
             bench::bench_run, bench::bench_list, bench::bench_abort,
             saves::saves_status, saves::saves_download, saves::saves_for_game, saves::saves_backup, saves::saves_restore,
             scan::scan_self_test,
-            scan::get_pending_restart, scan::scan_advice, scan::scan_crash_timeline, scan::get_device_inventory, scan::scan_support_report, scan::scan_report_text, scan::scan_report_save, scan::save_support_report, scan::scan_crash_groups,
+            scan::get_pending_restart, scan::scan_advice, scan::scan_crash_timeline, scan::get_device_inventory, scan::scan_timings, scan::scan_support_report, scan::scan_report_text, scan::scan_report_save, scan::save_support_report, scan::scan_crash_groups,
             get_unlogged_tweak, reset_tweak_to_default,
             history::get_timeline, history::data_export_text, history::data_export_save, history::get_whats_new, history::get_since_fine, history::get_reset_tweaks, history::get_history_snapshots, history::compare_scans, history::mark_fine, history::clear_fine,
             app_version,
@@ -1052,6 +1069,7 @@ pub fn run() {
             get_tweak_history,
             revert_log_entry,
             get_app_settings,
+            reset_app_settings,
             set_restore_point_first,
             get_start_with_windows,
             set_start_with_windows,
@@ -1075,6 +1093,7 @@ pub fn run() {
             scan::scan_windows_support,
             scan::get_boot_history,
             monitors::get_monitors,
+            wake::get_wake_report,
             drivelat::drivelat_status, drivelat::drivelat_set_enabled, drivelat::drivelat_view, drivelat::drivelat_clear,
             scan::get_error_digest,
             fan_status,
@@ -1088,6 +1107,7 @@ pub fn run() {
             scan_games,
             get_game_tools,
             add_game_tool,
+            update_game_tool,
             remove_game_tool,
             launch_game_tool,
             get_shader_cache,
