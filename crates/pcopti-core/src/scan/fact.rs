@@ -60,6 +60,31 @@ pub struct FactFile {
     #[serde(default)]
     pub synthetic: bool,
     pub facts: Vec<Fact>,
+    /// One entry per collector, including the ones that failed. Old files have none.
+    #[serde(default)]
+    pub collectors: Vec<CollectorStatus>,
+}
+
+/// How one collector finished. A collector that is not `ok` leaves its facts missing: they were not measured.
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct CollectorStatus {
+    #[serde(default)]
+    pub id: String,
+    /// `ok`, `error`, `timeout` or `skipped` (the scan ran out of time before it started).
+    #[serde(default)]
+    pub state: String,
+    /// Fact ids it should write; a trailing `*` matches the rest of the name.
+    #[serde(default)]
+    pub owns: Vec<String>,
+}
+
+impl CollectorStatus {
+    fn owns_id(&self, id: &str) -> bool {
+        self.owns.iter().any(|o| match o.strip_suffix('*') {
+            Some(prefix) => id.starts_with(prefix),
+            None => o == id,
+        })
+    }
 }
 
 /// Seconds since 1970-01-01 UTC.
@@ -99,6 +124,7 @@ pub struct Record {
 pub struct Facts<'a> {
     by_id: HashMap<&'a str, &'a Fact>,
     pub now: Time,
+    collectors: &'a [CollectorStatus],
     /// Ids that were looked up with `get` (and so with `value`, `records` and the rest). Lets a test see which
     /// facts the rules really read.
     touched: std::cell::RefCell<std::collections::BTreeSet<&'a str>>,
@@ -106,7 +132,12 @@ pub struct Facts<'a> {
 
 impl<'a> Facts<'a> {
     pub fn new(file: &'a FactFile, now: Time) -> Facts<'a> {
-        Facts { by_id: file.facts.iter().map(|f| (f.id.as_str(), f)).collect(), now, touched: Default::default() }
+        Facts { by_id: file.facts.iter().map(|f| (f.id.as_str(), f)).collect(), now, collectors: &file.collectors, touched: Default::default() }
+    }
+
+    /// How the collector that owns this fact finished, if it did not finish `ok`: `timeout`, `skipped` or `error`.
+    pub fn collector_problem(&self, id: &str) -> Option<&str> {
+        self.collectors.iter().find(|c| !c.state.is_empty() && c.state != "ok" && c.owns_id(id)).map(|c| c.state.as_str())
     }
 
     pub fn get(&self, id: &str) -> Option<&'a Fact> {
