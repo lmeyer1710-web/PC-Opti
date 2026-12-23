@@ -6,7 +6,7 @@ import { sampleInventory, type DeviceInventory } from "@/lib/deviceInventory"
 import { sampleReliability, sampleStartup, type ReliabilityTimeline, type StartupList } from "@/lib/extras"
 import { sampleComparison, type Comparison } from "@/lib/scanCompare"
 import { sampleUnlogged, type UnloggedValue } from "@/lib/unlogged"
-import { sampleCrashes, type CrashGroup } from "@/lib/crashes"
+import { sampleCrashes, type CrashGroup, type ProblemDay } from "@/lib/crashes"
 import { sampleReset, sampleScans, sampleSinceFine, sampleTimeline, type ResetTweak, type ScanPoint, type SinceFine, type TimelineEvent } from "@/lib/history"
 import { getAutoFixLevel, sampleReport, setAutoFixLevel, stepNames, type AutoFixLevel, type IgnoredFinding, type ReappearedFinding, type ScanFinding, type ScanOptions, type ScanReport, type Scenario } from "@/lib/scan"
 import { sampleBackups, sampleUpgrades, type GameUpgrade, type UpgradeBackup } from "@/lib/upgrades"
@@ -1023,6 +1023,11 @@ export const api = {
   async getCrashGroups(): Promise<CrashGroup[]> {
     if (isTauri()) return call<CrashGroup[]>("scan_crash_groups")
     return sampleCrashes.map((c) => ({ ...c }))
+  },
+
+  /** Crashes and hangs per program per day for the last scan. Desktop only: the browser has no scan, so it is empty. */
+  async getCrashTimeline(): Promise<ProblemDay[]> {
+    return isTauri() ? call<ProblemDay[]>("scan_crash_timeline") : []
   },
 
   /** Ignores one finding of the last scan, with a reason and an optional "YYYY-MM-DD" to look again. Desktop app only. */
