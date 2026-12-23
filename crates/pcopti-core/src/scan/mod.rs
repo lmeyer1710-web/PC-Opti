@@ -22,6 +22,7 @@ mod ignore;
 mod feedback;
 mod support;
 mod view;
+pub mod win_support;
 #[cfg(test)]
 mod wording;
 
