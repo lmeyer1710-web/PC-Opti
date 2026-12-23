@@ -16,6 +16,7 @@ mod digest;
 mod fact;
 pub mod known_issues;
 mod rules;
+mod severity;
 mod self_test;
 mod report_export;
 mod ignore;
