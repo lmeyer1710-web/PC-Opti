@@ -91,6 +91,7 @@ fn view_with(text: &str) -> ScanReportView {
         blue_screens: None,
         outcomes: vec![],
         sent_text: String::new(),
+        partial: false,
         game_running: false,
     }
 }

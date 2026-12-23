@@ -34,6 +34,7 @@ pub const TABLE: &[(&str, &str, &str)] = &[
     ("self.tweak-suspect", "measured", "Failure times and Lathe's own change log, both on this PC"),
     ("disk.system-low", "documented", "Microsoft states the free space a feature update typically needs"),
     ("update.repeated-failure", "anecdote", "The event meaning rests on a weak archive page, so this stays information"),
+    ("defender.game-exclusions", "measured", "Read straight from Windows Security's exclusion list; it states only that the exclusion exists")
 ];
 
 /// The tier of a rule, or `None` for a rule that is not in the table.

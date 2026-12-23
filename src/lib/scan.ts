@@ -110,6 +110,8 @@ export interface ScanReport {
   changes: ScanChange[]
   /** Checks a rule really looked at and found fine. */
   passed: number
+  /** The scan was stopped part-way. Show it as partial; no fix is offered from it. */
+  partial: boolean
   /** Facts that were read but no rule judged. Never counted in `passed`. */
   notEvaluated: number
   wifiDrops: number | null
@@ -281,6 +283,7 @@ export function sampleReport(o: ScanOptions, scenario: Scenario = "default"): Sc
     unchecked,
     changes: healthy ? [] : CHANGES,
     passed: healthy ? 49 : unread ? 37 : follow ? 45 : 41,
+    partial: false,
     notEvaluated: healthy ? 31 : unread ? 24 : follow ? 29 : 27,
     wifiDrops: healthy || follow ? 0 : 14,
     blueScreens: unread ? null : healthy ? 0 : follow ? 1 : 3,

@@ -144,6 +144,7 @@ mod tests {
             outcomes: vec![],
             sent_text: String::new(),
             game_running: false,
+            partial: false,
         };
         (h, t, v)
     }
