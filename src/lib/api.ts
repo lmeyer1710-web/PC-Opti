@@ -245,6 +245,15 @@ export const isTauri = () => typeof window !== "undefined" && "__TAURI_INTERNALS
  * what the PC really reports, or an honest "not available". Nothing in the desktop app may be made up:
  * `src/lib/noMock.test.tsx` fails if an api call returns browser sample data there.
  */
+const SAMPLE_SUPPORT_REPORT = [
+  "SAMPLE REPORT, not from this PC",
+  "Lathe support report",
+  "",
+  "Refresh rate: Display 1 runs at 60 Hz but supports 165 Hz at 2560x1440. State: fixed by Lathe.",
+  "Wi-Fi: 3 drops in 7 days, all after the driver changed (network-1).",
+  "Could not be checked: GPU temperature limits (no admin rights).",
+  "Changes Lathe made: Hardware-accelerated GPU scheduling, off to on.",
+].join("\n")
 let upgradeState: GameUpgrade[] = structuredClone(sampleUpgrades)
 let backupState: UpgradeBackup[] = structuredClone(sampleBackups)
 
@@ -912,6 +921,23 @@ export const api = {
   async getLog(): Promise<LogEntry[]> {
     if (isTauri()) return call<LogEntry[]>("get_log")
     return log.map((l) => ({ ...l })) },
+  /** The redacted support report for the last scan. The browser shows a labelled sample. */
+  async getSupportReport(): Promise<string> {
+    if (isTauri()) return call<string>("scan_support_report")
+    return SAMPLE_SUPPORT_REPORT
+  },
+
+  /** Saves the report text as a file and returns where it went. The desktop app writes it to Downloads; the browser downloads it. */
+  async saveSupportReport(text: string): Promise<string> {
+    if (isTauri()) return call<string>("save_support_report", { text })
+    const url = URL.createObjectURL(new Blob([text], { type: "text/plain" }))
+    const a = document.createElement("a")
+    a.href = url
+    a.download = "lathe-support-report.txt"
+    a.click()
+    URL.revokeObjectURL(url)
+    return "your Downloads folder"
+  },
   // "What changed since it was fine?" The browser shows labelled samples; the desktop app only shows what the scan history holds.
   async getTimeline(): Promise<TimelineEvent[]> { return isTauri() ? call<TimelineEvent[]>("get_timeline") : sampleTimeline.map((e) => ({ ...e })) },
   async getSinceFine(): Promise<SinceFine | null> {
