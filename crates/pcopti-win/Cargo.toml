@@ -1,6 +1,6 @@
 [package]
 name = "pcopti-win"
-version = "0.9.5"
+version = "0.9.6"
 edition = "2021"
 description = "PC-Opti Windows glue: real registry, PowerShell queries, restore points, health checks."
 

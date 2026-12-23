@@ -38,6 +38,7 @@ pub mod saves;
 pub mod saves_manifest;
 pub mod retention;
 pub mod scan;
+pub mod settings_links;
 pub mod schema;
 pub mod self_check;
 pub mod startup;

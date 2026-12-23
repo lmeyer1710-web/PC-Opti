@@ -42,6 +42,22 @@ pub struct Issue {
     pub fixed_in: Option<String>,
     #[serde(default)]
     pub fixed_fact: Option<String>,
+    /// Where the fix was announced. An entry may only say "fixed" or "resolved" with this: a problem that
+    /// merely disappeared from a later list is not a fix (vendor lists are partial).
+    #[serde(default)]
+    pub fixed_source: Option<Source>,
+    /// The newest release, update or notes version in which the source still listed the problem
+    /// ("KB5074109", "GeForce 595.59 notes"). Required, so a reader can see how old the evidence is.
+    pub last_seen_in: String,
+    /// The source's own bullet, word for word, when the source is a release-notes list.
+    #[serde(default)]
+    pub bullet: Option<String>,
+    /// For vendor release notes that name a card series, never a model ("Radeon RX 7000 Series").
+    #[serde(default)]
+    pub series: Option<String>,
+    /// The game the source names, if any.
+    #[serde(default)]
+    pub game: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -167,6 +183,30 @@ pub fn parse(text: &str) -> std::result::Result<IssueFile, String> {
         }
         if i.fixed_in.is_some() != i.fixed_fact.is_some() {
             return bad("fixedIn and fixedFact go together".into());
+        }
+        if i.last_seen_in.trim().is_empty() {
+            return bad("lastSeenIn is missing: say in which release or update the source last listed it".into());
+        }
+        if let Some(fs) = &i.fixed_source {
+            if !is_date(&fs.date) || fs.title.trim().is_empty() || !fs.url.starts_with("https://") {
+                return bad("fixedSource needs a title, an https link and a date".into());
+            }
+        }
+        if i.fixed_in.is_some() && i.fixed_source.is_none() {
+            return bad("fixedIn needs a fixedSource: a problem that left a list was not necessarily fixed".into());
+        }
+        // The text may only claim a fix when a source for the fix is given.
+        if i.fixed_source.is_none() {
+            let text = format!("{} {} {}", i.title, i.summary, i.advice.join(" ")).to_lowercase();
+            for word in ["has been fixed", "was fixed", "is fixed", "fixed in", "resolved", "no longer affected", "is gone"] {
+                if text.contains(word) {
+                    return bad(format!("it says \"{word}\" without a fixedSource"));
+                }
+            }
+        }
+        // Vendor notes name a series, not a model: the wording must say it may affect, not that it does.
+        if i.series.is_some() && !i.title.to_lowercase().starts_with("may affect") {
+            return bad("an entry for a card series must be titled \"May affect ...\"".into());
         }
         let mut n = 0;
         if let Err(e) = depth_and_count(&i.when, 1, &mut n) {
@@ -326,7 +366,7 @@ mod tests {
     fn issue(id: &str, when: &str, extra: &str) -> String {
         format!(
             r#"{{"id":"{id}","title":"T","summary":"S","when":{when},"severity":"info","advice":["Do a thing."],
-              "source":{{"title":"Notes","url":"https://example.invalid/n","date":"2026-12-01"}},"expires":"2027-03-01"{extra}}}"#
+              "source":{{"title":"Notes","url":"https://example.invalid/n","date":"2026-12-01"}},"expires":"2027-03-01","lastSeenIn":"Notes 1.0"{extra}}}"#
         )
     }
 
@@ -391,6 +431,34 @@ mod tests {
         assert!(parse(&dup).is_err(), "a repeated id");
         assert!(parse(&list(&ok)).is_ok());
         assert!(parse(&list("")).is_ok(), "an empty list is valid");
+    }
+
+    #[test]
+    fn the_source_rules_for_vendor_lists_are_enforced_when_the_list_is_read() {
+        let when = r#"{"fact":"v","op":"present"}"#;
+        let ok = |extra: &str| parse(&list(&issue("a", when, extra)));
+        assert!(ok("").is_ok());
+        // Where the source last listed it is required.
+        let missing = list(&issue("a", when, "")).replace(r#","lastSeenIn":"Notes 1.0""#, "");
+        assert!(parse(&missing).unwrap_err().contains("lastSeenIn"));
+        let blank = list(&issue("a", when, "")).replace("Notes 1.0", "  ");
+        assert!(parse(&blank).is_err());
+        // A fix may only be claimed with its own source; disappearing from a later list is not one.
+        let fixed_without = ok(r#","fixedIn":"2.0","fixedFact":"v""#);
+        assert!(fixed_without.unwrap_err().contains("fixedSource"));
+        let fixed_with = ok(r#","fixedIn":"2.0","fixedFact":"v","fixedSource":{"title":"Notes 2.0","url":"https://example.invalid/2","date":"2026-12-10"}"#);
+        assert!(fixed_with.is_ok());
+        let bad_fix_source = ok(r#","fixedIn":"2.0","fixedFact":"v","fixedSource":{"title":"x","url":"http://example.invalid","date":"2026-12-10"}"#);
+        assert!(bad_fix_source.is_err());
+        for phrase in ["This has been fixed.", "Resolved in the next release.", "People are no longer affected."] {
+            let l = list(&issue("a", when, "")).replace(r#""summary":"S""#, &format!(r#""summary":"{phrase}""#));
+            assert!(parse(&l).unwrap_err().contains("without a fixedSource"), "{phrase}");
+        }
+        // Series entries (AMD notes name a series, never a model) must say "May affect".
+        let series = ok(r#","series":"Radeon RX 7000 Series","game":"Some Game","bullet":"Some bullet, word for word.""#);
+        assert!(series.unwrap_err().contains("May affect"));
+        let titled = list(&issue("a", when, r#","series":"Radeon RX 7000 Series","game":"Some Game""#)).replace(r#""title":"T""#, r#""title":"May affect Radeon RX 7000 Series in Some Game""#);
+        assert!(parse(&titled).is_ok());
     }
 
     #[test]
@@ -474,10 +542,99 @@ mod tests {
 
     #[test]
     fn an_entry_whose_fix_is_already_installed_is_not_shown() {
-        let m = list(&issue("a", r#"{"fact":"wifi.adapter.driver_version#*","op":"eq","value":"1.2.3"}"#, r#","fixedIn":"1.2.0","fixedFact":"sys.windows.build""#));
+        let m = list(&issue("a", r#"{"fact":"wifi.adapter.driver_version#*","op":"eq","value":"1.2.3"}"#, r#","fixedIn":"1.2.0","fixedFact":"sys.windows.build","fixedSource":{"title":"Release notes 1.2.0","url":"https://example.invalid/1.2.0","date":"2026-12-10"}"#));
         let f = facts(&format!(r#"{DRIVER},{{"id":"sys.windows.build","value":"1.3","state":"ok"}}"#));
         assert_eq!(run(&m, &f, now()), [Status::Fixed]);
         let g = facts(&format!(r#"{DRIVER},{{"id":"sys.windows.build","value":"1.1","state":"ok"}}"#));
         assert_eq!(run(&m, &g, now()), [Status::Reported]);
+    }
+}
+
+/// The list that ships with the app. Hand-written, each entry with a source and an expiry; a test
+/// refuses a list that does not parse, so a typo here cannot reach a release.
+pub const SHIPPED: &str = include_str!("../../assets/known-issues.json");
+
+/// Parses the shipped list.
+pub fn shipped() -> std::result::Result<IssueFile, String> {
+    parse(SHIPPED)
+}
+
+#[cfg(test)]
+mod shipped_tests {
+    use super::*;
+    use crate::scan::FactFile;
+
+    fn facts(json: &str) -> FactFile {
+        serde_json::from_str(&format!(r#"{{"format":"pcopti.facts","version":1,"facts":[{json}]}}"#)).unwrap()
+    }
+    fn now() -> Time {
+        parse_time("2026-12-22T12:00:00Z").unwrap()
+    }
+    fn statuses(f: &FactFile) -> Vec<(String, Status)> {
+        let l = shipped().unwrap();
+        evaluate(&l, &Facts::new(f, now())).into_iter().map(|r| (r.issue.id.clone(), r.status)).collect()
+    }
+
+    #[test]
+    fn the_shipped_list_parses_and_every_entry_cites_an_https_source_and_expires_within_four_months() {
+        let l = shipped().unwrap();
+        assert!(!l.issues.is_empty());
+        let checked = day(&l.checked_on).unwrap();
+        for i in &l.issues {
+            assert!(i.source.url.starts_with("https://"), "{}", i.id);
+            assert!(is_date(&i.source.date), "{}", i.id);
+            assert!(!i.source.title.is_empty(), "{}", i.id);
+            let exp = day(&i.expires).unwrap();
+            assert!(exp > checked && exp - checked <= 120 * 86_400, "{} expiry", i.id);
+            assert!(matches!(i.severity.as_str(), "info" | "warn"), "{}", i.id);
+        }
+        let mut ids: Vec<&str> = l.issues.iter().map(|i| i.id.as_str()).collect();
+        ids.sort();
+        ids.dedup();
+        assert_eq!(ids.len(), l.issues.len(), "ids are unique");
+    }
+
+    #[test]
+    fn the_advice_promises_no_speed_and_gives_no_command() {
+        for i in &shipped().unwrap().issues {
+            for a in i.advice.iter().chain(std::iter::once(&i.summary)) {
+                let a = a.to_lowercase();
+                for banned in ["fps", "faster", "boost", "guarantee", "powershell", "cmd.exe", "run this"] {
+                    assert!(!a.contains(banned), "{}: {banned}", i.id);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_windows_update_entry_needs_both_the_build_and_a_geforce_card() {
+        let both = facts(r#"{"id":"sys.windows.build","value":"26200.7623","state":"ok"},{"id":"sys.gpu.name#gpu-1","value":"NVIDIA GeForce RTX 4070","state":"ok"}"#);
+        assert!(statuses(&both).contains(&("windows.kb5074109-geforce".into(), Status::Reported)));
+        let amd = facts(r#"{"id":"sys.windows.build","value":"26200.7623","state":"ok"},{"id":"sys.gpu.name#gpu-1","value":"AMD Radeon RX 7800 XT","state":"ok"}"#);
+        assert!(statuses(&amd).contains(&("windows.kb5074109-geforce".into(), Status::NotMatched)));
+        let later = facts(r#"{"id":"sys.windows.build","value":"26200.7840","state":"ok"},{"id":"sys.gpu.name#gpu-1","value":"NVIDIA GeForce RTX 4070","state":"ok"}"#);
+        assert!(statuses(&later).contains(&("windows.kb5074109-geforce".into(), Status::NotMatched)));
+    }
+
+    #[test]
+    fn the_driver_entry_matches_only_that_driver_and_is_not_checked_when_it_was_not_read() {
+        let hit = facts(r#"{"id":"sys.gpu.name#gpu-1","value":"NVIDIA GeForce RTX 4070","state":"ok"},{"id":"sys.gpu.driver_version#gpu-1","value":"32.0.15.9559","state":"ok"}"#);
+        assert!(statuses(&hit).contains(&("nvidia.driver-595-59-fans".into(), Status::Reported)));
+        let newer = facts(r#"{"id":"sys.gpu.name#gpu-1","value":"NVIDIA GeForce RTX 4070","state":"ok"},{"id":"sys.gpu.driver_version#gpu-1","value":"32.0.15.9571","state":"ok"}"#);
+        assert!(statuses(&newer).contains(&("nvidia.driver-595-59-fans".into(), Status::NotMatched)));
+        // The same version string on another maker's card never matches.
+        let other = facts(r#"{"id":"sys.gpu.name#gpu-1","value":"Intel(R) Arc(TM) A770","state":"ok"},{"id":"sys.gpu.driver_version#gpu-1","value":"32.0.15.9559","state":"ok"}"#);
+        assert!(statuses(&other).contains(&("nvidia.driver-595-59-fans".into(), Status::NotMatched)));
+        let none = facts(r#"{"id":"sys.windows.build","value":"26200.7623","state":"ok"}"#);
+        assert!(statuses(&none).contains(&("nvidia.driver-595-59-fans".into(), Status::NotChecked)));
+    }
+
+    #[test]
+    fn after_the_expiry_the_entries_never_fire_as_current() {
+        let f = facts(r#"{"id":"sys.gpu.name#gpu-1","value":"NVIDIA GeForce RTX 4070","state":"ok"},{"id":"sys.gpu.driver_version#gpu-1","value":"32.0.15.9559","state":"ok"}"#);
+        let l = shipped().unwrap();
+        let later = parse_time("2027-03-23T00:00:00Z").unwrap();
+        let r = evaluate(&l, &Facts::new(&f, later));
+        assert!(r.iter().all(|x| x.status != Status::Reported));
     }
 }

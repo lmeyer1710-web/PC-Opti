@@ -173,6 +173,49 @@ pub fn get_boot_history() -> Result<scan::BootHistory, String> {
     Ok(scan::boot_history(&scan::Facts::new(&s.file, s.now)))
 }
 
+fn known_dir() -> std::path::PathBuf {
+    crate::journal_path().with_file_name("known-issues")
+}
+
+/// The list to use: a downloaded one if it verifies and is not older than the shipped one, else the shipped one.
+fn known_list() -> Result<scan::known_download::Chosen, String> {
+    let cached = pcopti_win::known_list::load_cached(&known_dir());
+    scan::known_download::choose(cached.as_ref().map(|(l, s)| (l.as_slice(), s.as_slice()))).map_err(|e| format!("The known-issue list could not be read: {e}"))
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct KnownListStatus {
+    /// "shipped" or "downloaded".
+    source: &'static str,
+    checked_on: String,
+    /// Why a downloaded list is not in use, in plain words.
+    note: Option<&'static str>,
+}
+
+/// Which list is in use and why. Local only.
+#[tauri::command]
+pub fn scan_known_status() -> Result<KnownListStatus, String> {
+    let c = known_list()?;
+    Ok(KnownListStatus { source: if c.from == scan::known_download::From::Downloaded { "downloaded" } else { "shipped" }, checked_on: c.list.checked_on, note: c.note })
+}
+
+/// Downloads a newer list. Only the person's click should call this. Returns the status after.
+#[tauri::command]
+pub async fn scan_known_update() -> Result<KnownListStatus, String> {
+    crate::blocking(|| pcopti_win::known_list::refresh(&known_dir()).map(|_| ())).await?;
+    scan_known_status()
+}
+
+/// Problems that others have reported for setups like this one, from the list shipped with Lathe. Local only.
+#[tauri::command]
+pub fn get_known_issues() -> Result<scan::KnownReport, String> {
+    let list = known_list()?.list;
+    let s = SESSION.lock().map_err(|_| "The last scan could not be read.".to_string())?;
+    let s = s.as_ref().ok_or_else(|| "Run a scan first.".to_string())?;
+    Ok(scan::known_report(&list, &scan::Facts::new(&s.file, s.now)))
+}
+
 #[tauri::command]
 pub async fn scan_claude() -> Result<ClaudeAnswer, String> {
     let (file, input, now) = {
