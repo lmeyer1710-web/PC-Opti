@@ -17,12 +17,7 @@ impl TraySetting {
     }
 
     pub fn save(&self, path: &std::path::Path) -> Result<(), String> {
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-        }
-        let tmp = path.with_extension("json.tmp");
-        std::fs::write(&tmp, serde_json::to_string(self).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
-        std::fs::rename(&tmp, path).map_err(|e| e.to_string())
+        crate::atomic::write(path, serde_json::to_string(self).map_err(|e| e.to_string())?.as_bytes())
     }
 }
 

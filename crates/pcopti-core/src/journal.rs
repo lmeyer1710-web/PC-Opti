@@ -52,12 +52,7 @@ impl Journal {
     }
     /// Written to a temp file first so a crash cannot leave a half-written journal.
     pub fn save(&self, path: &std::path::Path) -> Result<(), String> {
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-        }
-        let tmp = path.with_extension("json.tmp");
-        std::fs::write(&tmp, serde_json::to_string_pretty(self).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
-        std::fs::rename(&tmp, path).map_err(|e| e.to_string())
+        crate::atomic::write(path, serde_json::to_string_pretty(self).map_err(|e| e.to_string())?.as_bytes())
     }
 }
 
@@ -83,44 +78,65 @@ pub fn apply_saving(reg: &mut dyn Registry, journal: &mut Journal, ids: &[String
         for op in def.ops {
             let before = reg.get(op.hive, op.path, op.name)?;
             let after = op.desired(before.as_ref());
-            if before.as_ref() == Some(&after) {
-                continue;
+            if write_logged(reg, journal, tweak_id, op.hive, op.path, op.name, before, after, now, save)? {
+                written += 1;
             }
-            journal.entries.insert(
-                0,
-                JournalEntry {
-                    id: format!("j{}-{}", now.replace([' ', ':', '-'], ""), journal.entries.len()),
-                    time: now.to_string(),
-                    tweak_id: tweak_id.clone(),
-                    hive: op.hive,
-                    path: op.path.to_string(),
-                    name: op.name.to_string(),
-                    before,
-                    after: after.clone(),
-                    reverted: false,
-                    pending: true,
-                },
-            );
-            if let Err(e) = save(journal) {
-                journal.entries.remove(0);
-                return Err(format!("The change log could not be saved, so nothing was changed: {e}"));
-            }
-            if let Err(e) = reg.set(op.hive, op.path, op.name, &after) {
-                // Refused or failed: the value was not changed, so it must not be in the log as changed.
-                journal.entries.remove(0);
-                return match save(journal) {
-                    Ok(()) => Err(e),
-                    Err(e2) => Err(format!("{e}; the change log could not be cleaned up afterwards: {e2}")),
-                };
-            }
-            // The value is written: the entry stops being pending. If this save fails the entry is only
-            // pending on disk, which `settle` sorts out after a restart, and the caller's final save retries.
-            journal.entries[0].pending = false;
-            let _ = save(journal);
-            written += 1;
         }
     }
     Ok(written)
+}
+
+/// Writes one value the crash-safe way: the entry goes into the log (pending) and onto disk first, then the value
+/// is written, then the entry stops being pending. Returns false, writing and logging nothing, when the value
+/// already holds `after`. This is the one place that order lives; every journaled write goes through it.
+#[allow(clippy::too_many_arguments)]
+pub fn write_logged(
+    reg: &mut dyn Registry,
+    journal: &mut Journal,
+    tweak_id: &str,
+    hive: Hive,
+    path: &str,
+    name: &str,
+    before: Option<RegValue>,
+    after: RegValue,
+    now: &str,
+    save: &mut dyn FnMut(&Journal) -> Result<(), String>,
+) -> Result<bool, String> {
+    if before.as_ref() == Some(&after) {
+        return Ok(false);
+    }
+    journal.entries.insert(
+        0,
+        JournalEntry {
+            id: format!("j{}-{}", now.replace([' ', ':', '-'], ""), journal.entries.len()),
+            time: now.to_string(),
+            tweak_id: tweak_id.to_string(),
+            hive,
+            path: path.to_string(),
+            name: name.to_string(),
+            before,
+            after: after.clone(),
+            reverted: false,
+            pending: true,
+        },
+    );
+    if let Err(e) = save(journal) {
+        journal.entries.remove(0);
+        return Err(format!("The change log could not be saved, so nothing was changed: {e}"));
+    }
+    if let Err(e) = reg.set(hive, path, name, &after) {
+        // Refused or failed: the value was not changed, so it must not be in the log as changed.
+        journal.entries.remove(0);
+        return match save(journal) {
+            Ok(()) => Err(e),
+            Err(e2) => Err(format!("{e}; the change log could not be cleaned up afterwards: {e2}")),
+        };
+    }
+    // The value is written: the entry stops being pending. If this save fails the entry is only
+    // pending on disk, which `settle` sorts out after a restart, and the caller's final save retries.
+    journal.entries[0].pending = false;
+    let _ = save(journal);
+    Ok(true)
 }
 
 impl Journal {
@@ -179,11 +195,14 @@ pub fn revert(reg: &mut dyn Registry, journal: &mut Journal, entry_id: &str) -> 
         return Err(format!("{} was changed again later. Undo the newer change first", journal.entries[pos].target()));
     }
     let e = &mut journal.entries[pos];
-    // The journal file is user-writable, so only ever write to a place a known tweak owns.
-    let op = find(&e.tweak_id).and_then(|d| d.ops.into_iter().find(|op| op.hive == e.hive && op.path.eq_ignore_ascii_case(&e.path) && op.name.eq_ignore_ascii_case(&e.name)));
-    let Some(op) = op else {
+    // The journal file is user-writable, so only ever write to a place a known tweak owns, or to
+    // a startup flag of the exact shape `startup::owns` accepts, or to Lathe's own Run entry (`autostart::owns`);
+    // neither is in the catalogue.
+    let startup_flag = crate::startup::owns(e) || crate::autostart::owns(e);
+    let op = if startup_flag { None } else { find(&e.tweak_id).and_then(|d| d.ops.into_iter().find(|op| op.hive == e.hive && op.path.eq_ignore_ascii_case(&e.path) && op.name.eq_ignore_ascii_case(&e.name))) };
+    if op.is_none() && !startup_flag {
         return Err(format!("{} is not a registry value PC-Opti changes, so it was not touched", e.target()));
-    };
+    }
     if !newer.is_empty() {
         // A newer change was made on top and has already been undone, so the value is back to what that
         // one found, which includes whatever happened in between. Putting this older value back would
@@ -192,7 +211,7 @@ pub fn revert(reg: &mut dyn Registry, journal: &mut Journal, entry_id: &str) -> 
         return Ok(());
     }
     // "Key=Value;" settings: only our pair is ours; other pairs in the string belong to Windows or other tools.
-    if op.kv {
+    if let Some(op) = op.filter(|op| op.kv) {
         let current = reg.get(e.hive, &e.path, &e.name)?;
         let key = match &op.value {
             RegValue::Str(pair) => pair.split_once('=').map_or(pair.as_str(), |(k, _)| k).to_string(),
