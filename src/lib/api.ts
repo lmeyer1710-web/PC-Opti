@@ -7,6 +7,7 @@ import { sampleReset, sampleScans, sampleSinceFine, sampleTimeline, type ResetTw
 import { getAutoFixLevel, sampleReport, setAutoFixLevel, stepNames, type AutoFixLevel, type IgnoredFinding, type ReappearedFinding, type ScanFinding, type ScanOptions, type ScanReport, type Scenario } from "@/lib/scan"
 import { sampleBackups, sampleUpgrades, type GameUpgrade, type UpgradeBackup } from "@/lib/upgrades"
 import { scenarioParam } from "@/lib/nav"
+import type { PendingRestart } from "@/lib/restart"
 
 export { toAppError } from "@/lib/appError"
 export type { AppError, ErrorCode } from "@/lib/appError"
@@ -954,6 +955,12 @@ export const api = {
   async getCrashGroups(): Promise<CrashGroup[]> {
     if (isTauri()) return call<CrashGroup[]>("scan_crash_groups")
     return sampleCrashes.map((c) => ({ ...c }))
+  },
+
+  /** Whether Windows is waiting for a restart, and why. Read-only. `null` in the browser: there is no PC to ask. */
+  async getPendingRestart(): Promise<PendingRestart | null> {
+    if (isTauri()) return call<PendingRestart>("get_pending_restart")
+    return null
   },
 
   async revert(id: string): Promise<void> {
