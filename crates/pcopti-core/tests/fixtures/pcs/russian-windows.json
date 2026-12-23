@@ -1,0 +1,776 @@
+{
+ "format": "pcopti.facts",
+ "version": 1,
+ "synthetic": true,
+ "scan": {
+  "startedAt": "2026-12-22T11:59:51Z",
+  "finishedAt": "2026-12-22T12:00:00Z",
+  "windowDays": 30,
+  "utcOffsetMinutes": 180,
+  "elevated": true,
+  "collectorVersion": "1.0.0"
+ },
+ "collectors": [
+  {
+   "id": "all",
+   "state": "ok",
+   "ms": 900,
+   "note": null
+  }
+ ],
+ "facts": [
+  {
+   "id": "sys.windows.build",
+   "value": "26200.7309",
+   "state": "ok",
+   "source": "test:invented",
+   "readAt": "2026-12-22T12:00:00Z",
+   "observedAt": null,
+   "privacy": "send",
+   "policy": null,
+   "note": null
+  },
+  {
+   "id": "sys.cpu.name",
+   "value": "\u041f\u0440\u043e\u0446\u0435\u0441\u0441\u043e\u0440 Intel(R) Core(TM) i7-12700K \u0441 \u0447\u0430\u0441\u0442\u043e\u0442\u043e\u0439 3,60 \u0413\u0413\u0446",
+   "state": "ok",
+   "source": "test:invented",
+   "readAt": "2026-12-22T12:00:00Z",
+   "observedAt": null,
+   "privacy": "send",
+   "policy": null,
+   "note": null
+  },
+  {
+   "id": "sys.gpu.name#gpu-1",
+   "value": "Example GPU",
+   "state": "ok",
+   "source": "test:invented",
+   "readAt": "2026-12-22T12:00:00Z",
+   "observedAt": null,
+   "privacy": "send",
+   "policy": null,
+   "note": null
+  },
+  {
+   "id": "sys.boot_time",
+   "value": "2026-12-21T06:00:00Z",
+   "state": "ok",
+   "source": "test:invented",
+   "readAt": "2026-12-22T12:00:00Z",
+   "observedAt": null,
+   "privacy": "send",
+   "policy": null,
+   "note": null
+  },
+  {
+   "id": "sys.domain_joined",
+   "value": false,
+   "state": "ok",
+   "source": "test:invented",
+   "readAt": "2026-12-22T12:00:00Z",
+   "observedAt": null,
+   "privacy": "send",
+   "policy": null,
+   "note": null
+  },
+  {
+   "id": "sys.mdm_enrollments",
+   "value": 0,
+   "state": "ok",
+   "source": "test:invented",
+   "readAt": "2026-12-22T12:00:00Z",
+   "observedAt": null,
+   "privacy": "send",
+   "policy": null,
+   "note": null
+  },
+  {
+   "id": "sys.has_battery",
+   "value": true,
+   "state": "ok",
+   "source": "test:invented",
+   "readAt": "2026-12-22T12:00:00Z",
+   "observedAt": null,
+   "privacy": "send",
+   "policy": null,
+   "note": null
+  },
+  {
+   "id": "log.oldest#system",
+   "value": "2026-10-23T12:00:00Z",
+   "state": "ok",
+   "source": "test:invented",
+   "readAt": "2026-12-22T12:00:00Z",
+   "observedAt": null,
+   "privacy": "send",
+   "policy": null,
+   "note": null
+  },
+  {
+   "id": "log.oldest#application",
+   "value": "2026-10-23T12:00:00Z",
+   "state": "ok",
+   "source": "test:invented",
+   "readAt": "2026-12-22T12:00:00Z",
+   "observedAt": null,
+   "privacy": "send",
+   "policy": null,
+   "note": null
+  },
+  {
+   "id": "log.oldest#wlan",
+   "value": "2026-10-23T12:00:00Z",
+   "state": "ok",
+   "source": "test:invented",
+   "readAt": "2026-12-22T12:00:00Z",
+   "observedAt": null,
+   "privacy": "send",
+   "policy": null,
+   "note": null
+  },
+  {
+   "id": "log.oldest#pnp",
+   "value": "2026-10-23T12:00:00Z",
+   "state": "ok",
+   "source": "test:invented",
+   "readAt": "2026-12-22T12:00:00Z",
+   "observedAt": null,
+   "privacy": "send",
+   "policy": null,
+   "note": null
+  },
+  {
+   "id": "crash.config.dump_type",
+   "value": 7,
+   "state": "ok",
+   "source": "reg:SYSTEM\\CurrentControlSet\\Control\\CrashControl\\CrashDumpEnabled",
+   "readAt": "2026-12-22T12:00:00Z",
+   "observedAt": null,
+   "privacy": "send",
+   "policy": null,
+   "note": null
+  },
+  {
+   "id": "crash.config.page_files",
+   "value": [
+    "?:\\pagefile.sys"
+   ],
+   "state": "ok",
+   "source": "test:invented",
+   "readAt": "2026-12-22T12:00:00Z",
+   "observedAt": null,
+   "privacy": "send",
+   "policy": null,
+   "note": null
+  },
+  {
+   "id": "crash.unclean_restart",
+   "value": {
+    "count": 0,
+    "truncated": false,
+    "first": null,
+    "last": null,
+    "records": []
+   },
+   "state": "ok",
+   "source": "event:Microsoft-Windows-Kernel-Power/41",
+   "readAt": "2026-12-22T12:00:00Z",
+   "observedAt": null,
+   "privacy": "send",
+   "policy": null,
+   "note": null
+  },
+  {
+   "id": "crash.bugcheck",
+   "value": {
+    "count": 0,
+    "truncated": false,
+    "first": null,
+    "last": null,
+    "records": []
+   },
+   "state": "ok",
+   "source": "event:Microsoft-Windows-WER-SystemErrorReporting/1001",
+   "readAt": "2026-12-22T12:00:00Z",
+   "observedAt": null,
+   "privacy": "send",
+   "policy": null,
+   "note": null
+  },
+  {
+   "id": "crash.dump_setup_failed",
+   "value": {
+    "count": 0,
+    "truncated": false,
+    "first": null,
+    "last": null,
+    "records": []
+   },
+   "state": "ok",
+   "source": "event:volmgr/46",
+   "readAt": "2026-12-22T12:00:00Z",
+   "observedAt": null,
+   "privacy": "send",
+   "policy": null,
+   "note": null
+  },
+  {
+   "id": "crash.dump_count",
+   "value": 0,
+   "state": "ok",
+   "source": "test:invented",
+   "readAt": "2026-12-22T12:00:00Z",
+   "observedAt": null,
+   "privacy": "send",
+   "policy": null,
+   "note": null
+  },
+  {
+   "id": "hw.whea#17",
+   "value": {
+    "count": 0,
+    "truncated": false,
+    "first": null,
+    "last": null,
+    "records": []
+   },
+   "state": "ok",
+   "source": "event:Microsoft-Windows-WHEA-Logger/17",
+   "readAt": "2026-12-22T12:00:00Z",
+   "observedAt": null,
+   "privacy": "send",
+   "policy": null,
+   "note": null
+  },
+  {
+   "id": "hw.whea#18",
+   "value": {
+    "count": 0,
+    "truncated": false,
+    "first": null,
+    "last": null,
+    "records": []
+   },
+   "state": "ok",
+   "source": "event:Microsoft-Windows-WHEA-Logger/18",
+   "readAt": "2026-12-22T12:00:00Z",
+   "observedAt": null,
+   "privacy": "send",
+   "policy": null,
+   "note": null
+  },
+  {
+   "id": "hw.whea#19",
+   "value": {
+    "count": 0,
+    "truncated": false,
+    "first": null,
+    "last": null,
+    "records": []
+   },
+   "state": "ok",
+   "source": "event:Microsoft-Windows-WHEA-Logger/19",
+   "readAt": "2026-12-22T12:00:00Z",
+   "observedAt": null,
+   "privacy": "send",
+   "policy": null,
+   "note": null
+  },
+  {
+   "id": "hw.whea#20",
+   "value": {
+    "count": 0,
+    "truncated": false,
+    "first": null,
+    "last": null,
+    "records": []
+   },
+   "state": "ok",
+   "source": "event:Microsoft-Windows-WHEA-Logger/20",
+   "readAt": "2026-12-22T12:00:00Z",
+   "observedAt": null,
+   "privacy": "send",
+   "policy": null,
+   "note": null
+  },
+  {
+   "id": "hw.whea#46",
+   "value": {
+    "count": 0,
+    "truncated": false,
+    "first": null,
+    "last": null,
+    "records": []
+   },
+   "state": "ok",
+   "source": "event:Microsoft-Windows-WHEA-Logger/46",
+   "readAt": "2026-12-22T12:00:00Z",
+   "observedAt": null,
+   "privacy": "send",
+   "policy": null,
+   "note": null
+  },
+  {
+   "id": "hw.whea#47",
+   "value": {
+    "count": 0,
+    "truncated": false,
+    "first": null,
+    "last": null,
+    "records": []
+   },
+   "state": "ok",
+   "source": "event:Microsoft-Windows-WHEA-Logger/47",
+   "readAt": "2026-12-22T12:00:00Z",
+   "observedAt": null,
+   "privacy": "send",
+   "policy": null,
+   "note": null
+  },
+  {
+   "id": "gpu.timeout",
+   "value": {
+    "count": 0,
+    "truncated": false,
+    "first": null,
+    "last": null,
+    "records": []
+   },
+   "state": "ok",
+   "source": "event:Display/4101",
+   "readAt": "2026-12-22T12:00:00Z",
+   "observedAt": null,
+   "privacy": "send",
+   "policy": null,
+   "note": null
+  },
+  {
+   "id": "disk.event#153",
+   "value": {
+    "count": 0,
+    "truncated": false,
+    "first": null,
+    "last": null,
+    "records": []
+   },
+   "state": "ok",
+   "source": "event:disk/153",
+   "readAt": "2026-12-22T12:00:00Z",
+   "observedAt": null,
+   "privacy": "send",
+   "policy": null,
+   "note": null
+  },
+  {
+   "id": "journal.change",
+   "value": {
+    "count": 0,
+    "truncated": false,
+    "first": null,
+    "last": null,
+    "records": []
+   },
+   "state": "ok",
+   "source": "event:PC-Opti/0",
+   "readAt": "2026-12-22T12:00:00Z",
+   "observedAt": null,
+   "privacy": "send",
+   "policy": null,
+   "note": null
+  },
+  {
+   "id": "gpu.config.tdr_level",
+   "value": null,
+   "state": "not_set",
+   "source": "test:invented",
+   "readAt": "2026-12-22T12:00:00Z",
+   "observedAt": null,
+   "privacy": "send",
+   "policy": null,
+   "note": null
+  },
+  {
+   "id": "gpu.config.tdr_delay",
+   "value": null,
+   "state": "not_set",
+   "source": "test:invented",
+   "readAt": "2026-12-22T12:00:00Z",
+   "observedAt": null,
+   "privacy": "send",
+   "policy": null,
+   "note": null
+  },
+  {
+   "id": "boot.option#testsigning",
+   "value": false,
+   "state": "ok",
+   "source": "test:invented",
+   "readAt": "2026-12-22T12:00:00Z",
+   "observedAt": null,
+   "privacy": "send",
+   "policy": null,
+   "note": null
+  },
+  {
+   "id": "driver.verifier.drivers",
+   "value": null,
+   "state": "not_set",
+   "source": "test:invented",
+   "readAt": "2026-12-22T12:00:00Z",
+   "observedAt": null,
+   "privacy": "send",
+   "policy": null,
+   "note": null
+  },
+  {
+   "id": "svc.start#WlanSvc",
+   "value": 2,
+   "state": "ok",
+   "source": "test:invented",
+   "readAt": "2026-12-22T12:00:00Z",
+   "observedAt": null,
+   "privacy": "send",
+   "policy": null,
+   "note": null
+  },
+  {
+   "id": "svc.start#Dhcp",
+   "value": 2,
+   "state": "ok",
+   "source": "test:invented",
+   "readAt": "2026-12-22T12:00:00Z",
+   "observedAt": null,
+   "privacy": "send",
+   "policy": null,
+   "note": null
+  },
+  {
+   "id": "svc.start#Dnscache",
+   "value": 2,
+   "state": "ok",
+   "source": "test:invented",
+   "readAt": "2026-12-22T12:00:00Z",
+   "observedAt": null,
+   "privacy": "send",
+   "policy": null,
+   "note": null
+  },
+  {
+   "id": "svc.start#NlaSvc",
+   "value": 2,
+   "state": "ok",
+   "source": "test:invented",
+   "readAt": "2026-12-22T12:00:00Z",
+   "observedAt": null,
+   "privacy": "send",
+   "policy": null,
+   "note": null
+  },
+  {
+   "id": "power.resume",
+   "value": {
+    "count": 0,
+    "truncated": false,
+    "first": null,
+    "last": null,
+    "records": []
+   },
+   "state": "ok",
+   "source": "event:Microsoft-Windows-Kernel-Power/107",
+   "readAt": "2026-12-22T12:00:00Z",
+   "observedAt": null,
+   "privacy": "send",
+   "policy": null,
+   "note": null
+  },
+  {
+   "id": "wifi.adapter_count",
+   "value": 1,
+   "state": "ok",
+   "source": "test:invented",
+   "readAt": "2026-12-22T12:00:00Z",
+   "observedAt": null,
+   "privacy": "send",
+   "policy": null,
+   "note": null
+  },
+  {
+   "id": "wifi.adapter.model#adapter-1",
+   "value": "Example Wi-Fi 7 Adapter",
+   "state": "ok",
+   "source": "test:invented",
+   "readAt": "2026-12-22T12:00:00Z",
+   "observedAt": null,
+   "privacy": "send",
+   "policy": null,
+   "note": null
+  },
+  {
+   "id": "wifi.adapter.driver_version#adapter-1",
+   "value": "23.60.1.2",
+   "state": "ok",
+   "source": "test:invented",
+   "readAt": "2026-12-22T12:00:00Z",
+   "observedAt": null,
+   "privacy": "send",
+   "policy": null,
+   "note": null
+  },
+  {
+   "id": "wifi.adapter.power_off_allowed#adapter-1",
+   "value": "Disabled",
+   "state": "ok",
+   "source": "test:invented",
+   "readAt": "2026-12-22T12:00:00Z",
+   "observedAt": null,
+   "privacy": "send",
+   "policy": null,
+   "note": null
+  },
+  {
+   "id": "wifi.power_plan_saving#ac",
+   "value": 0,
+   "state": "ok",
+   "source": "test:invented",
+   "readAt": "2026-12-22T12:00:00Z",
+   "observedAt": null,
+   "privacy": "send",
+   "policy": null,
+   "note": null
+  },
+  {
+   "id": "wifi.disconnected",
+   "value": {
+    "count": 14,
+    "truncated": false,
+    "first": "2026-12-16T11:00:00Z",
+    "last": "2026-12-22T10:00:00Z",
+    "records": [
+     {
+      "at": "2026-12-22T10:00:00Z",
+      "eventId": 8003,
+      "data": {
+       "InterfaceGuid": "adapter-1",
+       "SSID": "network-1",
+       "ReasonCode": "229387"
+      }
+     },
+     {
+      "at": "2026-12-21T23:00:00Z",
+      "eventId": 8003,
+      "data": {
+       "InterfaceGuid": "adapter-1",
+       "SSID": "network-1",
+       "ReasonCode": "229387"
+      }
+     },
+     {
+      "at": "2026-12-21T12:00:00Z",
+      "eventId": 8003,
+      "data": {
+       "InterfaceGuid": "adapter-1",
+       "SSID": "network-1",
+       "ReasonCode": "229387"
+      }
+     },
+     {
+      "at": "2026-12-21T01:00:00Z",
+      "eventId": 8003,
+      "data": {
+       "InterfaceGuid": "adapter-1",
+       "SSID": "network-1",
+       "ReasonCode": "229387"
+      }
+     },
+     {
+      "at": "2026-12-20T14:00:00Z",
+      "eventId": 8003,
+      "data": {
+       "InterfaceGuid": "adapter-1",
+       "SSID": "network-1",
+       "ReasonCode": "229387"
+      }
+     },
+     {
+      "at": "2026-12-20T03:00:00Z",
+      "eventId": 8003,
+      "data": {
+       "InterfaceGuid": "adapter-1",
+       "SSID": "network-1",
+       "ReasonCode": "229387"
+      }
+     },
+     {
+      "at": "2026-12-19T16:00:00Z",
+      "eventId": 8003,
+      "data": {
+       "InterfaceGuid": "adapter-1",
+       "SSID": "network-1",
+       "ReasonCode": "229387"
+      }
+     },
+     {
+      "at": "2026-12-19T05:00:00Z",
+      "eventId": 8003,
+      "data": {
+       "InterfaceGuid": "adapter-1",
+       "SSID": "network-1",
+       "ReasonCode": "229387"
+      }
+     },
+     {
+      "at": "2026-12-18T18:00:00Z",
+      "eventId": 8003,
+      "data": {
+       "InterfaceGuid": "adapter-1",
+       "SSID": "network-1",
+       "ReasonCode": "229387"
+      }
+     },
+     {
+      "at": "2026-12-18T07:00:00Z",
+      "eventId": 8003,
+      "data": {
+       "InterfaceGuid": "adapter-1",
+       "SSID": "network-1",
+       "ReasonCode": "229387"
+      }
+     },
+     {
+      "at": "2026-12-17T20:00:00Z",
+      "eventId": 8003,
+      "data": {
+       "InterfaceGuid": "adapter-1",
+       "SSID": "network-1",
+       "ReasonCode": "229387"
+      }
+     },
+     {
+      "at": "2026-12-17T09:00:00Z",
+      "eventId": 8003,
+      "data": {
+       "InterfaceGuid": "adapter-1",
+       "SSID": "network-1",
+       "ReasonCode": "229387"
+      }
+     },
+     {
+      "at": "2026-12-16T22:00:00Z",
+      "eventId": 8003,
+      "data": {
+       "InterfaceGuid": "adapter-1",
+       "SSID": "network-1",
+       "ReasonCode": "2"
+      }
+     },
+     {
+      "at": "2026-12-16T11:00:00Z",
+      "eventId": 8003,
+      "data": {
+       "InterfaceGuid": "adapter-1",
+       "SSID": "network-1",
+       "ReasonCode": "2"
+      }
+     }
+    ]
+   },
+   "state": "ok",
+   "source": "event:Microsoft-Windows-WLAN-AutoConfig/8003",
+   "readAt": "2026-12-22T12:00:00Z",
+   "observedAt": "2026-12-22T10:00:00Z",
+   "privacy": "replace",
+   "policy": null,
+   "note": null
+  },
+  {
+   "id": "wifi.adapter_reset",
+   "value": {
+    "count": 0,
+    "truncated": false,
+    "first": null,
+    "last": null,
+    "records": []
+   },
+   "state": "ok",
+   "source": "event:Microsoft-Windows-NDIS/10400",
+   "readAt": "2026-12-22T12:00:00Z",
+   "observedAt": null,
+   "privacy": "send",
+   "policy": null,
+   "note": null
+  },
+  {
+   "id": "wifi.driver_installed",
+   "value": {
+    "count": 1,
+    "truncated": false,
+    "first": "2026-12-15T12:00:00Z",
+    "last": "2026-12-15T12:00:00Z",
+    "records": [
+     {
+      "at": "2026-12-15T12:00:00Z",
+      "eventId": 400,
+      "data": {
+       "Adapter": "adapter-1",
+       "DriverVersion": "23.60.1.2",
+       "DriverProvider": "\u041a\u043e\u0440\u043f\u043e\u0440\u0430\u0446\u0438\u044f \u041c\u0430\u0439\u043a\u0440\u043e\u0441\u043e\u0444\u0442"
+      }
+     }
+    ]
+   },
+   "state": "ok",
+   "source": "event:Microsoft-Windows-Kernel-PnP/400",
+   "readAt": "2026-12-22T12:00:00Z",
+   "observedAt": "2026-12-15T12:00:00Z",
+   "privacy": "send",
+   "policy": null,
+   "note": null
+  },
+  {
+   "id": "sys.locale",
+   "value": "ru-RU",
+   "state": "ok",
+   "source": "test:invented",
+   "readAt": "2026-12-22T12:00:00Z",
+   "observedAt": null,
+   "privacy": "send",
+   "policy": null,
+   "note": null
+  },
+  {
+   "id": "sys.machine.model",
+   "value": "\u041d\u0430\u0441\u0442\u043e\u043b\u044c\u043d\u044b\u0439 \u041f\u041a \u00ab\u0417\u0430\u0440\u044f\u00bb",
+   "state": "ok",
+   "source": "test:invented",
+   "readAt": "2026-12-22T12:00:00Z",
+   "observedAt": null,
+   "privacy": "send",
+   "policy": null,
+   "note": null
+  },
+  {
+   "id": "sys.machine.manufacturer",
+   "value": "\u041e\u041e\u041e \u00ab\u0422\u0435\u0441\u0442\u00bb",
+   "state": "ok",
+   "source": "test:invented",
+   "readAt": "2026-12-22T12:00:00Z",
+   "observedAt": null,
+   "privacy": "send",
+   "policy": null,
+   "note": null
+  },
+  {
+   "id": "wifi.adapter.driver_provider#adapter-1",
+   "value": "\u041a\u043e\u0440\u043f\u043e\u0440\u0430\u0446\u0438\u044f \u041c\u0430\u0439\u043a\u0440\u043e\u0441\u043e\u0444\u0442",
+   "state": "ok",
+   "source": "test:invented",
+   "readAt": "2026-12-22T12:00:00Z",
+   "observedAt": null,
+   "privacy": "send",
+   "policy": null,
+   "note": null
+  }
+ ],
+ "aliases": {}
+}

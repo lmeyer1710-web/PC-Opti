@@ -39,6 +39,29 @@ describe("the desktop app never returns browser sample data", () => {
     expect(leaks).toEqual([])
   })
 
+  it("for api reads that take arguments, and fails when a new one is added without being covered", async () => {
+    const { api } = await import("./api")
+    // Every read-like call with parameters must be listed here with arguments to try. A new getter that is
+    // not listed fails this test, so nobody can add sample data behind an argument and slip past the guard.
+    const WITH_ARGS: Record<string, unknown[]> = { getGameIcon: ["sample-game"], getGameSaves: ["sample-game"], getGameTools: ["sample-game"], getUnloggedTweak: ["sample-tweak"] }
+    const found = Object.entries(api).filter(([name, fn]) => typeof fn === "function" && fn.length > 0 && /^(get|list|view|read|load|find|history)/.test(name)).map(([name]) => name)
+    expect(found.filter((n) => !(n in WITH_ARGS)), "add these to WITH_ARGS in noMock.test.tsx").toEqual([])
+    const leaks: string[] = []
+    for (const [name, args] of Object.entries(WITH_ARGS)) {
+      const fn = (api as unknown as Record<string, (...a: unknown[]) => Promise<unknown>>)[name]
+      expect(typeof fn, `${name} no longer exists: remove it from WITH_ARGS`).toBe("function")
+      asBrowser()
+      let sample: unknown
+      try { sample = await fn(...args) } catch { continue }
+      if (sample == null || (Array.isArray(sample) && sample.length === 0)) continue
+      asDesktop()
+      let real: unknown
+      try { real = await fn(...args) } catch { continue }
+      if (same(real, sample) || (Array.isArray(sample) && Array.isArray(real) && real.some((r) => sample.some((x) => same(r, x))))) leaks.push(name)
+    }
+    expect(leaks).toEqual([])
+  })
+
   it("records no benchmark run, and refuses to invent one", async () => {
     const { api } = await import("./api")
     asDesktop()

@@ -55,13 +55,8 @@ pub fn put_back(reg: &mut dyn Registry, marker: &Path) -> Result<(), String> {
 }
 
 fn write_marker(path: &Path, m: &Marker) -> Result<(), String> {
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    }
-    // Written beside it and renamed, so a half-written marker is never read.
-    let tmp = path.with_extension("tmp");
-    std::fs::write(&tmp, serde_json::to_string(m).map_err(|e| e.to_string())?).map_err(|e| format!("Could not record the old restore point setting: {e}"))?;
-    std::fs::rename(&tmp, path).map_err(|e| e.to_string())
+    // Written beside it, flushed and renamed, so a half-written marker is never read.
+    crate::atomic::write(path, serde_json::to_string(m).map_err(|e| e.to_string())?.as_bytes()).map_err(|e| format!("Could not record the old restore point setting: {e}"))
 }
 
 #[cfg(test)]
