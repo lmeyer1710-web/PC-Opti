@@ -919,6 +919,7 @@ pub fn run() {
             scan::scan_apply_fixes,
             scan::scan_undo_fix,
             scan::scan_left_alone,
+            scan::get_known_issues, scan::scan_known_status, scan::scan_known_update,
             scan::scan_windows_support,
             scan::get_boot_history,
             monitors::get_monitors,

@@ -157,6 +157,7 @@ Only the power plan facts carry a real `policy` today. For everything else `poli
 | `crash.suspected_driver` | WER-SystemErrorReporting 1019 | `SuspectedDriver` (file name). Windows' own lead, not proof |
 | `crash.dump_problem` | WER-SystemErrorReporting 1000, 1006, 1018 | none; use `eventId`. No dump saved or dump deleted for lack of space |
 | `hw.thermal_shutdown` | Kernel-Power 86 | none |
+| `mem.low_virtual` | Resource-Exhaustion-Detector 2004 (low virtual memory); the event group holds count and times only. Rules `memory.low-virtual` and `memory.low-virtual-repeated` |
 | `crash.dump_setup_failed` | volmgr 46 | none |
 | `crash.dump_write_failed` | volmgr 161 | none |
 | `hw.whea#17`, `#18`, `#19`, `#20`, `#46`, `#47` | WHEA-Logger. 18, 20 and 46 are fatal | `ErrorSource`, `ErrorType`, `ApicId`, `MCABank`, `MciStat`, `PrimaryDeviceName` |
@@ -285,6 +286,7 @@ These are collected today and are listed here so the docs-sync test (`tests/fact
 | `crash.config.auto_reboot`, `crash.config.overwrite` | CrashControl numbers beside `crash.config.dump_type` |
 | `svc.start#WlanSvc`, `#Dhcp`, `#Dnscache`, `#NlaSvc` | Service start type from the registry: 2 automatic, 3 manual, 4 disabled |
 | `sys.gpu.driver_version#gpu-N` | Driver version string of each video controller |
+| `device.inventory` | `{gpu, monitors, audio, usb_controllers, drives, network}`: lists of device names as Windows reports them (serials, MAC addresses and instance ids are never read). Local only |
 | `defender.exclusions` | `{count, game_folders}`: how many Defender exclusions exist and the last two path parts of those that cover game library folders (never a user name). `denied` with `needs_admin` without administrator rights. Local only. Rule `defender.game-exclusions` |
 | `startup.entry#N` | One start-up entry each: `{name, program, from, signature, publisher}`. `program` is the file name only (no folder); `signature` is `embedded`, `none` or `missing`, read from the file with no online check; `publisher` is the certificate common name. Local only; `#0` is `not_set` when there are none |
 | `reliability.records` | `{read, count, truncated, first, last, records}`: Reliability Monitor records, each `{at, eventId, data: {Source, Product}}`, text trimmed. Local only |
