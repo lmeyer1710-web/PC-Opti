@@ -3,6 +3,7 @@
 //! a readable manifest, is added up from the files in its folder (links are not followed).
 
 use pcopti_core::disk_report::{build, steam_appid, steam_manifest_path, DiskReport, Measured, Source};
+use pcopti_core::game_readiness::DriveKind;
 use pcopti_core::games::{parse_steam_manifest, FoundGame};
 use std::path::Path;
 
@@ -64,7 +65,14 @@ fn measure(game: &FoundGame) -> (bool, Option<u64>, Option<Source>) {
 
 pub fn report(games: &[FoundGame]) -> DiskReport {
     let measured: Vec<(bool, Option<u64>, Option<Source>)> = games.iter().map(measure).collect();
-    build(games.iter().zip(measured).map(|(game, (exists, bytes, source))| Measured { game, exists, bytes, source }).collect())
+    let mut out = build(games.iter().zip(measured).map(|(game, (exists, bytes, source))| Measured { game, exists, bytes, source }).collect());
+    for d in &mut out.drives {
+        // A drive total with no letter (a network path) is left unlabelled; Windows is asked once per drive.
+        let kind = d.drive.chars().next().and_then(|c| crate::drivekind::kind_of(Path::new(&format!("{c}:\\"))));
+        d.kind = kind.map(|k| k.id());
+        d.note = (kind == Some(DriveKind::Hdd)).then(|| pcopti_core::game_readiness::drive_reading(kind).text);
+    }
+    out
 }
 
 #[cfg(test)]
