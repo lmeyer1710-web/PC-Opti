@@ -33,10 +33,19 @@ pub struct Report {
     pub automatic_fixes: Vec<String>,
     /// Sorted ids of facts that were needed but not read. These are "not checked", never "passed".
     pub not_checked: Vec<String>,
+    /// Sorted ids of facts that at least one rule looked at. A fact that was read but is not here was collected
+    /// and never judged, so it must not be counted as a passed check.
+    pub evaluated: Vec<String>,
 }
 
 /// Run every rule on one scan. `now` is when the scan is judged, in seconds since 1970 UTC.
 pub fn evaluate(file: &FactFile, now: Time) -> Report {
+    evaluate_touching(file, now).0
+}
+
+/// Like [`evaluate`], and also the ids of the facts the rules looked at (not the ones only listed as not
+/// checked afterwards). The coverage test uses it to keep `coverage::EVALUATED` true.
+pub fn evaluate_touching(file: &FactFile, now: Time) -> (Report, Vec<String>) {
     let f = Facts::new(file, now);
     let mut findings = Vec::new();
     for rule in [
@@ -48,7 +57,11 @@ pub fn evaluate(file: &FactFile, now: Time) -> Report {
             findings.push(x);
         }
     }
-    Report { automatic_fixes: automatic_fixes(&f, &findings), not_checked: not_checked(&f), findings }
+    let fixes = automatic_fixes(&f, &findings);
+    // Taken before the not-checked list is built: listing what could not be read is not judging it.
+    let touched = f.touched();
+    let not_checked = not_checked(&f);
+    (Report { automatic_fixes: fixes, not_checked, findings, evaluated: touched.clone() }, touched)
 }
 
 fn finding(rule: &'static str, evidence: Vec<String>) -> Option<Finding> {
@@ -138,12 +151,19 @@ fn hw_whea_fatal(f: &Facts) -> Option<Finding> {
 /// Three or more corrected errors in a week. Errors within a minute after boot are the firmware starting up.
 fn hw_whea_corrected(f: &Facts) -> Option<Finding> {
     let boot = f.time("sys.boot_time");
-    let n = f
-        .records("hw.whea#17", 7)
-        .into_iter()
-        .filter(|r| !boot.is_some_and(|b| (0..=MINUTE).contains(&(r.at - b))))
-        .count();
-    if n >= 3 { finding("hw.whea-corrected", vec!["hw.whea#17".into()]) } else { None }
+    // Events 17, 19 and 47 all say "A corrected hardware error has occurred" (19: processor, 47: memory; 17: PCIe).
+    // Source: that event text, as Windows logs it. Microsoft's WHEA documentation describes corrected errors but does
+    // not list event IDs, so the IDs are unsourced there. Information only: nothing is predicted, and a part is never named.
+    let mut ev = Vec::new();
+    let mut n = 0;
+    for id in ["hw.whea#17", "hw.whea#19", "hw.whea#47"] {
+        let k = f.records(id, 7).into_iter().filter(|r| !boot.is_some_and(|b| (0..=MINUTE).contains(&(r.at - b)))).count();
+        if k > 0 {
+            ev.push(id.to_string());
+        }
+        n += k;
+    }
+    if n >= 3 { finding("hw.whea-corrected", ev) } else { None }
 }
 
 fn gpu_hang(f: &Facts) -> Option<Finding> {
@@ -446,9 +466,9 @@ const REQUIRED_WIFI: &[&str] = &[
 
 fn not_checked(f: &Facts) -> Vec<String> {
     let wifi = f.number("wifi.adapter_count") != Some(0);
-    let mut out: Vec<String> = f.ids().filter(|id| f.get(id).is_some_and(|x| !x.state.is_read())).map(|s| s.to_string()).collect();
+    let mut out: Vec<String> = f.unread_ids();
     for id in REQUIRED.iter().chain(if wifi { REQUIRED_WIFI } else { &[] }.iter()) {
-        if f.get(id).is_none() {
+        if !f.exists(id) {
             out.push(id.to_string());
         }
     }
