@@ -6,6 +6,7 @@ mod drivelat;
 mod bench;
 mod game_tools;
 mod history;
+mod monitors;
 mod saves;
 mod tray;
 mod scan;
@@ -862,6 +863,7 @@ pub fn run() {
             scan::scan_left_alone,
             scan::scan_windows_support,
             scan::get_boot_history,
+            monitors::get_monitors,
             drivelat::drivelat_status, drivelat::drivelat_set_enabled, drivelat::drivelat_view, drivelat::drivelat_clear,
             scan::get_error_digest,
             fan_status,
