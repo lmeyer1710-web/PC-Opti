@@ -156,7 +156,7 @@ pub fn swap(i: &SwapInput) -> Result<StoredBackup, String> {
     };
     // The manifest is written before the game's file changes, so a crash leaves a backup that can be restored.
     let text = serde_json::to_string_pretty(&stored).map_err(|e| e.to_string())?;
-    if let Err(e) = std::fs::write(dir.join(MANIFEST), text) {
+    if let Err(e) = pcopti_core::atomic::write(&dir.join(MANIFEST), text.as_bytes()) {
         return fail(format!("Could not save the backup note, so nothing was changed. {e}"));
     }
     if let Err(e) = copy_checked(i.source, &target, i.expect_source_sha) {
@@ -247,7 +247,7 @@ pub fn restore(b: &StoredBackup, games: &[pcopti_core::games::FoundGame], runnin
     let mut done = b.clone();
     done.restored = true;
     if let Some(dir) = Path::new(&b.manifest.backup_file).parent() {
-        let _ = serde_json::to_string_pretty(&done).map(|t| std::fs::write(dir.join(MANIFEST), t));
+        let _ = serde_json::to_string_pretty(&done).map(|t| pcopti_core::atomic::write(&dir.join(MANIFEST), t.as_bytes()));
     }
     Ok(())
 }
@@ -309,7 +309,7 @@ fn supersede_older(root: &Path, new: &StoredBackup) {
         let mut done = old.clone();
         done.superseded = true;
         if let Some(dir) = Path::new(&old.manifest.backup_file).parent() {
-            let _ = serde_json::to_string_pretty(&done).map(|t| std::fs::write(dir.join(MANIFEST), t));
+            let _ = serde_json::to_string_pretty(&done).map(|t| pcopti_core::atomic::write(&dir.join(MANIFEST), t.as_bytes()));
         }
     }
 }
