@@ -321,3 +321,22 @@ fn an_unread_or_missing_battery_is_not_checked_not_fine() {
     assert!(run(&desktop).findings.is_empty());
 }
 
+
+fn gpu(alias: &str, name: &str, date: &str) -> Vec<serde_json::Value> {
+    vec![
+        json!({"id": format!("sys.gpu.name#{alias}"), "state": "ok", "value": name}),
+        json!({"id": format!("sys.gpu.driver_date#{alias}"), "state": "ok", "value": date}),
+    ]
+}
+
+#[test]
+fn a_graphics_driver_a_year_old_is_info_and_microsoft_adapters_and_bad_dates_are_skipped() {
+    let run_with = |v: Vec<serde_json::Value>| run(&file(serde_json::Value::Array(v)));
+    assert!(run_with(gpu("gpu-1", "NVIDIA GeForce RTX 4070", "2026-06-01T00:00:00Z")).findings.is_empty(), "six months is fine");
+    let r = run_with(gpu("gpu-1", "NVIDIA GeForce RTX 4070", "2025-11-01T00:00:00Z"));
+    assert_eq!(rules(&r), ["gpu.driver-old"]);
+    assert_eq!(r.findings[0].evidence, ["sys.gpu.driver_date#gpu-1"]);
+    assert!(run_with(gpu("gpu-1", "Microsoft Basic Display Adapter", "2006-06-21T00:00:00Z")).findings.is_empty());
+    assert!(run_with(gpu("gpu-1", "AMD Radeon", "2099-01-01T00:00:00Z")).findings.is_empty(), "a date in the future says nothing");
+    assert!(run_with(gpu("gpu-1", "AMD Radeon", "not a date")).findings.is_empty());
+}
