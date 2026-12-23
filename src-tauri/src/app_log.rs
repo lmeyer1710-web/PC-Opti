@@ -12,6 +12,11 @@ fn now() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
 }
 
+fn lines() -> Vec<applog::Line> {
+    let file = std::fs::read_to_string(log_path()).unwrap_or_default();
+    applog::parse(&file, pcopti_win::local_to_epoch)
+}
+
 fn private_names() -> Vec<String> {
     ["USERNAME", "COMPUTERNAME", "USERDOMAIN"].iter().filter_map(|k| std::env::var(k).ok()).collect()
 }
@@ -24,7 +29,7 @@ pub fn write(level: Level, text: &str) {
             let _ = pcopti_core::atomic::write(&path, applog::trimmed(&old).as_bytes());
         }
     }
-    let line = applog::format_line(now(), level, text, &private_names());
+    let line = applog::format_line(&pcopti_win::now_local(), level, text, &private_names());
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
         let _ = f.write_all(line.as_bytes());
     }
@@ -37,14 +42,13 @@ fn parse_level(s: &str) -> Level {
 /// Log lines at `min_level` ("info", "warn" or "error") or above, newest first, from the last `hours` hours.
 #[tauri::command]
 pub fn get_app_log(min_level: String, hours: Option<u32>) -> Vec<applog::Line> {
-    let file = std::fs::read_to_string(log_path()).unwrap_or_default();
-    applog::filter(&applog::parse(&file), parse_level(&min_level), hours, now())
+    applog::filter(&lines(), parse_level(&min_level), hours, now())
 }
 
 /// The same lines as cleaned text to copy, oldest first.
 #[tauri::command]
 pub fn copy_app_log(min_level: String, hours: Option<u32>) -> String {
-    applog::copy_text(&get_app_log(min_level, hours))
+    applog::copy_text(&get_app_log(min_level, hours), pcopti_win::epoch_to_local)
 }
 
 /// Opens the folder that holds the log, in Explorer.

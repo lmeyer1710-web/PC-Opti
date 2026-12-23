@@ -94,7 +94,15 @@ pub async fn scan_self_test() -> Result<scan::SelfTest, String> {
         return Err("A scan is already running.".into());
     }
     let _guard = Guard;
-    let collected = crate::blocking(pcopti_win::collector::collect).await?;
+    use pcopti_core::applog::Level as LogLevel;
+    crate::app_log::write(LogLevel::Info, "Scan started.");
+    let collected = match crate::blocking(pcopti_win::collector::collect).await {
+        Ok(c) => c,
+        Err(e) => {
+            crate::app_log::write(LogLevel::Error, &format!("The scan could not run: {e}"));
+            return Err(e);
+        }
+    };
     let file: FactFile = serde_json::from_str(&collected.facts_json).map_err(|e| format!("The scan result could not be read: {e}"))?;
     let private: Vec<String> = ["USERNAME", "COMPUTERNAME", "USERDOMAIN"].iter().filter_map(|k| std::env::var(k).ok()).collect();
     Ok(scan::self_test(&file, &private))
@@ -117,6 +125,7 @@ pub async fn scan_collect(options: Options) -> Result<Collect, String> {
     let input = scan::build_input(&file, &report, now, &scan::catalog(&steps), &description(&options));
     let sent = (options.ai && key_saved).then(|| input.as_ref().map(|i| i.to_json())).flatten();
     let mut view = scan::view(&file, &report, input.as_ref(), now, sent.clone().unwrap_or_default());
+    crate::app_log::write(pcopti_core::applog::Level::Info, &format!("Scan finished: {} findings, {} checks not read.", view.findings.len(), report.not_checked.len()));
     // Ignored findings move to their own list, and an ignored finding is never fixed behind the person's back.
     let applied = ignore_list().apply(&mut view.findings, now);
     let claude_status = if !options.ai { "off" } else if !key_saved { "nokey" } else { "ok" };
@@ -377,13 +386,20 @@ pub async fn scan_apply_fixes(ids: Vec<String>) -> Result<ApplyDone, String> {
         let s = SESSION.lock().unwrap();
         s.as_ref().ok_or("There is no scan. Run a scan first.")?.file.clone()
     };
-    crate::blocking(move || apply_now(&file, Some(&ids), false)).await
+    let asked = ids.len();
+    let done = crate::blocking(move || apply_now(&file, Some(&ids), false)).await;
+    match &done {
+        Ok(d) => crate::app_log::write(pcopti_core::applog::Level::Info, &format!("Fix pressed for {asked} finding(s): {} answered.", d.results.len())),
+        Err(e) => crate::app_log::write(pcopti_core::applog::Level::Error, &format!("Fix pressed for {asked} finding(s) but it failed: {e}")),
+    }
+    done
 }
 
 /// Undoes every fix under a finding through the undo log. After this, Lathe leaves that setting alone.
 #[tauri::command]
 pub async fn scan_undo_fix(id: String) -> Result<usize, String> {
-    crate::blocking(move || {
+    let rule = id.clone();
+    let result = crate::blocking(move || {
         let _guard = crate::WRITE_LOCK.lock().map_err(|_| "Another change is running".to_string())?;
         let path = crate::journal_path();
         let mut journal = Journal::try_load(&path)?;
@@ -406,7 +422,12 @@ pub async fn scan_undo_fix(id: String) -> Result<usize, String> {
             None => Ok(undone),
         }
     })
-    .await
+    .await;
+    match &result {
+        Ok(n) => crate::app_log::write(pcopti_core::applog::Level::Info, &format!("Undid the fix for {rule}: {n} setting(s) put back.")),
+        Err(e) => crate::app_log::write(pcopti_core::applog::Level::Error, &format!("Undoing the fix for {rule} failed: {e}")),
+    }
+    result
 }
 
 #[derive(Serialize)]
