@@ -1,6 +1,6 @@
 [package]
 name = "pcopti-win"
-version = "0.9.2"
+version = "0.9.3"
 edition = "2021"
 description = "PC-Opti Windows glue: real registry, PowerShell queries, restore points, health checks."
 
@@ -16,4 +16,4 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 
 [target.'cfg(windows)'.dependencies]
 winreg = "0.55"
-windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Security_Credentials", "Win32_NetworkManagement_WiFi", "Win32_System_ProcessStatus", "Win32_System_Threading", "Win32_System_SystemInformation", "Win32_System_Performance"] }
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Security_Credentials", "Win32_NetworkManagement_WiFi", "Win32_System_ProcessStatus", "Win32_System_Threading", "Win32_System_SystemInformation", "Win32_System_Performance", "Win32_Devices_Display", "Win32_Graphics_Gdi"] }
