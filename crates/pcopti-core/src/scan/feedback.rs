@@ -124,7 +124,7 @@ mod tests {
             state: "open",
             changes: vec![],
             restart: false,
-            work: WorkView { rule: id.into(), trigger: "", facts: vec![] },
+            work: WorkView { rule: id.into(), trigger: "", evidence_tier: "", facts: vec![] },
         }
     }
 

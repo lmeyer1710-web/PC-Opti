@@ -478,7 +478,7 @@ mod tests {
                 state: "open",
                 changes: vec![],
                 restart: false,
-                work: crate::scan::view::WorkView { rule: "wifi.driver-drops".into(), trigger: "", facts: vec![] },
+                work: crate::scan::view::WorkView { rule: "wifi.driver-drops".into(), trigger: "", evidence_tier: "", facts: vec![] },
             }],
             opinions: vec![],
             claude: "off",
