@@ -119,6 +119,26 @@ fn a_finding_with_a_gated_fix_is_eligible_and_says_what_it_changes() {
 }
 
 #[test]
+fn a_collector_that_timed_out_or_was_skipped_leaves_its_facts_not_measured_with_that_reason() {
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/pcs/healthy-laptop.json");
+    let exp: Value = serde_json::from_str(&std::fs::read_to_string(p.with_extension("expect.json")).unwrap()).unwrap();
+    let now = parse_time(exp["now"].as_str().unwrap()).unwrap();
+    let mut raw: Value = serde_json::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap();
+    raw["facts"].as_array_mut().unwrap().retain(|f| f["id"] != "gpu.timeout" && f["id"] != "disk.event#153");
+    raw["collectors"] = serde_json::json!([
+        {"id": "crash.events", "state": "timeout", "ms": 45000, "note": null, "owns": ["gpu.timeout"]},
+        {"id": "storage", "state": "skipped", "ms": 0, "note": "total time budget used up", "owns": ["disk.event#*"]}
+    ]);
+    let file: FactFile = serde_json::from_value(raw).unwrap();
+    let r = evaluate(&file, now);
+    let v = serde_json::to_value(view(&file, &r, None, now, String::new())).unwrap();
+    let reasons: Vec<String> = v["unchecked"].as_array().unwrap().iter().map(|n| n["reason"].as_str().unwrap().to_string()).collect();
+    assert!(reasons.iter().any(|x| x.contains("took too long") && x.contains("not measured")), "{reasons:?}");
+    assert!(reasons.iter().any(|x| x.contains("time limit") && x.contains("not measured")), "{reasons:?}");
+    assert!(v["findings"].as_array().unwrap().is_empty(), "missing facts never make a finding");
+}
+
+#[test]
 fn every_finding_shows_its_work_with_the_rule_and_each_fact() {
     for rel in ["pcs/two-faults.json", "pcs/crash-bugcheck.json", "pcs/gpu-and-disk.json"] {
         let v = report(rel);
