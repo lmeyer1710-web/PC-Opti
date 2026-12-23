@@ -2,7 +2,6 @@
 
 The radar watches how the signal of the Wi-Fi networks your PC can already see changes from moment to moment, and shows when something moves near the PC or between it and the router. Open it from the sidebar under **WiFi radar**.
 
-![The WiFi radar screen with the dial, the Moving state and the network table](../img/radar-moving.png)
 _Screenshot from the browser preview, which shows a made-up room. The desktop app shows your own Wi-Fi._
 
 ## What you see

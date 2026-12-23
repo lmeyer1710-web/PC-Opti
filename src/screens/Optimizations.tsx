@@ -8,7 +8,9 @@ import { ChangeDialog, type ConfirmOptions } from "@/components/ChangeDialog"
 import { ChangeList } from "@/components/ChangeList"
 import { PageHeader } from "@/components/PageHeader"
 import { RiskBadge } from "@/components/Severity"
+import { StartupTable } from "@/components/StartupTable"
 import { api, needsConfirmation, type Category, type Tweak } from "@/lib/api"
+import type { StartupItem, StartupList } from "@/lib/startup"
 import { canReset, resettable, unloggedNote, type UnloggedValue } from "@/lib/unlogged"
 
 const order: Category[] = ["Power", "GPU / NVIDIA", "CPU / AMD", "Network", "Windows services", "Visual effects"]
@@ -22,12 +24,28 @@ export function Optimizations() {
   const [open, setOpen] = useState<string | null>(null)
   const [confirming, setConfirming] = useState(false)
   const [reverting, setReverting] = useState<Tweak | null>(null)
+  const [view, setView] = useState<"tweaks" | "startup">("tweaks")
+  const [startup, setStartup] = useState<StartupList | null>(null)
+  const [switching, setSwitching] = useState<StartupItem | null>(null)
+  const [busy, setBusy] = useState<string | null>(null)
+
+  const load = () => api.getTweaks().then(setTweaks).catch((e) => notifications.show({ color: "red", title: "Couldn't read the settings", message: String(e) }))
+  useEffect(() => { load() }, [])
+  const loadStartup = () => api.getStartupItems().then(setStartup).catch((e) => notifications.show({ color: "red", title: "Couldn't read the startup list", message: String(e) }))
+  useEffect(() => { if (view === "startup") loadStartup() }, [view])
+  const setStartupItem = async (item: StartupItem, enabled: boolean) => {
+    setBusy(item.id)
+    try {
+      await api.setStartupItem(item, enabled)
+      notifications.show({ title: `${enabled ? "Switched on" : "Switched off"}: ${item.name}`, message: "It takes effect the next time you sign in. Revert it from Restore & log." })
+    } catch (e) {
+      notifications.show({ color: "red", title: `Couldn't change ${item.name}`, message: String(e) })
+    } finally { setBusy(null); await loadStartup() }
+  }
   const [resetting, setResetting] = useState<Tweak | null>(null)
   // Applied tweaks whose setting Lathe did not make: no log entry, so nothing to undo. Keyed by tweak id.
   const [unlogged, setUnlogged] = useState<Record<string, UnloggedValue[]>>({})
 
-  const load = () => api.getTweaks().then(setTweaks).catch((e) => notifications.show({ color: "red", title: "Couldn't read the settings", message: String(e) }))
-  useEffect(() => { load() }, [])
   useEffect(() => {
     let live = true
     const on = tweaks.filter((t) => t.status === "applied")
@@ -66,12 +84,35 @@ export function Optimizations() {
   }
   const onApply = () => (chosen.some(needsConfirmation) ? setConfirming(true) : void applyWithoutDialog())
 
+  const views = <SegmentedControl size="xs" w="fit-content" aria-label="Optimizations view" value={view} onChange={(v) => setView(v as "tweaks" | "startup")} data={[{ value: "tweaks", label: "Settings" }, { value: "startup", label: "Startup" }]} />
+
+  if (view === "startup") {
+    return (
+      <Stack gap="lg" maw={1100}>
+        <PageHeader title="Optimizations" context={startup ? `${startup.running} programs start with Windows · ${startup.switchedOff} switched off · Impact is Windows' own label` : "Reading the startup list"} />
+        {views}
+        {startup && <StartupTable list={startup} busy={busy} onToggle={(i, on) => (on ? setStartupItem(i, true) : setSwitching(i))} />}
+        <ChangeDialog
+          opened={!!switching}
+          onClose={() => setSwitching(null)}
+          title={`Switch off ${switching?.name ?? ""} at startup`}
+          description="Lathe turns the entry off and keeps it, so you can switch it back on. It takes effect the next time you sign in."
+          changes={switching ? [{ kind: "startup", target: `Startup: ${switching.name}`, from: "Starts with Windows", to: "Switched off" }] : []}
+          confirmLabel="Switch off"
+          restorePointOption={false}
+          onConfirm={async () => { if (switching) await setStartupItem(switching, false) }}
+        />
+      </Stack>
+    )
+  }
+
   return (
     <Stack gap="lg" maw={1100}>
       <PageHeader
         title="Optimizations"
         context={`${applied} of ${available.length} applied${chosen.length === 0 ? " · Select tweaks to apply" : ""}`}
       />
+      {views}
 
       <Group justify="space-between">
         <Group gap="md">
