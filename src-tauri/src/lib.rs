@@ -2,6 +2,7 @@
 // change journal and revert; tested everywhere) and pcopti-win (the real registry, PowerShell
 // queries, restore points and health checks). This file only exposes them to the UI.
 
+mod bench;
 mod game_tools;
 mod history;
 mod tray;
@@ -37,6 +38,32 @@ pub(crate) async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T, St
 #[tauri::command]
 fn app_version() -> String {
     env!("CARGO_PKG_VERSION").to_string()
+}
+
+#[tauri::command]
+async fn get_self_check() -> Result<Vec<pcopti_core::self_check::Row>, String> {
+    blocking(|| {
+        use pcopti_core::self_check::{compose, Backup, Inputs};
+        let dir = journal_path().parent().map(|p| p.to_path_buf());
+        let data_file_sizes = dir
+            .and_then(|d| std::fs::read_dir(d).ok())
+            .map(|rd| rd.flatten().filter_map(|e| e.metadata().ok()).filter(|m| m.is_file()).map(|m| m.len()).collect())
+            .unwrap_or_default();
+        let fan_service_installed = std::env::var_os("ProgramFiles")
+            .map(|p| std::path::PathBuf::from(p).join("PC-Opti").join("fan-service").is_dir())
+            .unwrap_or(false);
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+        Ok(compose(&Inputs {
+            version: env!("CARGO_PKG_VERSION").to_string(),
+            data_file_sizes,
+            elevated: winreg_impl::is_elevated(),
+            fan_service_installed,
+            backup: Backup::NotAvailable,
+            last_update_check: updater::last_checked_at(),
+            now,
+        }))
+    })
+    .await
 }
 
 #[tauri::command]
@@ -761,7 +788,9 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            bench::bench_run, bench::bench_list, bench::bench_abort,
             saves::saves_status, saves::saves_download, saves::saves_for_game, saves::saves_backup, saves::saves_restore,
+            scan::scan_self_test,
             scan::get_pending_restart, scan::scan_support_report, scan::scan_report_text, scan::scan_report_save, scan::save_support_report, scan::scan_crash_groups,
             get_unlogged_tweak, reset_tweak_to_default,
             history::get_timeline, history::data_export_text, history::data_export_save, history::get_whats_new, history::get_since_fine, history::get_reset_tweaks, history::get_history_snapshots, history::compare_scans, history::mark_fine, history::clear_fine,
@@ -769,7 +798,7 @@ pub fn run() {
             get_data_sizes, preview_trim, trim_old_data,
             get_gpu_preferences,
             tray::get_tray_enabled, tray::set_tray_enabled, tray::set_tray_status,
-            is_elevated,
+            is_elevated, get_self_check,
             get_system_info,
             get_health,
             get_startup_items,
@@ -794,6 +823,9 @@ pub fn run() {
             scan::scan_apply_fixes,
             scan::scan_undo_fix,
             scan::scan_left_alone,
+            scan::scan_windows_support,
+            scan::get_boot_history,
+            scan::get_error_digest,
             fan_status,
             fan_setup,
             fan_start_test,

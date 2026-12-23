@@ -21,6 +21,11 @@ use tauri::{AppHandle, Emitter};
 /// Wait after launch before checking, so the check never competes with the window opening.
 const STARTUP_DELAY: Duration = Duration::from_secs(10);
 
+/// Unix seconds of the last check that reached GitHub, for the Lathe self-check page.
+pub(crate) fn last_checked_at() -> Option<u64> {
+    Some(lock(saved()).st.last_checked_at).filter(|t| *t > 0)
+}
+
 fn data_dir() -> PathBuf {
     crate::journal_path().parent().map(|p| p.to_path_buf()).unwrap_or_else(std::env::temp_dir)
 }
@@ -176,6 +181,7 @@ fn check(app: &AppHandle, mode: Mode) {
         Err(e) => return failed(app, e),
     };
     STEP_FAILED.store(false, Ordering::SeqCst);
+    update_state(|s| s.last_checked_at = now());
     let _clear = ClearFailuresOnSuccess;
     let plan = match updates::decide(current(), &releases) {
         Decision::UpToDate => return set_status(app, "upToDate", None, "PC-Opti is up to date", false),

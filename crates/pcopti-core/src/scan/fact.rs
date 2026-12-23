@@ -73,13 +73,19 @@ pub struct CollectorStatus {
     /// `ok`, `error`, `timeout` or `skipped` (the scan ran out of time before it started).
     #[serde(default)]
     pub state: String,
+    /// How long it took, in milliseconds.
+    #[serde(default)]
+    pub ms: u64,
+    /// Why it did not finish, in the collector's own words. Cleaned before it is shown.
+    #[serde(default)]
+    pub note: Option<String>,
     /// Fact ids it should write; a trailing `*` matches the rest of the name.
     #[serde(default)]
     pub owns: Vec<String>,
 }
 
 impl CollectorStatus {
-    fn owns_id(&self, id: &str) -> bool {
+    pub(crate) fn owns_id(&self, id: &str) -> bool {
         self.owns.iter().any(|o| match o.strip_suffix('*') {
             Some(prefix) => id.starts_with(prefix),
             None => o == id,
