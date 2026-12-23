@@ -22,6 +22,7 @@ mod severity;
 mod self_test;
 mod report_export;
 mod ignore;
+mod fixture_tool;
 mod feedback;
 mod support;
 mod view;
@@ -36,14 +37,14 @@ pub use diagnosis::{check, Checked, Confidence, Diagnosis, NextCheck, Problem};
 pub use digest::{error_digest, ErrorDigest, RecurringError};
 pub use boot_view::{boot_history, BootHistory, BootPoint};
 pub use view::{catalog, finding_title, manual_steps, opinions, view, CatalogItemFull, ChangeView, FindingView, NoteView, OpinionView, ScanReportView, WorkView};
-pub use crashes::{app_crash_groups, CrashGroup};
+pub use crashes::{app_crash_groups, app_problem_timeline, CrashGroup, ProblemDay};
 pub use rules::{evaluate, evaluate_touching, Finding, Report};
 pub use self_test::{summarize as self_test, SelfTest, SelfTestStep};
 pub use report_export::{html as report_html, markdown as report_markdown};
 pub use ignore::{Applied, IgnoreList, Ignored, IgnoredView, ReappearedView};
+pub use fixture_tool::{make_fixture, Fixture};
+pub use support::{clean as redact_text, redact, redact_with, support_report};
 pub use feedback::{Entry as FeedbackEntry, Feedback};
-pub use support::{redact, redact_with, support_report};
-pub use support::clean as redact_text;
 
 #[cfg(test)]
 mod boundary;
