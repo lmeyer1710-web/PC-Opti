@@ -30,12 +30,34 @@ fn owner_of(dir: &std::path::Path) -> Result<String, String> {
         .map(|s| s.trim().to_string())
 }
 
+/// A junction or symbolic link would let an elevated `icacls` act on some other folder.
+#[cfg(windows)]
+fn is_reparse_point(p: &std::path::Path) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    std::fs::symlink_metadata(p).map(|m| m.file_attributes() & 0x400 != 0).unwrap_or(false)
+}
+
+/// True when the saved file exists and is owned by SYSTEM or Administrators. A file a standard user planted stays
+/// theirs to rewrite even inside a locked folder, so it is never trusted (Windows only; always true elsewhere).
+fn backup_file_trusted() -> bool {
+    #[cfg(windows)]
+    {
+        let f = backup_path();
+        return f.exists() && !is_reparse_point(&f) && owner_of(&f).map(|sid| trusted_owner(&sid)).unwrap_or(false);
+    }
+    #[cfg(not(windows))]
+    true
+}
+
 /// Refuses unless the saved-setting folder and its parent are owned by SYSTEM or Administrators.
 fn verify_dir_owner() -> Result<(), String> {
     #[cfg(windows)]
     {
         let dir = backup_dir();
         for d in [dir.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| dir.clone()), dir] {
+            if is_reparse_point(&d) {
+                return Err("The folder that holds the saved DNS setting is a link to somewhere else, so Lathe will not use it and changed nothing.".into());
+            }
             match owner_of(&d) {
                 Ok(sid) if trusted_owner(&sid) => {}
                 _ => return Err("The folder that holds the saved DNS setting is not owned by Windows or an administrator, so Lathe will not trust it and changed nothing.".into()),
@@ -55,6 +77,9 @@ fn secure_dir() -> Result<(), String> {
         use std::os::windows::process::CommandExt;
         let fail = || "Could not lock the folder that holds the saved DNS setting, so nothing was changed.".to_string();
         let parent = dir.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| dir.clone());
+        if is_reparse_point(&parent) || is_reparse_point(&dir) {
+            return Err("The folder that holds the saved DNS setting is a link to somewhere else, so Lathe will not use it and changed nothing.".into());
+        }
         for (d, tree) in [(&parent, false), (&dir, true)] {
             let run = |args: &[&str]| -> Result<bool, String> {
                 std::process::Command::new("icacls.exe").arg(d).args(args).creation_flags(0x0800_0000).output().map(|o| o.status.success()).map_err(|e| e.to_string())
@@ -69,7 +94,12 @@ fn secure_dir() -> Result<(), String> {
             }
         }
     }
-    verify_dir_owner()
+    verify_dir_owner()?;
+    // A backup file that is not Lathe's own (a standard user can plant one before the folder is locked) is deleted, never used.
+    if backup_path().exists() && !backup_file_trusted() {
+        std::fs::remove_file(backup_path()).map_err(|_| "Could not remove a saved DNS file that Lathe did not write, so nothing was changed.".to_string())?;
+    }
+    Ok(())
 }
 
 /// The adapter that carries the default route and its DNS servers. `servers` is what Windows uses now (handed out by the
@@ -162,6 +192,9 @@ fn adapter_at(index: u32) -> Result<(String, String), String> {
 }
 
 pub fn saved_backup() -> Option<DnsBackup> {
+    if !backup_file_trusted() {
+        return None;
+    }
     let b: DnsBackup = serde_json::from_str(&std::fs::read_to_string(backup_path()).ok()?).ok()?;
     b.is_sound().then_some(b)
 }
@@ -239,5 +272,14 @@ mod tests {
         assert!(check < body.find("saved_backup()").unwrap(), "owner check must come first");
         let secure = &src[src.find("fn secure_dir()").unwrap()..src.find("/// The adapter that carries").unwrap()];
         assert!(secure.contains("/setowner") && secure.contains("verify_dir_owner()"));
+    }
+
+    #[test]
+    fn a_planted_backup_file_is_never_trusted_or_used() {
+        let src = include_str!("dns.rs");
+        let saved = &src[src.find("pub fn saved_backup()").unwrap()..];
+        assert!(saved[..saved.find("fn set_servers").unwrap()].contains("backup_file_trusted()"), "reading the backup checks the file owner");
+        let secure = &src[src.find("fn secure_dir()").unwrap()..src.find("/// The adapter that carries").unwrap()];
+        assert!(secure.contains("remove_file(backup_path())") && secure.contains("is_reparse_point"));
     }
 }
