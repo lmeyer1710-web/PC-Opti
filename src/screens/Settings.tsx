@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from "react"
 import { Button, Divider, Group, List, Modal, NativeSelect, NumberInput, PasswordInput, SegmentedControl, Stack, Switch, Text, Title } from "@mantine/core"
 import { CollectorCheck } from "@/components/CollectorCheck"
+import { DataExportDialog } from "@/components/DataExportDialog"
 import { PageHeader } from "@/components/PageHeader"
 import { SettingRow } from "@/components/SettingRow"
-import { api, type SelfCost, type Settings, type UpdateStatus } from "@/lib/api"
+import { api, isTauri, type SelfCost, type Settings, type UpdateStatus } from "@/lib/api"
 import { getMotionSetting, setMotionSetting } from "@/lib/motion"
 import { notifications } from "@mantine/notifications"
 import { LEVEL_HINT, type AutoFixLevel } from "@/lib/scan"
@@ -13,6 +14,7 @@ export function SettingsScreen() {
   const [s, setS] = useState<Settings | null>(null)
   const timer = useRef<number | undefined>(undefined)
   const [u, setU] = useState<UpdateStatus | null>(null)
+  const [exportOpen, setExportOpen] = useState(false)
   const [checking, setChecking] = useState(false)
   const [motionOn, setMotionOn] = useState(getMotionSetting)
   const [level, setLevel] = useState<AutoFixLevel | null>(null)
@@ -142,11 +144,20 @@ export function SettingsScreen() {
         <SettingRow label="What Lathe can read" hint="Runs each scan step once and lists what it could and could not read on this PC. Nothing is changed, sent or saved.">
           <CollectorCheck run={api.scanSelfTest} />
         </SettingRow>
+        {isTauri() && (
+          <>
+            <Divider />
+            <SettingRow label="Your data" hint="Your scan history and the last scan's findings as a file you can keep. You read it first; nothing is sent.">
+              <Button variant="default" size="xs" onClick={() => setExportOpen(true)}>Export your data</Button>
+            </SettingRow>
+          </>
+        )}
         </Stack>
       </Stack>
       <Modal opened={!!left} onClose={() => setLeft(null)} title={<Text fw={600}>Settings Lathe leaves alone</Text>}>
         {left?.length ? <List size="sm" spacing="xs">{left.map((l) => <List.Item key={l.id}>{l.title}</List.Item>)}</List> : <Text size="sm" c="dimmed">Nothing yet. A fix you undo is added here, and Lathe will not apply it by itself again.</Text>}
       </Modal>
+      <DataExportDialog opened={exportOpen} onClose={() => setExportOpen(false)} getText={api.dataExportText} onSave={api.dataExportSave} />
     </Stack>
   )
 }
