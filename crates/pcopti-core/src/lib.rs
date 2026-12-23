@@ -5,6 +5,7 @@
 //! trait; the app implements it with the real registry and the tests with memory.
 
 pub mod alerts;
+pub mod drivelat;
 pub mod app_error;
 pub mod availability;
 pub mod conflicts;
