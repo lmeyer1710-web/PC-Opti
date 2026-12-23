@@ -42,6 +42,10 @@ describe("WiFi radar", () => {
     expect(await screen.findByText("Turn on location access.")).toBeTruthy()
     expect(screen.getByText("No signal")).toBeTruthy()
     expect((screen.getByRole("button", { name: "Recalibrate" }) as HTMLButtonElement).disabled).toBe(true)
+    // Nothing is measurable, so nothing pretends to be: no "0 networks", no live caption, no sensitivity to change.
+    expect(screen.getByText("Nothing to show until Wi-Fi can be read.")).toBeTruthy()
+    expect(screen.queryByText(/Yellow is your network/)).toBeNull()
+    expect(document.querySelector(".mantine-Slider-root [data-disabled], .mantine-Slider-root[data-disabled], .mantine-Slider-thumb[data-disabled]")).not.toBeNull()
   })
 
   it("lists the connected network first, with numbered names only", async () => {

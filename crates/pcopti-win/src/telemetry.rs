@@ -8,12 +8,26 @@
 
 use serde_json::Value;
 use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 /// Exposed so it can be checked for syntax in CI.
 pub const SCRIPT: &str = include_str!("../assets/telemetry.ps1");
 
-static LATEST: Mutex<Option<Value>> = Mutex::new(None);
+/// When nobody has asked for a sample for this long, the sampler sleeps. Nothing is read, no counters, no
+/// nvidia-smi. The window being minimized or on another virtual desktop is the usual reason.
+const IDLE_AFTER: Duration = Duration::from_secs(5);
+
+/// A sample older than this is not shown: after a pause the screen says "no reading" instead of an old number.
+const STALE_AFTER: Duration = Duration::from_secs(5);
+
+static LATEST: Mutex<Option<(Instant, Value)>> = Mutex::new(None);
+static LAST_ASKED: Mutex<Option<Instant>> = Mutex::new(None);
 static STARTED: OnceLock<Result<(), String>> = OnceLock::new();
+
+/// True when the sampler should sleep: nobody has asked for a sample lately.
+fn should_pause(now: Instant, last_asked: Option<Instant>) -> bool {
+    last_asked.is_none_or(|t| now.saturating_duration_since(t) > IDLE_AFTER)
+}
 
 /// Starts the sampler once; it exits by itself when the app closes.
 #[cfg(windows)]
@@ -37,9 +51,18 @@ fn start() -> Result<(), String> {
     std::thread::spawn(move || {
         for line in BufReader::new(out).lines().map_while(Result::ok) {
             if let Ok(v) = serde_json::from_str::<Value>(&line) {
-                *LATEST.lock().unwrap() = Some(v);
+                *LATEST.lock().unwrap() = Some((Instant::now(), v));
             }
         }
+    });
+    // The sampler looks for this file before each reading and sleeps while it exists. It ends with
+    // the app: the thread stops when the file can no longer be written or the app exits.
+    let pause = path.with_file_name("telemetry.pause");
+    let _ = std::fs::remove_file(&pause);
+    std::thread::spawn(move || loop {
+        let want = should_pause(Instant::now(), *LAST_ASKED.lock().unwrap());
+        let _ = if want { std::fs::write(&pause, b"") } else { std::fs::remove_file(&pause).or(Ok(())) };
+        std::thread::sleep(Duration::from_secs(1));
     });
     Ok(())
 }
@@ -52,7 +75,8 @@ fn start() -> Result<(), String> {
 /// The newest sample, or None while the first one (about 2 seconds) is still coming.
 pub fn latest() -> Result<Option<Value>, String> {
     STARTED.get_or_init(start).clone()?;
-    Ok(LATEST.lock().unwrap().clone())
+    *LAST_ASKED.lock().unwrap() = Some(Instant::now());
+    Ok(LATEST.lock().unwrap().as_ref().filter(|(t, _)| t.elapsed() <= STALE_AFTER).map(|(_, v)| v.clone()))
 }
 
 #[cfg(test)]
@@ -62,5 +86,21 @@ mod tests {
         assert!(super::SCRIPT.contains(r"\GPU Engine(*)\Utilization Percentage"));
         assert!(super::SCRIPT.contains("% Processor Utility"));
         assert!(super::SCRIPT.contains("Get-Process -Id $Parent"));
+    }
+
+    #[test]
+    fn script_sleeps_while_the_pause_file_exists() {
+        assert!(super::SCRIPT.contains("telemetry.pause"));
+        assert!(super::SCRIPT.contains("Start-Sleep"));
+    }
+
+    #[test]
+    fn sleeps_when_nobody_asked_lately_and_wakes_when_asked() {
+        use std::time::{Duration, Instant};
+        let now = Instant::now();
+        assert!(super::should_pause(now, None));
+        assert!(!super::should_pause(now, Some(now)));
+        assert!(!super::should_pause(now, Some(now - Duration::from_secs(4))));
+        assert!(super::should_pause(now, Some(now - Duration::from_secs(6))));
     }
 }

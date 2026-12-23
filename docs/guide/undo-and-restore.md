@@ -37,6 +37,10 @@ Windows normally limits restore points to one every 24 hours. Lathe lifts that l
 
 Before a big session of changes, press **Create restore point** in Restore & log and name it yourself. It takes under a minute and gives you something to return to whatever else happens.
 
+## Undoing automatic fixes
+
+Fixes the scan applies show under **Fixed automatically** in the results, with the old and new value and an **Undo** (and **Undo all** after a "Fix and tell me after" scan). Undoing one puts it on **Settings Lathe leaves alone**, so it is not applied again by itself. See [Full scan](scan.md#automatic-fixes-next-release-not-in-085).
+
 ## What undo can't do
 
 - Reverting a log line puts back that one value. It does not undo other things that depend on it (for example, a driver you installed afterwards).
