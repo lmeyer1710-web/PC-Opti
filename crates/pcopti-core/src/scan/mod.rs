@@ -22,6 +22,7 @@ mod report_export;
 mod ignore;
 mod support;
 mod view;
+pub mod win_support;
 #[cfg(test)]
 mod wording;
 
