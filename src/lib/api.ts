@@ -937,6 +937,22 @@ export const api = {
   async getLog(): Promise<LogEntry[]> {
     if (isTauri()) return call<LogEntry[]>("get_log")
     return log.map((l) => ({ ...l })) },
+  /** "This was wrong" for one finding of the last scan, with a reason. Kept on this PC. Desktop app only. */
+  async addScanFeedback(id: string, reason: string): Promise<void> {
+    if (!isTauri()) throw new Error("This is recorded by the desktop app, from a real scan.")
+    await call<void>("scan_feedback_add", { id, reason })
+  },
+  async listScanFeedback(): Promise<import("@/components/FeedbackList").FeedbackEntry[]> {
+    return isTauri() ? call("scan_feedback_list") : []
+  },
+  async removeScanFeedback(index: number): Promise<void> {
+    if (isTauri()) await call<boolean>("scan_feedback_remove", { index })
+  },
+  /** The reported findings as redacted JSON text, to read before copying. Nothing is sent. */
+  async scanFeedbackText(): Promise<string> {
+    if (!isTauri()) throw new Error("This is built by the desktop app.")
+    return call<string>("scan_feedback_text")
+  },
   /** The redacted support report for the last scan. The browser shows a labelled sample. */
   async getSupportReport(): Promise<string> {
     if (isTauri()) return call<string>("scan_support_report")
