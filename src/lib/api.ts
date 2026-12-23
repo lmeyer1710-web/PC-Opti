@@ -3,7 +3,7 @@
 // commands (registry, services, power plans, NVAPI) later.
 
 import { sampleUnlogged, type UnloggedValue } from "@/lib/unlogged"
-import { sampleCrashes, type CrashGroup } from "@/lib/crashes"
+import { sampleCrashes, type CrashGroup, type ProblemDay } from "@/lib/crashes"
 import { sampleReset, sampleScans, sampleSinceFine, sampleTimeline, type ResetTweak, type ScanPoint, type SinceFine, type TimelineEvent } from "@/lib/history"
 import { getAutoFixLevel, sampleReport, setAutoFixLevel, stepNames, type AutoFixLevel, type IgnoredFinding, type ReappearedFinding, type ScanFinding, type ScanOptions, type ScanReport, type Scenario } from "@/lib/scan"
 import { sampleBackups, sampleUpgrades, type GameUpgrade, type UpgradeBackup } from "@/lib/upgrades"
@@ -1000,6 +1000,11 @@ export const api = {
   async getCrashGroups(): Promise<CrashGroup[]> {
     if (isTauri()) return call<CrashGroup[]>("scan_crash_groups")
     return sampleCrashes.map((c) => ({ ...c }))
+  },
+
+  /** Crashes and hangs per program per day for the last scan. Desktop only: the browser has no scan, so it is empty. */
+  async getCrashTimeline(): Promise<ProblemDay[]> {
+    return isTauri() ? call<ProblemDay[]>("scan_crash_timeline") : []
   },
 
   // Save backup. The save-location list is downloaded only when the user clicks; the browser shows labelled samples.

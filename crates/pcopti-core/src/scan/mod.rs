@@ -27,7 +27,7 @@ pub use ai_input::{build_input, fmt_time, AiInput, Catalog, CatalogItem};
 pub use diagnosis::{check, Checked, Confidence, Diagnosis, NextCheck, Problem};
 pub use boot_view::{boot_history, BootHistory, BootPoint};
 pub use view::{catalog, finding_title, manual_steps, opinions, view, CatalogItemFull, ChangeView, FindingView, NoteView, OpinionView, ScanReportView, WorkView};
-pub use crashes::{app_crash_groups, CrashGroup};
+pub use crashes::{app_crash_groups, app_problem_timeline, CrashGroup, ProblemDay};
 pub use rules::{evaluate, evaluate_touching, Finding, Report};
 pub use report_export::{html as report_html, markdown as report_markdown};
 pub use ignore::{Applied, IgnoreList, Ignored, IgnoredView, ReappearedView};
