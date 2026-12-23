@@ -144,9 +144,13 @@ pub async fn scan_collect(options: Options) -> Result<Collect, String> {
         }
     }
     // Recorded only now that the scan completed. A failure to save it just means the next scan counts as the first.
-    // A scan that was stopped part-way is shown but never remembered: later scans must not be compared with it.
+    // A scan that was stopped part-way is shown but never remembered: later scans must not be compared with it,
+    // and it must not raise or clear alerts either.
     if !file.scan.partial {
         crate::history::remember_scan(&file, &report);
+        if let Some(note) = crate::alerts::sync_from_scan(&view.findings, &report, &file) {
+            fix_notes.push(note);
+        }
         let _ = fixes::mark_scanned(&record_path());
     }
     *SESSION.lock().unwrap() = Some(Session { file, report, input, now });
