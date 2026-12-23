@@ -8,6 +8,7 @@
 //! missing fact is treated the same way.
 
 pub mod apply;
+pub mod advice;
 mod ai_input;
 mod crashes;
 mod boot_view;
@@ -16,12 +17,15 @@ mod digest;
 mod fact;
 pub mod known_issues;
 mod rules;
+mod severity;
 mod self_test;
 mod report_export;
 mod ignore;
 mod fixture_tool;
+mod feedback;
 mod support;
 mod view;
+pub mod win_support;
 #[cfg(test)]
 mod wording;
 
@@ -38,6 +42,9 @@ pub use report_export::{html as report_html, markdown as report_markdown};
 pub use ignore::{Applied, IgnoreList, Ignored, IgnoredView, ReappearedView};
 pub use fixture_tool::{make_fixture, Fixture};
 pub use support::{clean as redact_text, redact, redact_with, support_report};
+pub use feedback::{Entry as FeedbackEntry, Feedback};
 
+#[cfg(test)]
+mod boundary;
 #[cfg(test)]
 mod tests;
