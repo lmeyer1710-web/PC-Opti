@@ -31,10 +31,24 @@ check((await first.locator("[role=dialog] .mantine-Button-root:not([data-variant
 await first.close()
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
 // Every other check runs after the welcome has been seen.
-await page.addInitScript(() => window.localStorage.setItem("pcopti.welcomed", "yes"))
+await page.addInitScript(() => {
+  window.localStorage.setItem("pcopti.welcomed", "yes")
+  // A PC that has started a scan before skips the first-scan page; the "scan: first" state keeps it by asking for it.
+  if (!window.sessionStorage.getItem("keepFirstScanPage")) window.localStorage.setItem("pcopti.firstScanStarted", "yes")
+})
 // The full scan: the screens the scan flow shows on Health check, checked with the same rules.
-const scanStates = ["scan: options", "scan: results"]
+const scanStates = ["scan: first", "scan: options", "scan: results"]
 async function reach(name) {
+  if (name === "scan: first") {
+    await page.goto(`${base}/#/health`)
+    await page.evaluate(() => { window.sessionStorage.setItem("keepFirstScanPage", "yes"); window.localStorage.removeItem("pcopti.firstScanStarted") })
+    await page.reload(); await page.waitForTimeout(700)
+    await page.getByRole("button", { name: "Full scan", exact: true }).click()
+    await page.getByRole("button", { name: "Start the first scan" }).waitFor({ timeout: 10000 })
+    await page.waitForTimeout(400)
+    await page.evaluate(() => window.sessionStorage.removeItem("keepFirstScanPage"))
+    return
+  }
   if (name === "scan: options") { await page.goto(`${base}/#/health`); await page.waitForTimeout(700); await page.getByRole("button", { name: "Full scan", exact: true }).click(); await page.waitForTimeout(400); return }
   await page.goto(`${base}/#/health`); await page.reload(); await page.waitForTimeout(700)
   await page.getByRole("button", { name: "Full scan", exact: true }).click()
