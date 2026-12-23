@@ -224,6 +224,68 @@ pub fn explain(
     out
 }
 
+/// One powercfg answer, as printed.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct RawAnswer {
+    pub command: String,
+    pub text: String,
+}
+
+/// What the "Who woke my PC" screen shows: the raw answers first, then the guesses drawn from them.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct WakeReport {
+    pub raw: Vec<RawAnswer>,
+    /// Plain-words points, each a guess to check ("Possibly: ...").
+    pub guesses: Vec<String>,
+    /// Limits that apply to this reading.
+    pub notes: Vec<String>,
+}
+
+/// Build the report from the four powercfg outputs (any may be empty if that command failed).
+pub fn build_report(
+    lastwake: &str,
+    wake_armed: &str,
+    waketimers: &str,
+    requests: &str,
+) -> WakeReport {
+    let raw = vec![
+        RawAnswer {
+            command: "powercfg /lastwake".into(),
+            text: lastwake.trim().to_string(),
+        },
+        RawAnswer {
+            command: "powercfg /devicequery wake_armed".into(),
+            text: wake_armed.trim().to_string(),
+        },
+        RawAnswer {
+            command: "powercfg /waketimers".into(),
+            text: waketimers.trim().to_string(),
+        },
+        RawAnswer {
+            command: "powercfg /requests".into(),
+            text: requests.trim().to_string(),
+        },
+    ];
+    let guesses = explain(
+        &parse_lastwake(lastwake),
+        &parse_wake_armed(wake_armed),
+        &parse_waketimers(waketimers),
+        &parse_requests(requests),
+    );
+    let mut notes = vec![
+        "Read in English only: powercfg prints in the language of the PC, so on another language the guesses may be empty. The raw answers are still shown.".to_string(),
+        "Laptops using Modern Standby often report an unknown source, and some report a wake count of zero. A guess here is a place to look, not a verdict.".to_string(),
+    ];
+    if raw.iter().all(|r| r.text.is_empty()) {
+        notes.insert(0, "powercfg gave nothing back, so there is nothing to explain. It needs administrator rights.".to_string());
+    }
+    WakeReport {
+        raw,
+        guesses,
+        notes,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -335,5 +397,29 @@ mod tests {
             .any(|t| t.contains("wake timer") && t.contains("Allow wake timers")));
         assert!(e.iter().any(|t| t.contains("1 device can wake this PC")));
         assert!(e.iter().any(|t| t.contains("app.exe is asking")));
+    }
+
+    #[test]
+    fn report_keeps_the_raw_text_and_labels_the_guess() {
+        let r = build_report(
+            "Wake History Count - 0\n",
+            "",
+            "There are no active wake timers in the system.\n",
+            "",
+        );
+        assert_eq!(r.raw.len(), 4);
+        assert_eq!(r.raw[0].command, "powercfg /lastwake");
+        assert!(r.raw[0].text.contains("Wake History Count"));
+        assert!(!r.guesses.is_empty());
+    }
+
+    #[test]
+    fn report_notes_when_nothing_could_be_read() {
+        let r = build_report("", "", "", "");
+        assert!(
+            r.notes.iter().any(|n| n.contains("nothing")),
+            "{:?}",
+            r.notes
+        );
     }
 }
