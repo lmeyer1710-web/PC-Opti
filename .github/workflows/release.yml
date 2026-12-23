@@ -102,3 +102,16 @@ jobs:
           if (-not $tag) { $tag = gh release list --repo $env:GITHUB_REPOSITORY --limit 1 --json tagName --jq '.[0].tagName' }
           ./scripts/make-sbom.ps1 -Version ($tag -replace '^v', '') -Out lathe-sbom.cdx.json
           gh release upload $tag lathe-sbom.cdx.json --clobber --repo $env:GITHUB_REPOSITORY
+      # latest.json: version, address, size, SHA-256 and (once the signing key exists) signature of each installer.
+      # Nothing reads it yet; it is the groundwork for a manifest-based updater. Unsigned until LATHE_SIGNING_KEY is set.
+      - name: Publish latest.json
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = "${{ github.ref_type == 'tag' && github.ref_name || '' }}"
+          if (-not $tag) { $tag = gh release list --repo $env:GITHUB_REPOSITORY --limit 1 --json tagName --jq '.[0].tagName' }
+          $files = Get-ChildItem src-tauri/target/release/bundle/nsis/*-setup.exe, src-tauri/target/release/bundle/msi/*.msi | ForEach-Object { $_.FullName }
+          ./scripts/make-update-manifest.ps1 -Tag $tag -Repo $env:GITHUB_REPOSITORY -Installer $files -Out latest.json
+          Get-Content latest.json
+          gh release upload $tag latest.json --clobber --repo $env:GITHUB_REPOSITORY
