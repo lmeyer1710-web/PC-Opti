@@ -50,7 +50,40 @@ pub fn split_exe_path(path: &str) -> Result<(String, String), String> {
     if !file.to_ascii_lowercase().ends_with(".exe") || file.len() <= 4 {
         return Err("Choose the game's program, a file ending in .exe.".into());
     }
+    refuse_system_places(dir, file)?;
     Ok((dir.to_string(), file.to_string()))
+}
+
+const WINDOWS_MESSAGE: &str = "Choose the game's own folder, not a Windows folder.";
+
+/// Names Windows reserves for devices: a file or folder called one of these is never a game.
+fn is_device_name(part: &str) -> bool {
+    let stem = part.split('.').next().unwrap_or("").to_ascii_lowercase();
+    matches!(stem.as_str(), "con" | "prn" | "aux" | "nul") || ["com", "lpt"].iter().any(|p| stem.strip_prefix(p).is_some_and(|n| n.len() == 1 && matches!(n.as_bytes()[0], b'1'..=b'9')))
+}
+
+/// A game's folder is never the top of a drive, Windows itself, or a folder that holds other people's programs or
+/// profiles (only the folder itself: a game inside `Program Files` is fine). Checked on any drive letter.
+fn refuse_system_places(dir: &str, file: &str) -> Result<(), String> {
+    let parts: Vec<String> = dir[3.min(dir.len())..].split('\\').filter(|x| !x.is_empty()).map(|x| x.to_ascii_lowercase()).collect();
+    if parts.is_empty() {
+        return Err("Choose the game's own folder, not the top of a drive.".into());
+    }
+    if dir[3..].split('\\').chain(std::iter::once(file)).any(is_device_name) {
+        return Err("That name is reserved by Windows, so it cannot be a game's program or folder.".into());
+    }
+    let top = parts[0].as_str();
+    if matches!(top, "windows" | "$recycle.bin" | "system volume information") {
+        return Err(WINDOWS_MESSAGE.into());
+    }
+    let itself = parts.len() == 1;
+    if itself && matches!(top, "program files" | "program files (x86)" | "programdata" | "users") {
+        return Err(WINDOWS_MESSAGE.into());
+    }
+    if top == "users" && parts.len() == 2 {
+        return Err("Choose the game's own folder, not a user's profile folder.".into());
+    }
+    Ok(())
 }
 
 fn clean_name(name: &str, exe: &str) -> String {
@@ -140,6 +173,25 @@ mod tests {
         for bad in [r"\\server\share\a.exe", r"\\?\C:\a.exe", r"C:a.exe", "a.exe", r"Games\a.exe", r"C:\Games\a.txt", r"C:\Games\.exe", r"C:\a\..\b\x.exe", r"C:\Games\", "", r"C:\a:b\x.exe", "C:\\a\\x.exe\u{0}"] {
             assert!(split_exe_path(bad).is_err(), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn a_drive_root_and_windows_places_are_refused_but_a_game_inside_program_files_is_fine() {
+        for bad in [
+            r"C:\x.exe", r"D:\x.exe", r"C:\Windows\notepad.exe", r"C:\Windows\System32\cmd.exe", r"c:\WINDOWS\x\y.exe", r"D:\Windows\x.exe",
+            r"C:\Program Files\x.exe", r"C:\Program Files (x86)\x.exe", r"C:\ProgramData\x.exe", r"C:\Users\x.exe", r"C:\Users\Bob\x.exe",
+            r"D:\$Recycle.Bin\x.exe", r"D:\$Recycle.Bin\S-1\x.exe", r"C:\System Volume Information\x.exe",
+            r"C:\Games\con.exe", r"C:\Games\NUL.exe", r"C:\Games\com1.exe", r"C:\Games\lpt9.txt.exe", r"C:\aux\Game.exe",
+        ] {
+            assert!(split_exe_path(bad).is_err(), "{bad:?}");
+        }
+        assert!(split_exe_path(r"C:\x.exe").unwrap_err().contains("top of a drive"));
+        assert!(split_exe_path(r"C:\Windows\notepad.exe").unwrap_err().contains("not a Windows folder"));
+        for ok in [r"C:\Program Files\Game\g.exe", r"C:\Program Files (x86)\Steam\steam.exe", r"C:\Users\Bob\Games\g.exe", r"C:\ProgramData\Game\g.exe", r"D:\Games\com10.exe", r"D:\Games\console.exe"] {
+            assert!(split_exe_path(ok).is_ok(), "{ok:?}");
+        }
+        assert!(check_folder(r"C:\").is_err(), "a drive root is not a game folder");
+        assert!(check_folder(r"C:\Windows").is_err() && check_folder(r"C:\Users").is_err());
     }
 
     #[test]
