@@ -288,6 +288,99 @@ pub fn hints_for(info: &EdidInfo, width: u32, height: u32, wanted_hz: f32) -> Ve
     out
 }
 
+/// One listed mode, for the screen.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct ModeView {
+    pub width: u32,
+    pub height: u32,
+    pub hz: f32,
+}
+
+/// What the Monitor screen shows for one monitor. Shown on this PC only: it carries the monitor's name and maker, so it never goes into a scan fact.
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MonitorView {
+    pub name: Option<String>,
+    pub maker: String,
+    pub year: u16,
+    pub width_cm: u8,
+    pub height_cm: u8,
+    pub current_width: u32,
+    pub current_height: u32,
+    pub current_hz: Option<f32>,
+    /// The fastest refresh the table lists at the current resolution.
+    pub best_hz_here: Option<f32>,
+    /// Up to eight listed modes, biggest and fastest first, one per size and rate.
+    pub top_modes: Vec<ModeView>,
+    pub refresh_range: Option<[u16; 2]>,
+    pub hdr_supported: bool,
+    pub max_nits: Option<f32>,
+    pub checksum_ok: bool,
+    pub hints: Vec<String>,
+}
+
+/// Build the screen's view of one monitor from its parsed table and what Windows is running it at now.
+pub fn view(info: &EdidInfo, width: u32, height: u32, current_millihz: Option<u32>) -> MonitorView {
+    let current_hz = current_millihz.map(|m| m as f32 / 1000.0);
+    let best = max_refresh_at(info, width, height);
+    let mut hints = Vec::new();
+    match (current_hz, best) {
+        (Some(cur), Some(b)) if cur + 0.5 >= b => hints.push(format!(
+            "Running at the fastest refresh this monitor lists at {}x{} ({:.0} Hz).",
+            width, height, b
+        )),
+        (Some(cur), Some(b)) => {
+            hints.push(format!(
+                "Running at {:.0} Hz, but the monitor lists up to {:.0} Hz at this size.",
+                cur, b
+            ));
+            hints.extend(hints_for(info, width, height, b));
+        }
+        (Some(_), None) => hints.extend(hints_for(info, width, height, 144.0)),
+        (None, _) => {}
+    }
+    if current_hz.is_none() && info.name.is_none() {
+        hints.push("The monitor gave no name. If Windows calls it \"Generic PnP Monitor\", the handshake may have failed: try another cable or port, or turn off the dock or KVM.".into());
+    }
+    let mut top: Vec<ModeView> = Vec::new();
+    for m in &info.modes {
+        if top
+            .iter()
+            .any(|t| t.width == m.width && t.height == m.height && (t.hz - m.hz).abs() < 0.5)
+        {
+            continue;
+        }
+        top.push(ModeView {
+            width: m.width,
+            height: m.height,
+            hz: m.hz,
+        });
+    }
+    top.sort_by(|a, b| {
+        (b.width * b.height)
+            .cmp(&(a.width * a.height))
+            .then(b.hz.partial_cmp(&a.hz).unwrap_or(std::cmp::Ordering::Equal))
+    });
+    top.truncate(8);
+    MonitorView {
+        name: info.name.clone(),
+        maker: info.maker.clone(),
+        year: info.year,
+        width_cm: info.width_cm,
+        height_cm: info.height_cm,
+        current_width: width,
+        current_height: height,
+        current_hz,
+        best_hz_here: best,
+        top_modes: top,
+        refresh_range: info.refresh_range.map(|(a, b)| [a, b]),
+        hdr_supported: info.hdr.supported,
+        max_nits: info.hdr.max_nits,
+        checksum_ok: info.checksum_ok,
+        hints,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -456,5 +549,48 @@ mod tests {
         assert!(hints_for(&i, 1920, 1080, 144.0)
             .iter()
             .any(|t| t.contains("Generic PnP")));
+    }
+
+    #[test]
+    fn view_says_when_already_at_the_fastest_listed() {
+        let i = parse(&monitor(true, true)).unwrap();
+        let v = view(&i, 1920, 1080, Some(143_981));
+        assert_eq!(v.best_hz_here.map(|h| h.round() as i32), Some(144));
+        assert!(
+            v.hints.iter().any(|h| h.contains("fastest")),
+            "{:?}",
+            v.hints
+        );
+    }
+
+    #[test]
+    fn view_hints_when_running_slower_than_listed() {
+        let i = parse(&monitor(true, false)).unwrap();
+        let v = view(&i, 1920, 1080, Some(60_000));
+        assert!(v.hints.iter().any(|h| h.contains("144")), "{:?}", v.hints);
+        assert!(v.hdr_supported == false);
+    }
+
+    #[test]
+    fn view_lists_a_few_distinct_modes_and_the_hdr_peak() {
+        let i = parse(&monitor(true, true)).unwrap();
+        let v = view(&i, 1920, 1080, None);
+        assert!(v.hdr_supported);
+        assert_eq!(v.max_nits.map(|n| n as i32), Some(400));
+        assert!(!v.top_modes.is_empty() && v.top_modes.len() <= 8);
+        let mut seen = std::collections::HashSet::new();
+        assert!(v
+            .top_modes
+            .iter()
+            .all(|m| seen.insert((m.width, m.height, m.hz.round() as i32))));
+        assert_eq!(v.refresh_range, Some([48, 144]));
+    }
+
+    #[test]
+    fn view_without_a_current_rate_says_nothing_about_slow() {
+        let i = parse(&monitor(true, false)).unwrap();
+        let v = view(&i, 1920, 1080, None);
+        assert!(v.current_hz.is_none());
+        assert!(v.hints.iter().all(|h| !h.contains("below")));
     }
 }

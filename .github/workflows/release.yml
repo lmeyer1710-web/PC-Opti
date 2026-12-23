@@ -41,20 +41,17 @@ jobs:
           tagName: ${{ github.ref_type == 'tag' && github.ref_name || 'v__VERSION__' }}
           releaseName: Lathe v__VERSION__ (preview)
           releaseBody: |
-            **Lathe v0.9.3 (preview)**
+            **Lathe v0.9.4 (preview)**
 
-            More checks, safer data handling and a few new screens. Still a preview, and most of it has not run on a real PC yet.
+            More screens for things the scan already did, new checks, and a clearer account of what each finding means. Still a preview, and most of it has not run on a real PC yet.
 
-            - **Games hub, Saves and Tools:** sections for game saves and for local tools you add per game. A tool path must now be a full path to an .exe on a drive; stream names like `C:\a.exe:x` and odd characters are refused. Tools on network drives are refused.
-            - **Support report preview:** a dialog that shows the redacted report before you save it.
-            - **Save the scan report and export your data (no screen yet):** Markdown or HTML for the report, JSON or CSV for your data.
-            - **What was sent to the AI (no screen yet):** a local log of what Lathe sent, with smaller payloads and limits on how much of the event log is read.
-            - **New checks, no screen of their own yet:** the page file and commit limit, restore point before changes, battery wear, drive latency counters, startup list and startup on/off with undo (core only), and boot history. They feed the scan and the data; do not look for buttons.
-            - **Mouse test:** a screen that reports your mouse's report rate, jitter and late reports.
-            - **Time budget for the scan:** the collector stops at a total time budget and says which facts were not measured.
-            - **Safer to install:** the PawnIO fan installer's signer is pinned, and every Lathe data file is written crash-safe.
-            - **Block City:** demolition mode for plank buildings, and a loading message. It is a test toy, not a benchmark.
-            - **Wording and tests:** banned-phrase tests for the text, tests for malformed input, redaction fuzz tests, and more fixture PCs.
+            - **Screens:** ignore a finding (with a reason and an optional date), compare two saved scans, export your data as JSON or CSV, a plain first-scan page, and a frame pacing screen with a draw-rate meter and photo test pattern. Start with Windows is off by default and writes one logged entry when you turn it on.
+            - **Severity for every rule:** every rule has a recorded severity and a written reason, and a test fails if one is missing.
+            - **New checks:** the Windows drive running low on free space, Windows updates that keep failing to install, and drive counters (slow requests, temperature, hours).
+            - **No screen of their own yet:** the Windows 10 support-status card, the Fast Startup card, what the monitor says it can do (EDID), recurring errors, who woke the PC, the drive latency timeline, the real benchmark capture (processor, memory, disk timings, no frame rates), the Lathe self-check data and the collector self-test. These are groundwork or feed the scan; do not look for buttons. Save backup (manifest download, list and restore) shows in the Saves section of the Games page.
+            - **Honest wording:** the Game Mode text now says the effect varies and promises nothing.
+            - **Block City:** a repeatable run that stops hard when the GPU throttles or gets hot. It is a test toy, not a benchmark.
+            - **Installer checks:** a stricter uninstall-cleanliness check and a bundle size budget run in CI. Update signing is wired but skips until a key is set up, so updates are still unsigned.
 
             Still a preview: the installer isn't code-signed, so Windows SmartScreen will say "Windows protected your PC" (click **More info**, then **Run anyway**). Benchmarks still can't record frame rates, and most tweaks are advice only. Automatic update install stays off by default. Check the log and use Undo or a restore point if anything looks wrong.
           releaseDraft: false
@@ -96,3 +93,13 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "signing $($f.Name) failed" }
             gh release upload $tag $sig --clobber --repo $env:GITHUB_REPOSITORY
           }
+      # SBOM: every Rust crate and npm package that went into this build, as CycloneDX JSON next to the installers.
+      - name: Publish the software bill of materials
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = "${{ github.ref_type == 'tag' && github.ref_name || '' }}"
+          if (-not $tag) { $tag = gh release list --repo $env:GITHUB_REPOSITORY --limit 1 --json tagName --jq '.[0].tagName' }
+          ./scripts/make-sbom.ps1 -Version ($tag -replace '^v', '') -Out lathe-sbom.cdx.json
+          gh release upload $tag lathe-sbom.cdx.json --clobber --repo $env:GITHUB_REPOSITORY
