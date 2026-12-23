@@ -53,6 +53,14 @@ pub fn show(v: &Option<RegValue>) -> String {
 
 pub type Result<T> = std::result::Result<T, String>;
 
+/// What a registry write that Windows refused for lack of administrator rights says. The screen shows it as the
+/// "needs administrator rights" state, not as a failure, and [`is_needs_admin`] recognises it.
+pub const NEEDS_ADMIN: &str = "Needs administrator rights. Open Lathe as administrator and try again.";
+
+pub fn is_needs_admin(message: &str) -> bool {
+    message.starts_with(NEEDS_ADMIN)
+}
+
 pub trait Registry {
     fn get(&self, hive: Hive, path: &str, name: &str) -> Result<Option<RegValue>>;
     /// Creates the key if it is missing.

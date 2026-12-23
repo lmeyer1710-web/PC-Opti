@@ -56,12 +56,7 @@ fn running() -> &'static Mutex<Vec<String>> {
 
 fn save_config(c: &Config) -> Result<(), String> {
     let path = config_path();
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    }
-    let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, serde_json::to_string_pretty(c).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
-    std::fs::rename(&tmp, path).map_err(|e| e.to_string())
+    pcopti_core::atomic::write(&path, serde_json::to_string_pretty(c).map_err(|e| e.to_string())?.as_bytes())
 }
 
 // ---------------------------------------------------------------- commands
@@ -77,6 +72,7 @@ pub fn status() -> Status {
 }
 
 pub fn set_profiles(games: Vec<WatchedGame>) -> Result<(), String> {
+    pcopti_core::watcher::validate_profiles(&games)?;
     let mut c = lock(config());
     c.games = games;
     save_config(&c)
