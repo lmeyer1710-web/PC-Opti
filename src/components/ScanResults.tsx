@@ -30,6 +30,8 @@ export interface ScanResultsProps {
   onResume: () => void
   onSaveGood: () => void
   onShowReport: () => void
+  /** Opens the fuller report (Markdown or HTML). Only the desktop app can build it, so the browser leaves this out. */
+  onShowFullReport?: () => void
   /** Crashes grouped by program, from the same scan. */
   crashes?: CrashGroup[]
   /** Ignore an open finding with a reason. Only given where the app can save it (the desktop app). */
@@ -163,6 +165,7 @@ export function ScanResults(p: ScanResultsProps) {
           </Stack>
         ))}
         <Anchor size="sm" component="button" w="fit-content" onClick={p.onShowReport}>Support report</Anchor>
+        {p.onShowFullReport && <Anchor size="sm" component="button" w="fit-content" onClick={p.onShowFullReport}>Full report (Markdown or HTML)</Anchor>}
       </Stack>
     </Stack>
   )

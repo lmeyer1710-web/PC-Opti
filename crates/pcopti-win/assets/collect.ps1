@@ -254,6 +254,9 @@ $Collectors['system'] = {
     Add-Value 'sys.windows.build' $build "reg:HKLM\$cv\CurrentBuildNumber"
     Add-Value 'sys.windows.edition' (Read-Hklm $cv 'EditionID') "reg:HKLM\$cv\EditionID"
     Add-Value 'sys.windows.display_version' (Read-Hklm $cv 'DisplayVersion') "reg:HKLM\$cv\DisplayVersion"
+    # The edition id ("Core" is Windows Home, "Professional" is Pro). Lathe reads the id, never the display name,
+    # so a PC in any language gives the same answer.
+    Add-Value 'sys.windows.edition' (Read-Hklm $cv 'EditionID') "reg:HKLM\$cv\EditionID"
   } catch { Add-Fact 'sys.windows.build' $null (Get-FailState $_) "reg:HKLM\$cv\CurrentBuildNumber" 'send' }
 
   try {
