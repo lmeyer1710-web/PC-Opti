@@ -41,19 +41,20 @@ jobs:
           tagName: ${{ github.ref_type == 'tag' && github.ref_name || 'v__VERSION__' }}
           releaseName: Lathe v__VERSION__ (preview)
           releaseBody: |
-            **Lathe v0.9.0 (preview)**
+            **Lathe v0.9.2 (preview)**
 
-            The first automatic fixes, a check on whether a tweak really helped, safer updates and fan control, and many new read-only checks. Still a preview, and most of it has not run on a real PC yet.
+            The product is now called Lathe in its installer and install folder, and the scan explains itself better. Still a preview, and most of it has not run on a real PC yet.
 
-            - **Automatic fixes (new):** after a scan, Lathe can fix up to four wrong settings (crash recording off, and the DHCP Client, DNS Client and Windows Event Log services set to Disabled). It never fixes anything on the first scan of a PC, makes a restore point first, waits while a game runs, logs every change and gives each an Undo. Choose how much it does under Settings > Scanning > Automatic fixes.
-            - **Optimizations are more honest:** most tweaks are now shown as advice only, because no measured benefit was found. Three can still be applied (Game Mode on, windowed-game optimizations, multiplane overlay off).
-            - **New checks and screens:** a Timeline of what changed since it was fine, drive health, slower startups, GPU slowdown, Home dashboard, Game upgrades, Desk sonar (experimental) and a first-run welcome. Settings shows what Lathe itself uses (memory and CPU).
-            - **Benchmarks:** the desktop app cannot record frame rates yet and says so. "Did it help?" is groundwork only.
-            - **Block City:** the simple voxel city that replaces the old 3D stress test.
-            - **Safer updates and fan control:** update installers can be verified by signature (the signing key is not built in yet, so this is not enforced), the fan task runs from a locked folder with its script verified, and uninstalling removes it.
-            - **Faster and easier to use:** keyboard-reachable sidebar, quieter charts for screen readers, screens and charts load on demand, long change logs draw 100 at a time.
+            - **Renamed to Lathe:** the installer and a fresh install use the Lathe name. An upgrade runs the old uninstaller in update mode, so it no longer removes the fan task. This is covered by tests but has not been tried on a real PC, so install by hand and check that your fan control still works.
+            - **Show your work:** every finding lists the rule that fired, what triggered it and the facts it read. A check counts as passed only if a rule actually looked at it.
+            - **Ignore a finding:** give a reason and an optional date to look again; ignored findings stay listed and come back if they get worse.
+            - **Compare two saved scans:** see what is new, what is gone and what changed. Each tweak in the list shows whether it is available on your Windows version.
+            - **Support report:** preview a redacted report and save it, and group app crashes.
+            - **Network quality log and save backup:** the groundwork for telling router problems from internet problems, and for copy-only game-save backups (no screen yet).
+            - **More careful with your data:** a second allowlist trims what is sent to the AI, the AI step says plainly when it cannot be reached, and tests check that Lathe only connects to addresses on a fixed list and that update requests carry only a generic client name and version.
+            - **Better scan rules:** corrected hardware error counting, and French, Japanese and Russian Windows test files.
 
-            Still a preview: the installer isn't code-signed, so Windows SmartScreen will say "Windows protected your PC" (click **More info**, then **Run anyway**). Installed 0.6.x to 0.8.0 can't update themselves, so install this version by hand. Automatic update install stays off by default. Check the log and use Undo or a restore point if anything looks wrong.
+            Still a preview: the installer isn't code-signed, so Windows SmartScreen will say "Windows protected your PC" (click **More info**, then **Run anyway**). Benchmarks still can't record frame rates, and most tweaks are advice only. Automatic update install stays off by default. Check the log and use Undo or a restore point if anything looks wrong.
           releaseDraft: false
           prerelease: true
       # Provenance: GitHub signs a statement that these exact files were built by this workflow from this commit.
