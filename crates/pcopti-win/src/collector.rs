@@ -24,6 +24,20 @@ pub struct Collected {
     pub aliases_json: String,
 }
 
+/// Adds facts to a finished facts file. A file that cannot be read as JSON is returned as it was, so a surprise
+/// in the extra facts can never hide what the script found.
+pub fn add_facts(facts_json: &str, extra: Vec<serde_json::Value>) -> String {
+    let Ok(mut doc) = serde_json::from_str::<serde_json::Value>(facts_json) else { return facts_json.to_string() };
+    let Some(list) = doc.get_mut("facts").and_then(|f| f.as_array_mut()) else { return facts_json.to_string() };
+    for f in extra {
+        let id = f.get("id").and_then(|i| i.as_str()).unwrap_or("").to_string();
+        if !list.iter().any(|x| x.get("id").and_then(|i| i.as_str()) == Some(id.as_str())) {
+            list.push(f);
+        }
+    }
+    serde_json::to_string(&doc).unwrap_or_else(|_| facts_json.to_string())
+}
+
 #[cfg(windows)]
 pub fn collect() -> Result<Collected, String> {
     use std::io::Read;
@@ -86,6 +100,13 @@ pub fn collect() -> Result<Collected, String> {
             return Err(if err.is_empty() { "The scan script failed.".into() } else { format!("The scan script failed: {err}") });
         }
         let facts_json = std::fs::read_to_string(&facts).map_err(|e| format!("The scan wrote no result: {e}"))?;
+        // Displays come from the display-config API, which PowerShell cannot call: read here and added to the file.
+        let now = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string();
+        let extra = match crate::monitors::read() {
+            Ok(m) => crate::monitors::facts(&m, &now),
+            Err(_) => crate::monitors::failed_facts(&now),
+        };
+        let facts_json = add_facts(&facts_json, extra);
         // A missing alias file only means there were no names to replace.
         let aliases_json = std::fs::read_to_string(&aliases).unwrap_or_else(|_| "{}".into());
         Ok(Collected { facts_json, aliases_json })
@@ -99,7 +120,7 @@ pub fn collect() -> Result<Collected, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::SCRIPT;
+    use super::{add_facts, SCRIPT};
 
     /// The script must not be able to change anything. These verbs would; the only write is the output file.
     #[test]
@@ -142,6 +163,20 @@ mod tests {
 
 #[cfg(test)]
 mod throttle_tests {
+    use super::add_facts;
+    #[test]
+    fn extra_facts_are_added_once_and_a_bad_file_is_left_alone() {
+        let base = r#"{"format":"pcopti.facts","version":1,"facts":[{"id":"sys.cpu.name","value":"x","state":"ok"}]}"#;
+        let extra = vec![serde_json::json!({"id":"display.count","value":2,"state":"ok"})];
+        let once = add_facts(base, extra.clone());
+        let doc: serde_json::Value = serde_json::from_str(&once).unwrap();
+        assert_eq!(doc["facts"].as_array().unwrap().len(), 2);
+        // Adding the same id again does not duplicate it.
+        assert_eq!(serde_json::from_str::<serde_json::Value>(&add_facts(&once, extra)).unwrap()["facts"].as_array().unwrap().len(), 2);
+        assert_eq!(add_facts("not json", vec![]), "not json");
+        assert_eq!(add_facts(r#"{"facts":5}"#, vec![]), r#"{"facts":5}"#);
+    }
+
     #[test]
     fn the_gpu_throttle_collector_only_reads_and_asks_nvidia_smi_by_known_field_names() {
         let s = super::SCRIPT;
@@ -153,5 +188,19 @@ mod throttle_tests {
         assert!(s.contains("clocks_event_reasons") && s.contains("clocks_throttle_reasons"), "newer and older driver names");
         // Only the read-only query form is used, never a setting.
         assert!(s.contains("--query-gpu=") && !s.contains("--applications-clocks") && !s.contains("-pl ") && !s.contains("--power-limit"));
+    }
+}
+
+#[cfg(test)]
+mod errors_tests {
+    #[test]
+    fn the_recurring_errors_collector_is_owned_and_keeps_no_message_text() {
+        let s = super::SCRIPT;
+        assert!(s.contains("$Collectors['errors.recurring']"));
+        assert!(s.contains("'errors.recurring' = @('errors.recurring')"), "owned, so a timeout reads as not checked");
+        let body = &s[s.find("$Collectors['errors.recurring']").unwrap()..s.find("$Collectors['crash.files']").unwrap()];
+        assert!(body.contains("Level=2") && body.contains("'local_only'"));
+        // Only the source name and id are taken from an event, never its data or text.
+        assert!(!body.contains("Read-EventData") && !body.contains("Message") && !body.contains("-Verbose"));
     }
 }

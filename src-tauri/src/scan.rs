@@ -165,6 +165,14 @@ pub async fn scan_collect(options: Options) -> Result<Collect, String> {
     Ok(Collect { report: view, sent_text: sent, claude_status, ignored: applied.ignored, reappeared: applied.reappeared, fix_notes })
 }
 
+/// The Windows errors that keep coming back, from the last scan. Counts only; never a verdict or a fix.
+#[tauri::command]
+pub fn get_error_digest() -> Result<scan::ErrorDigest, String> {
+    let s = SESSION.lock().map_err(|_| "The last scan could not be read.".to_string())?;
+    let s = s.as_ref().ok_or_else(|| "Run a scan first.".to_string())?;
+    Ok(scan::error_digest(&scan::Facts::new(&s.file, s.now)))
+}
+
 /// How long each recent Windows start took, from the last scan. Numbers only; never a verdict.
 #[tauri::command]
 pub fn get_boot_history() -> Result<scan::BootHistory, String> {
@@ -556,6 +564,16 @@ pub async fn scan_crash_groups() -> Result<Vec<CrashGroupView>, String> {
             driver_resets: g.near_gpu_reset,
         })
         .collect())
+}
+
+/// Whether Microsoft still supports this PC's version of Windows, from the last scan's build and edition. `None` when
+/// there is nothing to say (no scan yet, or Windows 11, which is not covered). Read-only; the dates are data in the app
+/// with their source, check date and expiry, and nothing is fetched.
+#[tauri::command]
+pub fn scan_windows_support() -> Option<scan::win_support::SupportCard> {
+    let s = SESSION.lock().unwrap();
+    let s = s.as_ref()?;
+    scan::win_support::card_for_scan(&s.file, now_secs())
 }
 
 /// Whether Windows is waiting for a restart, and why. Read-only. The screens use it to say "restart first for a fair
