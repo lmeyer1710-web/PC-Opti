@@ -22,7 +22,7 @@ const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 describe("the desktop app never returns browser sample data", () => {
   it("for any argument-free api call", async () => {
     const { api } = await import("./api")
-    const calls = Object.entries(api).filter(([name, fn]) => typeof fn === "function" && fn.length === 0 && !/^(on|start|subscribe|close|fan(Setup|Remove|Apply|StopTest)|clear|mark|resume|check|open)/.test(name) && !DEFAULTS.has(name))
+    const calls = Object.entries(api).filter(([name, fn]) => typeof fn === "function" && fn.length === 0 && !/^(on|start|subscribe|close|fan(Setup|Remove|Apply|StopTest)|clear|reset|mark|resume|check|open)/.test(name) && !DEFAULTS.has(name))
     expect(calls.length).toBeGreaterThan(10)
     const leaks: string[] = []
     for (const [name, fn] of calls) {

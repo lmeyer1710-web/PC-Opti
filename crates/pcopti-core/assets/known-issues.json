@@ -7,17 +7,34 @@
       "id": "windows.kb5074109-geforce",
       "title": "Reported: January 2026 Windows update and GeForce graphics problems",
       "summary": "After the Windows 11 update KB5074109 (builds 26100.7623 and 26200.7623), people with GeForce graphics cards reported lower frame rates, visual glitches and black screens. NVIDIA's forum staff said uninstalling the update appeared to be the only way to resolve it while they investigated. Not every PC with this update is affected.",
-      "when": { "all": [
-        { "fact": "sys.windows.build", "op": "in", "value": ["26100.7623", "26200.7623"] },
-        { "fact": "sys.gpu.name#*", "op": "contains", "value": "GeForce" }
-      ] },
+      "when": {
+        "all": [
+          {
+            "fact": "sys.windows.build",
+            "op": "in",
+            "value": [
+              "26100.7623",
+              "26200.7623"
+            ]
+          },
+          {
+            "fact": "sys.gpu.name#*",
+            "op": "contains",
+            "value": "GeForce"
+          }
+        ]
+      },
       "severity": "info",
       "advice": [
         "Check Windows Update: a newer cumulative update may fix this.",
         "Only if you see these problems: Settings > Windows Update > Update history > Uninstall updates lets you remove KB5074109. It also carries security fixes, so this is your call, and Windows may install it again later.",
         "Lathe changes nothing here."
       ],
-      "source": { "title": "Tom's Hardware: NVIDIA recommends uninstalling KB5074109", "url": "https://www.tomshardware.com/software/windows/yet-another-windows-update-is-wreaking-havoc-on-gaming-rigs-worldwide-nvidia-recommends-uninstalling-windows-11-kb5074109-january-update-to-prevent-framerate-drops-and-artifacting", "date": "2026-02-05" },
+      "source": {
+        "title": "Tom's Hardware: NVIDIA recommends uninstalling KB5074109",
+        "url": "https://www.tomshardware.com/software/windows/yet-another-windows-update-is-wreaking-havoc-on-gaming-rigs-worldwide-nvidia-recommends-uninstalling-windows-11-kb5074109-january-update-to-prevent-framerate-drops-and-artifacting",
+        "date": "2026-02-05"
+      },
       "expires": "2027-03-22",
       "lastSeenIn": "KB5074109 (builds 26100.7623 and 26200.7623)"
     },
@@ -25,19 +42,228 @@
       "id": "nvidia.driver-595-59-fans",
       "title": "Reported: GeForce driver 595.59 withdrawn over fan control problems",
       "summary": "NVIDIA removed GeForce driver 595.59 from its downloads after reports of faulty fan detection and instability, and told people with fan control problems to roll back to 591.86. A newer driver, 595.71, was later released.",
-      "when": { "all": [
-        { "fact": "sys.gpu.name#*", "op": "contains", "value": "NVIDIA" },
-        { "fact": "sys.gpu.driver_version#*", "op": "eq", "value": "32.0.15.9559" }
-      ] },
+      "when": {
+        "all": [
+          {
+            "fact": "sys.gpu.name#*",
+            "op": "contains",
+            "value": "NVIDIA"
+          },
+          {
+            "fact": "sys.gpu.driver_version#*",
+            "op": "eq",
+            "value": "32.0.15.9559"
+          }
+        ]
+      },
       "severity": "info",
       "advice": [
         "If your graphics card's fans or clock speeds behave oddly, NVIDIA said to go back to driver 591.86.",
         "Otherwise look for a newer driver from NVIDIA; 595.71 came out after this one.",
         "Lathe changes nothing here."
       ],
-      "source": { "title": "PC Perspective: NVIDIA pulls GeForce 595.59 WHQL (quotes NVIDIA's notice of 26 February 2026)", "url": "https://pcper.com/2026/03/nvidia-geforce-595-59-whql-driver-pulled-go-back-to-591-86/", "date": "2026-02-26" },
+      "source": {
+        "title": "PC Perspective: NVIDIA pulls GeForce 595.59 WHQL (quotes NVIDIA's notice of 26 February 2026)",
+        "url": "https://pcper.com/2026/03/nvidia-geforce-595-59-whql-driver-pulled-go-back-to-591-86/",
+        "date": "2026-02-26"
+      },
       "expires": "2027-03-22",
       "lastSeenIn": "GeForce 595.59 (NVIDIA notice of 26 February 2026)"
+    },
+    {
+      "id": "amd.26-12-1-ac-black-flag-rx7000",
+      "title": "Reported: Adrenalin 26.12.1 and Assassin's Creed Black Flag Resynced on Radeon RX 7000",
+      "summary": "AMD lists, as a known issue in Adrenalin Edition 26.12.1, intermittent application crashes or driver timeouts in Assassin's Creed Black Flag Resynced on Radeon RX 7000 series graphics. Not every PC with this driver is affected.",
+      "when": {
+        "all": [
+          {
+            "fact": "sys.gpu.name#*",
+            "op": "contains",
+            "value": "RX 7"
+          },
+          {
+            "fact": "sys.gpu.driver_version#*",
+            "op": "in",
+            "value": [
+              "32.0.32031.5009",
+              "32.0.21045.35002"
+            ]
+          }
+        ]
+      },
+      "severity": "info",
+      "advice": [
+        "Check AMD's site for a newer Adrenalin release; AMD's notes say whether a later one fixes it.",
+        "Lathe changes nothing here."
+      ],
+      "source": {
+        "title": "AMD: Adrenalin Edition 26.12.1 release notes (known issues)",
+        "url": "https://www.amd.com/en/resources/support-articles/release-notes/RN-RAD-WIN-26-12-1.html",
+        "date": "2026-12-16"
+      },
+      "expires": "2027-03-22",
+      "lastSeenIn": "AMD Adrenalin Edition 26.12.1 release notes"
+    },
+    {
+      "id": "amd.26-12-1-overwatch-stutter",
+      "title": "Reported: Adrenalin 26.12.1 and early-session stutter in Overwatch 2",
+      "summary": "AMD lists, as a known issue in Adrenalin Edition 26.12.1, stuttering and a lower frame rate during the first part of play after launching Overwatch 2, on Radeon RX 7000 series and newer.",
+      "when": {
+        "all": [
+          {
+            "any": [
+              {
+                "fact": "sys.gpu.name#*",
+                "op": "contains",
+                "value": "RX 7"
+              },
+              {
+                "fact": "sys.gpu.name#*",
+                "op": "contains",
+                "value": "RX 9"
+              }
+            ]
+          },
+          {
+            "fact": "sys.gpu.driver_version#*",
+            "op": "in",
+            "value": [
+              "32.0.32031.5009",
+              "32.0.21045.35002"
+            ]
+          }
+        ]
+      },
+      "severity": "info",
+      "advice": [
+        "Check AMD's site for a newer Adrenalin release; AMD's notes say whether a later one fixes it.",
+        "Lathe changes nothing here."
+      ],
+      "source": {
+        "title": "AMD: Adrenalin Edition 26.12.1 release notes (known issues)",
+        "url": "https://www.amd.com/en/resources/support-articles/release-notes/RN-RAD-WIN-26-12-1.html",
+        "date": "2026-12-16"
+      },
+      "expires": "2027-03-22",
+      "lastSeenIn": "AMD Adrenalin Edition 26.12.1 release notes"
+    },
+    {
+      "id": "amd.26-11-2-cyberpunk-rx9000",
+      "title": "Reported: Adrenalin 26.11.2 and Cyberpunk 2077 crashes on some Radeon RX 9000",
+      "summary": "AMD listed, as a known issue in Adrenalin Edition 26.11.2, intermittent crashes or driver timeouts in Cyberpunk 2077 with FSR upscaling, Anti-Lag and in-game frame generation on while video plays on a second display, on some Radeon RX 9000 series cards. AMD suggested turning off in-game frame generation, and lists it as fixed in 26.12.1.",
+      "when": {
+        "all": [
+          {
+            "fact": "sys.gpu.name#*",
+            "op": "contains",
+            "value": "RX 9"
+          },
+          {
+            "fact": "sys.gpu.driver_version#*",
+            "op": "in",
+            "value": [
+              "32.0.32029.2010",
+              "32.0.21045.29003"
+            ]
+          }
+        ]
+      },
+      "severity": "info",
+      "advice": [
+        "AMD's notes say to turn off in-game frame generation if you see this.",
+        "AMD lists it as fixed in Adrenalin 26.12.1 and later.",
+        "Lathe changes nothing here."
+      ],
+      "source": {
+        "title": "AMD: Adrenalin Edition 26.11.2 release notes (known issues)",
+        "url": "https://www.amd.com/en/resources/support-articles/release-notes/RN-RAD-WIN-26-11-2.html",
+        "date": "2026-11-18"
+      },
+      "expires": "2027-03-22",
+      "lastSeenIn": "AMD Adrenalin Edition 26.11.2 release notes",
+      "fixedSource": {
+        "title": "AMD: Adrenalin Edition 26.12.1 release notes (fixed issues)",
+        "url": "https://www.amd.com/en/resources/support-articles/release-notes/RN-RAD-WIN-26-12-1.html",
+        "date": "2026-12-16"
+      }
+    },
+    {
+      "id": "amd.26-11-2-cod-mwr-rx9000",
+      "title": "Reported: Adrenalin 26.11.2 and black corruption in Call of Duty: Modern Warfare Remastered on Radeon RX 9000",
+      "summary": "AMD listed, as a known issue in Adrenalin Edition 26.11.2, black corruption in Call of Duty: Modern Warfare Remastered on Radeon RX 9000 series.",
+      "when": {
+        "all": [
+          {
+            "fact": "sys.gpu.name#*",
+            "op": "contains",
+            "value": "RX 9"
+          },
+          {
+            "fact": "sys.gpu.driver_version#*",
+            "op": "in",
+            "value": [
+              "32.0.32029.2010",
+              "32.0.21045.29003"
+            ]
+          }
+        ]
+      },
+      "severity": "info",
+      "advice": [
+        "AMD lists this as fixed in Adrenalin 26.12.1 and later.",
+        "Lathe changes nothing here."
+      ],
+      "source": {
+        "title": "AMD: Adrenalin Edition 26.11.2 release notes (known issues)",
+        "url": "https://www.amd.com/en/resources/support-articles/release-notes/RN-RAD-WIN-26-11-2.html",
+        "date": "2026-11-18"
+      },
+      "expires": "2027-03-22",
+      "lastSeenIn": "AMD Adrenalin Edition 26.11.2 release notes",
+      "fixedSource": {
+        "title": "AMD: Adrenalin Edition 26.12.1 release notes (fixed issues)",
+        "url": "https://www.amd.com/en/resources/support-articles/release-notes/RN-RAD-WIN-26-12-1.html",
+        "date": "2026-12-16"
+      }
+    },
+    {
+      "id": "amd.26-11-2-crimson-desert-rx6000",
+      "title": "Reported: Adrenalin 26.11.2 and Crimson Desert not starting on Radeon RX 6000",
+      "summary": "AMD listed, as a known issue in Adrenalin Edition 26.11.2, Crimson Desert failing to launch on Radeon RX 6000 series. AMD's notes recommended installing Adrenalin 26.11.1.",
+      "when": {
+        "all": [
+          {
+            "fact": "sys.gpu.name#*",
+            "op": "contains",
+            "value": "RX 6"
+          },
+          {
+            "fact": "sys.gpu.driver_version#*",
+            "op": "in",
+            "value": [
+              "32.0.32029.2010",
+              "32.0.21045.29003"
+            ]
+          }
+        ]
+      },
+      "severity": "info",
+      "advice": [
+        "AMD's notes say to install Adrenalin 26.11.1 for this, and list it as fixed in 26.12.1 and later.",
+        "Lathe changes nothing here."
+      ],
+      "source": {
+        "title": "AMD: Adrenalin Edition 26.11.2 release notes (known issues)",
+        "url": "https://www.amd.com/en/resources/support-articles/release-notes/RN-RAD-WIN-26-11-2.html",
+        "date": "2026-11-18"
+      },
+      "expires": "2027-03-22",
+      "lastSeenIn": "AMD Adrenalin Edition 26.11.2 release notes",
+      "fixedSource": {
+        "title": "AMD: Adrenalin Edition 26.12.1 release notes (fixed issues)",
+        "url": "https://www.amd.com/en/resources/support-articles/release-notes/RN-RAD-WIN-26-12-1.html",
+        "date": "2026-12-16"
+      }
     }
   ]
 }
