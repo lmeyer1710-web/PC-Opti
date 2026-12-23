@@ -21,6 +21,11 @@ use tauri::{AppHandle, Emitter};
 /// Wait after launch before checking, so the check never competes with the window opening.
 const STARTUP_DELAY: Duration = Duration::from_secs(10);
 
+/// Unix seconds of the last check that reached GitHub, for the Lathe self-check page.
+pub(crate) fn last_checked_at() -> Option<u64> {
+    Some(lock(saved()).st.last_checked_at).filter(|t| *t > 0)
+}
+
 fn data_dir() -> PathBuf {
     crate::journal_path().parent().map(|p| p.to_path_buf()).unwrap_or_else(std::env::temp_dir)
 }
@@ -46,7 +51,7 @@ fn saved() -> &'static Mutex<Saved> {
     static SAVED: OnceLock<Mutex<Saved>> = OnceLock::new();
     SAVED.get_or_init(|| {
         let dir_has_files = std::fs::read_dir(data_dir()).map(|mut d| d.next().is_some()).unwrap_or(false);
-        let loaded: Option<UpdateState> = std::fs::read_to_string(state_path()).ok().and_then(|s| serde_json::from_str(&s).ok());
+        let loaded: Option<UpdateState> = std::fs::read_to_string(state_path()).ok().and_then(|s| pcopti_core::schema::parse(&s, "update settings").ok());
         let had_data = dir_has_files || loaded.is_some();
         Mutex::new(Saved { st: loaded.unwrap_or_default(), had_data })
     })
@@ -54,15 +59,8 @@ fn saved() -> &'static Mutex<Saved> {
 
 fn save(st: &UpdateState) {
     let path = state_path();
-    if let Some(dir) = path.parent() {
-        let _ = std::fs::create_dir_all(dir);
-    }
-    if let Ok(text) = serde_json::to_string_pretty(st) {
-        let tmp = path.with_extension("json.tmp");
-        if std::fs::write(&tmp, text).is_ok() {
-            let _ = std::fs::rename(&tmp, path);
-        }
-    }
+    // A file from a newer Lathe is left as it is (the save is refused).
+    let _ = pcopti_core::schema::save(&path, st, "update settings", true);
 }
 
 /// Changes the saved state and writes it.
@@ -183,6 +181,7 @@ fn check(app: &AppHandle, mode: Mode) {
         Err(e) => return failed(app, e),
     };
     STEP_FAILED.store(false, Ordering::SeqCst);
+    update_state(|s| s.last_checked_at = now());
     let _clear = ClearFailuresOnSuccess;
     let plan = match updates::decide(current(), &releases) {
         Decision::UpToDate => return set_status(app, "upToDate", None, "PC-Opti is up to date", false),

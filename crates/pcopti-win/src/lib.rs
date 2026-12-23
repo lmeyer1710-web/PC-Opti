@@ -2,20 +2,29 @@
 //! saying so, so the app still builds and the UI falls back to sample data.
 
 pub mod apply_probe;
+pub mod bench_conditions;
 pub mod collector;
 pub mod driver_info;
 pub mod disk_report;
+pub mod fast_startup;
 pub mod failure_log;
 pub mod fans;
+pub mod drivecounters;
 pub mod games;
 pub mod gpu_pref;
 pub mod health;
 pub mod known_list;
 pub mod launch;
+pub mod diskfree;
+pub mod drivekind;
+pub mod monitors;
+pub mod pagefile;
 pub mod power_plan;
 pub mod powershell;
 pub mod procs;
 pub mod restore;
+pub mod saves;
+pub mod startup;
 pub mod retention;
 pub mod secret;
 pub mod selfcost;

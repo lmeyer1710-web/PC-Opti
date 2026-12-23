@@ -16,6 +16,11 @@ const API: &str = "https://api.github.com/repos/lmeyer1710-web/PC-Opti";
 /// The release list and notes are small; a larger answer is not what we asked for.
 const MAX_JSON_BYTES: u64 = 4 * 1024 * 1024;
 
+/// The only client identity an update request carries: a generic name and this version.
+pub fn user_agent() -> String {
+    format!("PC-Opti-updater/{}", env!("CARGO_PKG_VERSION"))
+}
+
 #[allow(deprecated)] // the ring provider has no post-quantum key exchange; that is fine for plain downloads
 pub(crate) fn agent() -> ureq::Agent {
     use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
@@ -30,7 +35,7 @@ pub(crate) fn agent() -> ureq::Agent {
         .max_redirects(5)
         .timeout_connect(Some(Duration::from_secs(10)))
         .timeout_global(Some(Duration::from_secs(20 * 60)))
-        .user_agent(format!("PC-Opti-updater/{}", env!("CARGO_PKG_VERSION")))
+        .user_agent(user_agent())
         .build()
         .into()
 }
@@ -218,6 +223,32 @@ pub fn open_release_page(tag: &str) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn update_requests_carry_only_a_generic_client_name_and_version() {
+        let ua = user_agent();
+        let (name, ver) = ua.split_once('/').expect("name/version");
+        assert_eq!(name, "PC-Opti-updater");
+        assert!(ver.split('.').count() == 3 && ver.split('.').all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit())), "{ua}");
+    }
+
+    #[test]
+    fn no_update_request_adds_an_identifier() {
+        // The production half of this file (before the tests) may set only these headers and must not read the
+        // environment, the machine or the user, nor add a query string, a cookie or a credential.
+        let src = include_str!("updater.rs");
+        let prod = src.split("#[cfg(test)]").next().unwrap();
+        for part in prod.split(".header(").skip(1) {
+            let name = part.split('"').nth(1).unwrap();
+            assert!(["Accept", "X-GitHub-Api-Version"].contains(&name), "header {name} is not on the list");
+        }
+        for banned in [".query(", "Authorization", "Cookie", "Referer", "X-Forwarded", "env::var", "USERNAME", "COMPUTERNAME", "hostname", "machine_id", "MachineGuid", "now_local", ".send_form(", ".send_json(", ".post("] {
+            assert!(!prod.contains(banned), "the updater mentions {banned}");
+        }
+        // Every address it can ask for is the project's release API, or a download the API named and
+        // `refuses_an_unofficial_download_address` limits to the project's own release assets.
+        assert!(prod.contains("const API: &str = \"https://api.github.com/repos/"));
+    }
     use super::*;
 
     #[test]

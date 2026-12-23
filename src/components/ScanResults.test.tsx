@@ -114,4 +114,27 @@ describe("ScanResults", () => {
     render(<S.AfterAScan />)
     expect(screen.queryByText("About the fixes")).toBeNull()
   })
+  it("shows how a finding was decided only when the scan recorded it", () => {
+    const base = S.AfterAScan.args!.report!
+    const report = { ...base, findings: base.findings.map((f) => f.id === "hz" ? { ...f, work: { rule: "refresh-low", trigger: "Display runs below its top rate", facts: [{ id: "x", label: "Refresh rate", shows: "60 Hz", happened: null, source: "Display driver", readAt: null }] } } : f) }
+    render(<S.AfterAScan report={report} />)
+    expect(screen.queryByText("How Lathe decided")).toBeNull()
+    fireEvent.click(screen.getByText(base.findings.find((f) => f.id === "hz")!.title))
+    expect(screen.getByText("How Lathe decided")).toBeTruthy()
+    expect(screen.getByText("Rule: refresh-low")).toBeTruthy()
+    expect(screen.getByText("Refresh rate: 60 Hz · read from Display driver")).toBeTruthy()
+  })
+})
+
+describe("ScanResults ignore", () => {
+  it("offers Ignore inside an open finding only where the app can save it", () => {
+    const { unmount } = render(<S.AfterAScan />)
+    fireEvent.click(screen.getByText("14 Wi-Fi drops in 7 days"))
+    expect(screen.queryByText("Ignore this finding")).toBeNull()
+    unmount()
+    render(<S.AfterAScan onIgnore={vi.fn()} onUnignore={vi.fn()} />)
+    expect(screen.queryAllByRole("button", { name: /^Ignore: / })).toHaveLength(0)
+    fireEvent.click(screen.getByText("14 Wi-Fi drops in 7 days"))
+    expect(screen.getAllByRole("button", { name: "Ignore: 14 Wi-Fi drops in 7 days" })).toHaveLength(1)
+  })
 })
