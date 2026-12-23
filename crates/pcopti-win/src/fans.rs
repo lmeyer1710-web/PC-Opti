@@ -184,11 +184,22 @@ mod tests {
         assert!(hook.contains("/delete /tn") && hook.contains("Remove-Item"));
         assert!(hook.contains("${If} $UpdateMode <> 1"), "an update must not remove the fan task or ask for permission");
         let code: String = hook.lines().filter(|l| !l.trim_start().starts_with(';')).collect::<Vec<_>>().join("\n");
-        assert!(!code.contains("APPDATA"), "the journal and settings in AppData are never touched");
+        assert!(!code.contains("$APPDATA"), "the journal and settings in %APPDATA% (roaming) are never touched; the rename step only touches the old install folder under $LOCALAPPDATA");
         assert!(code.contains("PC-Opti\\fans\\\"") || code.contains("PC-Opti\\fans"), "ProgramData is cleaned only under PC-Opti\\fans");
         assert!(!code.contains("ProgramData \\\"PC-Opti\\\") -Recurse"), "the whole ProgramData\\PC-Opti folder is never deleted recursively");
         assert!(hook.contains("runas"), "removing a SYSTEM task needs administrator rights");
         assert!(!hook.contains("PawnIO_setup") && !hook.to_lowercase().contains("uninstall pawnio"), "the shared driver is left alone");
+    }
+
+    #[test]
+    fn the_rename_step_removes_the_old_install_as_an_update() {
+        // The pre-install step runs the old PC-Opti uninstaller. Without /UPDATE that uninstaller would run the fan cleanup:
+        // a permission prompt, and the fan task deleted by a plain upgrade.
+        let hook = include_str!("../../../src-tauri/windows/hooks.nsh");
+        let pre = hook.split("!macro NSIS_HOOK_PREINSTALL").nth(1).expect("pre-install macro").split("!macroend").next().unwrap();
+        let calls: Vec<&str> = pre.lines().filter(|l| l.contains("ExecWait") && l.contains("uninstall.exe")).collect();
+        assert_eq!(calls.len(), 1, "exactly one uninstaller call in the pre-install step");
+        assert!(calls[0].contains("/S /UPDATE"), "the old uninstaller must be run with /S /UPDATE: {}", calls[0]);
     }
 
     #[test]
