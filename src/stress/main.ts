@@ -7,6 +7,8 @@ import {
 import { generateCity, KIND, SIZE } from "./city"
 import { buildScenery, cube as scenery_cube, textureFor } from "./scenery"
 import { createDemo, type Demo } from "./demo"
+import { PassRecorder, type RunResult } from "./passes"
+import { stopReason } from "./safety"
 import { createEffects } from "./post"
 import { skyAt } from "./sky"
 import { LoadController, MAX_LEVEL, settingsFor } from "./load"
@@ -139,7 +141,7 @@ function place(g: Group, x: number, y: number, angle: number) {
   g.rotation.y = -angle
 }
 
-const preset = params.get("cam")
+let preset = params.get("cam")
 let yaw = Math.PI / 2 + 0.4
 let pitchHeight = 11
 const keys = new Set<string>()
@@ -179,14 +181,14 @@ function applySettings() {
 addEventListener("resize", () => { applied = -1 })
 
 // Temperatures come from the same sensor reader the main window uses. In a browser there is none, so they stay empty.
-const temps: { cpu: number | null; gpu: number | null } = { cpu: null, gpu: null }
+const temps: { cpu: number | null; gpu: number | null; throttle: number | null } = { cpu: null, gpu: null, throttle: null }
 if ((window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__) {
   const poll = async () => {
     try {
       const { invoke } = await import("@tauri-apps/api/core")
-      const t = await invoke<{ cpuTemp: number | null; gpuTemp: number | null } | null>("get_telemetry")
-      temps.cpu = t?.cpuTemp ?? null; temps.gpu = t?.gpuTemp ?? null
-    } catch { temps.cpu = null; temps.gpu = null }
+      const t = await invoke<{ cpuTemp: number | null; gpuTemp: number | null; gpuThrottle?: number | null } | null>("get_telemetry")
+      temps.cpu = t?.cpuTemp ?? null; temps.gpu = t?.gpuTemp ?? null; temps.throttle = t?.gpuThrottle ?? null
+    } catch { temps.cpu = null; temps.gpu = null; temps.throttle = null }
   }
   void poll()
   setInterval(poll, 2000)
@@ -219,6 +221,38 @@ function setMode(m: "city" | "demo") {
     : "WASD move or drive · F get in or out of a car · Q/E or drag to turn the camera · [ ] load level · M auto load · Tab for demolition"
   $("cross").style.display = m === "demo" ? "" : "none"
   demoButtons.slice(0, 3).forEach((b) => { b.style.display = m === "demo" ? "" : "none" })
+  runBtn.style.display = m === "demo" ? "none" : ""
+}
+// A repeatable run: one warm-up thrown away, then three equal passes from the same camera at a fixed load level. It stops by itself
+// if the graphics card says it is slowing itself down for heat or power, and there is always a Stop button.
+const WARMUP_S = 10, PASS_S = 30, PASSES = 3
+let run: PassRecorder | null = null
+let runNote = ""
+let previousCam: string | null = null
+const runBtn = document.createElement("button")
+runBtn.textContent = "Repeatable run"
+bar.prepend(runBtn)
+function endRun(note: string) { runNote = note; run = null; preset = previousCam; runBtn.textContent = "Repeatable run" }
+runBtn.addEventListener("click", () => {
+  if (run) { run.cancel(); endRun("Run stopped."); return }
+  if (mode !== "city") return
+  previousCam = preset
+  preset = "aerial"
+  setAuto(false)
+  run = new PassRecorder({ warmupSec: WARMUP_S, passSec: PASS_S, passes: PASSES })
+  runBtn.textContent = "Stop run"
+  runNote = ""
+})
+const runText = (r: RunResult) => `Run done: ${r.passes.map((p) => `${p.avgMs.toFixed(1)} ms`).join(", ")} per pass at level ${load.level}. Spread ${r.spreadPct.toFixed(1)}% of the mean. This is a load test, not a score: compare it only with your own earlier runs, at the same level.`
+function runStep(ms: number) {
+  if (!run) return runNote
+  const why = stopReason({ throttle: temps.throttle, gpuTemp: temps.gpu, cpuTemp: temps.cpu })
+  if (why) { run.cancel(); endRun(`Stopped to protect the hardware: ${why}`); return runNote }
+  run.record(ms)
+  if (run.phase === "done") { const r = run.result!; endRun(runText(r)); return runNote }
+  const where = run.phase === "warmup" ? "warming up (not counted)" : "measuring"
+  const blind = temps.throttle === null ? " This PC can't report whether the card is throttling, so watch the temperature and press Stop if it gets hot." : ""
+  return `Run ${Math.round(run.progress * 100)}%, ${where}. Keep this window open and visible.${blind}`
 }
 addEventListener("keydown", (e) => { if (e.key === "Tab") { e.preventDefault(); setMode(mode === "city" ? "demo" : "city") } })
 setMode(mode)
@@ -230,6 +264,7 @@ function frame(now: number) {
   const ms = now - last; last = now
   const dt = Math.min(0.05, ms / 1000)
   if (ms > 0 && ms < 1000) load.record(ms)
+  const runInfo = ms > 0 && ms < 1000 ? runStep(ms) : runNote
   if (applied !== load.level || canvas.width === 0) applySettings()
 
   if (mode === "demo" && demo) {
@@ -291,7 +326,7 @@ function frame(now: number) {
   for (let i = 0; i < s.passes; i++) effects.render()
 
   if (load.frameMs) shown = load.frameMs
-  if (shown) stats.textContent = `${Math.round(1000 / shown)} fps · ${shown.toFixed(0)} ms · load level ${load.level} of ${MAX_LEVEL}${load.auto ? " (auto)" : ""} · ${world.mode === "drive" ? "driving" : "on foot"}${tempText()}`
+  if (shown) stats.textContent = `${Math.round(1000 / shown)} fps · ${shown.toFixed(0)} ms · load level ${load.level} of ${MAX_LEVEL}${load.auto ? " (auto)" : ""} · ${world.mode === "drive" ? "driving" : "on foot"}${tempText()}${runInfo ? " · " + runInfo : ""}`
   stressStore.publish({ level: load.level, auto: load.auto, frameMs: shown, mode: world.mode, cars: traffic.cars.length, pedestrians: peds.people.length, cpuTemp: temps.cpu, gpuTemp: temps.gpu })
   ;(window as unknown as { __stress: unknown }).__stress = stressStore.get()
   requestAnimationFrame(frame)
