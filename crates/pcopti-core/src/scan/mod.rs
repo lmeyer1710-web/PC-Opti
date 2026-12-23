@@ -41,4 +41,6 @@ pub use support::{redact, redact_with, support_report};
 pub use support::clean as redact_text;
 
 #[cfg(test)]
+mod boundary;
+#[cfg(test)]
 mod tests;
