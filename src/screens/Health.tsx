@@ -10,8 +10,10 @@ import { ChangeDialog } from "@/components/ChangeDialog"
 import { PageHeader } from "@/components/PageHeader"
 import { SeverityBadge } from "@/components/Severity"
 import type { CrashGroup } from "@/lib/crashes"
+import { hasStartedScan, markScanStarted } from "@/lib/firstScan"
 import { api, isTauri, type HealthFinding, type Severity } from "@/lib/api"
 import { ClaudePreview } from "@/components/ClaudePreview"
+import { FirstScanGuide } from "@/components/FirstScanGuide"
 import { ScanOptions } from "@/components/ScanOptions"
 import { ScanProgress } from "@/components/ScanProgress"
 import { ScanResults } from "@/components/ScanResults"
@@ -46,12 +48,15 @@ export function Health() {
   useEffect(() => { if (mode === "results") reloadWrong() }, [mode])
   const [steps, setSteps] = useState<Opinion | null>(null)
   const [support, setSupport] = useState<string | null>(null)
+  // The first-scan page shows until this PC has started a scan, or the person picks the options first.
+  const [guideSkipped, setGuideSkipped] = useState(false)
   const abort = useRef<AbortController | null>(null)
   const lastOptions = useRef<Options | null>(null)
 
   const changeLevel = (l: AutoFixLevel) => { setLevel(l); api.setScanLevel(l).catch((e) => notifications.show({ color: "red", message: String(e) })) }
   const startScan = async (o: Options) => {
     lastOptions.current = o
+    markScanStarted()
     abort.current = new AbortController()
     const names = stepNames(o)
     setScan({ steps: names, current: 0 }); setMode("scanning")
@@ -107,7 +112,10 @@ export function Health() {
         ) : (
           <>
             <PageHeader title="Health check" context={mode === "scanning" ? (scan && scan.steps[scan.current] === "Safe fixes" ? "Applying safe fixes. Each one is logged." : "Scanning. You can keep using your PC.") : "A full scan looks for what's behind crashes, Wi-Fi drops and wrong settings."} actions={<Button variant="default" onClick={() => (mode === "scanning" ? cancelScan() : setMode("quick"))}>{mode === "scanning" ? "Cancel" : "Back to quick check"}</Button>} />
-            {mode === "options" && keySaved !== null && level !== null && <ScanOptions key={String(keySaved)} level={level} onLevelChange={changeLevel} onStart={startScan} claudeAvailable={keySaved} />}
+            {mode === "options" && level !== null && !guideSkipped && !hasStartedScan() && (
+              <FirstScanGuide onStart={() => startScan({ symptoms: [], since: "Not sure", note: "", deep: false, ai: false, level })} onOptions={() => setGuideSkipped(true)} />
+            )}
+            {mode === "options" && keySaved !== null && level !== null && (guideSkipped || hasStartedScan()) && <ScanOptions key={String(keySaved)} level={level} onLevelChange={changeLevel} onStart={startScan} claudeAvailable={keySaved} />}
             {mode === "scanning" && scan && <ScanProgress steps={scan.steps} current={scan.current} waiting={scan.waiting} onCancel={cancelScan} />}
           </>
         )}
