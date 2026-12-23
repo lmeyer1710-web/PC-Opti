@@ -4,6 +4,7 @@
 
 import { sampleInventory, type DeviceInventory } from "@/lib/deviceInventory"
 import { sampleReliability, sampleStartup, type ReliabilityTimeline, type StartupList } from "@/lib/extras"
+import type { NetStatus, NetSummary } from "@/lib/netLog"
 import { sampleFastStartup, samplePageFile, sampleRestoreCheck, sampleVram, type FastStartupView, type PageFileView, type RestoreCheckView, type VramView } from "@/lib/pcFacts"
 import { sampleComparison, type Comparison } from "@/lib/scanCompare"
 import { sampleUnlogged, type UnloggedValue } from "@/lib/unlogged"
@@ -975,6 +976,14 @@ export const api = {
     if (!isTauri()) throw new Error("The export is saved by the desktop app.")
     return call<string>("data_export_save", { format, path })
   },
+  /** The network quality log: whether it is on, and why not if it cannot run. Desktop app only (null in the browser). */
+  async netLogStatus(): Promise<NetStatus | null> { return isTauri() ? call<NetStatus>("netlog_status") : null },
+  /** Switches the router and internet checks on or off; the choice is remembered. Desktop app only. */
+  async netLogSetEnabled(enabled: boolean): Promise<NetStatus | null> { return isTauri() ? call<NetStatus>("netlog_set_enabled", { enabled }) : null },
+  /** Figures and outages for the last 1 to 48 hours. Desktop app only (null in the browser). */
+  async netLogSummary(hours: number): Promise<NetSummary | null> { return isTauri() ? call<NetSummary>("netlog_summary", { hours }) : null },
+  /** Deletes every recorded check. Desktop app only. */
+  async netLogClear(): Promise<void> { if (isTauri()) await call("netlog_clear") },
   /** The redacted support report for the last scan. The browser shows a labelled sample. */
   async getSupportReport(): Promise<string> {
     if (isTauri()) return call<string>("scan_support_report")
