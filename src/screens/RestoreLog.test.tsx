@@ -12,7 +12,7 @@ describe("Restore & log", () => {
   it("opens the normal change dialog from Reapply instead of changing anything", async () => {
     render(<RestoreLog />)
     fireEvent.click(await screen.findByRole("tab", { name: "Timeline" }))
-    expect(await screen.findByText("Sample data, not from this PC")).toBeTruthy()
+    expect((await screen.findAllByText("Sample data, not from this PC")).length).toBeGreaterThan(0)
     fireEvent.click(await screen.findByRole("button", { name: "Reapply" }))
     expect(await screen.findByText("Reapply Hardware-accelerated GPU scheduling")).toBeTruthy()
     expect(screen.getByLabelText("Create restore point first")).toBeTruthy()

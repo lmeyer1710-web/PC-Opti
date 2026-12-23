@@ -167,6 +167,11 @@ export interface LogEntry {
   reverted: boolean
 }
 
+/** One value inside a change, with the undo record that puts it back. */
+export interface ChangedValue { undoRecord: string; target: string; from: string; to: string; undone: boolean }
+/** What one action changed: the change log grouped by action, newest first. */
+export interface TweakChange { tweakId: string; time: string; kind: "startup" | "registry"; values: ChangedValue[]; undone: "none" | "some" | "all" }
+
 export interface FanCurvePoint { tempC: number; duty: number }
 export interface FanPlanFan {
   fan: string
@@ -935,6 +940,16 @@ export const api = {
     await wait(400)
   },
 
+  /** The change log grouped by action. The browser shows a labelled sample built from the sample log. */
+  async getTweakHistory(): Promise<TweakChange[]> {
+    if (isTauri()) return call<TweakChange[]>("get_tweak_history")
+    const v = (id: string): ChangedValue => { const l = log.find((x) => x.id === id)!; return { undoRecord: l.id, target: l.target, from: l.from, to: l.to, undone: l.reverted } }
+    return [
+      { tweakId: "hags", time: "2026-12-18 02:10:51", kind: "registry", values: [v("l9")], undone: "none" },
+      { tweakId: "game-dvr", time: "2026-12-18 02:10:50", kind: "registry", values: [v("l8"), v("l7")], undone: "none" },
+      { tweakId: "mouse", time: "2026-12-16 18:04:59", kind: "registry", values: [v("l2"), v("l1")], undone: "none" },
+    ]
+  },
   async getLog(): Promise<LogEntry[]> {
     if (isTauri()) return call<LogEntry[]>("get_log")
     return log.map((l) => ({ ...l })) },
