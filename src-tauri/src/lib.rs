@@ -59,6 +59,17 @@ async fn set_restore_point_first(enabled: bool) -> Result<(), String> {
     .await
 }
 
+/// Puts Lathe's own settings file back to its defaults. Nothing in Windows is touched; a file from a newer Lathe is left as it is.
+#[tauri::command]
+async fn reset_app_settings() -> Result<(), String> {
+    blocking(|| {
+        let path = app_settings_path();
+        let fresh = pcopti_core::app_settings::reset(&std::fs::read_to_string(&path).unwrap_or_default())?;
+        pcopti_core::atomic::write(&path, fresh.to_text()?.as_bytes())
+    })
+    .await
+}
+
 /// Runs blocking work (PowerShell, registry) off the UI thread.
 pub(crate) async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String> {
     tauri::async_runtime::spawn_blocking(f).await.map_err(|e| e.to_string())?
@@ -994,6 +1005,7 @@ pub fn run() {
             get_tweak_history,
             revert_log_entry,
             get_app_settings,
+            reset_app_settings,
             set_restore_point_first,
             get_start_with_windows,
             set_start_with_windows,

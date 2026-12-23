@@ -17,7 +17,8 @@ import { sampleStartup, type StartupItem, type StartupList } from "@/lib/startup
 import { sampleDriveLatency, sampleDriveStatus, type DriveLatencyStatus, type DriveLatencyView } from "@/lib/driveLatency"
 import { SPEED_LABEL, sampleSpeed, type SavedSpeed, type SpeedProgress } from "@/lib/pcSpeed"
 import type { PendingRestart } from "@/lib/restart"
-import { getTempUnit, saveRefreshMs, savedRefreshMs, setTempUnit } from "./units"
+import { setMotionSetting } from "@/lib/motion"
+import { getTempUnit, resetDisplayDefaults, saveRefreshMs, savedRefreshMs, setTempUnit } from "./units"
 import { sampleGameSaves, sampleSaveStatus, sampleTools, type GameSaves, type GameTool, type SaveBackup, type SaveListStatus } from "@/lib/gameExtras"
 
 export { toAppError } from "@/lib/appError"
@@ -1271,6 +1272,18 @@ export const api = {
       const [w, u, a, r] = await Promise.all([call<{ enabled: boolean }>("watcher_status"), call<UpdateStatus>("update_status"), call<{ on: boolean }>("get_start_with_windows"), call<{ restorePointFirst: boolean }>("get_app_settings")])
       settings = { ...settings, gameWatcher: w.enabled, autoUpdate: u.autoInstall, startWithWindows: a.on, restorePointFirst: r.restorePointFirst }
     }
+    return { ...settings }
+  },
+  /**
+   * Puts Lathe's own choices back to their defaults: the restore-point box, temperature unit, sensor refresh and
+   * animations. It never touches Windows, the startup entry, the game watcher or automatic updates.
+   */
+  async resetLatheSettings(): Promise<Settings> {
+    if (isTauri()) await call("reset_app_settings")
+    resetDisplayDefaults()
+    setMotionSetting(true)
+    settings = { ...settings, restorePointFirst: true, refreshMs: savedRefreshMs(), tempUnit: getTempUnit() }
+    if (isTauri()) emit("Lathe's own settings reset to their defaults", "restore")
     return { ...settings }
   },
   async saveSettings(s: Settings): Promise<void> {

@@ -17,6 +17,9 @@ export function SettingsScreen() {
   const timer = useRef<number | undefined>(undefined)
   const [u, setU] = useState<UpdateStatus | null>(null)
   const [exportOpen, setExportOpen] = useState(false)
+  const [resetOpen, setResetOpen] = useState(false)
+  const [resetting, setResetting] = useState(false)
+  const [resetError, setResetError] = useState<string | null>(null)
   const [checking, setChecking] = useState(false)
   const [motionOn, setMotionOn] = useState(getMotionSetting)
   const [level, setLevel] = useState<AutoFixLevel | null>(null)
@@ -44,6 +47,18 @@ export function SettingsScreen() {
   const removeKey = async () => {
     setKeyError(null)
     try { await api.clearClaudeKey(); setKeySaved(false) } catch (e) { setKeyError(String(e)) }
+  }
+  const resetAll = async () => {
+    setResetting(true)
+    setResetError(null)
+    try {
+      window.clearTimeout(timer.current)
+      setS(await api.resetLatheSettings())
+      setMotionOn(true)
+      setResetOpen(false)
+      notifications.show({ message: "Lathe's settings are back to their defaults." })
+    } catch (e) { setResetError(e instanceof Error ? e.message : String(e)) }
+    setResetting(false)
   }
   const check = async (install: boolean) => {
     setChecking(true)
@@ -154,8 +169,23 @@ export function SettingsScreen() {
             </SettingRow>
           </>
         )}
+        <Divider />
+        <SettingRow label="Reset Lathe's settings" hint="Puts the restore-point box, temperature unit, sensor refresh and animations back to how they came. Nothing in Windows changes, and Start with Windows, the game watcher and updates stay as they are.">
+          <Button variant="default" size="xs" onClick={() => { setResetError(null); setResetOpen(true) }}>Reset to defaults</Button>
+        </SettingRow>
         </Stack>
       </Stack>
+      <Modal opened={resetOpen} onClose={() => setResetOpen(false)} title={<Text fw={600}>Reset Lathe's settings?</Text>}>
+        <Stack gap="sm">
+          <Text size="sm">These go back to their defaults: create a restore point first (on), temperature unit (°C), sensor refresh (1000 ms) and animations (on).</Text>
+          <Text size="sm" c="dimmed">Nothing in Windows is changed. Your tweaks, profiles, history and the other switches on this page are kept.</Text>
+          {resetError && <Text size="sm" c="red" role="alert">Couldn't reset: {resetError}</Text>}
+          <Group justify="flex-end">
+            <Button variant="subtle" color="gray" onClick={() => setResetOpen(false)}>Cancel</Button>
+            <Button onClick={resetAll} loading={resetting}>Reset settings</Button>
+          </Group>
+        </Stack>
+      </Modal>
       <SelfCheck />
       <Modal opened={!!left} onClose={() => setLeft(null)} title={<Text fw={600}>Settings Lathe leaves alone</Text>}>
         {left?.length ? <List size="sm" spacing="xs">{left.map((l) => <List.Item key={l.id}>{l.title}</List.Item>)}</List> : <Text size="sm" c="dimmed">Nothing yet. A fix you undo is added here, and Lathe will not apply it by itself again.</Text>}
