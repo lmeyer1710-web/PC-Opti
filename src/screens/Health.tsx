@@ -17,6 +17,7 @@ import { ClaudePreview } from "@/components/ClaudePreview"
 import { ReportDialog } from "@/components/ReportDialog"
 import { FirstScanGuide } from "@/components/FirstScanGuide"
 import { ScanOptions } from "@/components/ScanOptions"
+import { WindowsSupportCard } from "@/components/WindowsSupportCard"
 import { ScanProgress } from "@/components/ScanProgress"
 import { ScanResults } from "@/components/ScanResults"
 import { StepsDialog } from "@/components/StepsDialog"
@@ -125,6 +126,7 @@ export function Health() {
             {mode === "scanning" && scan && <ScanProgress steps={scan.steps} current={scan.current} waiting={scan.waiting} onCancel={cancelScan} />}
           </>
         )}
+        {mode === "results" && report && <WindowsSupportCard />}
         <ClaudePreview opened={!!preview} text={preview?.text ?? ""} onSend={() => preview?.answer(true)} onSkip={() => preview?.answer(false)} />
         <ReportDialog opened={reportOpen} onClose={() => setReportOpen(false)} getText={api.scanReportText} onSave={api.scanReportSave} />
         <StepsDialog opinion={steps} onClose={() => setSteps(null)} />
