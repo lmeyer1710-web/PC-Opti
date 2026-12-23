@@ -18,7 +18,8 @@ param(
   [string]$OutFile,
   # Where the real Wi-Fi names and adapter IDs go. Default: next to -OutFile, named *.aliases.json.
   [string]$AliasFile,
-  [ValidateRange(1, 365)][int]$Days = 30,
+  # At most 30 days: a longer window only costs time on a noisy PC and no rule looks back further.
+  [ValidateRange(1, 30)][int]$Days = 30,
   [ValidateRange(5, 300)][int]$CollectorTimeoutSeconds = 45
 )
 
@@ -34,17 +35,21 @@ $Common = {
   $ProgressPreference = 'SilentlyContinue'
   $MaxRecords = 500
   $MaxCount = 5000
+  # One event query may read for this long, then stops and says so. A noisy log cannot hold up the scan.
+  $ReadBudgetSeconds = 10
 
   # ----- The only functions that touch Windows, besides the cmdlets and file reads in the collectors -----
 
   # Newest first. Uses the event reader directly: Get-WinEvent would build the translated message text.
-  function Read-Events([string]$Log, [string]$XPath, [int]$Max, [bool]$OldestFirst) {
+  function Read-Events([string]$Log, [string]$XPath, [int]$Max, [bool]$OldestFirst, $Stopped = $null) {
+    $clock = [System.Diagnostics.Stopwatch]::StartNew()
     $query = New-Object System.Diagnostics.Eventing.Reader.EventLogQuery($Log, [System.Diagnostics.Eventing.Reader.PathType]::LogName, $XPath)
     $query.ReverseDirection = -not $OldestFirst
     $reader = New-Object System.Diagnostics.Eventing.Reader.EventLogReader($query)
     try {
       $n = 0
       while ($n -lt $Max) {
+        if ($clock.Elapsed.TotalSeconds -ge $ReadBudgetSeconds) { if ($null -ne $Stopped) { $Stopped.Value = $true }; break }
         $rec = $reader.ReadEvent()
         if ($null -eq $rec) { break }
         try { [pscustomobject]@{ At = $rec.TimeCreated.ToUniversalTime(); Id = [int]$rec.Id; Xml = $rec.ToXml() } }
@@ -204,7 +209,8 @@ $Common = {
       $xpath = "*[System[Provider[@Name='$Provider']$idPart and TimeCreated[@SystemTime>='$(Format-Utc $Since)']]]"
       $count = 0; $read = 0; $first = $null; $last = $null
       $records = New-Object System.Collections.ArrayList
-      Read-Events $Log $xpath $MaxCount $false | ForEach-Object {
+      $stopped = [ref]$false
+      Read-Events $Log $xpath $MaxCount $false $stopped | ForEach-Object {
         $read++
         $data = & $Project (Read-EventData $_.Xml) $_
         if ($null -ne $data) {
@@ -225,7 +231,7 @@ $Common = {
       }
       # "read" is how many events matched before the field filter. read > 0 with count = 0 means the filter
       # rejected them all, which usually means a field name is wrong.
-      $value = [ordered]@{ read = $read; count = $count; truncated = [bool]($read -ge $MaxCount -or $count -gt $records.Count); first = $first; last = $last; records = $records }
+      $value = [ordered]@{ read = $read; count = $count; truncated = [bool]($read -ge $MaxCount -or $stopped.Value -or $count -gt $records.Count); first = $first; last = $last; records = $records }
       Add-Fact $Id $value 'ok' $src $Privacy $last $note
     } catch { Add-Fact $Id $null (Get-FailState $_) $src $Privacy }
   }
@@ -513,6 +519,23 @@ $Collectors['storage'] = {
   } catch { Add-Fact 'disk.health#disk-1' $null (Get-FailState $_) 'cim:MSFT_PhysicalDisk' 'send' }
 }
 
+# Battery wear: what the battery was designed to hold against what it holds now (milliwatt-hours). A PC with no
+# battery has no such records and the facts read "not set". Nothing is written.
+$Collectors['battery'] = {
+  try {
+    $d = @(Get-CimInstance -Namespace 'root/wmi' -ClassName BatteryStaticData) | Select-Object -First 1
+    $f = @(Get-CimInstance -Namespace 'root/wmi' -ClassName BatteryFullChargedCapacity) | Select-Object -First 1
+    if ($null -ne $d -and $null -ne $d.DesignedCapacity) { Add-Fact 'battery.design_capacity' ([long]$d.DesignedCapacity) 'ok' 'cim:BatteryStaticData' 'send' }
+    else { Add-Fact 'battery.design_capacity' $null 'not_set' 'cim:BatteryStaticData' 'send' }
+    if ($null -ne $f -and $null -ne $f.FullChargedCapacity) { Add-Fact 'battery.full_capacity' ([long]$f.FullChargedCapacity) 'ok' 'cim:BatteryFullChargedCapacity' 'send' }
+    else { Add-Fact 'battery.full_capacity' $null 'not_set' 'cim:BatteryFullChargedCapacity' 'send' }
+  } catch {
+    $st = Get-FailState $_
+    Add-Fact 'battery.design_capacity' $null $st 'cim:BatteryStaticData' 'send'
+    Add-Fact 'battery.full_capacity' $null $st 'cim:BatteryFullChargedCapacity' 'send'
+  }
+}
+
 $Collectors['wifi.adapters'] = {
   $src = 'cim:MSFT_NetAdapter'
   try { $all = @(Get-NetAdapter) }
@@ -789,6 +812,7 @@ $Owns = @{
   'crash.events' = @('crash.unclean_restart', 'crash.bugcheck', 'crash.suspected_driver', 'crash.dump_problem', 'hw.thermal_shutdown', 'crash.unexpected_shutdown', 'crash.planned_shutdown', 'crash.dump_setup_failed', 'crash.dump_write_failed', 'hw.whea#*', 'gpu.timeout', 'gpu.driver_event#*', 'app.crash', 'app.hang', 'disk.event#*')
   'crash.files' = @('crash.dump_count', 'crash.dump#*', 'crash.full_dump_present', 'gpu.live_report_count')
   'crash.config' = @('crash.config.*', 'gpu.config.*', 'driver.verifier.drivers')
+  'battery' = @('battery.*')
   'storage' = @('disk.health#*', 'disk.wear#*', 'disk.media_errors#*')
   'boot' = @('boot.time')
   'wifi.adapters' = @('wifi.adapter_count', 'wifi.adapter.*', 'net.virtual_adapters')

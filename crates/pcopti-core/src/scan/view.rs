@@ -75,7 +75,7 @@ fn work(f: &Facts, rule: &'static str, trigger: &'static str, evidence: &[String
             None => (e.as_str(), None),
         };
         let fact = f.get(base);
-        let happened = rec.and_then(|n| f.records(base, 3650).into_iter().find(|r| r.index == n)).map(|r| fmt_time(r.at));
+        let happened = rec.and_then(|n| f.record(base, n, 3650)).map(|r| fmt_time(r.at));
         let item = WorkFact {
             id: e.clone(),
             label: label(e),
@@ -165,6 +165,7 @@ fn rule_text(rule: &str) -> (&'static str, &'static str, &'static str, &'static 
         "boot.nondefault" => ("Settings", "warn", "Test signing is on", "A boot option Windows does not use by default.", "It lets unsigned drivers load. It is a setting, not a proven cause of any problem, and changing it needs a restart."),
         "driver.verifier-on" => ("Settings", "warn", "Driver Verifier is checking drivers", "It is meant for driver testing.", "It can slow the PC and cause crashes on purpose, to catch faulty drivers."),
         "disk.errors" => ("Stability", "problem", "The drive reported retries", "Three or more in a week.", "A drive that retries is struggling. Back up what matters before anything else."),
+        "battery.worn" => ("Settings", "warn", "The battery holds less charge than when new", "It holds under 70% of the charge it was designed for.", "Batteries lose capacity as they age; this is normal wear, not a fault, and it only means shorter time away from the charger. A replacement is the only fix. Lathe cannot change it."),
         "disk.health" => ("Stability", "problem", "A drive reports a problem", "Its health status, error count or wear is outside normal.", "This is what the drive says about itself. A quiet drive can still fail without warning, so keep backups either way. Back up what matters before anything else."),
         "disk.system-low" => ("Settings", "warn", "The Windows drive is low on free space", "Less than 11 GB free.", "Microsoft says feature updates typically need 6 GB to 11 GB or more of free space, and monthly (quality) updates 2 GB to 3 GB or more. Updates may fail or wait until there is room. Freeing space is the step; Windows Settings, System, Storage shows what is using it."),
         "boot.slower" => ("Stability", "warn", "Windows has become slower to start", "The last three starts took at least half as long again as the ones before.", "Windows timed each start. This says it got slower, not why: new startup programs, a driver or Windows update, or a nearly full drive are common causes. Compare with what changed around then."),
@@ -187,6 +188,8 @@ fn label(id: &str) -> String {
         "gpu.timeout" => "Graphics driver timeouts (Display 4101)",
         "gpu.config.tdr_delay" => "TdrDelay",
         "gpu.config.tdr_level" => "TdrLevel",
+        "battery.design_capacity" => "Battery design capacity (mWh)",
+        "battery.full_capacity" => "Battery full charge now (mWh)",
         "disk.event#153" => "Drive retries (disk 153)",
         "journal.change" => "PC-Opti changes",
         "disk.system_free_gb" => "Free space on the Windows drive, GB",

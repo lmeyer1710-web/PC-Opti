@@ -192,6 +192,17 @@ mod tests {
     }
 
     #[test]
+    fn the_rename_step_removes_the_old_install_as_an_update() {
+        // The pre-install step runs the old PC-Opti uninstaller. Without /UPDATE that uninstaller would run the fan cleanup:
+        // a permission prompt, and the fan task deleted by a plain upgrade.
+        let hook = include_str!("../../../src-tauri/windows/hooks.nsh");
+        let pre = hook.split("!macro NSIS_HOOK_PREINSTALL").nth(1).expect("pre-install macro").split("!macroend").next().unwrap();
+        let calls: Vec<&str> = pre.lines().filter(|l| l.contains("ExecWait") && l.contains("uninstall.exe")).collect();
+        assert_eq!(calls.len(), 1, "exactly one uninstaller call in the pre-install step");
+        assert!(calls[0].contains("/S /UPDATE"), "the old uninstaller must be run with /S /UPDATE: {}", calls[0]);
+    }
+
+    #[test]
     fn the_sensor_library_is_pinned_and_downloaded_into_the_locked_folder() {
         let n = SCRIPT.matches("@('").count();
         assert!(n >= 14);
