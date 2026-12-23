@@ -80,7 +80,9 @@ jobs:
           if ($p.HasExited) { throw "App exited early with code $($p.ExitCode)" }
           Write-Host "App still running after 20 seconds (pid $($p.Id))"
           # Idle cost: the app and its web view, measured while it sits on the Overview screen.
-          & "$env:GITHUB_WORKSPACE\scripts\idle-cost.ps1" -RootPid $p.Id
+          $budget = Get-Content -Raw "$env:GITHUB_WORKSPACE\perf-budget.json" | ConvertFrom-Json
+          $memCeiling = [int][math]::Round($budget.idleMemoryMb * (1 + $budget.tolerance))
+          & "$env:GITHUB_WORKSPACE\scripts\idle-cost.ps1" -RootPid $p.Id -MemoryMb $memCeiling -CpuPercent ([int]$budget.idleCpuPercent)
           Stop-Process -Id $p.Id -Force
           # Second launch, to tell a cold first start (new web view profile, first-run work) from a warm one.
           Start-Sleep -Seconds 3
