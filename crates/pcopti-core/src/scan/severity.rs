@@ -31,6 +31,7 @@ pub const TABLE: &[(&str, &str, &str)] = &[
     ("disk.system-low", "warn", "The Windows drive has under 11 GB free, below what Microsoft says feature updates typically need; a setting of space, not a fault"),
     ("update.repeated-failure", "info", "Three or more failed update installs in 14 days; the source is a weak archive page, so info only"),
     ("cpu.firmware-limited", "info", "Windows logged that firmware held the processor below its speed; reported by the PC, a note not a fault"),
+    ("defender.game-exclusions", "info", "Windows Security skips a game library folder; it is not scanned, which may be on purpose"),
 ];
 
 /// The severity of a rule, or `None` for a rule that is not in the table.

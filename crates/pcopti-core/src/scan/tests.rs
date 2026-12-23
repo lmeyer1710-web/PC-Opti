@@ -389,3 +389,15 @@ fn an_unread_or_missing_battery_is_not_checked_not_fine() {
     assert!(run(&desktop).findings.is_empty());
 }
 
+
+#[test]
+fn game_folder_exclusions_show_only_when_listed_and_a_denied_read_says_nothing() {
+    let ex = |v: serde_json::Value, state: &str| file(json!([{"id":"defender.exclusions","state":state,"value":v}]));
+    let r = run(&ex(json!({"count": 2, "game_folders": ["steamapps\\common"]}), "ok"));
+    assert_eq!(rules(&r), ["defender.game-exclusions"]);
+    assert_eq!(r.findings[0].evidence, ["defender.exclusions"]);
+    assert!(run(&ex(json!({"count": 3, "game_folders": []}), "ok")).findings.is_empty(), "exclusions that are not game folders are not listed");
+    let denied = run(&ex(json!(null), "denied"));
+    assert!(denied.findings.is_empty(), "without admin it is not checked, not fine");
+    assert!(denied.not_checked.contains(&"defender.exclusions".to_string()), "and the report says so");
+}
