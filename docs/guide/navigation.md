@@ -3,7 +3,7 @@
 The sidebar is grouped by what you are doing:
 
 - **This PC:** **Home**, **Games**
-- **Check:** **Health check**, **Wi-Fi radar**, **Desk sonar** (see [Desk sonar](desk-sonar.md)), **Mouse test** (report rate, jitter and late reports of your mouse), **Frame pacing** (see below) and **Benchmarks** (can't record yet)
+- **Check:** **Health check**, **Wi-Fi radar**, **Desk sonar** (see [Desk sonar](desk-sonar.md)), **Mouse test** (report rate, jitter and late reports of your mouse), **Frame pacing** (see below), **GPU memory watcher** (see below) and **Benchmarks** (can't record yet)
 - **Change:** **Optimizations**, **Fans**
 - **Undo:** **Restore & log**, **Settings**
 
@@ -57,3 +57,11 @@ In **Settings**, **Export your data** builds a JSON or CSV copy of what Lathe ha
 ## Start with Windows (0.9.4)
 
 In **Settings**, off by default. Turning it on adds one startup entry for you only; it is in the change log and in Task Manager too.
+
+## GPU memory watcher (on main, for 0.9.6)
+
+Watches how much graphics memory the whole PC is using and says whether it keeps climbing, is steady, or moves up and down. A trend needs about half an hour of readings. It can't say which program holds the memory. It is a clue, not a diagnosis.
+
+## Network quality log (on main, for 0.9.6)
+
+On the **Wi-Fi radar** screen, off until you switch it on. It keeps figures for the router and the internet and the outages it saw, so you can tell a router problem from an internet one. You can clear it, after a confirmation.
