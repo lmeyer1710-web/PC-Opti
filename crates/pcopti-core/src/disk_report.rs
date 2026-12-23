@@ -175,7 +175,7 @@ mod tests {
         assert!(r.games[3].missing && r.games[3].bytes.is_none(), "a missing folder is unknown, whatever size was passed in");
         assert_eq!(r.unknown, 2);
         assert_eq!(r.total_bytes, 40);
-        assert_eq!(r.drives, vec![DriveTotal { drive: "D:".into(), bytes: 30, games: 1 }, DriveTotal { drive: "C:".into(), bytes: 10, games: 1 }]);
+        assert_eq!(r.drives, vec![DriveTotal { drive: "D:".into(), bytes: 30, games: 1, kind: None, note: None }, DriveTotal { drive: "C:".into(), bytes: 10, games: 1, kind: None, note: None }]);
     }
 
     #[test]
