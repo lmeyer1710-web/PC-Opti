@@ -86,8 +86,12 @@ pub fn refresh(manifest_path: &Path) -> Result<Refreshed, String> {
     let tmp = manifest_path.with_extension("yaml.part");
     std::fs::File::create(&tmp).and_then(|mut f| f.write_all(text.as_bytes())).map_err(|e| e.to_string())?;
     std::fs::rename(&tmp, manifest_path).map_err(|e| e.to_string())?;
+    // The new list is already in place. A saved tag is only a shortcut for next time, so failing to write
+    // it is not a failed refresh: without it the next check just downloads the list again.
     match new_etag {
-        Some(e) => std::fs::write(etag_file(manifest_path), e).map_err(|e| e.to_string())?,
+        Some(e) => {
+            let _ = std::fs::write(etag_file(manifest_path), e);
+        }
         None => {
             let _ = std::fs::remove_file(etag_file(manifest_path));
         }
