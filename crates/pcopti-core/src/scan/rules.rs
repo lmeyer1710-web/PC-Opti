@@ -71,6 +71,7 @@ pub fn evaluate_touching(file: &FactFile, now: Time) -> (Report, Vec<String>) {
         boot_slower,
         battery_worn,
         self_tweak_suspect,
+        low_virtual_memory,
     ] {
         if let Some(x) = rule(&f) {
             findings.push(x);
@@ -373,6 +374,23 @@ fn disk_health(f: &Facts) -> Option<Finding> {
     }
     ev.sort();
     if ev.is_empty() { None } else { finding("disk.health", ev) }
+}
+
+/// Resource-Exhaustion-Detector event 2004: "Windows successfully diagnosed a low virtual memory condition" (Microsoft
+/// Learn, Event ID 2004 - Resource Exhaustion Detector). One in 30 days is information; three or more is worth a look.
+/// It never says which program used the memory and never says the page file is the cause: it points at the page-file
+/// setting only as a place to check.
+fn low_virtual_memory(f: &Facts) -> Option<Finding> {
+    let recs = f.records("mem.low_virtual", 30);
+    if recs.is_empty() {
+        return None;
+    }
+    let rule = if recs.len() >= 3 { "memory.low-virtual-repeated" } else { "memory.low-virtual" };
+    let mut ev = refs("mem.low_virtual", &recs);
+    if f.value("crash.config.page_files").is_some() {
+        ev.push("crash.config.page_files".into());
+    }
+    finding(rule, ev)
 }
 
 /// A laptop battery that now holds under 70% of the charge it was designed for. Both readings must be sane:
