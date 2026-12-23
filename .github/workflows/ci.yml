@@ -78,6 +78,15 @@ jobs:
           npx vite --port 1420 &
           npx wait-on http://localhost:1420 --timeout 60000
           npm run check:style
+          npm run screenshot:set
+      - name: Keep the screenshot set for testers
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: screenshot-set
+          path: screenshot-set/
+          if-no-files-found: ignore
+          retention-days: 14
 
   windows-backend:
     needs: changes
