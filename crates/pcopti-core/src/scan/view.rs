@@ -145,7 +145,7 @@ pub struct ScanReportView {
 }
 
 /// Title, line, why, area, severity for each rule.
-fn rule_text(rule: &str) -> (&'static str, &'static str, &'static str, &'static str, &'static str) {
+pub(super) fn rule_text(rule: &str) -> (&'static str, &'static str, &'static str, &'static str, &'static str) {
     match rule {
         "crash.bugcheck" => ("Stability", "problem", "Windows showed a blue screen", "Windows stopped itself in the last 30 days.", "The stop codes narrow it down but do not name one cause. The same crash can show in more than one log; it is counted once."),
         "crash.power-loss" => ("Stability", "problem", "The PC restarted with no crash record", "Twice or more, with no blue screen and no power-button press.", "That points at power or hardware (the power supply or cable, heat, a failing part), not at a Windows setting. These records cannot tell a power cut from a freeze that reset the PC."),
