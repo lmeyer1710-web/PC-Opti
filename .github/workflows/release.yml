@@ -46,10 +46,10 @@ jobs:
             The product is now called Lathe in its installer and install folder, and the scan explains itself better. Still a preview, and most of it has not run on a real PC yet.
 
             - **Renamed to Lathe:** the installer and a fresh install use the Lathe name. An upgrade runs the old uninstaller in update mode, so it no longer removes the fan task. This is covered by tests but has not been tried on a real PC, so install by hand and check that your fan control still works.
-            - **Show your work:** every finding lists the rule that fired, what triggered it and the facts it read. A check counts as passed only if a rule actually looked at it.
-            - **Ignore a finding:** give a reason and an optional date to look again; ignored findings stay listed and come back if they get worse.
-            - **Compare two saved scans:** see what is new, what is gone and what changed. Each tweak in the list shows whether it is available on your Windows version.
-            - **Support report:** preview a redacted report and save it, and group app crashes.
+            - **Show your work (no screen yet, the data is in the scan):** every finding lists the rule that fired, what triggered it and the facts it read. A check counts as passed only if a rule actually looked at it.
+            - **Ignore a finding (no screen yet):** give a reason and an optional date to look again; ignored findings stay listed and come back if they get worse.
+            - **Compare two saved scans (no screen yet):** see what is new, what is gone and what changed. Each tweak in the list shows whether it is available on your Windows version.
+            - **Support report (no screen yet):** preview a redacted report and save it, and group app crashes.
             - **Network quality log and save backup:** the groundwork for telling router problems from internet problems, and for copy-only game-save backups (no screen yet).
             - **More careful with your data:** a second allowlist trims what is sent to the AI, the AI step says plainly when it cannot be reached, and tests check that Lathe only connects to addresses on a fixed list and that update requests carry only a generic client name and version.
             - **Better scan rules:** corrected hardware error counting, and French, Japanese and Russian Windows test files.
