@@ -25,6 +25,7 @@ pub const TABLE: &[(&str, &str, &str)] = &[
     ("svc.disabled", "warn", "A service is Disabled; some are off on purpose"),
     ("boot.nondefault", "warn", "A boot option Windows does not use by default"),
     ("driver.verifier-on", "warn", "Driver Verifier is on; a test tool"),
+    ("battery.worn", "warn", "Full-charge capacity under 70% of design capacity; ordinary wear, shorter time off the charger, not a fault"),
     ("boot.slower", "warn", "The last three starts took half as long again; a trend"),
     ("self.tweak-suspect", "warn", "A first failure within 72 hours of a PC-Opti change; a flag to look"),
 ];
