@@ -39,9 +39,12 @@ pub async fn bench_run(app: tauri::AppHandle, label: String, tweaks: Vec<String>
         let dir = std::env::temp_dir();
         // The disk test writes 256 MB six times: it only runs when the temp drive has the room.
         let opts = Options { passes: passes.unwrap_or(5), disk_free_bytes: pcopti_win::diskfree::free_bytes(&dir), disk_dir: Some(dir), ..Options::default() };
+        // Read before the run starts, so the processor reading is not the test itself.
+        let conditions = pcopti_win::bench_conditions::read();
         let capture = bench::run_until(&opts, &|| STOP.load(Ordering::SeqCst), &mut |p| {
             let _ = app.emit("bench-progress", p);
-        })?;
+        })?
+        .with_conditions(conditions);
         let saved = store.add(&pcopti_win::now_local(), &label, tweaks, capture);
         store.save(&store_path())?;
         Ok(saved)
