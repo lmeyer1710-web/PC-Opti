@@ -956,6 +956,16 @@ export const api = {
     return sampleCrashes.map((c) => ({ ...c }))
   },
 
+  /** Ignores one finding of the last scan, with a reason and an optional "YYYY-MM-DD" to look again. Desktop app only. */
+  async ignoreFinding(id: string, reason: string, revisitOn: string | null): Promise<void> {
+    if (!isTauri()) throw new Error("Ignoring a finding is saved by the desktop app.")
+    await call("scan_ignore", { id, reason, revisitOn })
+  },
+  /** Stops ignoring a finding. Desktop app only. */
+  async unignoreFinding(id: string): Promise<void> {
+    if (isTauri()) await call("scan_unignore", { id })
+  },
+
   async revert(id: string): Promise<void> {
     if (isTauri()) { await call("revert_log_entry", { id }); emit("Change reverted", "restore"); return }
     await wait(250)

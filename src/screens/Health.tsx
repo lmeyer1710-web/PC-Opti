@@ -78,6 +78,20 @@ export function Health() {
             onResume={async () => setReport(await api.resumeScanFixes())}
             onSaveGood={() => notifications.show({ message: "Saved. Later scans will compare with today." })}
             onCopyReport={() => notifications.show({ message: "Report copied, without names or addresses." })}
+            onIgnore={isTauri() ? async (id, reason, revisitOn) => {
+              await api.ignoreFinding(id, reason, revisitOn)
+              const gone = report.findings.find((f) => f.id === id)
+              setReport({
+                ...report,
+                findings: report.findings.filter((f) => f.id !== id),
+                ignored: [...(report.ignored ?? []).filter((i) => i.id !== id), { id, title: gone?.title ?? id, reason: reason.split(/\s+/).filter(Boolean).join(" "), ignoredOn: new Date().toISOString().slice(0, 10), revisitOn }],
+              })
+            } : undefined}
+            onUnignore={isTauri() ? async (id) => {
+              await api.unignoreFinding(id)
+              setReport({ ...report, ignored: (report.ignored ?? []).filter((i) => i.id !== id), reappeared: (report.reappeared ?? []).filter((i) => i.id !== id) })
+              notifications.show({ message: "It will show in the findings again after the next scan." })
+            } : undefined}
           />
         ) : (
           <>
