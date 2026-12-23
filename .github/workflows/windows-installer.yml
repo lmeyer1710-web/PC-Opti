@@ -13,8 +13,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: installer-${{ github.ref }}
-  cancel-in-progress: true
+  # Pull requests replace their own running build; a push to main or a release branch is never cancelled.
+  group: installer-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build-and-smoke-test:
@@ -30,6 +31,7 @@ jobs:
           toolchain: stable
       - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
           workspaces: src-tauri -> target
       - run: npm ci
       - name: Build installers
@@ -83,6 +85,14 @@ jobs:
           Write-Host $warm
           Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value $warm
           Stop-Process -Id $p2.Id -Force -ErrorAction SilentlyContinue
+      - name: SBOM script produces a valid bill of materials
+        shell: pwsh
+        run: |
+          ./scripts/make-sbom.ps1 -Version 0.0.0 -Out "$env:RUNNER_TEMP\sbom.json"
+          $b = Get-Content "$env:RUNNER_TEMP\sbom.json" -Raw | ConvertFrom-Json
+          if ($b.bomFormat -ne 'CycloneDX' -or $b.components.Count -lt 100) { throw "SBOM looks wrong: $($b.components.Count) components" }
+          if (-not ($b.components | Where-Object { $_.purl -like 'pkg:cargo/serde@*' })) { throw 'serde missing from the SBOM' }
+          if (-not ($b.components | Where-Object { $_.purl -like 'pkg:npm/react@*' })) { throw 'react missing from the SBOM' }
       - name: Uninstall leaves nothing behind
         shell: pwsh
         run: |
