@@ -29,6 +29,7 @@ pub const TABLE: &[(&str, &str, &str)] = &[
     ("boot.slower", "warn", "The last three starts took half as long again; a trend"),
     ("self.tweak-suspect", "warn", "A first failure within 72 hours of a PC-Opti change; a flag to look"),
     ("disk.system-low", "warn", "The Windows drive has under 11 GB free, below what Microsoft says feature updates typically need; a setting of space, not a fault"),
+    ("display.refresh-below-max", "info", "Windows lists a higher refresh rate for the screen at the same size than the one set; a setting, not a fault"),
     ("update.repeated-failure", "info", "Three or more failed update installs in 14 days; the source is a weak archive page, so info only"),
     ("cpu.firmware-limited", "info", "Windows logged that firmware held the processor below its speed; reported by the PC, a note not a fault"),
     ("defender.game-exclusions", "info", "Windows Security skips a game library folder; it is not scanned, which may be on purpose"),
