@@ -20,6 +20,7 @@ use pcopti_win::restore::{self, RestorePoint};
 use pcopti_win::system::{self, SystemInfo};
 use pcopti_win::winreg_impl::{self, WinRegistry};
 mod updater;
+mod wake;
 mod watcher;
 
 use serde::Serialize;
@@ -1021,6 +1022,7 @@ pub fn run() {
             scan::scan_windows_support,
             scan::get_boot_history,
             monitors::get_monitors,
+            wake::get_wake_report,
             drivelat::drivelat_status, drivelat::drivelat_set_enabled, drivelat::drivelat_view, drivelat::drivelat_clear,
             scan::get_error_digest,
             fan_status,

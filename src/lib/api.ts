@@ -1365,3 +1365,20 @@ export async function getMonitors(): Promise<MonitorEntry[]> {
 export type LogLevel = "info" | "warn" | "error"
 /** One line of Lathe's own log. `at` is unix seconds. */
 export type LogLine = { at: number; level: LogLevel; text: string }
+
+export interface WakeReport { raw: { command: string; text: string }[]; guesses: string[]; notes: string[] }
+
+/** What woke the PC and what could wake it, from powercfg. `ask` lets Windows show its administrator prompt; without it the desktop app only says it needs one. */
+export async function getWakeReport(ask: boolean): Promise<WakeReport> {
+  if (isTauri()) return call<WakeReport>("get_wake_report", { ask })
+  return {
+    raw: [
+      { command: "powercfg /lastwake", text: "Wake History Count - 1\nWake History [0]\n  Wake Source Count - 1\n  Wake Source [0]\n    Type: Device\n    Instance Path: PCI\\VEN_10EC&DEV_8168\n    Friendly Name: Realtek PCIe GbE Family Controller" },
+      { command: "powercfg /devicequery wake_armed", text: "Realtek PCIe GbE Family Controller\nHID-compliant mouse" },
+      { command: "powercfg /waketimers", text: "There are no active wake timers in the system." },
+      { command: "powercfg /requests", text: "DISPLAY:\nNone." },
+    ],
+    guesses: ["Possibly: the last wake came from the network adapter (Realtek PCIe GbE Family Controller). A network message can wake it when \"Wake on LAN\" is on: turn that off for the adapter in Device Manager, Power Management, if you don't use it."],
+    notes: ["Read in English only: powercfg prints in the language of the PC, so on another language the guesses may be empty. The raw answers are still shown."],
+  }
+}
