@@ -124,6 +124,14 @@ mod tests {
 
     /// The script must not be able to change anything. These verbs would; the only write is the output file.
     #[test]
+    fn the_script_has_a_total_time_budget_and_skips_what_it_cannot_start_in_time() {
+        let s = SCRIPT;
+        assert!(s.contains("$TotalBudgetSeconds"));
+        assert!(s.contains("state = 'skipped'"), "a collector that never started is listed, not dropped");
+        assert!(s.contains("[Math]::Min($CollectorTimeoutSeconds, $left)"), "no collector may run past the budget");
+    }
+
+    #[test]
     fn the_script_has_no_write_verbs() {
         let lines: Vec<&str> = SCRIPT.lines().filter(|l| !l.trim_start().starts_with('#')).collect();
         let body = lines.join("\n").to_lowercase();
