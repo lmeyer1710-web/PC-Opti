@@ -1,6 +1,7 @@
 import { useMemo, useState, type ReactNode } from "react"
 import { Anchor, Group, List, Stack, Text, TextInput, Title } from "@mantine/core"
 import { focusParam, go } from "@/lib/nav"
+import { SavedReportViewer } from "@/components/SavedReportViewer"
 import { guideById, guides, search, type Block } from "@/lib/help"
 
 /** Inline Markdown: **bold**, `code`, and links. A link to another guide opens it here; any other link is shown as its text only. */
@@ -35,6 +36,7 @@ function Blocks({ blocks, open }: { blocks: Block[]; open: (id: string) => void 
         : b.t === "p" ? <Text key={i} size="sm">{inline(b.text, open)}</Text>
         : <List key={i} size="sm" spacing={4}>{b.items.map((it, j) => <List.Item key={j}>{inline(it, open)}</List.Item>)}</List>,
       )}
+      <SavedReportViewer />
     </Stack>
   )
 }
@@ -74,6 +76,7 @@ export function HelpScreen() {
           {guides.map((g) => <List.Item key={g.id}><Anchor component="button" type="button" size="sm" onClick={() => open(g.id)}>{g.title}</Anchor></List.Item>)}
         </List>
       )}
+      <SavedReportViewer />
     </Stack>
   )
 }
