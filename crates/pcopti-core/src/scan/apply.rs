@@ -79,6 +79,7 @@ pub fn scanned_before(record: &std::path::Path) -> bool {
 
 /// Records that a scan finished. Call it after the scan completed, never before.
 pub fn mark_scanned(record: &std::path::Path) -> Result<(), String> {
+    crate::data_backup::guard(record)?;
     crate::schema::save(record, &serde_json::json!({ "scanned": true }), "scan record", false)
 }
 

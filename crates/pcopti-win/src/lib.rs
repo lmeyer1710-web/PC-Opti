@@ -4,6 +4,7 @@
 pub mod apply_probe;
 pub mod bench_conditions;
 pub mod collector;
+pub mod data_backup;
 pub mod dns;
 pub mod driver_info;
 pub mod disk_report;
