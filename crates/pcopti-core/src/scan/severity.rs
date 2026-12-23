@@ -30,6 +30,7 @@ pub const TABLE: &[(&str, &str, &str)] = &[
     ("self.tweak-suspect", "warn", "A first failure within 72 hours of a PC-Opti change; a flag to look"),
     ("disk.system-low", "warn", "The Windows drive has under 11 GB free, below what Microsoft says feature updates typically need; a setting of space, not a fault"),
     ("update.repeated-failure", "info", "Three or more failed update installs in 14 days; the source is a weak archive page, so info only"),
+    ("saves.documents-onedrive", "info", "The Documents folder is kept in OneDrive, where game saves stored there are synced; a note, not a fault"),
 ];
 
 /// The severity of a rule, or `None` for a rule that is not in the table.
