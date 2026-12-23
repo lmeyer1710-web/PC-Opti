@@ -11,6 +11,7 @@ pub mod app_error;
 pub mod availability;
 pub mod conflicts;
 pub mod driver_view;
+pub mod app_settings;
 pub mod autostart;
 pub mod atomic;
 pub mod edid;
