@@ -267,6 +267,12 @@ fn redact_known(text: &str, private: &[String]) -> String {
     out
 }
 
+/// Any piece of text on its way into a report: personal names the caller knows removed, then addresses, e-mail and
+/// profile paths. Shared by the support report and the saved report so both are cleaned the same way.
+pub(super) fn clean(text: &str, private: &[String]) -> String {
+    redact(&redact_known(text, private))
+}
+
 /// The report as plain text, already redacted. `private` is what the caller knows to be personal on this PC
 /// (Windows user name, computer name, and so on); each is removed wherever it appears, on top of the pattern checks.
 pub fn support_report(view: &ScanReportView, app_version: &str, private: &[String]) -> String {
