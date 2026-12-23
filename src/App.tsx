@@ -3,6 +3,7 @@ import { Anchor, AppShell, Badge, Divider, Group, NavLink, Stack, Text, Tooltip 
 import { notifications } from "@mantine/notifications"
 import { Fragment } from "react"
 import { api, isTauri, onActivity, startUpdateEvents, startWatcherEvents } from "@/lib/api"
+import { ErrorBoundary } from "@/components/ErrorBoundary"
 import { Reveal } from "@/components/Reveal"
 import { ChangelogModal } from "@/components/ChangelogModal"
 import { WelcomeDialog } from "@/components/WelcomeDialog"
@@ -79,7 +80,8 @@ export function App() {
     return () => { window.removeEventListener("hashchange", onHash); off() }
   }, [])
 
-  const Screen = screens.find((s) => s.id === screen)!.el
+  const current = screens.find((s) => s.id === screen)!
+  const Screen = current.el
 
   return (
     <>
@@ -115,7 +117,7 @@ export function App() {
         </AppShell.Section>
       </AppShell.Navbar>
       <AppShell.Main>
-        <Reveal key={screen}><Suspense fallback={null}><Screen /></Suspense></Reveal>
+        <Reveal key={screen}><ErrorBoundary what={current.label}><Suspense fallback={null}><Screen /></Suspense></ErrorBoundary></Reveal>
       </AppShell.Main>
     </AppShell>
     </>
