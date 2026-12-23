@@ -177,12 +177,7 @@ impl Owned {
     }
     pub fn save(&self, path: &std::path::Path) -> Result<(), String> {
         crate::data_backup::guard(path)?;
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-        }
-        let tmp = path.with_extension("json.tmp");
-        std::fs::write(&tmp, serde_json::to_string_pretty(self).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
-        std::fs::rename(&tmp, path).map_err(|e| e.to_string())
+        crate::atomic::write(path, serde_json::to_string_pretty(self).map_err(|e| e.to_string())?.as_bytes())
     }
     pub fn is_empty(&self) -> bool {
         self.entries.values().all(|v| v.is_empty())
