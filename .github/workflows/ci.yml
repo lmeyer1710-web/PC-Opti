@@ -2,7 +2,16 @@ name: CI
 
 on:
   push:
+    paths-ignore: &docs ['**.md', 'docs/**', 'packaging/**', 'LICENSE', 'screenshots/**']
   pull_request:
+    paths-ignore: *docs
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 # A newer push to the same pull request replaces the run still going for it. Pushes to branches
 # (main) are never cancelled, so every merge keeps its own result.
@@ -51,8 +60,8 @@ jobs:
     if: needs.changes.outputs.ui == 'true'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
           cache: npm
@@ -72,9 +81,11 @@ jobs:
     if: needs.changes.outputs.rust == 'true'
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           # Only main saves the cache; pull requests just read it (saving took up to 35 s at the end of each run).
           save-if: ${{ github.ref == 'refs/heads/main' }}
@@ -99,9 +110,9 @@ jobs:
       - name: PowerShell scripts parse
         shell: powershell
         run: |
-          foreach ($f in 'fans.ps1', 'telemetry.ps1', 'collect.ps1') {
+          foreach ($f in 'crates\pcopti-win\assets\fans.ps1', 'crates\pcopti-win\assets\telemetry.ps1', 'crates\pcopti-win\assets\collect.ps1', 'scripts\idle-cost.ps1') {
             $errs = $null
-            [void][System.Management.Automation.Language.Parser]::ParseFile("$PWD\crates\pcopti-win\assets\$f", [ref]$null, [ref]$errs)
+            [void][System.Management.Automation.Language.Parser]::ParseFile("$PWD\$f", [ref]$null, [ref]$errs)
             if ($errs) { $errs | ForEach-Object { Write-Error "$f $($_.Extent.StartLineNumber): $($_.Message)" }; exit 1 }
           }
       - name: Sensor library loads on Windows PowerShell 5.1
