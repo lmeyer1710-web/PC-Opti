@@ -29,6 +29,7 @@ pub const TABLE: &[(&str, &str, &str)] = &[
     ("boot.slower", "warn", "The last three starts took half as long again; a trend"),
     ("self.tweak-suspect", "warn", "A first failure within 72 hours of a PC-Opti change; a flag to look"),
     ("disk.system-low", "warn", "The Windows drive has under 11 GB free, below what Microsoft says feature updates typically need; a setting of space, not a fault"),
+    ("ram.speed-below-rated", "info", "Configured memory speed is at least 10% under the speed the modules report; often a missing XMP or EXPO profile, a setting, not a fault"),
     ("update.repeated-failure", "info", "Three or more failed update installs in 14 days; the source is a weak archive page, so info only"),
 ];
 
