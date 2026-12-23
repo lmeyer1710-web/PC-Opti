@@ -35,6 +35,8 @@ const CHKDSK: Link = Link { title: "Microsoft Learn: chkdsk", url: "https://lear
 const VERIFIER: Link = Link { title: "Microsoft Learn: Driver Verifier", url: "https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/verifier" };
 const TESTSIGN: Link = Link { title: "Microsoft Learn: test signing", url: "https://learn.microsoft.com/en-us/windows-hardware/drivers/install/test-signing" };
 const STARTUP: Link = Link { title: "Microsoft: configure startup applications in Windows", url: "https://support.microsoft.com/en-us/windows/experience/startup-boot/configure-startup-applications-in-windows" };
+const FREE_SPACE: Link = Link { title: "Microsoft: free up space for Windows updates", url: "https://support.microsoft.com/en-us/help/4013876" };
+const UPDATE_FIX: Link = Link { title: "Microsoft: troubleshoot problems updating Windows", url: "https://support.microsoft.com/en-us/help/10164" };
 
 const WIFI_STEPS: &[&str] = &[
     "Make the Windows wireless network report, which lists each disconnect with its reason.",
@@ -59,6 +61,8 @@ pub const ADVICE: &[Advice] = &[
     Advice { rule: "svc.disabled", steps: &[], links: &[], lathe_own: false },
     Advice { rule: "boot.nondefault", steps: &["Microsoft says test signing is for driver developers. If you did not turn it on for that, it is a setting to review."], links: &[TESTSIGN], lathe_own: false },
     Advice { rule: "driver.verifier-on", steps: &["Driver Verifier is a testing tool. Microsoft's page explains what it checks and how to stop it."], links: &[VERIFIER], lathe_own: false },
+    Advice { rule: "disk.system-low", steps: &["Microsoft's page lists safe ways to free space on the Windows drive, such as Storage settings and Disk Cleanup. Nothing is deleted for you."], links: &[FREE_SPACE], lathe_own: false },
+    Advice { rule: "update.repeated-failure", steps: &["Microsoft's page walks through the Windows Update troubleshooter and the common causes of failed installs."], links: &[UPDATE_FIX], lathe_own: false },
     Advice { rule: "disk.errors", steps: &["Back up what matters first.", "Microsoft's chkdsk page describes how to check a drive for errors."], links: &[CHKDSK], lathe_own: false },
     Advice { rule: "disk.health", steps: &["Back up what matters first.", "Microsoft's chkdsk page describes how to check a drive for errors."], links: &[CHKDSK], lathe_own: false },
     Advice { rule: "boot.slower", steps: &["Microsoft describes how to see which apps start with Windows and turn some off."], links: &[STARTUP], lathe_own: false },
