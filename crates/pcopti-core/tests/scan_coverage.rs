@@ -11,6 +11,9 @@ use std::path::Path;
 /// crash and boot views or the AI input. Each line says where it is used. A fact moves out of this list when a rule
 /// starts reading it, and the test below fails until it does.
 const INFO_ONLY: &[(&str, &str)] = &[
+    ("startup.entry#*", "start-up entries card; local only, never judged"),
+    ("reliability.records", "reliability timeline card; local only, never judged"),
+    ("device.inventory", "device inventory card; local only, never judged"),
     ("app.crash", "crash groups and the support report"),
     ("app.hang", "crash groups and the support report"),
     ("crash.dump#*", "crash explainer"),
