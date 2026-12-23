@@ -1,6 +1,6 @@
 /** Read-only lists from the last scan: startup programs and Windows' reliability records. (Parts of this PC: see deviceInventory.ts.) */
 export interface StartupEntry { name: string; program: string | null; from: string; signature: "embedded" | "none" | "missing" | "unknown" | string; publisher: string | null }
-export interface StartupList { checked: boolean; entries: StartupEntry[] }
+export interface StartupEntries { checked: boolean; entries: StartupEntry[] }
 export interface ReliabilityDay { day: string; appFailures: number; windowsFailures: number; other: number }
 export interface ReliabilityTimeline { checked: boolean; days: ReliabilityDay[]; truncated: boolean }
 
@@ -12,7 +12,7 @@ export const signatureText = (e: StartupEntry): string => {
   return "Not checked"
 }
 
-export const sampleStartup: StartupList = {
+export const sampleStartupEntries: StartupEntries = {
   checked: true,
   entries: [
     { name: "Steam", program: "steam.exe", from: "HKCU Run", signature: "embedded", publisher: "Valve Corporation" },

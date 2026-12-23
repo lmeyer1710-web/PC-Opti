@@ -5,11 +5,11 @@ import { day } from "@/lib/format"
 import { DeviceInventory as Parts } from "@/components/DeviceInventory"
 import type { DeviceInventory } from "@/lib/deviceInventory"
 import type { ProblemDay } from "@/lib/crashes"
-import { signatureText, type ErrorDigest, type ReliabilityTimeline, type StartupList } from "@/lib/extras"
+import { signatureText, type ErrorDigest, type ReliabilityTimeline, type StartupEntries } from "@/lib/extras"
 
 /** Plain lists from the last scan that sit below the findings. Nothing here is scored or called good or bad. */
 export function ScanExtras() {
-  const [startup, setStartup] = useState<StartupList | null>(null)
+  const [startup, setStartup] = useState<StartupEntries | null>(null)
   const [reliability, setReliability] = useState<ReliabilityTimeline | null>(null)
   const [digest, setDigest] = useState<ErrorDigest | null>(null)
   const [timeline, setTimeline] = useState<ProblemDay[] | null>(null)
