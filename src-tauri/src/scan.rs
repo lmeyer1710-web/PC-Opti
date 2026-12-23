@@ -151,6 +151,14 @@ pub fn get_error_digest() -> Result<scan::ErrorDigest, String> {
     Ok(scan::error_digest(&scan::Facts::new(&s.file, s.now)))
 }
 
+/// Windows' own Reliability Monitor records per day, from the last scan. Counts only; never a verdict.
+#[tauri::command]
+pub fn get_reliability_timeline() -> Result<scan::ReliabilityTimeline, String> {
+    let s = SESSION.lock().map_err(|_| "The last scan could not be read.".to_string())?;
+    let s = s.as_ref().ok_or_else(|| "Run a scan first.".to_string())?;
+    Ok(scan::reliability_timeline(&scan::Facts::new(&s.file, s.now)))
+}
+
 /// How long each recent Windows start took, from the last scan. Numbers only; never a verdict.
 #[tauri::command]
 pub fn get_boot_history() -> Result<scan::BootHistory, String> {
