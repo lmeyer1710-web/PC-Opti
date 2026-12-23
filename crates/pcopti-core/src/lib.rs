@@ -26,6 +26,7 @@ pub mod radar_view;
 pub mod pagefile;
 pub mod parse;
 pub mod registry;
+pub mod restore_check;
 pub mod restore_frequency;
 pub mod saves;
 pub mod saves_manifest;
