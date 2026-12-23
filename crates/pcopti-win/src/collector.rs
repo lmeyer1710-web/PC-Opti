@@ -103,6 +103,14 @@ mod tests {
 
     /// The script must not be able to change anything. These verbs would; the only write is the output file.
     #[test]
+    fn the_script_has_a_total_time_budget_and_skips_what_it_cannot_start_in_time() {
+        let s = SCRIPT;
+        assert!(s.contains("$TotalBudgetSeconds"));
+        assert!(s.contains("state = 'skipped'"), "a collector that never started is listed, not dropped");
+        assert!(s.contains("[Math]::Min($CollectorTimeoutSeconds, $left)"), "no collector may run past the budget");
+    }
+
+    #[test]
     fn the_script_has_no_write_verbs() {
         let lines: Vec<&str> = SCRIPT.lines().filter(|l| !l.trim_start().starts_with('#')).collect();
         let body = lines.join("\n").to_lowercase();
@@ -116,8 +124,34 @@ mod tests {
         }
     }
 
+    /// A noisy PC must not stall a scan: the window, the events per query and the time per query are all capped.
+    #[test]
+    fn the_script_caps_the_window_the_events_and_the_time_per_query() {
+        assert!(SCRIPT.contains("[ValidateRange(1, 30)][int]$Days = 30"), "the window is at most 30 days");
+        assert!(SCRIPT.contains("$MaxCount = 5000"));
+        assert!(SCRIPT.contains("$ReadBudgetSeconds = 10"));
+        assert!(SCRIPT.contains("$clock.Elapsed.TotalSeconds -ge $ReadBudgetSeconds"), "a query stops reading at its budget");
+        assert!(SCRIPT.contains("$stopped.Value"), "a query that stopped early is marked truncated");
+    }
+
     #[test]
     fn the_script_keeps_names_out_of_the_facts_file() {
         assert!(SCRIPT.contains("-AliasFile") && SCRIPT.contains("CreateNew"));
+    }
+}
+
+#[cfg(test)]
+mod throttle_tests {
+    #[test]
+    fn the_gpu_throttle_collector_only_reads_and_asks_nvidia_smi_by_known_field_names() {
+        let s = super::SCRIPT;
+        assert!(s.contains("$Collectors['gpu.throttle']"));
+        assert!(s.contains("'gpu.throttle' = @('gpu.throttle#*')"), "its facts must be listed as owned, so a timeout reads as not checked");
+        for field in ["hw_thermal_slowdown", "sw_thermal_slowdown", "hw_power_brake_slowdown", "sw_power_cap"] {
+            assert!(s.contains(field), "{field}");
+        }
+        assert!(s.contains("clocks_event_reasons") && s.contains("clocks_throttle_reasons"), "newer and older driver names");
+        // Only the read-only query form is used, never a setting.
+        assert!(s.contains("--query-gpu=") && !s.contains("--applications-clocks") && !s.contains("-pl ") && !s.contains("--power-limit"));
     }
 }
