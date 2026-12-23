@@ -144,9 +144,13 @@ pub async fn scan_collect(options: Options) -> Result<Collect, String> {
         }
     }
     // Recorded only now that the scan completed. A failure to save it just means the next scan counts as the first.
-    // A scan that was stopped part-way is shown but never remembered: later scans must not be compared with it.
+    // A scan that was stopped part-way is shown but never remembered: later scans must not be compared with it,
+    // and it must not raise or clear alerts either.
     if !file.scan.partial {
         crate::history::remember_scan(&file, &report);
+        if let Some(note) = crate::alerts::sync_from_scan(&view.findings, &report, &file) {
+            fix_notes.push(note);
+        }
         let _ = fixes::mark_scanned(&record_path());
     }
     *SESSION.lock().unwrap() = Some(Session { file, report, input, now });
@@ -167,6 +171,15 @@ pub fn get_boot_history() -> Result<scan::BootHistory, String> {
     let s = SESSION.lock().map_err(|_| "The last scan could not be read.".to_string())?;
     let s = s.as_ref().ok_or_else(|| "Run a scan first.".to_string())?;
     Ok(scan::boot_history(&scan::Facts::new(&s.file, s.now)))
+}
+
+/// Problems that others have reported for setups like this one, from the list shipped with Lathe. Local only.
+#[tauri::command]
+pub fn get_known_issues() -> Result<scan::KnownReport, String> {
+    let list = scan::known_issues::shipped().map_err(|e| format!("The known-issue list could not be read: {e}"))?;
+    let s = SESSION.lock().map_err(|_| "The last scan could not be read.".to_string())?;
+    let s = s.as_ref().ok_or_else(|| "Run a scan first.".to_string())?;
+    Ok(scan::known_report(&list, &scan::Facts::new(&s.file, s.now)))
 }
 
 #[tauri::command]

@@ -100,6 +100,23 @@ jobs:
           if ($b.bomFormat -ne 'CycloneDX' -or $b.components.Count -lt 100) { throw "SBOM looks wrong: $($b.components.Count) components" }
           if (-not ($b.components | Where-Object { $_.purl -like 'pkg:cargo/serde@*' })) { throw 'serde missing from the SBOM' }
           if (-not ($b.components | Where-Object { $_.purl -like 'pkg:npm/react@*' })) { throw 'react missing from the SBOM' }
+      - name: Update manifest script works unsigned and signed
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem src-tauri/target/release/bundle/nsis/*-setup.exe | Select-Object -First 1
+          $out = "$env:RUNNER_TEMP\latest.json"
+          ./scripts/make-update-manifest.ps1 -Tag v0.0.0 -Repo owner/repo -Installer $setup.FullName -Out $out
+          $m = Get-Content $out -Raw | ConvertFrom-Json
+          if ($m.signed -or $m.files[0].signature) { throw 'manifest claims to be signed without a signature' }
+          if ($m.files[0].sha256 -ne (Get-FileHash $setup.FullName -Algorithm SHA256).Hash.ToLower()) { throw 'manifest hash is wrong' }
+          if ($m.files[0].url -notlike 'https://github.com/owner/repo/releases/download/v0.0.0/*') { throw "unexpected url $($m.files[0].url)" }
+          # With a signature file next to the installer the same script reports it as signed.
+          $copy = Join-Path $env:RUNNER_TEMP 'signed-setup.exe'
+          Copy-Item $setup.FullName $copy
+          [System.IO.File]::WriteAllBytes("$copy.sig", [byte[]](1..64))
+          ./scripts/make-update-manifest.ps1 -Tag v0.0.0 -Repo owner/repo -Installer $copy -Out $out
+          $m = Get-Content $out -Raw | ConvertFrom-Json
+          if (-not $m.signed -or $m.files[0].signature.Length -ne 128) { throw 'manifest does not carry the signature' }
       - name: Uninstall leaves nothing behind
         shell: pwsh
         run: |

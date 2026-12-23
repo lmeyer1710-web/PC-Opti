@@ -35,6 +35,10 @@ pub struct DriveTotal {
     pub drive: String,
     pub bytes: u64,
     pub games: usize,
+    /// "hdd", "sata-ssd", "nvme" or "ssd" as Windows reports the drive; None when it would not say.
+    pub kind: Option<&'static str>,
+    /// One plain sentence for a hard drive (what published tests found, and that Lathe never moves files); None otherwise.
+    pub note: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -118,7 +122,7 @@ pub fn build(rows: Vec<Measured>) -> DiskReport {
                 d.bytes += bytes;
                 d.games += 1;
             }
-            None => drives.push(DriveTotal { drive: g.drive.clone(), bytes, games: 1 }),
+            None => drives.push(DriveTotal { drive: g.drive.clone(), bytes, games: 1, kind: None, note: None }),
         }
     }
     drives.sort_by(|a, b| b.bytes.cmp(&a.bytes).then_with(|| a.drive.cmp(&b.drive)));
@@ -171,7 +175,7 @@ mod tests {
         assert!(r.games[3].missing && r.games[3].bytes.is_none(), "a missing folder is unknown, whatever size was passed in");
         assert_eq!(r.unknown, 2);
         assert_eq!(r.total_bytes, 40);
-        assert_eq!(r.drives, vec![DriveTotal { drive: "D:".into(), bytes: 30, games: 1 }, DriveTotal { drive: "C:".into(), bytes: 10, games: 1 }]);
+        assert_eq!(r.drives, vec![DriveTotal { drive: "D:".into(), bytes: 30, games: 1, kind: None, note: None }, DriveTotal { drive: "C:".into(), bytes: 10, games: 1, kind: None, note: None }]);
     }
 
     #[test]
