@@ -634,6 +634,8 @@ export function subscribeTelemetry(cb: (s: Telemetry) => void, intervalMs = sett
 
 // ---------------------------------------------------------------- calls
 
+export type ConflictAction = "fans" | "gameFiles"
+
 export const api = {
   async getSystemInfo(): Promise<SystemInfo> {
     if (isTauri()) return call<SystemInfo>("get_system_info")
@@ -1126,6 +1128,11 @@ export const api = {
     return isTauri() ? call<ProblemDay[]>("scan_crash_timeline") : []
   },
 
+  /** The warning to show before Lathe touches fans or game files because another program controls the same thing, or null. Read-only. Null in the browser: there is no PC to ask. */
+  async getConflictWarning(action: ConflictAction): Promise<string | null> {
+    if (isTauri()) return call<string | null>("get_conflict_warning", { action })
+    return null
+  },
   /** Whether Windows is waiting for a restart, and why. Read-only. `null` in the browser: there is no PC to ask. */
   async getPendingRestart(): Promise<PendingRestart | null> {
     if (isTauri()) return call<PendingRestart>("get_pending_restart")
