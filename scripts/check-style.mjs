@@ -72,10 +72,11 @@ for (const s of [...screens, ...scanStates, "restore: timeline"]) {
   check(r.digits === 0, `${s}: tabular figures on every number`)
 }
 // The game upgrade preview drawer: one primary button.
-await page.goto(`${base}/#/upgrades`)
+await page.goto(`${base}/#/profiles`)
 await page.waitForTimeout(600)
 await page.getByRole("button", { name: "Preview" }).click()
-await page.getByText("Close the game first").waitFor({ state: "hidden", timeout: 500 }).catch(() => {})
+await page.locator("[role=dialog]").first().waitFor()
+await page.waitForTimeout(400)
 check((await page.locator("[role=dialog] .mantine-Button-root:not([data-variant])").count()) === 1, "upgrade preview: one primary button")
 await page.keyboard.press("Escape")
 await page.goto(`${base}/#/optimizations`)
