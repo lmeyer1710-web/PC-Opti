@@ -12,6 +12,7 @@ pub mod gpu_pref;
 pub mod health;
 pub mod launch;
 pub mod diskfree;
+pub mod monitors;
 pub mod pagefile;
 pub mod power_plan;
 pub mod powershell;
