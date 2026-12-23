@@ -2,6 +2,7 @@
 // returns realistic mock data; the Tauri build will route the same calls to Rust
 // commands (registry, services, power plans, NVAPI) later.
 
+import { sampleComparison, type Comparison } from "@/lib/scanCompare"
 import { sampleUnlogged, type UnloggedValue } from "@/lib/unlogged"
 import { sampleCrashes, type CrashGroup } from "@/lib/crashes"
 import { sampleReset, sampleScans, sampleSinceFine, sampleTimeline, type ResetTweak, type ScanPoint, type SinceFine, type TimelineEvent } from "@/lib/history"
@@ -9,6 +10,7 @@ import { getAutoFixLevel, sampleReport, setAutoFixLevel, stepNames, type AutoFix
 import { sampleBackups, sampleUpgrades, type GameUpgrade, type UpgradeBackup } from "@/lib/upgrades"
 import { scenarioParam } from "@/lib/nav"
 import { sampleShortcuts, type SettingsShortcut } from "@/lib/settingsLinks"
+import type { PendingRestart } from "@/lib/restart"
 import { sampleGameSaves, sampleSaveStatus, sampleTools, type GameSaves, type GameTool, type SaveBackup, type SaveListStatus } from "@/lib/gameExtras"
 
 export { toAppError } from "@/lib/appError"
@@ -383,7 +385,7 @@ const tweaks: Tweak[] = [
     changes: [{ kind: "service", target: "SysMain", from: "Automatic", to: "Manual" }] },
   { id: "dvr", advice: `Advice only until a source is found. No measured effect has been found.`, name: "Xbox Game Bar background recording off", category: "Windows services", summary: "Stops automatic clip capture", risk: "low", status: "applied",
     changes: [{ kind: "registry", target: "HKCU\\System\\GameConfigStore\\GameDVR_Enabled", from: "1", to: "0" }] },
-  { id: "game-mode", recommended: true, name: "Game Mode on", category: "Windows services", summary: "Microsoft says Windows favours the game and holds back driver update installs while it runs. Independent tests found the FPS effect mixed", risk: "low", status: "not-applied",
+  { id: "game-mode", recommended: true, name: "Game Mode on", category: "Windows services", summary: "Microsoft says Windows favours the game and holds back driver update installs while it runs. The effect varies by game and PC: one older PC Gamer test measured between -4% and +3% across games, so Lathe does not promise any change.", risk: "low", status: "not-applied",
     changes: [{ kind: "registry", target: "HKCU\\Software\\Microsoft\\GameBar\\AutoGameModeEnabled", from: "0", to: "1" }, { kind: "registry", target: "HKCU\\Software\\Microsoft\\GameBar\\AllowAutoGameMode", from: "(not set)", to: "1" }] },
   { id: "windowed-opt", recommended: true, name: "Optimizations for windowed games", category: "GPU / NVIDIA", summary: "Microsoft says this lowers frame latency for DX10/11 games in windowed or borderless mode, and it is needed for Auto HDR. No figures given", risk: "low", status: "not-applied",
     changes: [{ kind: "registry", target: "HKCU\\Software\\Microsoft\\DirectX\\UserGpuPreferences\\DirectXUserGlobalSettings", from: "(not set)", to: "SwapEffectUpgradeEnable=1;" }] },
@@ -495,7 +497,7 @@ const leftAlone: string[] = []
 const logChange = (kind: Change["kind"], target: string, from: string, to: string) =>
   log.unshift({ id: `l${Date.now()}${Math.random()}`, time: stamp(new Date()), area: kind, target, from, to, reverted: false })
 
-let settings: Settings = { startWithWindows: true, restorePointFirst: true, refreshMs: 1000, tempUnit: "C", gameWatcher: true, autoUpdate: false }
+let settings: Settings = { startWithWindows: false, restorePointFirst: true, refreshMs: 1000, tempUnit: "C", gameWatcher: true, autoUpdate: false }
 /** Browser preview only: the real key lives in Windows Credential Manager and never reaches the UI. */
 let mockKeySaved = false
 
@@ -841,7 +843,8 @@ export const api = {
       if (opts.createRestorePoint) {
         opts.onProgress?.(0, total, "Creating restore point")
         // The Rust side labels a restore point "Before change" by this prefix, so it keeps the old name for now.
-        await call("create_restore_point", { description: `PC-Opti: before ${todo.length} changes` })
+        // If it cannot be made, this throws a plain sentence saying nothing was changed and what to do.
+        await call("create_restore_point_before_changes", { description: `PC-Opti: before ${todo.length} changes` })
       }
       opts.onProgress?.(opts.createRestorePoint ? 1 : 0, total, "Applying")
       await call("apply_registry_tweaks", { ids: todo.map((t) => t.id) })
@@ -938,6 +941,22 @@ export const api = {
   async getLog(): Promise<LogEntry[]> {
     if (isTauri()) return call<LogEntry[]>("get_log")
     return log.map((l) => ({ ...l })) },
+  /** "This was wrong" for one finding of the last scan, with a reason. Kept on this PC. Desktop app only. */
+  async addScanFeedback(id: string, reason: string): Promise<void> {
+    if (!isTauri()) throw new Error("This is recorded by the desktop app, from a real scan.")
+    await call<void>("scan_feedback_add", { id, reason })
+  },
+  async listScanFeedback(): Promise<import("@/components/FeedbackList").FeedbackEntry[]> {
+    return isTauri() ? call("scan_feedback_list") : []
+  },
+  async removeScanFeedback(index: number): Promise<void> {
+    if (isTauri()) await call<boolean>("scan_feedback_remove", { index })
+  },
+  /** The reported findings as redacted JSON text, to read before copying. Nothing is sent. */
+  async scanFeedbackText(): Promise<string> {
+    if (!isTauri()) throw new Error("This is built by the desktop app.")
+    return call<string>("scan_feedback_text")
+  },
   /** Your history and the last scan's findings as redacted JSON or CSV text, for a preview. Desktop app only. */
   async dataExportText(format: "json" | "csv"): Promise<string> {
     if (!isTauri()) throw new Error("The export is built by the desktop app, from your own scan history.")
@@ -975,6 +994,10 @@ export const api = {
   async getHistorySnapshots(): Promise<ScanPoint[]> {
     if (isTauri()) return call<ScanPoint[]>("get_history_snapshots")
     return sampleScans.map((s) => ({ ...s, fine: s.takenAt === fineAt }))
+  },
+  async compareScans(a: string, b: string): Promise<Comparison> {
+    if (isTauri()) return call<Comparison>("compare_scans", { a, b })
+    return sampleComparison(a, b, sampleScans[sampleScans.length - 1].takenAt)
   },
   async markFine(takenAt: string): Promise<void> {
     if (isTauri()) { await call("mark_fine", { takenAt }); return }
@@ -1018,6 +1041,11 @@ export const api = {
   async openSettingsPage(id: string): Promise<void> {
     if (isTauri()) { await call("open_settings_page", { id }); return }
     throw new Error("Windows Settings opens only in the desktop app.")
+  },
+  /** Whether Windows is waiting for a restart, and why. Read-only. `null` in the browser: there is no PC to ask. */
+  async getPendingRestart(): Promise<PendingRestart | null> {
+    if (isTauri()) return call<PendingRestart>("get_pending_restart")
+    return null
   },
   /** Ignores one finding of the last scan, with a reason and an optional "YYYY-MM-DD" to look again. Desktop app only. */
   async ignoreFinding(id: string, reason: string, revisitOn: string | null): Promise<void> {
@@ -1148,14 +1176,17 @@ export const api = {
   async getSettings(): Promise<Settings> {
     // The game watcher switch lives in the backend, which is what actually obeys it.
     if (isTauri()) {
-      const [w, u] = await Promise.all([call<{ enabled: boolean }>("watcher_status"), call<UpdateStatus>("update_status")])
-      settings = { ...settings, gameWatcher: w.enabled, autoUpdate: u.autoInstall }
+      const [w, u, a, r] = await Promise.all([call<{ enabled: boolean }>("watcher_status"), call<UpdateStatus>("update_status"), call<{ on: boolean }>("get_start_with_windows"), call<{ restorePointFirst: boolean }>("get_app_settings")])
+      settings = { ...settings, gameWatcher: w.enabled, autoUpdate: u.autoInstall, startWithWindows: a.on, restorePointFirst: r.restorePointFirst }
     }
     return { ...settings }
   },
   async saveSettings(s: Settings): Promise<void> {
     if (isTauri() && s.gameWatcher !== settings.gameWatcher) await call("watcher_set_enabled", { enabled: s.gameWatcher })
     if (isTauri() && s.autoUpdate !== settings.autoUpdate) await call("update_set_auto", { enabled: s.autoUpdate })
+    if (isTauri() && s.restorePointFirst !== settings.restorePointFirst) await call("set_restore_point_first", { enabled: s.restorePointFirst })
+    // Starting with Windows is one Run entry for this user, written only when switched on and undoable from the change log.
+    if (isTauri() && s.startWithWindows !== settings.startWithWindows) emit(await call<string>("set_start_with_windows", { enabled: s.startWithWindows }), "restore")
     settings = { ...s }
     await wait(150)
     emit("Settings saved")
@@ -1199,3 +1230,24 @@ export const api = {
 
 /** True when a tweak edits the registry or a service and must be confirmed first. */
 export const needsConfirmation = (t: Tweak) => t.changes.some((c) => c.kind === "registry" || c.kind === "service")
+
+export interface MonitorMode { width: number; height: number; hz: number }
+export interface MonitorView {
+  name: string | null; maker: string; year: number; widthCm: number; heightCm: number
+  currentWidth: number; currentHeight: number; currentHz: number | null; bestHzHere: number | null
+  topModes: MonitorMode[]; refreshRange: [number, number] | null; hdrSupported: boolean; maxNits: number | null
+  checksumOk: boolean; hints: string[]
+}
+export interface MonitorEntry { width: number; height: number; currentHz: number | null; view: MonitorView | null; note: string | null }
+
+/** What each monitor says it can do, next to what Windows runs it at. The browser gets a made-up monitor; the desktop app never does. */
+export async function getMonitors(): Promise<MonitorEntry[]> {
+  if (isTauri()) return call<MonitorEntry[]>("get_monitors")
+  const view: MonitorView = {
+    name: "Sample Monitor 27", maker: "SMP", year: 2023, widthCm: 60, heightCm: 34, currentWidth: 2560, currentHeight: 1440, currentHz: 60, bestHzHere: 144,
+    topModes: [{ width: 2560, height: 1440, hz: 144 }, { width: 2560, height: 1440, hz: 60 }, { width: 1920, height: 1080, hz: 144 }, { width: 1920, height: 1080, hz: 60 }],
+    refreshRange: [48, 144], hdrSupported: true, maxNits: 400, checksumOk: true,
+    hints: ["Running at 60 Hz, but the monitor lists up to 144 Hz at this size.", "This monitor lists 144 Hz at 2560x1440. If Windows doesn't offer it, look at the cable, dock or KVM, or the graphics driver."],
+  }
+  return [{ width: 2560, height: 1440, currentHz: 60, view, note: null }]
+}
