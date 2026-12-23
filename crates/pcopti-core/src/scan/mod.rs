@@ -11,6 +11,7 @@ pub mod apply;
 mod ai_input;
 mod crashes;
 mod boot_view;
+mod startup_view;
 mod diagnosis;
 mod digest;
 mod fact;
@@ -30,6 +31,7 @@ pub use fact::{parse_time, Fact, FactFile, FactState, Facts, Privacy, Record, Ti
 pub use ai_input::{build_input, fmt_time, AiInput, Catalog, CatalogItem};
 pub use diagnosis::{check, Checked, Confidence, Diagnosis, NextCheck, Problem};
 pub use digest::{error_digest, ErrorDigest, RecurringError};
+pub use startup_view::{startup_entries, StartupEntry, StartupList};
 pub use boot_view::{boot_history, BootHistory, BootPoint};
 pub use view::{catalog, finding_title, manual_steps, opinions, view, CatalogItemFull, ChangeView, FindingView, NoteView, OpinionView, ScanReportView, WorkView};
 pub use crashes::{app_crash_groups, CrashGroup};

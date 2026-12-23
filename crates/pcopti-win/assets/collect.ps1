@@ -495,6 +495,48 @@ $Collectors['crash.files'] = {
   } catch { Add-Fact 'gpu.live_report_count' $null (Get-FailState $_) 'file:LiveKernelReports' 'send' }
 }
 
+$Collectors['startup'] = {
+  # Programs that start with Windows, from the three Run keys (not the Startup folder, scheduled tasks or services).
+  # For each: the entry's name, the program's file name (never the folder, which can hold a user name), which key it
+  # came from, and who signed the file. The signature is read from the file itself with no online check, so nothing
+  # leaves the PC; a file whose signature lives in a Windows catalog shows as "none" here, and "none" is not "bad".
+  $src = 'reg:Run keys; file:embedded signature'
+  try {
+    $keys = @(
+      @('HKLM Run', 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run'),
+      @('HKLM Run (32-bit)', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Run'),
+      @('HKCU Run', 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'))
+    $n = 0; $skip = 'PSPath', 'PSParentPath', 'PSChildName', 'PSDrive', 'PSProvider'
+    foreach ($k in $keys) {
+      $props = Get-ItemProperty -LiteralPath $k[1] -ErrorAction SilentlyContinue
+      if (-not $props) { continue }
+      foreach ($p in $props.PSObject.Properties) {
+        if ($p.MemberType -ne 'NoteProperty' -or $skip -contains $p.Name -or $n -ge 60) { continue }
+        $cmd = [string]$p.Value; $exe = $null
+        if ($cmd -match '^\s*"([^"]+)"') { $exe = $Matches[1] }
+        elseif ($cmd -match '^\s*(.+?\.(?:exe|com|bat|cmd))(\s|$)') { $exe = $Matches[1] }
+        $program = $null; $publisher = $null; $sig = 'unknown'
+        if ($exe) {
+          $exe = [Environment]::ExpandEnvironmentVariables($exe)
+          $program = Limit-Text (Split-Path -Leaf $exe)
+          if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { $sig = 'missing' }
+          else {
+            try {
+              $c = [Security.Cryptography.X509Certificates.X509Certificate]::CreateFromSignedFile($exe)
+              $sig = 'embedded'
+              $m = [regex]::Match([string]$c.Subject, '(?:^|, )CN=(?:"([^"]+)"|([^,]+))')
+              if ($m.Success) { $publisher = Limit-Text ($m.Groups[1].Value + $m.Groups[2].Value) }
+            } catch { if ($_.Exception.HResult -eq -2146885623) { $sig = 'none' } }
+          }
+        }
+        $n++
+        Add-Fact "startup.entry#$n" ([ordered]@{ name = (Limit-Text $p.Name); program = $program; from = $k[0]; signature = $sig; publisher = $publisher }) 'ok' $src 'local_only'
+      }
+    }
+    if ($n -eq 0) { Add-Fact 'startup.entry#0' $null 'not_set' $src 'local_only' }
+  } catch { Add-Fact 'startup.entry#0' $null (Get-FailState $_) $src 'local_only' }
+}
+
 $Collectors['crash.config'] = {
   $cc = 'SYSTEM\CurrentControlSet\Control\CrashControl'
   Add-RegNumber 'crash.config.dump_type' $cc 'CrashDumpEnabled'
@@ -865,6 +907,7 @@ $Owns = @{
   'crash.events' = @('crash.unclean_restart', 'crash.bugcheck', 'crash.suspected_driver', 'crash.dump_problem', 'hw.thermal_shutdown', 'crash.unexpected_shutdown', 'crash.planned_shutdown', 'crash.dump_setup_failed', 'crash.dump_write_failed', 'hw.whea#*', 'gpu.timeout', 'gpu.driver_event#*', 'app.crash', 'app.hang', 'disk.event#*', 'update.install_failed')
   'errors.recurring' = @('errors.recurring')
   'crash.files' = @('crash.dump_count', 'crash.dump#*', 'crash.full_dump_present', 'gpu.live_report_count')
+  'startup' = @('startup.entry#*')
   'crash.config' = @('crash.config.*', 'gpu.config.*', 'driver.verifier.drivers')
   'battery' = @('battery.*')
   'storage' = @('disk.health#*', 'disk.wear#*', 'disk.media_errors#*')

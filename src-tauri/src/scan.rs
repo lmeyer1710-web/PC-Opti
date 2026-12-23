@@ -151,6 +151,14 @@ pub fn get_error_digest() -> Result<scan::ErrorDigest, String> {
     Ok(scan::error_digest(&scan::Facts::new(&s.file, s.now)))
 }
 
+/// The programs that start with Windows and who signed each file, from the last scan. Information only; no verdicts.
+#[tauri::command]
+pub fn get_startup_entries() -> Result<scan::StartupList, String> {
+    let s = SESSION.lock().map_err(|_| "The last scan could not be read.".to_string())?;
+    let s = s.as_ref().ok_or_else(|| "Run a scan first.".to_string())?;
+    Ok(scan::startup_entries(&scan::Facts::new(&s.file, s.now)))
+}
+
 /// How long each recent Windows start took, from the last scan. Numbers only; never a verdict.
 #[tauri::command]
 pub fn get_boot_history() -> Result<scan::BootHistory, String> {
