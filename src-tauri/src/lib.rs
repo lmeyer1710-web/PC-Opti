@@ -682,10 +682,9 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            history::get_timeline, history::get_since_fine, history::get_reset_tweaks, history::get_history_snapshots, history::compare_scans, history::mark_fine, history::clear_fine,
-            scan::scan_support_report, scan::save_support_report, scan::scan_crash_groups,
+            scan::scan_support_report, scan::scan_report_text, scan::scan_report_save, scan::save_support_report, scan::scan_crash_groups,
             get_unlogged_tweak, reset_tweak_to_default,
-            history::get_timeline, history::get_whats_new, history::get_since_fine, history::get_reset_tweaks, history::get_history_snapshots, history::mark_fine, history::clear_fine,
+            history::get_timeline, history::get_whats_new, history::get_since_fine, history::get_reset_tweaks, history::get_history_snapshots, history::compare_scans, history::mark_fine, history::clear_fine,
             app_version,
             get_data_sizes, preview_trim, trim_old_data,
             get_gpu_preferences,
@@ -707,7 +706,7 @@ pub fn run() {
             claude_key_clear,
             scan::scan_collect,
             scan::scan_claude,
-            scan::scan_cancel,
+            scan::scan_cancel, scan::scan_sent_log, scan::scan_ignore, scan::scan_unignore,
             scan::scan_get_level,
             scan::scan_set_level,
             scan::scan_apply_fixes,
