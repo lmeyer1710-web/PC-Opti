@@ -5,19 +5,26 @@ pub mod apply_probe;
 pub mod collector;
 pub mod driver_info;
 pub mod disk_report;
+pub mod failure_log;
 pub mod fans;
 pub mod games;
+pub mod gpu_pref;
 pub mod health;
 pub mod launch;
+pub mod pagefile;
 pub mod power_plan;
 pub mod powershell;
 pub mod procs;
 pub mod restore;
+pub mod saves;
+pub mod startup;
+pub mod retention;
 pub mod secret;
 pub mod selfcost;
 pub mod shader_cache;
 pub mod system;
 pub mod updater;
+pub mod vram;
 pub mod upscale_apply;
 pub mod upscalers;
 pub mod wifi;
@@ -32,6 +39,13 @@ pub const NOT_WINDOWS: &str = "This feature needs Windows.";
 /// Local time as "YYYY-MM-DD HH:MM:SS".
 pub fn now_local() -> String {
     chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string()
+}
+
+/// "YYYY-MM-DD HH:MM:SS" local time to seconds since 1970, or None for text that is not that layout.
+pub fn local_to_epoch(s: &str) -> Option<i64> {
+    use chrono::TimeZone;
+    let n = chrono::NaiveDateTime::parse_from_str(s, "%Y-%m-%d %H:%M:%S").ok()?;
+    chrono::Local.from_local_datetime(&n).earliest().map(|d| d.timestamp())
 }
 
 pub fn today_local() -> String {
