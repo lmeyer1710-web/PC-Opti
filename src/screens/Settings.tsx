@@ -73,7 +73,7 @@ export function SettingsScreen() {
             </Group>
           ) : (
             <Group gap="sm" wrap="nowrap">
-              <PasswordInput id="key" w={240} placeholder="sk-ant-…" value={keyDraft} onChange={(e) => setKeyDraft(e.currentTarget.value)} />
+              <PasswordInput id="key" w={240} placeholder="sk-ant-…" visibilityToggleButtonProps={{ tabIndex: 0, "aria-label": "Show or hide the key" }} value={keyDraft} onChange={(e) => setKeyDraft(e.currentTarget.value)} />
               <Button variant="default" disabled={!keyDraft.trim() || keySaved === null} onClick={saveKey}>Save</Button>
             </Group>
           )}
