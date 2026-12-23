@@ -190,3 +190,17 @@ mod throttle_tests {
         assert!(s.contains("--query-gpu=") && !s.contains("--applications-clocks") && !s.contains("-pl ") && !s.contains("--power-limit"));
     }
 }
+
+#[cfg(test)]
+mod errors_tests {
+    #[test]
+    fn the_recurring_errors_collector_is_owned_and_keeps_no_message_text() {
+        let s = super::SCRIPT;
+        assert!(s.contains("$Collectors['errors.recurring']"));
+        assert!(s.contains("'errors.recurring' = @('errors.recurring')"), "owned, so a timeout reads as not checked");
+        let body = &s[s.find("$Collectors['errors.recurring']").unwrap()..s.find("$Collectors['crash.files']").unwrap()];
+        assert!(body.contains("Level=2") && body.contains("'local_only'"));
+        // Only the source name and id are taken from an event, never its data or text.
+        assert!(!body.contains("Read-EventData") && !body.contains("Message") && !body.contains("-Verbose"));
+    }
+}

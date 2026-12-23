@@ -632,6 +632,26 @@
    "privacy": "send",
    "policy": null,
    "note": null
+  },
+  {
+   "id": "errors.recurring",
+   "value": {
+    "read": 412,
+    "truncated": false,
+    "groups": [
+     {"log": "System", "source": "Microsoft-Windows-DistributedCOM", "eventId": 10016, "count": 181, "days": 27, "first": "2026-11-23T07:10:00Z", "last": "2026-12-22T09:30:00Z"},
+     {"log": "System", "source": "Microsoft-Windows-Kernel-PnP", "eventId": 219, "count": 9, "days": 6, "first": "2026-11-25T07:10:00Z", "last": "2026-12-20T09:30:00Z"},
+     {"log": "Application", "source": "Microsoft-Windows-LoadPerf", "eventId": 3012, "count": 5, "days": 5, "first": "2026-11-30T07:10:00Z", "last": "2026-12-15T09:30:00Z"},
+     {"log": "System", "source": "Schannel", "eventId": 36887, "count": 3, "days": 2, "first": "2026-12-01T07:10:00Z", "last": "2026-12-02T09:30:00Z"}
+    ]
+   },
+   "state": "ok",
+   "source": "event:System,Application/level=2",
+   "readAt": "2026-12-22T12:00:00Z",
+   "observedAt": "2026-12-22T09:30:00Z",
+   "privacy": "local_only",
+   "policy": null,
+   "note": null
   }
  ],
  "aliases": {}
