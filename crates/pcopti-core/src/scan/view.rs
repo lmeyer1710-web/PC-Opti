@@ -75,7 +75,7 @@ fn work(f: &Facts, rule: &'static str, trigger: &'static str, evidence: &[String
             None => (e.as_str(), None),
         };
         let fact = f.get(base);
-        let happened = rec.and_then(|n| f.records(base, 3650).into_iter().find(|r| r.index == n)).map(|r| fmt_time(r.at));
+        let happened = rec.and_then(|n| f.record(base, n, 3650)).map(|r| fmt_time(r.at));
         let item = WorkFact {
             id: e.clone(),
             label: label(e),
@@ -165,6 +165,7 @@ fn rule_text(rule: &str) -> (&'static str, &'static str, &'static str, &'static 
         "boot.nondefault" => ("Settings", "warn", "Test signing is on", "A boot option Windows does not use by default.", "It lets unsigned drivers load. It is a setting, not a proven cause of any problem, and changing it needs a restart."),
         "driver.verifier-on" => ("Settings", "warn", "Driver Verifier is checking drivers", "It is meant for driver testing.", "It can slow the PC and cause crashes on purpose, to catch faulty drivers."),
         "disk.errors" => ("Stability", "problem", "The drive reported retries", "Three or more in a week.", "A drive that retries is struggling. Back up what matters before anything else."),
+        "battery.worn" => ("Settings", "warn", "The battery holds less charge than when new", "It holds under 70% of the charge it was designed for.", "Batteries lose capacity as they age; this is normal wear, not a fault, and it only means shorter time away from the charger. A replacement is the only fix. Lathe cannot change it."),
         "disk.health" => ("Stability", "problem", "A drive reports a problem", "Its health status, error count or wear is outside normal.", "This is what the drive says about itself. A quiet drive can still fail without warning, so keep backups either way. Back up what matters before anything else."),
         "boot.slower" => ("Stability", "warn", "Windows has become slower to start", "The last three starts took at least half as long again as the ones before.", "Windows timed each start. This says it got slower, not why: new startup programs, a driver or Windows update, or a nearly full drive are common causes. Compare with what changed around then."),
         "display.refresh-below-max" => ("Display", "info", "Your screen is set below its highest refresh rate", "Windows lists a higher refresh rate for this screen at the same size.", "Lathe only reads this; it does not change your display. Windows may simply have picked a lower rate, or the screen may be running at 60 Hz because of the cable or the driver. To check: open Settings > System > Display > Advanced display and choose the highest refresh rate there. If the higher rate is not offered or the screen goes blank, check the cable (older HDMI cables and ports may not have the bandwidth for high refresh rates; DisplayPort or a newer HDMI cable usually does), confirm that the display itself supports the rate, and try a clean driver install from the graphics maker. A monitor whose identification data (EDID) was stripped by an adapter or a switch can also be stuck at 60 Hz. This says nothing about how many frames a game will run at."),
@@ -187,6 +188,8 @@ fn label(id: &str) -> String {
         "gpu.timeout" => "Graphics driver timeouts (Display 4101)",
         "gpu.config.tdr_delay" => "TdrDelay",
         "gpu.config.tdr_level" => "TdrLevel",
+        "battery.design_capacity" => "Battery design capacity (mWh)",
+        "battery.full_capacity" => "Battery full charge now (mWh)",
         "disk.event#153" => "Drive retries (disk 153)",
         "journal.change" => "PC-Opti changes",
         "boot.time" => "Startup times (Diagnostics-Performance 100)",

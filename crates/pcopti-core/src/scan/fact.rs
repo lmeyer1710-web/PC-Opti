@@ -176,23 +176,29 @@ impl<'a> Facts<'a> {
         self.get(id).is_some_and(|f| f.state.is_read())
     }
 
+    /// One event of a group fact by its position, if it is inside the `days` window. Reads that one event, so a
+    /// finding that cites thousands of events does not parse the whole group once for each.
+    pub fn record(&self, id: &str, index: usize, days: i64) -> Option<Record> {
+        let r = self.value(id)?.get("records")?.as_array()?.get(index)?;
+        self.parse_record(r, index, days)
+    }
+
+    fn parse_record(&self, r: &serde_json::Value, index: usize, days: i64) -> Option<Record> {
+        let at = parse_time(r.get("at")?.as_str()?)?;
+        // Older than the window, or dated in the future (a wrong clock): not evidence. A few minutes of slack
+        // covers a clock that is slightly ahead of the one judging the scan.
+        if self.now - at > days * 86_400 || at - self.now > 5 * 60 {
+            return None;
+        }
+        let data = r.get("data").and_then(|d| d.as_object()).map(|o| o.iter().filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string()))).collect()).unwrap_or_default();
+        Some(Record { at, data, index })
+    }
+
     /// The events of a group fact from the last `days` days, newest first, with their positions.
     /// A fact that was not read has no events here; check [`Facts::is_read`] before relying on "none".
     pub fn records(&self, id: &str, days: i64) -> Vec<Record> {
         let Some(list) = self.value(id).and_then(|v| v.get("records")).and_then(|r| r.as_array()) else { return vec![] };
-        list.iter()
-            .enumerate()
-            .filter_map(|(index, r)| {
-                let at = parse_time(r.get("at")?.as_str()?)?;
-                // Older than the window, or dated in the future (a wrong clock): not evidence. A few minutes of slack
-                // covers a clock that is slightly ahead of the one judging the scan.
-                if self.now - at > days * 86_400 || at - self.now > 5 * 60 {
-                    return None;
-                }
-                let data = r.get("data").and_then(|d| d.as_object()).map(|o| o.iter().filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string()))).collect()).unwrap_or_default();
-                Some(Record { at, data, index })
-            })
-            .collect()
+        list.iter().enumerate().filter_map(|(index, r)| self.parse_record(r, index, days)).collect()
     }
 }
 

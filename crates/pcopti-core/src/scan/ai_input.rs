@@ -39,6 +39,9 @@ pub const EVENT_FIELDS: &[(&str, &[&str])] = &[
 const GROUP_KEYS: &[&str] = &["count", "read", "truncated", "first", "last", "records"];
 const RECORD_KEYS: &[&str] = &["eventId", "at", "data"];
 const MAX_TEXT: usize = 200;
+/// The newest records of an event group that go to the model. The group's `count` still says how many there were,
+/// and `truncated` is set when records were left out. Rules see every record; only the model's copy is cut.
+pub const MAX_AI_RECORDS: usize = 50;
 
 /// The value of one fact as it may be sent: event groups keep only the structural keys and the allowed data
 /// fields of their kind; any other object keeps nothing (so a new shape is not sent until it is listed);
@@ -54,9 +57,10 @@ pub fn allowed_value(id: &str, v: &Value) -> Value {
             let kind = id.split('#').next().unwrap_or(id);
             let fields: &[&str] = EVENT_FIELDS.iter().find(|(k, _)| *k == kind).map_or(&[], |(_, f)| f);
             let mut out = serde_json::Map::new();
+            let mut cut_records = false;
             for (k, x) in o.iter().filter(|(k, _)| GROUP_KEYS.contains(&k.as_str())) {
                 if k == "records" {
-                    let recs = x.as_array().map(|r| r.iter().filter_map(|r| r.as_object()).map(|r| {
+                    let recs = x.as_array().map(|r| r.iter().take(MAX_AI_RECORDS).filter_map(|r| r.as_object()).map(|r| {
                         let mut rec = serde_json::Map::new();
                         for (rk, rv) in r.iter().filter(|(rk, _)| RECORD_KEYS.contains(&rk.as_str())) {
                             if rk == "data" {
@@ -68,10 +72,14 @@ pub fn allowed_value(id: &str, v: &Value) -> Value {
                         }
                         Value::Object(rec)
                     }).collect()).unwrap_or_default();
+                    cut_records |= x.as_array().is_some_and(|r| r.len() > MAX_AI_RECORDS);
                     out.insert(k.clone(), Value::Array(recs));
                 } else {
                     out.insert(k.clone(), x.clone());
                 }
+            }
+            if cut_records {
+                out.insert("truncated".into(), Value::Bool(true));
             }
             Value::Object(out)
         }
@@ -165,6 +173,7 @@ fn finding_text(rule: &str) -> (&'static str, &'static str) {
         "boot.nondefault" => ("notice", "A boot option that Windows does not use by default (test signing) is on."),
         "driver.verifier-on" => ("notice", "Driver Verifier is checking one or more drivers."),
         "disk.errors" => ("warning", "The drive reported three or more retries in a week."),
+        "battery.worn" => ("notice", "The battery's full charge is under 70% of its design capacity."),
         "disk.health" => ("warning", "A drive reports a Warning or Unhealthy status, uncorrected errors, or 90% or more of its rated endurance used."),
         "boot.slower" => ("notice", "The last three Windows starts took at least half as long again, and 20 seconds more, than the earlier starts in the last 30 days."),
         "display.refresh-below-max" => ("notice", "A screen runs at a lower refresh rate than the highest one Windows lists for it at the same size."),
@@ -185,6 +194,11 @@ fn why_not_checked(state: Option<FactState>) -> &'static str {
 }
 
 /// Whether a fact may be sent: it was read and is not local-only. One rule for facts, timeline and references.
+/// A reference such as `wifi.disconnected@70` points at a record the model's copy no longer has.
+fn record_in_payload(e: &str) -> bool {
+    e.split_once('@').is_none_or(|(_, i)| i.split('-').next().and_then(|n| n.parse::<usize>().ok()).is_none_or(|n| n < MAX_AI_RECORDS))
+}
+
 fn sent(f: &Facts, id: &str) -> bool {
     f.get(id).is_some_and(|x| x.state.is_read() && x.privacy != Privacy::LocalOnly)
 }
@@ -200,7 +214,8 @@ fn timeline(f: &Facts) -> Vec<TimelineOut> {
     ];
     let mut rows: Vec<(Time, String, &'static str, &'static str, String)> = Vec::new();
     for (id, kind, what) in sources.into_iter().filter(|(id, _, _)| sent(f, id)) {
-        for r in f.records(id, WINDOW_DAYS) {
+        // Only records the model's copy of the fact still has, so every timeline entry points at something it can see.
+        for r in f.records(id, WINDOW_DAYS).into_iter().filter(|r| r.index < MAX_AI_RECORDS) {
             rows.push((r.at, fmt_time(r.at), kind, what, format!("{id}@{}", r.index)));
         }
     }
@@ -208,7 +223,7 @@ fn timeline(f: &Facts) -> Vec<TimelineOut> {
     let mut dev: Vec<&str> = f.ids().filter(|i| i.starts_with("dev.driver_installed#") && sent(f, i)).copied().collect();
     dev.sort();
     for id in dev {
-        for r in f.records(id, WINDOW_DAYS) {
+        for r in f.records(id, WINDOW_DAYS).into_iter().filter(|r| r.index < MAX_AI_RECORDS) {
             rows.push((r.at, fmt_time(r.at), "change", "Device driver installed", format!("{id}@{}", r.index)));
         }
     }
@@ -272,7 +287,7 @@ pub fn build_input(file: &FactFile, report: &Report, now: Time, catalog: &Catalo
         .map(|x| {
             let (severity, text) = finding_text(x.rule);
             // Evidence that points at a fact that is not sent would name something the model cannot see.
-            let evidence = x.evidence.iter().filter(|e| sent(&f, e.split('@').next().unwrap_or(e))).cloned().collect();
+            let evidence = x.evidence.iter().filter(|e| sent(&f, e.split('@').next().unwrap_or(e)) && record_in_payload(e)).cloned().collect();
             FindingOut { id: x.rule.to_string(), severity, text, evidence }
         })
         .collect();
@@ -341,6 +356,17 @@ mod allowlist_tests {
         assert_eq!(allowed_value("some.new.kind", &v)["records"][0]["data"], json!({}));
         // An object with no known keys sends nothing at all.
         assert_eq!(allowed_value("some.new.kind", &json!({"user": "x"})), json!({}));
+    }
+
+    #[test]
+    fn a_group_with_many_records_sends_only_the_newest_and_says_it_was_cut() {
+        let recs: Vec<Value> = (0..200).map(|i| json!({"at": format!("t{i}"), "eventId": 1, "data": {}})).collect();
+        let out = allowed_value("wifi.disconnected", &json!({"count": 200, "truncated": false, "records": recs}));
+        assert_eq!(out["records"].as_array().unwrap().len(), MAX_AI_RECORDS);
+        assert_eq!(out["records"][0]["at"], "t0", "newest first is kept");
+        assert_eq!(out["count"], 200);
+        assert_eq!(out["truncated"], true);
+        assert!(record_in_payload("wifi.disconnected@49") && !record_in_payload("wifi.disconnected@50") && record_in_payload("wifi.disconnected"));
     }
 
     #[test]
