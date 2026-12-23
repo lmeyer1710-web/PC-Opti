@@ -113,7 +113,7 @@ export function SettingsScreen() {
       <Stack gap="xs">
         <Title order={2}>This PC</Title>
         <Stack gap={0}>
-        <SettingRow label="Start with Windows" labelFor="startup">
+        <SettingRow label="Start with Windows" hint="Off by default. Adds one startup entry for you only; it is in the change log and in Task Manager too" labelFor="startup">
           <Switch id="startup" checked={s.startWithWindows} onChange={(e) => up({ startWithWindows: e.currentTarget.checked })} />
         </SettingRow>
         <Divider />
