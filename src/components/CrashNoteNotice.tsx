@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react"
-import { Alert, Button, Group, ScrollArea, Stack, Text } from "@mantine/core"
+import { Alert, Button, Code, Group, ScrollArea, Stack, Text } from "@mantine/core"
 import { api } from "@/lib/api"
 
 interface Props {
@@ -30,7 +30,7 @@ export function CrashNoteNotice({ note }: Props) {
         <Text size="sm">Lathe left a short note about it on this PC. Nothing was sent anywhere. Names and folders were removed, but read it before you share it.</Text>
         {open && (
           <ScrollArea.Autosize mah={200}>
-            <Text size="xs" ff="monospace" style={{ whiteSpace: "pre-wrap" }}>{text}</Text>
+            <Code block fz="xs">{text}</Code>
           </ScrollArea.Autosize>
         )}
         <Group gap="xs">
