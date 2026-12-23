@@ -11,6 +11,7 @@ pub mod availability;
 pub mod conflicts;
 pub mod driver_view;
 pub mod atomic;
+pub mod edid;
 pub mod disk_report;
 pub mod fast_startup;
 pub mod data_export;
