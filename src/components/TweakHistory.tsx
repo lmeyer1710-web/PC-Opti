@@ -27,7 +27,7 @@ export function TweakHistory({ changes, onUndo, name = tweakLabel, order = 2 }: 
       ) : (
         <Accordion variant="separated" multiple>
           {changes.map((c) => {
-            const key = `${c.tweakId}@${c.time}`
+            const key = `${c.tweakId}-${c.time}`.replace(/[^A-Za-z0-9_-]+/g, "-")
             const left = c.values.filter((v) => !v.undone)
             return (
               <Accordion.Item key={key} value={key}>
