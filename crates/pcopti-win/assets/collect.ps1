@@ -394,6 +394,42 @@ $Collectors['crash.events'] = {
   Add-EventGroup 'update.install_failed' 'System' 'Microsoft-Windows-WindowsUpdateClient' 20
 }
 
+$Collectors['errors.recurring'] = {
+  # Every Error-level event of the window in System and Application, counted by log, source and event id.
+  # Only counts, first and last time and the number of different days are kept; no message text and no data.
+  $src = 'event:System,Application/level=2'
+  try {
+    $groups = @{}; $read = 0; $truncated = $false; $last = $null
+    foreach ($log in 'System', 'Application') {
+      $xpath = "*[System[Level=2 and TimeCreated[@SystemTime>='$(Format-Utc $Since)']]]"
+      $n = 0
+      Read-Events $log $xpath $MaxCount $false | ForEach-Object {
+        $n++; $read++
+        $m = [regex]::Match($_.Xml, "<Provider Name=['""]([^'""]*)['""]")
+        if (-not $m.Success) { return }
+        $name = Limit-Text $m.Groups[1].Value
+        $key = "$log|$name|$($_.Id)"
+        $at = Format-Utc $_.At
+        if (-not $groups.ContainsKey($key)) {
+          $groups[$key] = @{ log = $log; source = $name; eventId = $_.Id; count = 0; days = (New-Object 'System.Collections.Generic.HashSet[string]'); first = $at; last = $at }
+        }
+        $g = $groups[$key]
+        $g.count++
+        [void]$g.days.Add($at.Substring(0, 10))
+        # Newest first, so the first event seen is the latest and the one seen now is the earliest so far.
+        $g.first = $at
+        if ($null -eq $last -or $at -gt $last) { $last = $at }
+      }
+      if ($n -ge $MaxCount) { $truncated = $true }
+    }
+    $top = @($groups.Values | Sort-Object { $_.count } -Descending | Select-Object -First 200 | ForEach-Object {
+      [ordered]@{ log = $_.log; source = $_.source; eventId = $_.eventId; count = $_.count; days = $_.days.Count; first = $_.first; last = $_.last }
+    })
+    $value = [ordered]@{ read = $read; truncated = $truncated; groups = $top }
+    Add-Fact 'errors.recurring' $value 'ok' $src 'local_only' $last
+  } catch { Add-Fact 'errors.recurring' $null (Get-FailState $_) $src 'local_only' }
+}
+
 $Collectors['crash.files'] = {
   # The start of a 64-bit dump (DUMP_HEADER64): "PAGEDU64", stop code at 0x38, four parameters from
   # 0x40, crash time at 0xFA8 and uptime at 0x1030, both in units of 100 nanoseconds.
@@ -807,6 +843,7 @@ $Owns = @{
   'system' = @('sys.*')
   'logs' = @('log.oldest#*')
   'crash.events' = @('crash.unclean_restart', 'crash.bugcheck', 'crash.suspected_driver', 'crash.dump_problem', 'hw.thermal_shutdown', 'crash.unexpected_shutdown', 'crash.planned_shutdown', 'crash.dump_setup_failed', 'crash.dump_write_failed', 'hw.whea#*', 'gpu.timeout', 'gpu.driver_event#*', 'app.crash', 'app.hang', 'disk.event#*', 'update.install_failed')
+  'errors.recurring' = @('errors.recurring')
   'crash.files' = @('crash.dump_count', 'crash.dump#*', 'crash.full_dump_present', 'gpu.live_report_count')
   'crash.config' = @('crash.config.*', 'gpu.config.*', 'driver.verifier.drivers')
   'battery' = @('battery.*')

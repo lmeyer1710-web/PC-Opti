@@ -796,6 +796,7 @@ pub fn run() {
             scan::scan_undo_fix,
             scan::scan_left_alone,
             scan::get_boot_history,
+            scan::get_error_digest,
             fan_status,
             fan_setup,
             fan_start_test,
