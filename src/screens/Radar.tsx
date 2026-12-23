@@ -83,7 +83,7 @@ export function Radar() {
             <Slider
               min={1} max={5} step={1} value={sens} onChange={setSens} onChangeEnd={(v) => { void radarApi.setSensitivity(v) }}
               marks={[{ value: 1, label: "Low" }, { value: 3, label: "Medium" }, { value: 5, label: "High" }]}
-              label={null} aria-label="Sensitivity" mb="md" disabled={snap.status !== "ok"}
+              label={null} thumbLabel="Sensitivity" mb="md" disabled={snap.status !== "ok"}
             />
           </Stack>
         </Stack>
