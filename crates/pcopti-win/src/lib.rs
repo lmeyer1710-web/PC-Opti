@@ -17,6 +17,7 @@ pub mod gpu_pref;
 pub mod health;
 pub mod known_list;
 pub mod launch;
+pub mod netprobe;
 pub mod diskfree;
 pub mod drivekind;
 pub mod monitors;

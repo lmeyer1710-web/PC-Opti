@@ -8,6 +8,7 @@ mod bench;
 mod game_tools;
 mod history;
 mod monitors;
+mod netlog;
 mod saves;
 mod tray;
 mod scan;
@@ -1095,6 +1096,7 @@ pub fn run() {
             monitors::get_monitors,
             wake::get_wake_report,
             drivelat::drivelat_status, drivelat::drivelat_set_enabled, drivelat::drivelat_view, drivelat::drivelat_clear,
+            netlog::netlog_status, netlog::netlog_set_enabled, netlog::netlog_summary, netlog::netlog_clear,
             scan::get_error_digest,
             fan_status,
             fan_setup,
