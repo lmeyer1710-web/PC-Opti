@@ -37,9 +37,9 @@ pub fn parse_lastwake(text: &str) -> Vec<WakeSource> {
     let mut name: Option<String> = None;
     let mut instance: Option<String> = None;
     let flush = |kind: &mut Option<String>,
-                     name: &mut Option<String>,
-                     instance: &mut Option<String>,
-                     out: &mut Vec<WakeSource>| {
+                 name: &mut Option<String>,
+                 instance: &mut Option<String>,
+                 out: &mut Vec<WakeSource>| {
         if let Some(k) = kind.take() {
             let n = name
                 .take()
@@ -137,9 +137,20 @@ pub fn parse_requests(text: &str) -> Vec<Request> {
     out
 }
 
+/// Whether any word is in the text. Short words must match a whole word, so "hid" doesn't match "hidden".
 fn mentions(s: &str, words: &[&str]) -> bool {
     let l = s.to_ascii_lowercase();
-    words.iter().any(|w| l.contains(w))
+    let tokens: Vec<&str> = l
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|t| !t.is_empty())
+        .collect();
+    words.iter().any(|w| {
+        if w.len() <= 4 {
+            tokens.contains(w)
+        } else {
+            l.contains(w)
+        }
+    })
 }
 
 /// Plain-words points from the evidence. Each is a guess for the user to check, not a diagnosis.
@@ -155,7 +166,7 @@ pub fn explain(
         if mentions(&s.kind, &["power button", "fixed feature"])
             || mentions(n, &["power button", "sleep button"])
         {
-            out.push(format!("The last wake came from a button ({}). Someone, or something pressing it, woke the PC.", n));
+            out.push(format!("Possibly: the last wake came from a button ({}). Someone, or something pressing it, woke the PC.", n));
         } else if mentions(
             n,
             &[
@@ -168,11 +179,11 @@ pub fn explain(
                 "intel(r) ethernet",
             ],
         ) {
-            out.push(format!("The last wake came from the network adapter ({}). A network message can wake it when \"Wake on LAN\" or \"Allow this device to wake the computer\" is on: turn that off for the adapter in Device Manager, Power Management, if you don't use it.", n));
+            out.push(format!("Possibly: the last wake came from the network adapter ({}). A network message can wake it when \"Wake on LAN\" or \"Allow this device to wake the computer\" is on: turn that off for the adapter in Device Manager, Power Management, if you don't use it.", n));
         } else if mentions(n, &["mouse", "keyboard", "hid", "usb"]) {
-            out.push(format!("The last wake came from an input device ({}). A bumped mouse or a keyboard can wake the PC; \"Allow this device to wake the computer\" in Device Manager controls it.", n));
+            out.push(format!("Possibly: the last wake came from an input device ({}). A bumped mouse or a keyboard can wake the PC; \"Allow this device to wake the computer\" in Device Manager controls it.", n));
         } else if mentions(&s.kind, &["timer"]) {
-            out.push(format!("The last wake was a scheduled timer ({}). See the wake timers below for what set it.", n));
+            out.push(format!("Possibly: the last wake was a scheduled timer ({}). See the wake timers below for what set it.", n));
         } else {
             out.push(format!(
                 "The last wake came from: {} ({}). powercfg doesn't say more than that.",
@@ -274,6 +285,37 @@ mod tests {
     fn explains_a_network_wake_and_names_the_setting_to_look_at() {
         let e = explain(&parse_lastwake(LASTWAKE), &[], &[], &[]);
         assert!(e[0].contains("network adapter") && e[0].contains("Device Manager"));
+    }
+
+    #[test]
+    fn short_words_match_whole_words_only() {
+        // "hidden" is not "hid", and "usbhub" is not "usb".
+        let e = explain(
+            &[WakeSource {
+                kind: "Device".into(),
+                name: "Hidden Service Host".into(),
+            }],
+            &[],
+            &[],
+            &[],
+        );
+        assert!(e[0].contains("doesn't say more"), "{e:?}");
+        let e = explain(
+            &[WakeSource {
+                kind: "Device".into(),
+                name: "USB Input Device".into(),
+            }],
+            &[],
+            &[],
+            &[],
+        );
+        assert!(e[0].contains("input device"), "{e:?}");
+    }
+
+    #[test]
+    fn guesses_are_worded_as_guesses() {
+        let e = explain(&parse_lastwake(LASTWAKE), &[], &[], &[]);
+        assert!(e[0].starts_with("Possibly"), "{e:?}");
     }
 
     #[test]
