@@ -3,3 +3,6 @@ body { font-variant-numeric: tabular-nums; }
 
 /* The mouse test box: crosshair, and no touch scrolling so the pointer events keep coming. */
 .mouse-pad { cursor: crosshair; touch-action: none; place-items: center; }
+.pacing-stage { height: 220px; overflow: hidden; background: #101010; }
+.pacing-stage:fullscreen { height: 100vh; border: 0; border-radius: 0; }
+.pacing-canvas { display: block; width: 100%; height: 100%; }
