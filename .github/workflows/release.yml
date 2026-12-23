@@ -7,40 +7,100 @@ on:
     types: [published]
   workflow_dispatch:
 
+# Least privilege: contents to attach files, id-token and attestations to sign build provenance.
 permissions:
   contents: write
+  id-token: write
+  attestations: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   windows:
     runs-on: windows-latest
+    timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
           cache: npm
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: swatinem/rust-cache@v2
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
+      - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: src-tauri -> target
       - run: npm ci
-      - uses: tauri-apps/tauri-action@v0
+      - uses: tauri-apps/tauri-action@84b9d35b5fc46c1e45415bdb6144030364f7ebc5 # v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           tagName: ${{ github.ref_type == 'tag' && github.ref_name || 'v__VERSION__' }}
           releaseName: Lathe v__VERSION__ (preview)
           releaseBody: |
-            **Lathe v0.8.5 (preview)**
+            **Lathe v0.9.5 (preview)**
 
-            This release is all about motion, plus a Wi-Fi radar.
+            More on screen, and a lot of new tests that keep the wording and the facts honest. Still a preview, and most of it has not run on a real PC yet.
 
-            - **Page transitions and lists:** screens fade in, and the first rows of Health check and Restore & log slide in one after another.
-            - **Numbers count up:** the Overview score and the Benchmarks results count up once when you open the screen.
-            - **Feedback you can see:** applied tweaks pop a check mark, the scan shows a live dots loader on the step that is running, "Done" pops when it finishes, and the Lathe wordmark fades in at launch.
-            - **Wi-Fi radar (preview):** a new Radar screen watches how the signal of the networks your PC can already see changes, and shows when something moves near your PC. It runs only on your PC, never reads or sends network names, and needs no admin rights. Windows may ask for the location permission; if it is blocked the screen says so instead of guessing. It senses movement near the PC, not who it is.
-            - **You stay in control:** all of it turns off with the animations switch in Settings, and automatically when Windows asks for reduced motion. Nothing animates while the app is idle.
+            - **On screen:** a Monitors screen that lists what each monitor says it can do next to what Windows runs, a "This was wrong" button on a finding and a list of what you reported, a pending-restart notice, crash explainer cards in the scan results, and a Health check section called "More about this PC" with read-only facts.
+            - **Restore point before changes:** the setting is saved and followed.
+            - **Safer data:** every data file carries a version, Lathe refuses a newer file and never overwrites it, a scan can be cancelled, and programs are sent to the AI as file names only.
+            - **New check:** Windows Security skipping game folders. It appears only when the scan ran with admin rights.
+            - **Under the hood, no screen of their own yet:** advice with Microsoft sources for every rule, labels for partial scan results, benchmark results that record power and load and say "conditions differed" (benchmarks still can't record frame rates), the change log grouped by action with undo records, the device inventory and tweak history layouts, and the stale known-issue report script.
+            - **Tests:** an accessibility check over every screen, a rule coverage runner over the fixtures, key rules pinned at their thresholds, and checks that every collected fact is judged or listed and documented.
+            - **Block City:** textures, procedural districts and a day and night sky, and the art models in the game. It is a test toy, not a benchmark.
+            - **Release and CI:** a CycloneDX bill of materials is published with the release, and CI skips jobs a change cannot affect.
 
-            The scan is still a preview: it only reports problems and applies no fixes. The installer and installed folder keep the PC-Opti name for now. Installed 0.6.x to 0.8.0 can't update themselves, so install this version by hand. The installer isn't code-signed yet, so Windows SmartScreen will say "Windows protected your PC": click **More info, then Run anyway**. Automatic update install stays off by default.
+            Still a preview: the installer isn't code-signed, so Windows SmartScreen will say "Windows protected your PC" (click **More info**, then **Run anyway**). Benchmarks still can't record frame rates, and most tweaks are advice only. Automatic update install stays off by default. Check the log and use Undo or a restore point if anything looks wrong.
           releaseDraft: false
           prerelease: true
+      # Provenance: GitHub signs a statement that these exact files were built by this workflow from this commit.
+      # Verify with: gh attestation verify <file> --repo lmeyer1710-web/PC-Opti
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
+        with:
+          subject-path: |
+            src-tauri/target/release/bundle/nsis/*-setup.exe
+            src-tauri/target/release/bundle/msi/*.msi
+      - name: Publish SHA256SUMS.txt next to the installers
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $files = Get-ChildItem src-tauri/target/release/bundle/nsis/*-setup.exe, src-tauri/target/release/bundle/msi/*.msi
+          $files | ForEach-Object { "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower())  $($_.Name)" } | Set-Content -Encoding ascii SHA256SUMS.txt
+          Get-Content SHA256SUMS.txt
+          $tag = "${{ github.ref_type == 'tag' && github.ref_name || '' }}"
+          if (-not $tag) { $tag = gh release list --repo $env:GITHUB_REPOSITORY --limit 1 --json tagName --jq '.[0].tagName' }
+          gh release upload $tag SHA256SUMS.txt --clobber --repo $env:GITHUB_REPOSITORY
+      # Signed updates: when the LATHE_SIGNING_KEY repository secret exists, sign each installer and attach <installer>.sig.
+      # Without the secret this step does nothing, so releases keep working until the key is set up (docs/signed-updates.md).
+      - name: Sign installers for the updater
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          LATHE_SIGNING_KEY: ${{ secrets.LATHE_SIGNING_KEY }}
+        run: |
+          if (-not $env:LATHE_SIGNING_KEY) { Write-Host 'LATHE_SIGNING_KEY not set: skipping update signatures.'; exit 0 }
+          $tag = "${{ github.ref_type == 'tag' && github.ref_name || '' }}"
+          if (-not $tag) { $tag = gh release list --repo $env:GITHUB_REPOSITORY --limit 1 --json tagName --jq '.[0].tagName' }
+          $files = Get-ChildItem src-tauri/target/release/bundle/nsis/*-setup.exe, src-tauri/target/release/bundle/msi/*.msi
+          foreach ($f in $files) {
+            $sig = "$($f.FullName).sig"
+            cargo run --release -p pcopti-core --example sign_update -- sign ignored-key-file $tag $f.FullName $sig
+            if ($LASTEXITCODE -ne 0) { throw "signing $($f.Name) failed" }
+            gh release upload $tag $sig --clobber --repo $env:GITHUB_REPOSITORY
+          }
+      # SBOM: every Rust crate and npm package that went into this build, as CycloneDX JSON next to the installers.
+      - name: Publish the software bill of materials
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = "${{ github.ref_type == 'tag' && github.ref_name || '' }}"
+          if (-not $tag) { $tag = gh release list --repo $env:GITHUB_REPOSITORY --limit 1 --json tagName --jq '.[0].tagName' }
+          ./scripts/make-sbom.ps1 -Version ($tag -replace '^v', '') -Out lathe-sbom.cdx.json
+          gh release upload $tag lathe-sbom.cdx.json --clobber --repo $env:GITHUB_REPOSITORY

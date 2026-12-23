@@ -1,8 +1,10 @@
+import { setTempUnit, type TempUnit } from "@/lib/units"
 import { useEffect, useRef, useState } from "react"
 import { Button, Divider, Group, List, Modal, NativeSelect, NumberInput, PasswordInput, SegmentedControl, Stack, Switch, Text, Title } from "@mantine/core"
+import { DataExportDialog } from "@/components/DataExportDialog"
 import { PageHeader } from "@/components/PageHeader"
 import { SettingRow } from "@/components/SettingRow"
-import { api, type Settings, type UpdateStatus } from "@/lib/api"
+import { api, isTauri, type SelfCost, type Settings, type UpdateStatus } from "@/lib/api"
 import { getMotionSetting, setMotionSetting } from "@/lib/motion"
 import { notifications } from "@mantine/notifications"
 import { LEVEL_HINT, type AutoFixLevel } from "@/lib/scan"
@@ -12,6 +14,7 @@ export function SettingsScreen() {
   const [s, setS] = useState<Settings | null>(null)
   const timer = useRef<number | undefined>(undefined)
   const [u, setU] = useState<UpdateStatus | null>(null)
+  const [exportOpen, setExportOpen] = useState(false)
   const [checking, setChecking] = useState(false)
   const [motionOn, setMotionOn] = useState(getMotionSetting)
   const [level, setLevel] = useState<AutoFixLevel | null>(null)
@@ -19,6 +22,14 @@ export function SettingsScreen() {
   const [keySaved, setKeySaved] = useState<boolean | null>(null)
   const [keyDraft, setKeyDraft] = useState("")
   const [keyError, setKeyError] = useState<string | null>(null)
+  const [cost, setCost] = useState<SelfCost | null>(null)
+  // Lathe's own cost, looked at every 5 s while this screen is open and visible, and not at all otherwise.
+  useEffect(() => {
+    const look = () => { if (!document.hidden) api.getSelfCost().then(setCost, () => setCost(null)) }
+    look()
+    const t = window.setInterval(look, 5000)
+    return () => window.clearInterval(t)
+  }, [])
   useEffect(() => {
     api.getSettings().then(setS); api.getUpdateStatus().then(setU)
     api.getScanLevel().then(setLevel, () => setLevel("ask"))
@@ -102,7 +113,7 @@ export function SettingsScreen() {
       <Stack gap="xs">
         <Title order={2}>This PC</Title>
         <Stack gap={0}>
-        <SettingRow label="Start with Windows" labelFor="startup">
+        <SettingRow label="Start with Windows" hint="Off by default. Adds one startup entry for you only; it is in the change log and in Task Manager too" labelFor="startup">
           <Switch id="startup" checked={s.startWithWindows} onChange={(e) => up({ startWithWindows: e.currentTarget.checked })} />
         </SettingRow>
         <Divider />
@@ -114,18 +125,35 @@ export function SettingsScreen() {
           <Switch id="motion" checked={motionOn} onChange={(e) => { setMotionOn(e.currentTarget.checked); setMotionSetting(e.currentTarget.checked) }} />
         </SettingRow>
         <Divider />
-        <SettingRow label="Temperature unit">
-          <SegmentedControl size="xs" aria-label="Temperature unit" value={s.tempUnit} onChange={(v) => up({ tempUnit: v as Settings["tempUnit"] })} data={[{ value: "C", label: "°C" }, { value: "F", label: "°F" }]} />
+        <SettingRow label="Temperature unit" hint="Applies to Overview. The fan screen stays in °C, because its targets are set in °C.">
+          <SegmentedControl size="xs" aria-label="Temperature unit" value={s.tempUnit} onChange={(v) => { setTempUnit(v as TempUnit); up({ tempUnit: v as Settings["tempUnit"] }) }} data={[{ value: "C", label: "°C" }, { value: "F", label: "°F" }]} />
         </SettingRow>
         <Divider />
         <SettingRow label="Sensor refresh" labelFor="refresh">
           <NumberInput id="refresh" w={120} suffix=" ms" min={250} max={5000} step={250} value={s.refreshMs} onChange={(v) => up({ refreshMs: Number(v) || 1000 })} />
         </SettingRow>
+        <Divider />
+        <SettingRow label="What Lathe uses" hint={cost ? `${cost.sample ? "Sample, not measured. " : ""}Lathe and its web view, ${cost.processes} processes. Memory is an upper estimate, because the web view's processes share some of it. Budget while idle: ${cost.memoryBudgetMb} MB and ${cost.cpuBudgetPercent}% of one core.` : "Not available"}>
+          {cost && (
+            <Text size="sm" ff="monospace" c={cost.overBudget ? "red" : undefined}>
+              {cost.memoryMb} MB · {cost.cpuPercent === null ? "measuring" : `${cost.cpuPercent.toFixed(1)}% CPU`}
+            </Text>
+          )}
+        </SettingRow>
+        {isTauri() && (
+          <>
+            <Divider />
+            <SettingRow label="Your data" hint="Your scan history and the last scan's findings as a file you can keep. You read it first; nothing is sent.">
+              <Button variant="default" size="xs" onClick={() => setExportOpen(true)}>Export your data</Button>
+            </SettingRow>
+          </>
+        )}
         </Stack>
       </Stack>
       <Modal opened={!!left} onClose={() => setLeft(null)} title={<Text fw={600}>Settings Lathe leaves alone</Text>}>
         {left?.length ? <List size="sm" spacing="xs">{left.map((l) => <List.Item key={l.id}>{l.title}</List.Item>)}</List> : <Text size="sm" c="dimmed">Nothing yet. A fix you undo is added here, and Lathe will not apply it by itself again.</Text>}
       </Modal>
+      <DataExportDialog opened={exportOpen} onClose={() => setExportOpen(false)} getText={api.dataExportText} onSave={api.dataExportSave} />
     </Stack>
   )
 }

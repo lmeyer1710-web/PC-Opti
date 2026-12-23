@@ -4,21 +4,41 @@ name: Windows installer
 # Windows machine and checks the installed app starts and stays running. The installers
 # are kept as workflow artifacts, so a build can be checked before a release is published.
 on:
+  # Branches get their run from the pull request. A push trigger on every branch ran each push twice (once as
+  # "push", once as "pull_request"), which doubled the load on the runners.
   push:
+    branches: [main, 'release/**']
+    paths-ignore: &docs ['**.md', 'docs/**', 'packaging/**', 'LICENSE', 'screenshots/**']
+  # Draft PRs skip the installer build; it runs when a PR is marked ready for review, or when the PR carries the
+  # "installer" label, and always on main and release branches.
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, labeled]
+    paths-ignore: *docs
+
+permissions:
+  contents: read
+
+concurrency:
+  # Pull requests replace their own running build; a push to main or a release branch is never cancelled.
+  group: installer-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build-and-smoke-test:
+    if: (github.event_name != 'pull_request' || github.event.pull_request.draft == false || contains(github.event.pull_request.labels.*.name, 'installer')) && !(github.event.action == 'labeled' && github.event.label.name != 'installer')
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
           cache: npm
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: swatinem/rust-cache@v2
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
+          toolchain: stable
+      - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
           workspaces: src-tauri -> target
       - run: npm ci
       - name: Build installers
@@ -30,16 +50,131 @@ jobs:
           if (-not $setup) { throw "No setup .exe was built" }
           Write-Host "Installer: $($setup.Name) ($([math]::Round($setup.Length / 1MB, 1)) MB)"
           Start-Process $setup.FullName -ArgumentList "/S" -Wait
-          $app = Get-ChildItem "$env:LOCALAPPDATA\PC-Opti", "$env:ProgramFiles\PC-Opti" -Filter *.exe -ErrorAction SilentlyContinue |
+          $app = Get-ChildItem "$env:LOCALAPPDATA\Lathe", "$env:LOCALAPPDATA\PC-Opti", "$env:ProgramFiles\PC-Opti" -Filter *.exe -ErrorAction SilentlyContinue |
             Where-Object { $_.Name -notmatch 'uninstall' } | Select-Object -First 1
           if (-not $app) { throw "Installed app .exe not found" }
           Write-Host "Installed: $($app.FullName)"
+          $paintFile = Join-Path $env:RUNNER_TEMP 'lathe-first-paint.txt'
+          Remove-Item $paintFile -ErrorAction SilentlyContinue
+          $env:LATHE_STARTUP_REPORT = $paintFile
           $p = Start-Process $app.FullName -PassThru
-          Start-Sleep -Seconds 20
+          # Startup: how long until the window exists and until the web view has started. Reported, not enforced:
+          # the first runs set the baseline.
+          $clock = [Diagnostics.Stopwatch]::StartNew()
+          $windowMs = $null; $viewMs = $null; $paintMs = $null
+          while ($clock.Elapsed.TotalSeconds -lt 20) {
+            $p.Refresh()
+            if ($null -eq $windowMs -and $p.MainWindowHandle -ne 0) { $windowMs = [int]$clock.ElapsedMilliseconds }
+            if ($null -eq $viewMs -and (Get-CimInstance Win32_Process -Filter "ParentProcessId=$($p.Id)" | Where-Object { $_.Name -eq 'msedgewebview2.exe' })) { $viewMs = [int]$clock.ElapsedMilliseconds }
+            if ($null -eq $paintMs -and (Test-Path $paintFile)) { $paintMs = [int]$clock.ElapsedMilliseconds }
+            if ($null -ne $windowMs -and $null -ne $viewMs -and $null -ne $paintMs) { break }
+            Start-Sleep -Milliseconds 250
+          }
+          $startup = "Startup: window after $(if ($null -ne $windowMs) { "$windowMs ms" } else { 'not seen in 20 s' }), web view process after $(if ($null -ne $viewMs) { "$viewMs ms" } else { 'not seen in 20 s' }), first paint after $(if ($null -ne $paintMs) { "$paintMs ms" } else { 'not seen in 20 s' })"
+          Write-Host $startup
+          Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value "### Lathe startup`n$startup"
+          if ($clock.Elapsed.TotalSeconds -lt 20) { Start-Sleep -Seconds (20 - [int]$clock.Elapsed.TotalSeconds) }
           if ($p.HasExited) { throw "App exited early with code $($p.ExitCode)" }
           Write-Host "App still running after 20 seconds (pid $($p.Id))"
+          # Idle cost: the app and its web view, measured while it sits on the Overview screen.
+          & "$env:GITHUB_WORKSPACE\scripts\idle-cost.ps1" -RootPid $p.Id
           Stop-Process -Id $p.Id -Force
-      - uses: actions/upload-artifact@v4
+          # Second launch, to tell a cold first start (new web view profile, first-run work) from a warm one.
+          Start-Sleep -Seconds 3
+          Remove-Item $paintFile -ErrorAction SilentlyContinue
+          $p2 = Start-Process $app.FullName -PassThru
+          $clock2 = [Diagnostics.Stopwatch]::StartNew()
+          $paint2 = $null
+          while ($clock2.Elapsed.TotalSeconds -lt 20 -and $null -eq $paint2) {
+            if (Test-Path $paintFile) { $paint2 = [int]$clock2.ElapsedMilliseconds } else { Start-Sleep -Milliseconds 250 }
+          }
+          $warm = "Second launch: first paint after $(if ($null -ne $paint2) { "$paint2 ms" } else { 'not seen in 20 s' })"
+          Write-Host $warm
+          Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value $warm
+          Stop-Process -Id $p2.Id -Force -ErrorAction SilentlyContinue
+      - name: SBOM script produces a valid bill of materials
+        shell: pwsh
+        run: |
+          ./scripts/make-sbom.ps1 -Version 0.0.0 -Out "$env:RUNNER_TEMP\sbom.json"
+          $b = Get-Content "$env:RUNNER_TEMP\sbom.json" -Raw | ConvertFrom-Json
+          if ($b.bomFormat -ne 'CycloneDX' -or $b.components.Count -lt 100) { throw "SBOM looks wrong: $($b.components.Count) components" }
+          if (-not ($b.components | Where-Object { $_.purl -like 'pkg:cargo/serde@*' })) { throw 'serde missing from the SBOM' }
+          if (-not ($b.components | Where-Object { $_.purl -like 'pkg:npm/react@*' })) { throw 'react missing from the SBOM' }
+      - name: Uninstall leaves nothing behind
+        shell: pwsh
+        run: |
+          $dir = @('Lathe', 'PC-Opti') | ForEach-Object { Join-Path $env:LOCALAPPDATA $_ } | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $dir) { throw 'no install folder found' }
+          $un = Get-ChildItem $dir -Filter 'uninstall*.exe' -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $un) { throw "uninstaller not found in $dir" }
+          Start-Process $un.FullName -ArgumentList '/S' -Wait
+          Start-Sleep -Seconds 5   # NSIS copies itself to temp and returns early
+          if (Get-ChildItem $dir -Recurse -ErrorAction SilentlyContinue | Where-Object { -not $_.PSIsContainer }) {
+            Get-ChildItem $dir -Recurse | Out-String | Write-Host
+            throw "files left behind in $dir"
+          }
+          # Beyond the install folder: the registry entry, the fan task, shared folders and shortcuts must be gone too.
+          $left = @()
+          $left += Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall' -ErrorAction SilentlyContinue | Get-ItemProperty | Where-Object { $_.DisplayName -match 'PC-Opti|Lathe' } | ForEach-Object { "uninstall entry $($_.PSChildName)" }
+          if (Get-ScheduledTask -TaskName 'PCOpti Fan Control' -ErrorAction SilentlyContinue) { $left += 'scheduled task PCOpti Fan Control' }
+          # The app may keep its own data under ProgramData\PC-Opti (kept on purpose); the fan files and the app's own
+          # folders under Program Files must be gone.
+          foreach ($d in (Join-Path $env:ProgramFiles 'PC-Opti'), (Join-Path $env:ProgramFiles 'Lathe'), (Join-Path $env:ProgramData 'PC-Opti\fans'), (Join-Path $env:ProgramData 'Lathe')) {
+            if (Test-Path $d) { $left += "folder $d" }
+          }
+          if (Test-Path (Join-Path $env:ProgramData 'PC-Opti')) {
+            Write-Host 'kept (informational): ProgramData\PC-Opti contains:'
+            Get-ChildItem (Join-Path $env:ProgramData 'PC-Opti') -Recurse -Force | ForEach-Object { Write-Host "  $($_.FullName)" }
+          }
+          $start = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs'
+          $left += Get-ChildItem $start -Recurse -Filter '*.lnk' -ErrorAction SilentlyContinue | Where-Object { $_.BaseName -match 'PC-Opti|Lathe' } | ForEach-Object { "shortcut $($_.FullName)" }
+          if ($left) { $left | ForEach-Object { Write-Host "left behind: $_" }; throw 'the uninstaller left things behind' }
+          Write-Host "Uninstalled cleanly"
+      - name: Upgrade over the previous release keeps working
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          # Install the newest published release, then the freshly built installer over it the way the updater does (/S /UPDATE).
+          $tag = gh release list --repo $env:GITHUB_REPOSITORY --limit 1 --json tagName --jq '.[0].tagName'
+          if (-not $tag) { Write-Host "No published release to upgrade from; skipping"; exit 0 }
+          New-Item -ItemType Directory -Force old | Out-Null
+          gh release download $tag --repo $env:GITHUB_REPOSITORY --pattern '*-setup.exe' --dir old
+          $old = Get-ChildItem old/*-setup.exe | Select-Object -First 1
+          if (-not $old) { Write-Host "Release $tag has no setup .exe; skipping"; exit 0 }
+          Write-Host "Old: $($old.Name)"
+          Start-Process $old.FullName -ArgumentList '/S' -Wait
+          Write-Host '--- uninstall entries after the old install:'
+          Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall' | Get-ItemProperty | Where-Object { $_.DisplayName -match 'PC-Opti|Lathe' } | Select-Object PSChildName, DisplayName, InstallLocation, UninstallString | Format-List | Out-String | Write-Host
+          $new = Get-ChildItem src-tauri/target/release/bundle/nsis/*-setup.exe | Select-Object -First 1
+          Start-Process $new.FullName -ArgumentList '/S','/UPDATE' -Wait
+          # The rename: after the upgrade there must be exactly one install folder (the pre-install hook removes the old PC-Opti copy).
+          Write-Host '--- uninstall entries after the upgrade:'
+          Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall' | Get-ItemProperty | Where-Object { $_.DisplayName -match 'PC-Opti|Lathe' } | Select-Object PSChildName, DisplayName, InstallLocation | Format-List | Out-String | Write-Host
+          $dirs = @('Lathe', 'PC-Opti') | ForEach-Object { Join-Path $env:LOCALAPPDATA $_ } | Where-Object { Get-ChildItem $_ -Recurse -File -ErrorAction SilentlyContinue }
+          Write-Host "Install folders with files: $($dirs -join ', ')"
+          if (@($dirs).Count -ne 1) { throw "expected exactly one install folder after the upgrade, found $(@($dirs).Count)" }
+          $installDir = @($dirs)[0]
+          $app = Get-ChildItem $installDir -Filter *.exe | Where-Object { $_.Name -notmatch 'uninstall' } | Select-Object -First 1
+          if (-not $app) { throw "app missing after upgrade" }
+          $p = Start-Process $app.FullName -PassThru
+          Start-Sleep -Seconds 15
+          if ($p.HasExited) { throw "app exited after upgrade with code $($p.ExitCode)" }
+          Stop-Process -Id $p.Id -Force
+          Write-Host "Upgrade from $tag works"
+          $un = Get-ChildItem $installDir -Filter 'uninstall*.exe' -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($un) { Start-Process $un.FullName -ArgumentList '/S' -Wait }
+      - name: MSI installs and uninstalls silently
+        shell: pwsh
+        run: |
+          $msi = Get-ChildItem src-tauri/target/release/bundle/msi/*.msi | Select-Object -First 1
+          if (-not $msi) { throw "No .msi was built" }
+          $i = Start-Process msiexec.exe -ArgumentList '/i', "`"$($msi.FullName)`"", '/qn', '/norestart', '/l*v', "$env:RUNNER_TEMP\msi-install.log" -Wait -PassThru
+          if ($i.ExitCode -notin 0, 3010) { Get-Content "$env:RUNNER_TEMP\msi-install.log" -Tail 40; throw "msi install exit $($i.ExitCode)" }
+          $u = Start-Process msiexec.exe -ArgumentList '/x', "`"$($msi.FullName)`"", '/qn', '/norestart', '/l*v', "$env:RUNNER_TEMP\msi-uninstall.log" -Wait -PassThru
+          if ($u.ExitCode -notin 0, 3010) { Get-Content "$env:RUNNER_TEMP\msi-uninstall.log" -Tail 40; throw "msi uninstall exit $($u.ExitCode)" }
+          Write-Host "MSI install and uninstall OK"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: PC-Opti-installers
           path: |
