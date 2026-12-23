@@ -118,6 +118,13 @@ check((await page.locator(".mantine-Button-root:not([data-variant])").count()) =
 await page.getByLabel("Discord starts with Windows").click()
 await page.getByText("Switch off Discord at startup").waitFor()
 check((await page.locator("[role=dialog] .mantine-Button-root:not([data-variant])").count()) === 1, "startup dialog: one primary button")
+// PC speed test: one primary button (Run test).
+await page.keyboard.press("Escape")
+await page.goto(`${base}/#/benchmarks`)
+await page.waitForTimeout(600)
+await page.getByText("PC speed", { exact: true }).click()
+await page.getByText("Processor, one core", { exact: true }).waitFor()
+check((await page.locator("main .mantine-Button-root:not([data-variant])").count()) === 1, "pc speed: one primary button")
 await browser.close()
 console.log(failed ? `${failed} check(s) failed` : "All checks passed")
 process.exit(failed ? 1 : 0)
