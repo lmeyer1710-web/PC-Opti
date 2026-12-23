@@ -108,6 +108,13 @@ await page.getByRole("button", { name: /Apply \d+ selected/ }).click()
 await page.waitForTimeout(400)
 check(await page.getByLabel("Create restore point first").isChecked(), "dialog: 'Create restore point first' is checked by default")
 check((await page.locator("[role=dialog] .mantine-Button-root:not([data-variant])").count()) === 1, "dialog: one primary button")
+// Drive latency: no primary button, and the clear dialog has one.
+await page.keyboard.press("Escape")
+await page.goto(`${base}/#/benchmarks`)
+await page.waitForTimeout(600)
+await page.getByText("Drive latency", { exact: true }).click()
+await page.getByText("Slowest moments").waitFor()
+check((await page.locator(".mantine-Button-root:not([data-variant])").count()) === 0, "drive latency: no primary button")
 // PC speed test: one primary button (Run test).
 await page.keyboard.press("Escape")
 await page.goto(`${base}/#/benchmarks`)

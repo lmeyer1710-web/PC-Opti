@@ -11,6 +11,7 @@ import { sampleReset, sampleScans, sampleSinceFine, sampleTimeline, type ResetTw
 import { getAutoFixLevel, sampleReport, setAutoFixLevel, stepNames, type AutoFixLevel, type IgnoredFinding, type ReappearedFinding, type ScanFinding, type ScanOptions, type ScanReport, type Scenario } from "@/lib/scan"
 import { sampleBackups, sampleUpgrades, type GameUpgrade, type UpgradeBackup } from "@/lib/upgrades"
 import { scenarioParam } from "@/lib/nav"
+import { sampleDriveLatency, sampleDriveStatus, type DriveLatencyStatus, type DriveLatencyView } from "@/lib/driveLatency"
 import { SPEED_LABEL, sampleSpeed, type SavedSpeed, type SpeedProgress } from "@/lib/pcSpeed"
 import type { PendingRestart } from "@/lib/restart"
 import { sampleGameSaves, sampleSaveStatus, sampleTools, type GameSaves, type GameTool, type SaveBackup, type SaveListStatus } from "@/lib/gameExtras"
@@ -263,6 +264,7 @@ const SAMPLE_SUPPORT_REPORT = [
 let upgradeState: GameUpgrade[] = structuredClone(sampleUpgrades)
 let backupState: UpgradeBackup[] = structuredClone(sampleBackups)
 
+let driveLatencyOn = true
 let speedState: SavedSpeed[] = structuredClone(sampleSpeed)
 let speedAbort = false
 let toolState: GameTool[] = structuredClone(sampleTools)
@@ -1042,6 +1044,15 @@ export const api = {
     emit("Game file restored")
   },
 
+  // Drive latency: off by default, numbers and times only, nothing leaves the PC. The browser shows labelled samples.
+  async getDriveLatencyStatus(): Promise<DriveLatencyStatus> { return isTauri() ? call<DriveLatencyStatus>("drivelat_status") : { ...sampleDriveStatus, enabled: driveLatencyOn } },
+  async setDriveLatency(enabled: boolean): Promise<DriveLatencyStatus> {
+    if (isTauri()) return call<DriveLatencyStatus>("drivelat_set_enabled", { enabled })
+    driveLatencyOn = enabled
+    return { enabled, problem: null }
+  },
+  async getDriveLatency(hours: number): Promise<DriveLatencyView[]> { return isTauri() ? call<DriveLatencyView[]>("drivelat_view", { hours }) : structuredClone(sampleDriveLatency) },
+  async clearDriveLatency(): Promise<void> { if (isTauri()) await call("drivelat_clear") },
   // PC speed test: real timings of the processor, memory and disk. The browser shows labelled samples and a pretend run.
   async getSpeedRuns(): Promise<SavedSpeed[]> { return isTauri() ? call<SavedSpeed[]>("bench_list") : structuredClone(speedState) },
   /** Runs a capture (about a minute). `onProgress` hears each stage; pass 0 is the warm-up that is thrown away. */
