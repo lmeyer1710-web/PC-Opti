@@ -27,6 +27,11 @@ pub fn environment(watcher_game_running: bool) -> Environment {
     env
 }
 
+/// Whether Windows is waiting for a restart, and why. Three registry reads; nothing is changed.
+pub fn pending_restart() -> pcopti_core::scan::apply::PendingRestart {
+    pcopti_core::scan::apply::pending_restart(&crate::winreg_impl::WinRegistry)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

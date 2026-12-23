@@ -41,18 +41,20 @@ jobs:
           tagName: ${{ github.ref_type == 'tag' && github.ref_name || 'v__VERSION__' }}
           releaseName: Lathe v__VERSION__ (preview)
           releaseBody: |
-            **Lathe v0.9.2 (preview)**
+            **Lathe v0.9.3 (preview)**
 
-            The product is now called Lathe in its installer and install folder, and the scan explains itself better. Still a preview, and most of it has not run on a real PC yet.
+            More checks, safer data handling and a few new screens. Still a preview, and most of it has not run on a real PC yet.
 
-            - **Renamed to Lathe:** the installer and a fresh install use the Lathe name. An upgrade runs the old uninstaller in update mode, so it no longer removes the fan task. This is covered by tests but has not been tried on a real PC, so install by hand and check that your fan control still works.
-            - **Show your work (no screen yet, the data is in the scan):** every finding lists the rule that fired, what triggered it and the facts it read. A check counts as passed only if a rule actually looked at it.
-            - **Ignore a finding (no screen yet):** give a reason and an optional date to look again; ignored findings stay listed and come back if they get worse.
-            - **Compare two saved scans (no screen yet):** see what is new, what is gone and what changed. Each tweak in the list shows whether it is available on your Windows version.
-            - **Support report (no screen yet):** preview a redacted report and save it, and group app crashes.
-            - **Network quality log and save backup:** the groundwork for telling router problems from internet problems, and for copy-only game-save backups (no screen yet).
-            - **More careful with your data:** a second allowlist trims what is sent to the AI, the AI step says plainly when it cannot be reached, and tests check that Lathe only connects to addresses on a fixed list and that update requests carry only a generic client name and version.
-            - **Better scan rules:** corrected hardware error counting, and French, Japanese and Russian Windows test files.
+            - **Games hub, Saves and Tools:** sections for game saves and for local tools you add per game. A tool path must now be a full path to an .exe on a drive; stream names like `C:\a.exe:x` and odd characters are refused. Tools on network drives are refused.
+            - **Support report preview:** a dialog that shows the redacted report before you save it.
+            - **Save the scan report and export your data:** Markdown or HTML for the report, JSON or CSV for your data.
+            - **What was sent to the AI:** a local log of what Lathe sent, with smaller payloads and limits on how much of the event log is read.
+            - **New checks, no screen of their own yet:** the page file and commit limit, restore point before changes, battery wear, drive latency counters, startup list and startup on/off with undo (core only), and boot history. They feed the scan and the data; do not look for buttons.
+            - **Mouse test:** a screen that reports your mouse's report rate, jitter and late reports.
+            - **Time budget for the scan:** the collector stops at a total time budget and says which facts were not measured.
+            - **Safer to install:** the PawnIO fan installer's signer is pinned, and every Lathe data file is written crash-safe.
+            - **Block City:** demolition mode for plank buildings, and a loading message. It is a test toy, not a benchmark.
+            - **Wording and tests:** banned-phrase tests for the text, tests for malformed input, redaction fuzz tests, and more fixture PCs.
 
             Still a preview: the installer isn't code-signed, so Windows SmartScreen will say "Windows protected your PC" (click **More info**, then **Run anyway**). Benchmarks still can't record frame rates, and most tweaks are advice only. Automatic update install stays off by default. Check the log and use Undo or a restore point if anything looks wrong.
           releaseDraft: false
@@ -76,3 +78,21 @@ jobs:
           $tag = "${{ github.ref_type == 'tag' && github.ref_name || '' }}"
           if (-not $tag) { $tag = gh release list --repo $env:GITHUB_REPOSITORY --limit 1 --json tagName --jq '.[0].tagName' }
           gh release upload $tag SHA256SUMS.txt --clobber --repo $env:GITHUB_REPOSITORY
+      # Signed updates: when the LATHE_SIGNING_KEY repository secret exists, sign each installer and attach <installer>.sig.
+      # Without the secret this step does nothing, so releases keep working until the key is set up (docs/signed-updates.md).
+      - name: Sign installers for the updater
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          LATHE_SIGNING_KEY: ${{ secrets.LATHE_SIGNING_KEY }}
+        run: |
+          if (-not $env:LATHE_SIGNING_KEY) { Write-Host 'LATHE_SIGNING_KEY not set: skipping update signatures.'; exit 0 }
+          $tag = "${{ github.ref_type == 'tag' && github.ref_name || '' }}"
+          if (-not $tag) { $tag = gh release list --repo $env:GITHUB_REPOSITORY --limit 1 --json tagName --jq '.[0].tagName' }
+          $files = Get-ChildItem src-tauri/target/release/bundle/nsis/*-setup.exe, src-tauri/target/release/bundle/msi/*.msi
+          foreach ($f in $files) {
+            $sig = "$($f.FullName).sig"
+            cargo run --release -p pcopti-core --example sign_update -- sign ignored-key-file $tag $f.FullName $sig
+            if ($LASTEXITCODE -ne 0) { throw "signing $($f.Name) failed" }
+            gh release upload $tag $sig --clobber --repo $env:GITHUB_REPOSITORY
+          }

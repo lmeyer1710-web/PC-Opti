@@ -98,7 +98,18 @@ pub fn parse_time(s: &str) -> Option<Time> {
     }
     let n = |a: usize, z: usize| s.get(a..z)?.parse::<i64>().ok();
     let (y, mo, d, h, mi, se) = (n(0, 4)?, n(5, 7)?, n(8, 10)?, n(11, 13)?, n(14, 16)?, n(17, 19)?);
-    if !(1..=12).contains(&mo) || !(1..=31).contains(&d) || h > 23 || mi > 59 || se > 60 {
+    if !(1..=12).contains(&mo) || d < 1 || h > 23 || mi > 59 || se > 60 {
+        return None;
+    }
+    // A real calendar day: no 30 February, no 31 April.
+    let leap = (y % 4 == 0 && y % 100 != 0) || y % 400 == 0;
+    let in_month = match mo {
+        4 | 6 | 9 | 11 => 30,
+        2 if leap => 29,
+        2 => 28,
+        _ => 31,
+    };
+    if d > in_month {
         return None;
     }
     // Days from the civil date (Howard Hinnant's algorithm).
@@ -235,6 +246,22 @@ impl<'a> Facts<'a> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn parse_time_accepts_real_moments_only() {
+        assert_eq!(parse_time("1970-01-01T00:00:00Z"), Some(0));
+        assert_eq!(parse_time("2026-12-22T12:00:00Z").map(|t| t % 86_400), Some(43_200));
+        assert!(parse_time("2028-02-29T00:00:00Z").is_some(), "a leap day");
+        for bad in [
+            "", "2026-12-22", "2026-12-22T12:00:00", "2026-12-22 12:00:00Z", "2026-12-22T12:00:00.5Z", " 2026-12-22T12:00:00Z",
+            "2027-02-29T00:00:00Z", "2026-02-30T00:00:00Z", "2026-04-31T00:00:00Z", "2026-00-10T00:00:00Z", "2026-13-10T00:00:00Z",
+            "2026-12-00T00:00:00Z", "2026-12-22T24:00:00Z", "2026-12-22T12:60:00Z", "2026-12-22T12:00:61Z", "é026-12-22T12:00:00Z", "abcd-ef-ghTij:kl:mnZ",
+        ] {
+            assert_eq!(parse_time(bad), None, "{bad:?}");
+        }
+        assert_eq!(parse_time("2100-02-29T00:00:00Z"), None, "2100 is not a leap year");
+        assert!(parse_time("2000-02-29T00:00:00Z").is_some(), "2000 is");
+    }
+
     use super::parse_time;
 
     #[test]

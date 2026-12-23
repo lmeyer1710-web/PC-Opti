@@ -309,7 +309,7 @@ fn redact_known(text: &str, private: &[String]) -> String {
 
 /// Any piece of text on its way into a report: personal names the caller knows removed, then addresses, e-mail and
 /// profile paths. Shared by the support report and the saved report so both are cleaned the same way.
-pub(super) fn clean(text: &str, private: &[String]) -> String {
+pub fn clean(text: &str, private: &[String]) -> String {
     redact(&redact_known(text, private))
 }
 
