@@ -3,7 +3,7 @@
 // commands (registry, services, power plans, NVAPI) later.
 
 import { sampleInventory, type DeviceInventory } from "@/lib/deviceInventory"
-import { sampleReliability, sampleStartup, type ReliabilityTimeline, type StartupList } from "@/lib/extras"
+import { sampleReliability, sampleStartupEntries, type ReliabilityTimeline, type StartupEntries } from "@/lib/extras"
 import type { NetStatus, NetSummary } from "@/lib/netLog"
 import { sampleFastStartup, samplePageFile, sampleRestoreCheck, sampleVram, type FastStartupView, type PageFileView, type RestoreCheckView, type VramView } from "@/lib/pcFacts"
 import { sampleComparison, type Comparison } from "@/lib/scanCompare"
