@@ -7,6 +7,7 @@ import { sampleReset, sampleScans, sampleSinceFine, sampleTimeline, type ResetTw
 import { getAutoFixLevel, sampleReport, setAutoFixLevel, stepNames, type AutoFixLevel, type IgnoredFinding, type ReappearedFinding, type ScanFinding, type ScanOptions, type ScanReport, type Scenario } from "@/lib/scan"
 import { sampleBackups, sampleUpgrades, type GameUpgrade, type UpgradeBackup } from "@/lib/upgrades"
 import { scenarioParam } from "@/lib/nav"
+import { sampleGameSaves, sampleSaveStatus, sampleTools, type GameSaves, type GameTool, type SaveBackup, type SaveListStatus } from "@/lib/gameExtras"
 
 export { toAppError } from "@/lib/appError"
 export type { AppError, ErrorCode } from "@/lib/appError"
@@ -246,6 +247,9 @@ export const isTauri = () => typeof window !== "undefined" && "__TAURI_INTERNALS
  */
 let upgradeState: GameUpgrade[] = structuredClone(sampleUpgrades)
 let backupState: UpgradeBackup[] = structuredClone(sampleBackups)
+
+let toolState: GameTool[] = structuredClone(sampleTools)
+let savesState: GameSaves = structuredClone(sampleGameSaves)
 
 async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
   const { invoke } = await import("@tauri-apps/api/core")
@@ -955,6 +959,38 @@ export const api = {
     if (isTauri()) return call<CrashGroup[]>("scan_crash_groups")
     return sampleCrashes.map((c) => ({ ...c }))
   },
+
+  // Save backup. The save-location list is downloaded only when the user clicks; the browser shows labelled samples.
+  async getSaveStatus(): Promise<SaveListStatus> { return isTauri() ? call<SaveListStatus>("saves_status") : { ...sampleSaveStatus } },
+  async downloadSaveList(): Promise<SaveListStatus> { return isTauri() ? call<SaveListStatus>("saves_download") : { ...sampleSaveStatus } },
+  async getGameSaves(gameId: string): Promise<GameSaves> { return isTauri() ? call<GameSaves>("saves_for_game", { id: gameId }) : structuredClone(savesState) },
+  async backupSaves(gameId: string): Promise<SaveBackup> {
+    if (isTauri()) { const b = await call<SaveBackup>("saves_backup", { id: gameId }); emit("Saves backed up"); return b }
+    await wait(300)
+    const b: SaveBackup = { dirName: `b${Date.now()}`, takenAt: stamp(new Date()), kind: "manual", files: 14, bytes: 52_428_800 }
+    savesState = { ...savesState, backups: [b, ...savesState.backups] }
+    emit("Saves backed up")
+    return b
+  },
+  async restoreSaves(gameId: string, backup: string): Promise<number> {
+    if (isTauri()) { const n = await call<number>("saves_restore", { id: gameId, backup }); emit("Saves restored"); return n }
+    await wait(300)
+    savesState = { ...savesState, backups: [{ dirName: `r${Date.now()}`, takenAt: stamp(new Date()), kind: "before-restore", files: 14, bytes: 52_428_800 }, ...savesState.backups] }
+    emit("Saves restored")
+    return 14
+  },
+
+  // Tool shortcuts: programs the user adds to a game's page (a mod manager, a trainer for single-player). Lathe only launches them.
+  async getGameTools(gameId: string): Promise<GameTool[]> { return isTauri() ? call<GameTool[]>("get_game_tools", { gameId }) : structuredClone(toolState.filter((t) => t.gameId === gameId)) },
+  async addGameTool(gameId: string, name: string, path: string, args: string): Promise<GameTool> {
+    if (isTauri()) return call<GameTool>("add_game_tool", { gameId, name, path, args })
+    if (!/^[A-Za-z]:\\.+\.exe$/i.test(path.trim())) throw new Error("Use the full path to a program, like C:\\Tools\\tool.exe.")
+    const t: GameTool = { id: `t${Date.now()}`, gameId, name: name.trim(), path: path.trim(), args }
+    toolState = [...toolState, t]
+    return t
+  },
+  async removeGameTool(id: string): Promise<void> { if (isTauri()) { await call("remove_game_tool", { id }); return } toolState = toolState.filter((t) => t.id !== id) },
+  async launchGameTool(gameId: string, id: string): Promise<void> { if (isTauri()) { await call("launch_game_tool", { gameId, id }); return } await wait(200) },
 
   async revert(id: string): Promise<void> {
     if (isTauri()) { await call("revert_log_entry", { id }); emit("Change reverted", "restore"); return }
