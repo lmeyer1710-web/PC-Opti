@@ -55,6 +55,7 @@ mod repair_tests_extra;
 mod repair_tests_crash;
 
 #[cfg(test)]
+mod registry_tests;
 mod path_audit;
 
 #[cfg(test)]
