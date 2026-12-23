@@ -62,6 +62,11 @@ struct TweakState {
     id: &'static str,
     status: TweakStatus,
     changes: Vec<ChangePreview>,
+    /// Whether this PC can have the tweak: available, not measured, not available (and why) or needs admin.
+    availability: pcopti_core::availability::Availability,
+    /// The line to show for `availability`, in the shared wording.
+    #[serde(rename = "availabilityText")]
+    availability_text: String,
 }
 
 /// Current state of every registry tweak, read live from the registry.
@@ -69,9 +74,13 @@ struct TweakState {
 async fn get_registry_tweaks() -> Result<Vec<TweakState>, String> {
     blocking(|| {
         let reg = WinRegistry;
+        let win = pcopti_core::availability::WindowsInfo::read(&reg, winreg_impl::is_elevated());
         tweaks::tweak_defs()
             .iter()
-            .map(|d| Ok(TweakState { id: d.id, status: tweaks::status(&reg, d)?, changes: tweaks::preview(&reg, d)? }))
+            .map(|d| {
+                let availability = pcopti_core::availability::check(d.id, &win);
+                Ok(TweakState { id: d.id, status: tweaks::status(&reg, d)?, changes: tweaks::preview(&reg, d)?, availability_text: availability.text(), availability })
+            })
             .collect()
     })
     .await
@@ -669,6 +678,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            history::get_timeline, history::get_since_fine, history::get_reset_tweaks, history::get_history_snapshots, history::compare_scans, history::mark_fine, history::clear_fine,
             scan::scan_support_report, scan::save_support_report, scan::scan_crash_groups,
             get_unlogged_tweak, reset_tweak_to_default,
             history::get_timeline, history::get_whats_new, history::get_since_fine, history::get_reset_tweaks, history::get_history_snapshots, history::mark_fine, history::clear_fine,
@@ -693,7 +703,7 @@ pub fn run() {
             claude_key_clear,
             scan::scan_collect,
             scan::scan_claude,
-            scan::scan_cancel,
+            scan::scan_cancel, scan::scan_ignore, scan::scan_unignore,
             scan::scan_get_level,
             scan::scan_set_level,
             scan::scan_apply_fixes,
