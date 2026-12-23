@@ -21,6 +21,7 @@ mod severity;
 mod self_test;
 mod report_export;
 mod ignore;
+mod feedback;
 mod support;
 mod view;
 pub mod win_support;
@@ -39,6 +40,9 @@ pub use self_test::{summarize as self_test, SelfTest, SelfTestStep};
 pub use report_export::{html as report_html, markdown as report_markdown};
 pub use ignore::{Applied, IgnoreList, Ignored, IgnoredView, ReappearedView};
 pub use support::{clean as redact_text, redact, redact_with, support_report};
+pub use feedback::{Entry as FeedbackEntry, Feedback};
 
+#[cfg(test)]
+mod boundary;
 #[cfg(test)]
 mod tests;
