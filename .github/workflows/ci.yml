@@ -10,13 +10,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
-
-# A newer push to the same pull request replaces the run still going for it. Pushes to branches
-# (main) are never cancelled, so every merge keeps its own result.
-concurrency:
-  group: ci-${{ github.event.pull_request.number || github.sha }}
+  # A newer push to the same pull request replaces the run still going for it. A push to main or a release
+  # branch has its own group (its commit), so it is never cancelled and every merge keeps its own result.
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:

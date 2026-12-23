@@ -13,11 +13,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: installer-${{ github.ref }}
-  cancel-in-progress: true
-
-# A newer push to the same pull request replaces the build still going for it; pushes to branches never cancel.
-concurrency:
+  # Pull requests replace their own running build; a push to main or a release branch is never cancelled.
   group: installer-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
