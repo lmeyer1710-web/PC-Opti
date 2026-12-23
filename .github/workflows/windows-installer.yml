@@ -85,6 +85,14 @@ jobs:
           Write-Host $warm
           Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value $warm
           Stop-Process -Id $p2.Id -Force -ErrorAction SilentlyContinue
+      - name: SBOM script produces a valid bill of materials
+        shell: pwsh
+        run: |
+          ./scripts/make-sbom.ps1 -Version 0.0.0 -Out "$env:RUNNER_TEMP\sbom.json"
+          $b = Get-Content "$env:RUNNER_TEMP\sbom.json" -Raw | ConvertFrom-Json
+          if ($b.bomFormat -ne 'CycloneDX' -or $b.components.Count -lt 100) { throw "SBOM looks wrong: $($b.components.Count) components" }
+          if (-not ($b.components | Where-Object { $_.purl -like 'pkg:cargo/serde@*' })) { throw 'serde missing from the SBOM' }
+          if (-not ($b.components | Where-Object { $_.purl -like 'pkg:npm/react@*' })) { throw 'react missing from the SBOM' }
       - name: Uninstall leaves nothing behind
         shell: pwsh
         run: |

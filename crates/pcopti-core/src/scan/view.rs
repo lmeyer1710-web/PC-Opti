@@ -43,6 +43,8 @@ pub struct WorkView {
     pub rule: String,
     /// The rule's trigger in plain words (the same line the card shows).
     pub trigger: &'static str,
+    /// How well the rule is supported: "documented", "measured" or "anecdote" (see `evidence.rs`). Empty if not recorded.
+    pub evidence_tier: &'static str,
     pub facts: Vec<WorkFact>,
 }
 
@@ -88,7 +90,7 @@ fn work(f: &Facts, rule: &'static str, trigger: &'static str, evidence: &[String
             facts.push(item);
         }
     }
-    WorkView { rule: rule.to_string(), trigger, facts }
+    WorkView { rule: rule.to_string(), trigger, evidence_tier: super::evidence::tier_of(rule).unwrap_or(""), facts }
 }
 
 #[derive(Clone, Debug, Serialize)]
