@@ -22,7 +22,9 @@ param(
   [ValidateRange(1, 30)][int]$Days = 30,
   [ValidateRange(5, 300)][int]$CollectorTimeoutSeconds = 45,
   # All collectors together. One that would start after this is skipped and listed as not measured.
-  [ValidateRange(20, 280)][int]$TotalBudgetSeconds = 150
+  [ValidateRange(20, 280)][int]$TotalBudgetSeconds = 150,
+  # If a file appears here, the scan stops cleanly: what was read is kept and the rest is marked cancelled.
+  [string]$CancelFile
 )
 
 $ErrorActionPreference = 'Stop'
@@ -522,6 +524,27 @@ $Collectors['devices'] = {
   Add-Fact 'device.inventory' $value 'ok' $src 'local_only'
 }
 
+$Collectors['defender'] = {
+  # Folders Windows Security is told not to scan (Get-MpPreference ExclusionPath). Windows only shows them to an
+  # administrator: without admin the answer is a text starting "N/A", which is reported as denied. Only the number of
+  # exclusions and the last two parts of those that sit in a game library are kept, never a user name or a full path.
+  $src = 'ps:Get-MpPreference/ExclusionPath'
+  try {
+    $paths = @((Get-MpPreference -ErrorAction Stop).ExclusionPath | Where-Object { $_ })
+    if ($paths.Count -gt 0 -and ([string]$paths[0]) -like 'N/A*') { Add-Fact 'defender.exclusions' $null 'denied' $src 'local_only' $null 'needs_admin' }
+    else {
+      $games = @()
+      foreach ($p in $paths) {
+        $parts = ([string]$p).TrimEnd('\').Split('\')
+        if (([string]$p) -match '(?i)\\(steamapps|Epic Games|GOG Galaxy\\Games|GOG Games|XboxGames|Riot Games|Battle\.net)(\\|$)' -and $parts.Count -ge 2) {
+          $games += ($parts[($parts.Count - 2)..($parts.Count - 1)] -join '\')
+        }
+      }
+      Add-Fact 'defender.exclusions' ([ordered]@{ count = [int]$paths.Count; game_folders = @($games | Select-Object -First 20) }) 'ok' $src 'local_only'
+    }
+  } catch { Add-Fact 'defender.exclusions' $null (Get-FailState $_) $src 'local_only' }
+}
+
 $Collectors['crash.config'] = {
   $cc = 'SYSTEM\CurrentControlSet\Control\CrashControl'
   Add-RegNumber 'crash.config.dump_type' $cc 'CrashDumpEnabled'
@@ -893,6 +916,7 @@ $Owns = @{
   'errors.recurring' = @('errors.recurring')
   'crash.files' = @('crash.dump_count', 'crash.dump#*', 'crash.full_dump_present', 'gpu.live_report_count')
   'devices' = @('device.inventory')
+  'defender' = @('defender.exclusions')
   'crash.config' = @('crash.config.*', 'gpu.config.*', 'driver.verifier.drivers')
   'battery' = @('battery.*')
   'storage' = @('disk.health#*', 'disk.wear#*', 'disk.media_errors#*')
@@ -904,7 +928,13 @@ $Owns = @{
 }
 
 $overall = [Diagnostics.Stopwatch]::StartNew()
+$cancelled = $false
 foreach ($id in $Collectors.Keys) {
+  if (-not $cancelled -and $CancelFile -and (Test-Path -LiteralPath $CancelFile)) { $cancelled = $true }
+  if ($cancelled) {
+    [void]$status.Add([ordered]@{ id = $id; state = 'cancelled'; ms = 0; note = 'stopped by the user before it started'; owns = $Owns[$id] })
+    continue
+  }
   $left = $TotalBudgetSeconds - $overall.Elapsed.TotalSeconds
   if ($left -lt 2) {
     # Out of time: not started at all, so everything it owns is "not measured", never "fine".
@@ -922,11 +952,18 @@ foreach ($id in $Collectors.Keys) {
   $ps.Runspace = $rs
   [void]$ps.AddScript($Common.ToString() + "`n" + $Collectors[$id].ToString())
   $run = $ps.BeginInvoke()
-  if ($run.AsyncWaitHandle.WaitOne([int]([Math]::Min($CollectorTimeoutSeconds, $left) * 1000))) {
+  # Waits in short slices so a cancel is noticed within a fifth of a second.
+  $deadline = [datetime]::UtcNow.AddMilliseconds([int]([Math]::Min($CollectorTimeoutSeconds, $left) * 1000))
+  $finished = $false
+  while (-not $finished -and [datetime]::UtcNow -lt $deadline) {
+    if ($run.AsyncWaitHandle.WaitOne(200)) { $finished = $true }
+    elseif ($CancelFile -and (Test-Path -LiteralPath $CancelFile)) { $cancelled = $true; break }
+  }
+  if ($finished) {
     try { [void]$ps.EndInvoke($run) } catch { $state = 'error'; $note = $_.Exception.GetBaseException().GetType().Name }
     $ps.Dispose(); $rs.Dispose()
   } else {
-    $state = 'timeout'
+    $state = $(if ($cancelled) { 'cancelled' } else { 'timeout' })
     # Not waited for: a stuck driver query may never return.
     [void]$ps.BeginStop($null, $null)
   }
@@ -939,7 +976,7 @@ $report = [ordered]@{
   scan = [ordered]@{
     startedAt = $now.ToString($utc, $inv); finishedAt = [datetime]::UtcNow.ToString($utc, $inv); windowDays = $Days
     utcOffsetMinutes = [int][TimeZoneInfo]::Local.GetUtcOffset($now).TotalMinutes
-    elevated = [bool](Test-Elevated); collectorVersion = $CollectorVersion
+    elevated = [bool](Test-Elevated); collectorVersion = $CollectorVersion; partial = $cancelled
   }
   collectors = $status; facts = $facts; aliases = @{}
 }
@@ -963,4 +1000,4 @@ if ($OutFile) {
 }
 
 # A collector that never answered may leave a thread that keeps Windows PowerShell 5.1 from exiting.
-if (@($status | Where-Object { $_.state -eq 'timeout' }).Count -gt 0) { [Console]::Out.Flush(); [Environment]::Exit(0) }
+if (@($status | Where-Object { $_.state -in @('timeout', 'cancelled') }).Count -gt 0) { [Console]::Out.Flush(); [Environment]::Exit(0) }
