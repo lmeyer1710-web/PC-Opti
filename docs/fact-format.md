@@ -286,5 +286,6 @@ These are collected today and are listed here so the docs-sync test (`tests/fact
 | `svc.start#WlanSvc`, `#Dhcp`, `#Dnscache`, `#NlaSvc` | Service start type from the registry: 2 automatic, 3 manual, 4 disabled |
 | `sys.gpu.driver_version#gpu-N` | Driver version string of each video controller |
 | `sys.gpu.driver_date#gpu-N` | Driver date of each video controller as `YYYY-MM-DDTHH:MM:SSZ`. Rule `gpu.driver-old` |
+| `defender.exclusions` | `{count, game_folders}`: how many Defender exclusions exist and the last two path parts of those that cover game library folders (never a user name). `denied` with `needs_admin` without administrator rights. Local only. Rule `defender.game-exclusions` |
 | `wifi.adapter.model#alias`, `wifi.adapter.driver_provider`, `wifi.adapter.driver_version`, `wifi.adapter.driver_date` | Wi-Fi adapter name and driver, by alias; the alias stays in memory only |
 | `wifi.adapter.power_off_allowed#alias`, `wifi.adapter.pnp_capabilities`, `wifi.adapter.filters`, `wifi.adapter.setting#alias/keyword` | Wi-Fi power-saving settings and filter drivers. Local only except where marked |
