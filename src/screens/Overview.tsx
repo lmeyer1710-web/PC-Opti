@@ -120,7 +120,7 @@ export function Overview() {
           />
         )}
         <Anchor size="sm" component="button" onClick={togglePower} w="fit-content">{power ? "Hide power draw" : "Power draw (parts only)"}</Anchor>
-        <Collapse expanded={power}><PowerDraw samples={history} /></Collapse>
+        {power && <PowerDraw samples={history} />}
         <Anchor size="sm" component="button" onClick={toggleSensors} w="fit-content">{sensors ? "Hide sensors" : "Clocks, memory and driver versions"}</Anchor>
         <Collapse expanded={sensors}>
           <DataList withDivider labelWidth={160} maw={420}>
