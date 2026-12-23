@@ -135,6 +135,8 @@ pub struct ScanReportView {
     pub changes: Vec<ChangeView>,
     /// Facts a rule looked at, that were read, and that no finding cites.
     pub passed: usize,
+    /// The scan was stopped before it finished. What is listed was read; the rest was not measured. No fix is offered.
+    pub partial: bool,
     /// Facts that were read but no rule looked at. Collected, not judged: never counted as passed.
     pub not_evaluated: usize,
     pub wifi_drops: Option<usize>,
@@ -237,6 +239,7 @@ fn why_not_read(f: &Facts, id: &str) -> &'static str {
     match f.get(id).map(|x| (x.state, x.note.as_deref())) {
         None => match f.collector_problem(id) {
             Some("timeout") => "Windows took too long to answer, so this was not measured.",
+            Some("cancelled") => "You stopped the scan before this check ran, so this was not measured.",
             Some("skipped") => "The scan reached its time limit before this check started, so this was not measured.",
             Some("error") => "This check stopped with an error, so this was not measured.",
             _ => "This check did not finish, so nothing is known about it.",
@@ -278,7 +281,7 @@ pub fn view(file: &FactFile, report: &Report, input: Option<&AiInput>, now: Time
             }
             // A finding with a fix that passed the rules gate is eligible: the app decides whether to apply it
             // by itself, ask first or leave it to a button, from the person's setting.
-            let fixes: Vec<_> = report.automatic_fixes.iter().filter(|fx| apply::finding_for(fx) == Some(x.rule)).filter_map(|fx| apply::fix_text(fx)).collect();
+            let fixes: Vec<_> = report.automatic_fixes.iter().filter(|_| !file.scan.partial).filter(|fx| apply::finding_for(fx) == Some(x.rule)).filter_map(|fx| apply::fix_text(fx)).collect();
             let changes: Vec<Change> = fixes.iter().map(|t| Change { kind: t.kind, target: t.target.to_string(), from: t.from.to_string(), to: t.to.to_string() }).collect();
             let handling = if changes.is_empty() { "none" } else { "auto" };
             FindingView { id: x.rule.to_string(), area, severity, title, line, why, evidence, handling, state: "open", restart: !changes.is_empty(), changes, work: work(&f, x.rule, line, &x.evidence) }
@@ -312,6 +315,7 @@ pub fn view(file: &FactFile, report: &Report, input: Option<&AiInput>, now: Time
         unchecked,
         changes,
         passed,
+        partial: file.scan.partial,
         not_evaluated,
         wifi_drops: count_in(&f, "wifi.disconnected", 7),
         blue_screens: blue,
