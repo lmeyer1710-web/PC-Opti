@@ -234,6 +234,17 @@ async fn get_restore_points() -> Result<Vec<RestorePoint>, String> {
     blocking(restore::list).await
 }
 
+/// Is there a recent restore point? Read-only; "unknown" when the list cannot be read. The screen offers
+/// the existing create_restore_point command when `offerCreate` is true.
+#[tauri::command]
+async fn get_restore_check() -> Result<pcopti_core::restore_check::RestoreCheck, String> {
+    blocking(|| {
+        let points: Option<Vec<(String, String)>> = restore::list().ok().map(|v| v.into_iter().map(|p| (p.created, p.description)).collect());
+        Ok(pcopti_core::restore_check::check(points.as_deref(), &pcopti_win::now_local()))
+    })
+    .await
+}
+
 #[tauri::command]
 async fn create_restore_point(description: String) -> Result<(), String> {
     blocking(move || restore::create(&description)).await
@@ -349,6 +360,12 @@ async fn scan_games() -> Result<Vec<FoundGame>, String> {
 #[tauri::command]
 async fn get_power_plan() -> Result<pcopti_core::power_plan::PowerPlanView, String> {
     blocking(pcopti_win::power_plan::read).await
+}
+
+/// RAM, page file setting and commit use. Read-only: Lathe never resizes the page file.
+#[tauri::command]
+async fn get_page_file() -> Result<pcopti_core::pagefile::PageFileView, String> {
+    blocking(pcopti_win::pagefile::read).await
 }
 
 /// How full the graphics card's memory is across the whole PC. Read-only; never one program's counter.
@@ -687,6 +704,15 @@ async fn get_telemetry() -> Result<Option<serde_json::Value>, String> {
     blocking(pcopti_win::telemetry::latest).await
 }
 
+/// Startup measurement for CI: when the environment variable LATHE_STARTUP_REPORT names a file, the first
+/// paint writes the page's own timing there. Without the variable (every real run) it does nothing at all.
+#[tauri::command]
+fn startup_mark(ms: f64) {
+    if let Some(path) = std::env::var_os("LATHE_STARTUP_REPORT") {
+        let _ = std::fs::write(path, format!("{:.0}", ms));
+    }
+}
+
 /// What Lathe itself costs right now: its own process and the web view processes it started. The
 /// CPU figure is the share of one core since the previous call, so Settings asks every few seconds.
 #[tauri::command]
@@ -738,7 +764,7 @@ pub fn run() {
             saves::saves_status, saves::saves_download, saves::saves_for_game, saves::saves_backup, saves::saves_restore,
             scan::scan_support_report, scan::scan_report_text, scan::scan_report_save, scan::save_support_report, scan::scan_crash_groups,
             get_unlogged_tweak, reset_tweak_to_default,
-            history::get_timeline, history::get_whats_new, history::get_since_fine, history::get_reset_tweaks, history::get_history_snapshots, history::compare_scans, history::mark_fine, history::clear_fine,
+            history::get_timeline, history::data_export_text, history::data_export_save, history::get_whats_new, history::get_since_fine, history::get_reset_tweaks, history::get_history_snapshots, history::compare_scans, history::mark_fine, history::clear_fine,
             app_version,
             get_data_sizes, preview_trim, trim_old_data,
             get_gpu_preferences,
@@ -754,6 +780,7 @@ pub fn run() {
             get_log,
             revert_log_entry,
             get_restore_points,
+            get_restore_check,
             create_restore_point,
             restore_to_point,
             claude_key_status,
@@ -783,6 +810,7 @@ pub fn run() {
             get_shader_cache,
             get_game_upgrades,
             get_power_plan,
+            get_page_file,
             get_vram,
             get_upgrade_backups,
             apply_upgrade,
@@ -806,6 +834,7 @@ pub fn run() {
             get_telemetry,
             radar_sample,
             get_self_cost,
+            startup_mark,
             radar_calibrate,
             radar_sensitivity
         ])

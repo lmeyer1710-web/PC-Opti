@@ -11,6 +11,7 @@ import { RiskBadge } from "@/components/Severity"
 import { StartupTable } from "@/components/StartupTable"
 import { api, needsConfirmation, type Category, type Tweak } from "@/lib/api"
 import type { StartupItem, StartupList } from "@/lib/startup"
+import { canReset, resettable, unloggedNote, type UnloggedValue } from "@/lib/unlogged"
 
 const order: Category[] = ["Power", "GPU / NVIDIA", "CPU / AMD", "Network", "Windows services", "Visual effects"]
 type Filter = "all" | "recommended" | "applied"
@@ -41,6 +42,17 @@ export function Optimizations() {
       notifications.show({ color: "red", title: `Couldn't change ${item.name}`, message: String(e) })
     } finally { setBusy(null); await loadStartup() }
   }
+  const [resetting, setResetting] = useState<Tweak | null>(null)
+  // Applied tweaks whose setting Lathe did not make: no log entry, so nothing to undo. Keyed by tweak id.
+  const [unlogged, setUnlogged] = useState<Record<string, UnloggedValue[]>>({})
+
+  useEffect(() => {
+    let live = true
+    const on = tweaks.filter((t) => t.status === "applied")
+    Promise.all(on.map((t) => api.getUnloggedTweak(t.id).then((v) => [t.id, v] as const, () => [t.id, []] as const)))
+      .then((pairs) => { if (live) setUnlogged(Object.fromEntries(pairs.filter(([, v]) => v.length))) })
+    return () => { live = false }
+  }, [tweaks])
 
   // A tweak with advice and no change made yet is shown as advice, with no checkbox. One that is already applied keeps its Revert.
   const available = tweaks.filter((t) => t.status !== "unavailable" && !(t.advice && t.status !== "applied"))
@@ -133,14 +145,16 @@ export function Optimizations() {
                           <UnstyledButton onClick={() => setOpen(isOpen ? null : t.id)} aria-expanded={isOpen}>
                             <Text size="sm">{t.name}</Text>
                           </UnstyledButton>
-                          {!isOpen && <Text size="xs" c="dimmed" truncate="end">{t.summary}</Text>}
+                          {!isOpen && <Text size="xs" c="dimmed" truncate="end">{unlogged[t.id] ? unloggedNote : t.summary}</Text>}
                         </Table.Td>
                         <Table.Td><RiskBadge risk={t.risk} /></Table.Td>
                         <Table.Td ta="right">
                           {done ? (
                             <Group gap="xs" justify="flex-end" wrap="nowrap">
                               <Text size="sm" c="dimmed">Applied</Text>
-                              <RowAction onClick={() => setReverting(t)}>Revert</RowAction>
+                              {unlogged[t.id]
+                                ? canReset(unlogged[t.id]) && <RowAction aria-label={`Reset ${t.name} to the Windows default`} onClick={() => setResetting(t)}>Reset</RowAction>
+                                : <RowAction onClick={() => setReverting(t)}>Revert</RowAction>}
                             </Group>
                           ) : null}
                         </Table.Td>
@@ -151,7 +165,14 @@ export function Optimizations() {
                           <Table.Td colSpan={3} pb="md">
                             <Collapse expanded>
                               <Text size="sm" c="dimmed" mb="xs">{t.summary}</Text>
-                              <ChangeList changes={t.changes} />
+                              {unlogged[t.id] ? (
+                                <Stack gap={2}>
+                                  <Text size="sm">{unloggedNote}</Text>
+                                  {unlogged[t.id].map((v) => (
+                                    <Text key={v.target} size="sm" c="dimmed">{v.target}: now {v.current}{v.default === null ? ", the Windows default is not known, so nothing is offered" : `, the Windows default is ${v.default}`}</Text>
+                                  ))}
+                                </Stack>
+                              ) : <ChangeList changes={t.changes} />}
                             </Collapse>
                           </Table.Td>
                         </Table.Tr>
@@ -201,6 +222,22 @@ export function Optimizations() {
           if (opts.createRestorePoint) { opts.onProgress(0, 2, "Creating restore point"); await api.createRestorePoint(`Before reverting ${reverting.name}`) }
           opts.onProgress(1, 2, "Reverting")
           await api.revertTweak(reverting.id)
+          await load()
+        }}
+      />
+      <ChangeDialog
+        opened={!!resetting}
+        onClose={() => setResetting(null)}
+        title={`Reset ${resetting?.name ?? ""} to the Windows default`}
+        description="Lathe did not set this. Resetting replaces each value below with the Windows default. It is written to the log and can be undone."
+        changes={resettable(resetting ? unlogged[resetting.id] ?? [] : []).map((v) => ({ kind: "registry" as const, target: v.target, from: v.current, to: v.default ?? "" }))}
+        confirmLabel="Reset to the Windows default"
+        onConfirm={async (opts) => {
+          if (!resetting) return
+          if (opts.createRestorePoint) { opts.onProgress(0, 2, "Creating restore point"); await api.createRestorePoint(`Before resetting ${resetting.name}`) }
+          opts.onProgress(1, 2, "Resetting")
+          const n = await api.resetTweakToDefault(resetting.id)
+          notifications.show({ message: `Reset ${n} ${n === 1 ? "value" : "values"} to the Windows default. It is in the log and can be undone.` })
           await load()
         }}
       />
