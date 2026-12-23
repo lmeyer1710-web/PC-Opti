@@ -8,12 +8,15 @@ on:
   # "push", once as "pull_request"), which doubled the load on the runners.
   push:
     branches: [main, 'release/**']
-    paths-ignore: &docs ['**.md', 'docs/**', 'packaging/**', 'LICENSE', 'screenshots/**']
+    # Docs, packaging, screenshots and the licence need no CI, EXCEPT the two docs that tests read (docs/events.md and
+    # docs/fact-format.md: a change to them must run the tests). Later patterns win, so the last two put them back.
+    # scripts/check-ci-ignored.mjs fails when anything built or tested reads another skipped file.
+    paths: &docs ['**', '!**.md', '!docs/**', '!packaging/**', '!screenshots/**', '!LICENSE', 'docs/events.md', 'docs/fact-format.md']
   # Draft PRs skip the installer build; it runs when a PR is marked ready for review, or when the PR carries the
   # "installer" label, and always on main and release branches.
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review, labeled]
-    paths-ignore: *docs
+    paths: *docs
 
 permissions:
   contents: read
@@ -77,7 +80,9 @@ jobs:
           if ($p.HasExited) { throw "App exited early with code $($p.ExitCode)" }
           Write-Host "App still running after 20 seconds (pid $($p.Id))"
           # Idle cost: the app and its web view, measured while it sits on the Overview screen.
-          & "$env:GITHUB_WORKSPACE\scripts\idle-cost.ps1" -RootPid $p.Id
+          $budget = Get-Content -Raw "$env:GITHUB_WORKSPACE\perf-budget.json" | ConvertFrom-Json
+          $memCeiling = [int][math]::Round($budget.idleMemoryMb * (1 + $budget.tolerance))
+          & "$env:GITHUB_WORKSPACE\scripts\idle-cost.ps1" -RootPid $p.Id -MemoryMb $memCeiling -CpuPercent ([int]$budget.idleCpuPercent)
           Stop-Process -Id $p.Id -Force
           # Second launch, to tell a cold first start (new web view profile, first-run work) from a warm one.
           Start-Sleep -Seconds 3
@@ -100,6 +105,23 @@ jobs:
           if ($b.bomFormat -ne 'CycloneDX' -or $b.components.Count -lt 100) { throw "SBOM looks wrong: $($b.components.Count) components" }
           if (-not ($b.components | Where-Object { $_.purl -like 'pkg:cargo/serde@*' })) { throw 'serde missing from the SBOM' }
           if (-not ($b.components | Where-Object { $_.purl -like 'pkg:npm/react@*' })) { throw 'react missing from the SBOM' }
+      - name: Update manifest script works unsigned and signed
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem src-tauri/target/release/bundle/nsis/*-setup.exe | Select-Object -First 1
+          $out = "$env:RUNNER_TEMP\latest.json"
+          ./scripts/make-update-manifest.ps1 -Tag v0.0.0 -Repo owner/repo -Installer $setup.FullName -Out $out
+          $m = Get-Content $out -Raw | ConvertFrom-Json
+          if ($m.signed -or $m.files[0].signature) { throw 'manifest claims to be signed without a signature' }
+          if ($m.files[0].sha256 -ne (Get-FileHash $setup.FullName -Algorithm SHA256).Hash.ToLower()) { throw 'manifest hash is wrong' }
+          if ($m.files[0].url -notlike 'https://github.com/owner/repo/releases/download/v0.0.0/*') { throw "unexpected url $($m.files[0].url)" }
+          # With a signature file next to the installer the same script reports it as signed.
+          $copy = Join-Path $env:RUNNER_TEMP 'signed-setup.exe'
+          Copy-Item $setup.FullName $copy
+          [System.IO.File]::WriteAllBytes("$copy.sig", [byte[]](1..64))
+          ./scripts/make-update-manifest.ps1 -Tag v0.0.0 -Repo owner/repo -Installer $copy -Out $out
+          $m = Get-Content $out -Raw | ConvertFrom-Json
+          if (-not $m.signed -or $m.files[0].signature.Length -ne 128) { throw 'manifest does not carry the signature' }
       - name: Uninstall leaves nothing behind
         shell: pwsh
         run: |
