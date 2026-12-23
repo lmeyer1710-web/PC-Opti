@@ -1,0 +1,41 @@
+name: Link check
+
+# Weekly, report only: lists links in the docs and rule sources that no longer load. It never fails the build and
+# never changes a file. The list is in the run's summary and in one open issue that is updated each week.
+on:
+  schedule:
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: link-check
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Check the links
+        run: python3 -I scripts/link-check.py --markdown report.md
+      - name: Put the report in the run summary
+        run: cat report.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Update the one open "Link check" issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          n=$(gh api "repos/$GITHUB_REPOSITORY/issues?state=open&labels=link-check&per_page=1" --jq '.[0].number // empty')
+          if grep -q "did not load" report.md && ! grep -q "0 did not load" report.md; then
+            if [ -n "$n" ]; then
+              gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/$n" -F body=@report.md >/dev/null
+            else
+              gh api -X POST "repos/$GITHUB_REPOSITORY/issues" -f title="Link check: some links no longer load" -f 'labels[]=link-check' -F body=@report.md >/dev/null
+            fi
+          elif [ -n "$n" ]; then
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/$n" -f state=closed >/dev/null
+          fi

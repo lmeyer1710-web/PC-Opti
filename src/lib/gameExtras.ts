@@ -5,7 +5,7 @@ export interface SaveBackup { dirName: string; takenAt: string; kind: "manual" |
 export interface GameSaves { listDownloaded: boolean; known: boolean; folders: SaveFolder[]; backups: SaveBackup[]; running: boolean }
 export interface SaveListStatus { downloaded: boolean; games: number; updatedAt: number | null; credit: string }
 
-export interface GameTool { id: string; gameId: string; name: string; path: string; args: string }
+export interface GameTool { id: string; gameId: string; name: string; path: string; args: string; /** The program file is not where the path says. The desktop app sets this; starting it is refused. */ missing?: boolean }
 
 export const sampleSaveStatus: SaveListStatus = { downloaded: true, games: 20000, updatedAt: 1766300000, credit: "Save locations come from the Ludusavi manifest, compiled from PCGamingWiki." }
 
@@ -20,6 +20,7 @@ export const sampleGameSaves: GameSaves = {
 
 export const sampleTools: GameTool[] = [
   { id: "t1", gameId: "cp2077", name: "Mod manager", path: "C:\\Tools\\Vortex\\Vortex.exe", args: "" },
+  { id: "t2", gameId: "cp2077", name: "Old trainer", path: "D:\\Old\\trainer.exe", args: "", missing: true },
 ]
 
 export const sizeText = (bytes: number) => (bytes >= 1_048_576 ? `${(bytes / 1_048_576).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`)

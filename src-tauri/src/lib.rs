@@ -20,6 +20,7 @@ use pcopti_win::restore::{self, RestorePoint};
 use pcopti_win::system::{self, SystemInfo};
 use pcopti_win::winreg_impl::{self, WinRegistry};
 mod updater;
+mod wake;
 mod watcher;
 
 use serde::Serialize;
@@ -55,6 +56,17 @@ async fn set_restore_point_first(enabled: bool) -> Result<(), String> {
         }
         s.restore_point_first = enabled;
         pcopti_core::atomic::write(&path, s.to_text()?.as_bytes())
+    })
+    .await
+}
+
+/// Puts Lathe's own settings file back to its defaults. Nothing in Windows is touched; a file from a newer Lathe is left as it is.
+#[tauri::command]
+async fn reset_app_settings() -> Result<(), String> {
+    blocking(|| {
+        let path = app_settings_path();
+        let fresh = pcopti_core::app_settings::reset(&std::fs::read_to_string(&path).unwrap_or_default())?;
+        pcopti_core::atomic::write(&path, fresh.to_text()?.as_bytes())
     })
     .await
 }
@@ -437,7 +449,7 @@ fn scanned_game(id: &str) -> Result<FoundGame, String> {
     // one) is never scanned again just because the game is missing from it.
     let have_list = scanned().lock().unwrap_or_else(|e| e.into_inner()).is_some();
     if !have_list {
-        let found = pcopti_win::games::scan()?;
+        let found = scan_all()?;
         let mut slot = scanned().lock().unwrap_or_else(|e| e.into_inner());
         if slot.is_none() {
             *slot = Some(found);
@@ -447,16 +459,80 @@ fn scanned_game(id: &str) -> Result<FoundGame, String> {
     slot.as_ref().and_then(|l| games::find_game(l, id).cloned()).ok_or_else(|| "That game is not in the scanned list. Rescan your games.".to_string())
 }
 
+/// The games the person added by hand.
+#[tauri::command]
+fn get_manual_games() -> Result<Vec<pcopti_core::manual_games::ManualGame>, String> {
+    Ok(pcopti_core::manual_games::ManualStore::load(&manual_games_path())?.games)
+}
+
+/// The .exe files inside a folder the person chose, so they can pick the game's program. Read-only.
+#[tauri::command]
+async fn manual_game_candidates(folder: String) -> Result<Vec<String>, String> {
+    blocking(move || {
+        let dir = pcopti_core::manual_games::check_folder(&folder)?;
+        Ok(pcopti_win::games::exes_in_folder(&dir))
+    })
+    .await
+}
+
+/// Adds a game by its program's full path. Only a list in Lathe's data folder changes; the game is not touched.
+#[tauri::command]
+async fn add_manual_game(exe_path: String, name: String) -> Result<pcopti_core::manual_games::ManualGame, String> {
+    blocking(move || {
+        let _g = WRITE_LOCK.lock().map_err(|_| "Lathe is busy. Try again.".to_string())?;
+        let (dir, exe) = pcopti_core::manual_games::split_exe_path(&exe_path)?;
+        if !std::path::Path::new(&dir).join(&exe).is_file() {
+            return Err("Lathe cannot find that program. Check the path.".into());
+        }
+        let p = manual_games_path();
+        let mut store = pcopti_core::manual_games::ManualStore::load(&p)?;
+        let g = store.add(&exe_path, &name)?;
+        store.save(&p)?;
+        // The next games list includes it.
+        *scanned().lock().unwrap_or_else(|e| e.into_inner()) = None;
+        Ok(g)
+    })
+    .await
+}
+
+/// Takes a hand-added game off Lathe's list. The game's files are never touched.
+#[tauri::command]
+async fn remove_manual_game(id: String) -> Result<bool, String> {
+    blocking(move || {
+        let _g = WRITE_LOCK.lock().map_err(|_| "Lathe is busy. Try again.".to_string())?;
+        let p = manual_games_path();
+        let mut store = pcopti_core::manual_games::ManualStore::load(&p)?;
+        let removed = store.remove(&id);
+        if removed {
+            store.save(&p)?;
+            *scanned().lock().unwrap_or_else(|e| e.into_inner()) = None;
+        }
+        Ok(removed)
+    })
+    .await
+}
+
 /// Installed games found on this PC's drives (Steam, Epic, Xbox, EA, GOG...).
 #[tauri::command]
 async fn scan_games() -> Result<Vec<FoundGame>, String> {
     blocking(|| {
-        let found = pcopti_win::games::scan()?;
+        let found = scan_all()?;
         *scanned().lock().unwrap_or_else(|e| e.into_inner()) = Some(found.clone());
         failed_icons().lock().unwrap_or_else(|e| e.into_inner()).clear();
         Ok(found)
     })
     .await
+}
+
+fn manual_games_path() -> PathBuf {
+    journal_path().with_file_name("manual-games.json")
+}
+
+/// The launchers' games plus the ones the person added by hand (only while their program still exists).
+fn scan_all() -> Result<Vec<FoundGame>, String> {
+    let found = pcopti_win::games::scan()?;
+    let manual = pcopti_core::manual_games::ManualStore::load(&manual_games_path()).unwrap_or_default();
+    Ok(pcopti_core::manual_games::merge(found, &manual, &|p| std::path::Path::new(p).is_file()))
 }
 
 /// The power plans on this PC, the active one, and its processor limits. Read-only: Lathe never switches a plan.
@@ -480,7 +556,7 @@ async fn get_vram() -> Result<pcopti_core::vram::VramView, String> {
 /// The scanned games, scanning once if that has not happened yet.
 fn games_scanned() -> Result<Vec<FoundGame>, String> {
     if scanned().lock().unwrap_or_else(|e| e.into_inner()).is_none() {
-        let found = pcopti_win::games::scan()?;
+        let found = scan_all()?;
         let mut slot = scanned().lock().unwrap_or_else(|e| e.into_inner());
         if slot.is_none() {
             *slot = Some(found);
@@ -611,6 +687,22 @@ async fn launch_game(id: String) -> Result<(), String> {
     blocking(move || pcopti_win::launch::launch(&scanned_game(&id)?)).await
 }
 
+/// Times DNS lookups on this PC and says whether a faster server is worth offering. Changes nothing.
+#[tauri::command]
+async fn dns_measure() -> Result<serde_json::Value, String> {
+    blocking(|| {
+        let (cur, verdict, tried) = pcopti_win::dns::measure()?;
+        Ok(serde_json::json!({
+            "adapter": cur.name,
+            "currentServers": cur.servers,
+            "verdict": verdict,
+            "timings": tried,
+            "hasBackup": pcopti_win::dns::saved_backup().is_some(),
+        }))
+    })
+    .await
+}
+
 /// The Windows Settings pages Lathe can open. A fixed list, no changes are made on them.
 #[tauri::command]
 fn get_settings_shortcuts() -> &'static [pcopti_core::settings_links::SettingsPage] {
@@ -652,9 +744,21 @@ async fn get_disk_report() -> Result<pcopti_core::disk_report::DiskReport, Strin
     .await
 }
 
+/// Switches to one of Lathe's own DNS servers after saving the current setting.
+#[tauri::command]
+async fn dns_apply(candidate: String) -> Result<(), String> {
+    blocking(move || pcopti_win::dns::apply(&candidate)).await
+}
+
+/// Puts the saved DNS setting back.
+#[tauri::command]
+async fn dns_restore() -> Result<(), String> {
+    blocking(pcopti_win::dns::restore).await
+}
+
 /// The tools the person added to a game's page.
 #[tauri::command]
-fn get_game_tools(game_id: String) -> Vec<pcopti_core::game_tools::GameTool> {
+fn get_game_tools(game_id: String) -> Vec<pcopti_core::game_tools::ToolView> {
     game_tools::list(&game_id)
 }
 
@@ -663,6 +767,11 @@ fn get_game_tools(game_id: String) -> Vec<pcopti_core::game_tools::GameTool> {
 fn add_game_tool(game_id: String, name: String, path: String, args: Option<String>) -> Result<pcopti_core::game_tools::GameTool, String> {
     scanned_game(&game_id)?;
     game_tools::add(&game_id, &name, &path, args.as_deref().unwrap_or(""))
+}
+
+#[tauri::command]
+fn update_game_tool(id: String, name: String, path: String, args: Option<String>) -> Result<pcopti_core::game_tools::GameTool, String> {
+    game_tools::edit(&id, &name, &path, args.as_deref().unwrap_or(""))
 }
 
 #[tauri::command]
@@ -880,10 +989,11 @@ pub fn run() {
             bench::bench_run, bench::bench_list, bench::bench_abort,
             saves::saves_status, saves::saves_download, saves::saves_for_game, saves::saves_backup, saves::saves_restore,
             scan::scan_self_test,
-            scan::get_pending_restart, scan::scan_advice, scan::scan_crash_timeline, scan::scan_support_report, scan::scan_report_text, scan::scan_report_save, scan::save_support_report, scan::scan_crash_groups,
+            scan::get_pending_restart, scan::scan_advice, scan::scan_crash_timeline, scan::get_device_inventory, scan::scan_support_report, scan::scan_report_text, scan::scan_report_save, scan::save_support_report, scan::scan_crash_groups,
             get_unlogged_tweak, reset_tweak_to_default,
             history::get_timeline, history::data_export_text, history::data_export_save, history::get_whats_new, history::get_since_fine, history::get_reset_tweaks, history::get_history_snapshots, history::compare_scans, history::mark_fine, history::clear_fine,
             app_version,
+            get_manual_games, manual_game_candidates, add_manual_game, remove_manual_game,
             get_settings_shortcuts, open_settings_page,
             alerts::get_alerts, readiness::get_game_readiness, alerts::dismiss_alert, alerts::snooze_alert,
             get_data_sizes, preview_trim, trim_old_data,
@@ -901,6 +1011,7 @@ pub fn run() {
             get_tweak_history,
             revert_log_entry,
             get_app_settings,
+            reset_app_settings,
             set_restore_point_first,
             get_start_with_windows,
             set_start_with_windows,
@@ -924,6 +1035,7 @@ pub fn run() {
             scan::scan_windows_support,
             scan::get_boot_history,
             monitors::get_monitors,
+            wake::get_wake_report,
             drivelat::drivelat_status, drivelat::drivelat_set_enabled, drivelat::drivelat_view, drivelat::drivelat_clear,
             scan::get_error_digest,
             fan_status,
@@ -937,6 +1049,7 @@ pub fn run() {
             scan_games,
             get_game_tools,
             add_game_tool,
+            update_game_tool,
             remove_game_tool,
             launch_game_tool,
             get_shader_cache,
@@ -950,6 +1063,9 @@ pub fn run() {
             get_conflict_warning,
             restore_upgrade,
             launch_game,
+            dns_measure,
+            dns_apply,
+            dns_restore,
             get_driver_info,
             get_disk_report,
             open_game_folder,

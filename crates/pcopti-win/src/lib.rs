@@ -4,6 +4,7 @@
 pub mod apply_probe;
 pub mod bench_conditions;
 pub mod collector;
+pub mod dns;
 pub mod driver_info;
 pub mod disk_report;
 pub mod fast_startup;
@@ -31,6 +32,7 @@ pub mod selfcost;
 pub mod shader_cache;
 pub mod system;
 pub mod updater;
+pub mod wake_report;
 pub mod vram;
 pub mod upscale_apply;
 pub mod upscalers;
