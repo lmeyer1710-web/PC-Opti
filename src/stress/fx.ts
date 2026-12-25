@@ -36,7 +36,10 @@ function pointsMaterial(additive: boolean): ShaderMaterial {
       uniform float scale;
       #include <fog_pars_vertex>
       void main() {
-        vAlpha = alpha; vTint = tint;
+        vAlpha = alpha;
+        // Dust and smoke are lit from above by the low sun: brighter and warmer up high, darker near the ground.
+        float lift = clamp(position.y / 14.0, 0.0, 1.0);
+        vTint = tint * mix(vec3(0.72, 0.7, 0.68), vec3(1.12, 1.06, 0.96), lift);
         vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
         gl_PointSize = min(512.0, size * scale / max(0.1, -mvPosition.z));
         gl_Position = projectionMatrix * mvPosition;
@@ -204,6 +207,15 @@ export class Fx {
       this.c.setHex(DUST[mat]).multiplyScalar(0.8 + this.rand() * 0.35)
       this.dust.spawn(at.x + Math.cos(a) * r, at.y + this.rand() * spread * 0.5, at.z + Math.sin(a) * r, Math.cos(a) * (0.6 + this.rand() * 1.6) * spread, 0.3 + this.rand() * 1.4, Math.sin(a) * (0.6 + this.rand() * 1.6) * spread,
         6 + this.rand() * 8, size * (0.6 + this.rand() * 0.8), 3.2, 0.5, this.c, this.dustCap)
+    }
+  }
+  /** The rolling wall of dust when a floor or a wall lands: low, thick, and spreading out along the ground. */
+  surge(at: FxSpawn, count: number, mat: Mat, speed: number) {
+    for (let k = 0; k < count; k++) {
+      const a = (k / count) * Math.PI * 2 + this.rand() * 0.4, sp = speed * (0.6 + this.rand() * 0.6)
+      this.c.setHex(DUST[mat]).multiplyScalar(0.78 + this.rand() * 0.3)
+      this.dust.spawn(at.x + Math.cos(a), 0.6 + this.rand() * 1.4, at.z + Math.sin(a), Math.cos(a) * sp, 0.2 + this.rand() * 0.8, Math.sin(a) * sp,
+        8 + this.rand() * 8, 2 + this.rand() * 1.5, 3.5, 0.55, this.c, this.dustCap)
     }
   }
   /** Dust sifting down from a joint that's about to go. */

@@ -130,7 +130,7 @@ const brick = (size: number): Painter => {
     let c = palette[Math.floor(id * palette.length)]
     c = scale(c, 0.85 + speck(u * 3, v * 3) * 0.3 + (blotch(u, v) - 0.5) * 0.3)
     // A few bricks are burnt dark, a few have a pale bloom of salt.
-    if (id > 0.95) c = scale(c, 0.72)
+    if (id > 0.95) c = scale(c, 0.85)
     if (id < 0.05) c = mixRgb(c, [0.75, 0.7, 0.62], 0.35)
     c = scale(c, 1 - soot)
     const pit = speck(u * 4, v * 4) > 0.82 ? 0.12 : 0

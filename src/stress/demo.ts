@@ -82,6 +82,8 @@ function layout(detail: number): Structure[] {
   ]
 }
 
+/** How many pieces breaking up may add, per material: hard knocks break big brittle pieces into smaller ones. */
+const SPARE: Partial<Record<Material, number>> = { concrete: 900, brick: 900, stone: 240 }
 const jitter = (id: number) => 0.88 + (((id * 2654435761) >>> 0) % 1000) / 1000 * 0.22
 
 export function createDemo(renderer: WebGLRenderer, canvas: HTMLCanvasElement, painted?: Record<SurfaceName, Surface>): Demo {
@@ -192,6 +194,8 @@ export function createDemo(renderer: WebGLRenderer, canvas: HTMLCanvasElement, p
   /** One instanced mesh per material; `slots` says which mesh and which instance each piece is drawn by. */
   let meshes: InstancedMesh[] = []
   const slots = new Map<number, { mesh: InstancedMesh; i: number }>()
+  /** The next unused instance at the end of each mesh, for pieces that come from a split. */
+  const free = new Map<InstancedMesh, number>()
   let detail = 1
   let didFire = false
   let used = 0
@@ -201,14 +205,19 @@ export function createDemo(renderer: WebGLRenderer, canvas: HTMLCanvasElement, p
     for (const m of meshes) { scene.remove(m); m.dispose(); (m.material as ThreeMaterial).dispose() }
     meshes = []; slots.clear()
     structures = layout(d)
-    rubble = new Rubble(structures)
+    rubble = new Rubble(structures, SPARE)
+    free.clear()
     pieces = structures.flatMap((s) => s.pieces)
     const byMat = new Map<Material, Piece[]>()
     for (const p of pieces) { const m = materialOf(p); const l = byMat.get(m); if (l) l.push(p); else byMat.set(m, [p]) }
     const c = new Color()
     for (const [m, list] of byMat) {
-      const mesh = new InstancedMesh(cube, PIECE_MATS[m](), list.length)
-      const rest = new Float32Array(list.length * 3)
+      // Room at the end for the pieces that big ones break into (see SPARE), drawn at no size until they are used.
+      const room = SPARE[m] ?? 0
+      const mesh = new InstancedMesh(cube, PIECE_MATS[m](), list.length + room)
+      const rest = new Float32Array((list.length + room) * 3)
+      for (let i = list.length; i < list.length + room; i++) mesh.setMatrixAt(i, zero)
+      free.set(mesh, list.length)
       list.forEach((p, i) => {
         rest.set([p.x, p.y, p.z], i * 3)
         slots.set(p.id, { mesh, i })
@@ -314,12 +323,37 @@ export function createDemo(renderer: WebGLRenderer, canvas: HTMLCanvasElement, p
 
   /** What the physics reported since the last frame, shown: dust where masonry breaks, sparks where steel does, and so on. */
   const showEvents = () => {
-    let impact = 0
+    let impact = 0, surges = 0
     for (const e of rubble.events) {
       const at = { x: e.x, y: e.y, z: e.z }
       switch (e.kind) {
         case "shatter": fx.shatter(at, Math.min(28, 6 + Math.round(e.size * 6)), e.size * 0.5); break
         case "creak": fx.trickle(at, e.material); break
+        case "split": {
+          // Draw the new pieces with the old one's colour, in the spare instances at the end of its mesh.
+          const from = slots.get(e.parent!)
+          if (!from) break
+          const colour = new Color()
+          from.mesh.getColorAt(from.i, colour)
+          from.mesh.setMatrixAt(from.i, zero)
+          const rest = from.mesh.geometry.getAttribute("aRest") as InstancedBufferAttribute
+          for (const id of e.children ?? []) {
+            const p = rubble.pieces.get(id)
+            const i = free.get(from.mesh) ?? from.mesh.count
+            if (!p || i >= from.mesh.count) continue
+            free.set(from.mesh, i + 1)
+            slots.set(id, { mesh: from.mesh, i })
+            from.mesh.setColorAt(i, colour)
+            rest.setXYZ(i, p.x, p.y, p.z)
+            pieces.push(p)
+          }
+          rest.needsUpdate = true
+          if (from.mesh.instanceColor) from.mesh.instanceColor.needsUpdate = true
+          pieces = pieces.filter((q) => q.id !== e.parent)
+          fx.dustCloud(at, 2, 0.8 + e.size * 0.5, e.material, 0.5)
+          fx.chunkBurst(at, 3, e.material, 0.2, 3)
+          break
+        }
         case "break":
           if (e.material === "steel") { fx.sparkBurst(at, 14, 7); fx.dustCloud(at, 1, 0.6, "steel", 0.3) }
           else if (e.material === "wood") { fx.chunkBurst(at, 2, "wood", 0.25, 3); fx.dustCloud(at, 1, 0.7, "wood", 0.3) }
@@ -327,6 +361,8 @@ export function createDemo(renderer: WebGLRenderer, canvas: HTMLCanvasElement, p
           break
         case "impact":
           impact += e.size
+          // Something heavy landing hard sends dust rolling out along the ground.
+          if (surges < 3 && e.material !== "steel" && (e.mass ?? 0) > 25 && e.size > 5 && e.y < 3) { surges++; fx.surge(at, reduced ? 6 : 16, e.material, 2 + e.size * 0.5) }
           if (e.material === "steel") { if (e.size > 6) fx.sparkBurst(at, 8, e.size * 0.6) }
           else fx.dustCloud(at, Math.min(6, 1 + Math.round(e.size / 3)), 1.2 + e.size * 0.25, e.material, 1.2)
           if (e.material !== "steel" && e.size > 7 && rand() < 0.6) fx.chunkBurst(at, 3, e.material, 0.25, e.size * 0.4)
@@ -344,7 +380,8 @@ export function createDemo(renderer: WebGLRenderer, canvas: HTMLCanvasElement, p
 
   const syncPieces = () => {
     for (const p of pieces) {
-      const slot = slots.get(p.id)!
+      const slot = slots.get(p.id)
+      if (!slot) continue
       if (!rubble.pieces.has(p.id)) { slot.mesh.setMatrixAt(slot.i, zero); continue }
       const t = rubble.transform(p.id)
       q.set(t.qx, t.qy, t.qz, t.qw); pos.set(t.x, t.y, t.z); scl.set(p.sx, p.sy, p.sz)
@@ -433,9 +470,9 @@ export function createDemo(renderer: WebGLRenderer, canvas: HTMLCanvasElement, p
       // Fuses, physics, and what the physics says happened.
       if (queue.length) { clock += dt; if (clock >= FUSE_GAP) { clock = 0; goOff(queue.shift()!) } }
       rubble.step(dt)
-      syncPieces()
       fx.setCap(cap, innerHeight * renderer.getPixelRatio())
       showEvents()
+      syncPieces()
 
       // Effects.
       for (let i = bursts.length - 1; i >= 0; i--) {

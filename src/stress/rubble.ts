@@ -5,6 +5,7 @@
 import * as CANNON from "cannon-es"
 import { DESTROY_RADIUS, MATERIALS, blast, components, materialOf, type Joint, type Material, type Piece, type Structure, type Vec } from "./structure"
 import { GROUND, weigh, type SupportPiece } from "./support"
+import { useGridNarrowphase } from "./narrow"
 
 /** Impact speed, in world units a second, below which hitting something does no harm. */
 export const SAFE_IMPACT = 3
@@ -14,12 +15,27 @@ const MIN_SAFE = Math.min(...Object.values(MATERIALS).map((m) => m.safeImpact))
 
 /** Something worth showing: a joint snapping, a pane shattering, a hard knock, a joint creaking under too much weight. */
 export interface RubbleEvent {
-  kind: "break" | "shatter" | "impact" | "creak"
+  kind: "break" | "shatter" | "impact" | "creak" | "split"
   material: Material
   x: number; y: number; z: number
   /** How big it was: impact speed in m/s for knocks, the size of the piece for the rest. */
   size: number
+  /** For a knock, the weight of the body that hit. */
+  mass?: number
+  /** For a split: the piece that broke up and the pieces that took its place (already in `pieces`). */
+  parent?: number
+  children?: number[]
 }
+
+/** How many new pieces breaking up may add, per material, so whatever draws them can keep room for them. */
+export type SpareRoom = Partial<Record<Material, number>>
+
+/** Smallest piece, in cubic metres, that still breaks into smaller ones; and how many times a piece may break up. */
+export const MIN_SPLIT_VOLUME = 0.08
+export const MAX_GENERATIONS = 2
+
+/** Milliseconds of physics a frame may take before the rest of that frame's time is dropped (see step). */
+export const STEP_BUDGET_MS = 14
 
 /** Seconds between load checks on buildings that have changed. */
 export const SUPPORT_EVERY = 0.2
@@ -48,12 +64,20 @@ export class Rubble {
   /** Bodies whose shape changed since their load was last checked. */
   private dirty = new Set<CANNON.Body>()
   private supportClock = 0
+  private shapes = new Map<number, CANNON.Box>()
+  private spare: SpareRoom
+  private nextId = 1_000_000
+  /** How many times each piece's line has broken up (pieces from a split). */
+  private generation = new Map<number, number>()
   /** The glass in each body, which bursts when the body is knocked about or left on its own. */
   private glassOf = new Map<CANNON.Body, number[]>()
   /** Joints that have broken because they were carrying too much, since the start. */
   overloads = 0
 
-  constructor(structures: Structure[]) {
+  /** `spare` is how many pieces breaking up may add, per material (none for a material left out). */
+  constructor(structures: Structure[], spare: SpareRoom = {}) {
+    this.spare = { ...spare }
+    useGridNarrowphase(this.world)
     this.world.allowSleep = true
     ;(this.world.solver as CANNON.GSSolver).iterations = 14
     this.world.defaultContactMaterial.friction = 0.7
@@ -103,7 +127,8 @@ export class Rubble {
     const com = new CANNON.Vec3()
     for (const id of ids) { const m = this.pieces.get(id)!.mass, p = at(id); M += m; com.x += p.x * m; com.y += p.y * m; com.z += p.z * m }
     com.scale(1 / M, com)
-    const body = new CANNON.Body({ mass: M, linearDamping: 0.02, angularDamping: 0.06, allowSleep: true, sleepSpeedLimit: 0.3, sleepTimeLimit: 0.8 })
+    // Small bits of rubble settle (and stop costing anything) sooner; a big piece that may be starting to tip is given longer.
+    const body = new CANNON.Body({ mass: M, linearDamping: 0.02, angularDamping: 0.06, allowSleep: true, sleepSpeedLimit: ids.length <= 4 ? 0.5 : 0.3, sleepTimeLimit: ids.length <= 4 ? 0.6 : 0.8 })
     body.position.copy(com)
     body.quaternion.copy(from.q)
     const inv = from.q.inverse()
@@ -112,8 +137,9 @@ export class Rubble {
     for (const id of ids) {
       const p = this.pieces.get(id)!
       const off = inv.vmult(at(id).vsub(com))
-      const shape = new CANNON.Box(new CANNON.Vec3(p.sx / 2, p.sy / 2, p.sz / 2))
-      ;(shape as unknown as { pieceId: number }).pieceId = id
+      // A piece keeps its shape from body to body: making a box shape is slow, and a building splits many times as it falls.
+      let shape = this.shapes.get(id)
+      if (!shape) { shape = new CANNON.Box(new CANNON.Vec3(p.sx / 2, p.sy / 2, p.sz / 2)); (shape as unknown as { pieceId: number }).pieceId = id; this.shapes.set(id, shape) }
       // Glass holds nothing up: a slab that loses its columns goes straight through the shop windows (which then burst).
       if (MATERIALS[materialOf(p)].shatters) { shape.collisionResponse = false; glass.push(id) }
       // body.addShape would work out the bounding radius again for every shape (slow for a building of a thousand
@@ -255,6 +281,8 @@ export class Rubble {
       if (!p || !m || (w => Math.hypot(w.x - at.x, w.y - at.y, w.z - at.z))(this.worldPos(id)) >= core * MATERIALS[materialOf(p)].blastReach) continue
       this.vanish([id])
     }
+    // What the blast threw clear breaks up as it goes: big brittle pieces come apart into smaller ones.
+    for (const id of r.destroyed.slice(0, 12)) { const p = this.pieces.get(id); if (p && MATERIALS[materialOf(p)].brittle && !MATERIALS[materialOf(p)].shatters) this.split(id, true) }
     this.wakeAll()
   }
 
@@ -280,9 +308,13 @@ export class Rubble {
   }
 
   step(dt: number) {
-    // At most three steps a frame, so a slow frame can't snowball into ever more work.
+    // At most three steps a frame, so a slow frame can't snowball into ever more work; and once a frame's steps have
+    // taken STEP_BUDGET_MS, the rest of its time is dropped, so a heavy moment of a collapse plays a little slower
+    // instead of making the picture stutter.
     this.clock = Math.min(this.clock + dt, 3 / 60)
+    const start = performance.now()
     while (this.clock >= 1 / 60) {
+      if (performance.now() - start > STEP_BUDGET_MS) { this.clock = 0; break }
       this.clock -= 1 / 60
       this.before.clear()
       let awake = 0
@@ -383,6 +415,7 @@ export class Rubble {
     this.hits = new Map(); this.hitAt = new Map()
     const touched = new Set<number>()
     const shards: number[] = []
+    const splits: [number, boolean][] = []
     const dmg = new Map<number, number>()
     for (const [id, v] of hits) {
       const p = this.pieces.get(id)
@@ -392,7 +425,9 @@ export class Rubble {
       if (m.shatters) { shards.push(id); continue }
       dmg.set(id, (v - m.safeImpact) * IMPACT_DAMAGE * m.impactDamage)
       const w = at.get(id)
-      if (w && v > m.safeImpact + 1.5) this.emit({ kind: "impact", material: materialOf(p), x: w.x, y: w.y, z: w.z, size: v })
+      if (w && v > m.safeImpact + 1.5) this.emit({ kind: "impact", material: materialOf(p), x: w.x, y: w.y, z: w.z, size: v, mass: this.members.get(id)?.body.mass })
+      // A hard knock breaks a big brittle piece into smaller ones; a very hard one throws them apart.
+      if (m.brittle && v > m.safeImpact * 2 + 2) splits.push([id, v > m.safeImpact * 3 + 4])
     }
     if (dmg.size) for (const j of this.joints) {
       const d = (dmg.get(j.a) ?? 0) + (dmg.get(j.b) ?? 0)
@@ -400,5 +435,71 @@ export class Rubble {
     }
     if (touched.size) this.rebuild(touched, new Set(), new Map())
     this.shatter(shards)
+    for (const [id, apart] of splits.slice(0, 6)) this.split(id, apart)
+  }
+
+  /**
+   * Breaks one piece into four (two by two across its longest sides, or two along a long thin one), in place, so the
+   * pieces carry on with the motion the piece had. The new pieces are joined to each other weakly, and take over the
+   * piece's joints to its neighbours; with `apart` they come away from each other at once.
+   */
+  split(id: number, apart: boolean): number[] {
+    const p = this.pieces.get(id), m = this.members.get(id)
+    if (!p || !m || p.anchored || m.body.type !== CANNON.Body.DYNAMIC) return []
+    const mat = materialOf(p)
+    if ((this.generation.get(id) ?? 0) >= MAX_GENERATIONS || p.sx * p.sy * p.sz < MIN_SPLIT_VOLUME) return []
+    const dims = [p.sx, p.sy, p.sz]
+    const axes = [0, 1, 2].sort((a, b) => dims[b] - dims[a])
+    const cut = dims[axes[1]] > dims[axes[0]] * 0.35 ? [axes[0], axes[1]] : [axes[0]]
+    const n = cut.length === 2 ? 4 : 2
+    if ((this.spare[mat] ?? 0) < n) return []
+    this.spare[mat]! -= n
+    const body = m.body
+    const centre = this.worldPos(id)
+    const gen = (this.generation.get(id) ?? 0) + 1
+    const kids: Piece[] = []
+    const local = new CANNON.Vec3(), world = new CANNON.Vec3()
+    for (let k = 0; k < n; k++) {
+      const size = [...dims]
+      const off = [0, 0, 0]
+      cut.forEach((ax, c) => { size[ax] = dims[ax] / 2; off[ax] = ((k >> c) & 1 ? 0.25 : -0.25) * dims[ax] })
+      local.set(off[0], off[1], off[2])
+      body.quaternion.vmult(local, world)
+      const kid: Piece = { ...p, id: this.nextId++, x: centre.x + world.x, y: centre.y + world.y, z: centre.z + world.z, sx: size[0], sy: size[1], sz: size[2], mass: p.mass / n, bearing: undefined }
+      if (!p.bearing) delete kid.bearing
+      kids.push(kid)
+      this.pieces.set(kid.id, kid)
+      this.generation.set(kid.id, gen)
+      // Until the body is rebuilt below, the new piece rides on it where its part of the old piece was.
+      const rel = new CANNON.Vec3(kid.x, kid.y, kid.z).vsub(body.position)
+      this.members.set(kid.id, { body, offset: body.quaternion.conjugate().vmult(rel) })
+    }
+    // The old piece's joints go to whichever new piece is nearest the neighbour, at half strength.
+    const kidPos = kids.map((k) => new CANNON.Vec3(k.x, k.y, k.z))
+    for (const j of this.joints) {
+      if (j.a !== id && j.b !== id) continue
+      const other = j.a === id ? j.b : j.a
+      if (!this.members.has(other)) { j.health = 0; continue }
+      const w = this.worldPos(other)
+      let best = 0
+      kidPos.forEach((kp, i) => { if (kp.distanceTo(w) < kidPos[best].distanceTo(w)) best = i })
+      if (j.a === id) j.a = kids[best].id; else j.b = kids[best].id
+      j.strength *= 0.5; j.health *= 0.5
+    }
+    // The new pieces hold each other where they touch: across each cut, the ones that differ only in that cut's bit.
+    const face = (k: Piece, ax: number) => (ax === 0 ? k.sy * k.sz : ax === 1 ? k.sx * k.sz : k.sx * k.sy)
+    for (let a = 0; a < n; a++) for (let b = a + 1; b < n; b++) {
+      const diff = a ^ b
+      if (diff !== 1 && diff !== 2) continue
+      const ax = cut[diff === 1 ? 0 : 1]
+      const strength = (14 + 55 * Math.min(face(kids[a], ax), 0.8)) * MATERIALS[mat].joint * 0.4
+      this.joints.push({ a: kids[a].id, b: kids[b].id, strength, health: apart ? 0 : strength })
+    }
+    const ids = this.bodyPieces.get(body)!
+    this.bodyPieces.set(body, [...ids.filter((x) => x !== id), ...kids.map((k) => k.id)])
+    this.members.delete(id); this.pieces.delete(id); this.shapes.delete(id)
+    this.emit({ kind: "split", material: mat, x: centre.x, y: centre.y, z: centre.z, size: Math.max(...dims), parent: id, children: kids.map((k) => k.id) })
+    this.rebuild(new Set(kids.map((k) => k.id)), new Set(), new Map())
+    return kids.map((k) => k.id)
   }
 }
