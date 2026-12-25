@@ -1,0 +1,215 @@
+// The big buildings of the demolition block. Each is built the way a real one is, as far as boxes allow: columns and
+// load-bearing walls carry floor slabs, and the slabs carry whatever stands on them. Every piece has a material, and the
+// material decides how it breaks (see MATERIALS in structure.ts) and how much weight its joints carry (support.ts).
+// Knock out the columns under a corner and the floors above it have nothing left to stand on.
+// The designs are original: proportions and details are made up for this test, not taken from any game or real building.
+import { Builder, type Structure } from "./structure"
+
+type At = { x: number; z: number }
+
+/** A concrete floor slab over a rectangle, cut into chunks so it breaks along lines rather than all at once. */
+function slab(b: Builder, x0: number, z0: number, w: number, d: number, y: number, t: number, nx: number, nz: number) {
+  b.with("concrete", () => {
+    for (let i = 0; i < nx; i++) for (let j = 0; j < nz; j++) b.box("board", x0 + (i * w) / nx, y, z0 + (j * d) / nz, w / nx, t, d / nz)
+  })
+}
+
+/** Chunks per bay along one side: more, smaller chunks at higher detail levels (more pieces for the physics to carry). */
+const chunks = (detail: number) => Math.min(4, 1 + Math.ceil(detail / 2))
+
+/**
+ * A seven-storey hotel from the 1920s: a ground floor of concrete columns with glass shop fronts, six storeys of brick
+ * walls with tall windows, concrete floors on a column grid, a stone parapet and a sign on a steel frame on the roof.
+ * The front (with the shop windows) faces +z.
+ */
+export function buildHotel(at: At, detail: number, idBase = 20000): Structure {
+  const b = new Builder(at, detail, idBase)
+  const W = 14.4, D = 10, G = 4.2, H = 3.2, T = 0.4, N = 6, WALL = 0.5
+  const xs = [-7.2, -3.6, 0, 3.6, 7.2], zs = [-5, 0, 5]
+  const n = chunks(detail)
+  const colAt = (c: number, size: number) => Math.min(W / 2 - size, Math.max(-W / 2, c - size / 2))
+  const colAtZ = (c: number, size: number) => Math.min(D / 2 - size, Math.max(-D / 2, c - size / 2))
+
+  // Ground floor: a 5 by 3 grid of columns. These hold up everything.
+  b.with("concrete", () => { for (const x of xs) for (const z of zs) b.box("post", colAt(x, 0.8), 0, colAtZ(z, 0.8), 0.8, G, 0.8) }, true)
+  // Shop windows in every bay of the front and the two sides, a brick wall at the back.
+  b.with("glass", () => {
+    for (let i = 0; i < 4; i++) {
+      const x0 = xs[i] + (i === 0 ? 0.8 : 0.4), x1 = xs[i + 1] - (i === 3 ? 0.8 : 0.4)
+      b.box("board", x0, 0, D / 2 - 0.5, x1 - x0, G, 0.12)
+    }
+    for (const x of [-W / 2 + 0.34, W / 2 - 0.46]) for (let j = 0; j < 2; j++) {
+      const z0 = zs[j] + (j === 0 ? 0.8 : 0.4), z1 = zs[j + 1] - (j === 1 ? 0.8 : 0.4)
+      b.box("board", x, 0, z0, 0.12, G, z1 - z0)
+    }
+  })
+  b.with("brick", () => {
+    for (let i = 0; i < 4; i++) {
+      const x0 = xs[i] + (i === 0 ? 0.8 : 0.4), x1 = xs[i + 1] - (i === 3 ? 0.8 : 0.4)
+      const cols = Math.max(2, Math.round((x1 - x0) / 0.95)), rows = 5
+      for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) b.box("block", x0 + (c * (x1 - x0)) / cols, (r * G) / rows, -D / 2 + 0.15, (x1 - x0) / cols, G / rows, WALL)
+    }
+  })
+  slab(b, -W / 2, -D / 2, W, D, G, T, 4 * n, 2 * n)
+
+  for (let s = 0; s < N; s++) {
+    const y0 = G + T + s * (H + T)
+    // Interior columns where the grid lines cross inside the building.
+    b.with("concrete", () => { for (const x of xs.slice(1, -1)) b.box("post", x - 0.3, y0, -0.3, 0.6, H, 0.6) }, true)
+    // Front and back walls: brick piers on the grid lines, a sill wall, a tall window and a lintel in each bay.
+    for (const [z, front] of [[D / 2 - WALL, true], [-D / 2, false]] as const) {
+      b.with("brick", () => { for (const x of xs) for (let r = 0; r < 4; r++) b.box("block", colAt(x, 0.9), y0 + r * (H / 4), z, 0.9, H / 4, WALL) }, true)
+      for (let i = 0; i < 4; i++) {
+        const x0 = colAt(xs[i], 0.9) + 0.9, x1 = colAt(xs[i + 1], 0.9), w = x1 - x0
+        b.with("brick", () => {
+          for (let c = 0; c < 3; c++) { b.box("block", x0 + (c * w) / 3, y0, z, w / 3, 1.0, WALL); b.box("block", x0 + (c * w) / 3, y0 + H - 0.4, z, w / 3, 0.4, WALL) }
+        })
+        // A steel lintel over the window carries the bricks above it.
+        b.with("steel", () => b.box("beam", x0, y0 + H - 0.55, z, w, 0.15, WALL))
+        b.with("glass", () => { for (let c = 0; c < 2; c++) b.box("board", x0 + (c * w) / 2, y0 + 1.0, z + (front ? 0.1 : 0.28), w / 2, H - 1.55, 0.12) })
+      }
+    }
+    // The two side walls, between the corner piers.
+    for (const x of [-W / 2, W / 2 - WALL]) {
+      b.with("brick", () => { for (let r = 0; r < 4; r++) b.box("block", x, y0 + r * (H / 4), -0.45, WALL, H / 4, 0.9) }, true)
+      for (const [z0, z1] of [[-D / 2 + WALL, -0.45], [0.45, D / 2 - WALL]]) {
+        const d = z1 - z0
+        b.with("brick", () => { for (let c = 0; c < 4; c++) { b.box("block", x, y0, z0 + (c * d) / 4, WALL, 1.0, d / 4); b.box("block", x, y0 + H - 0.4, z0 + (c * d) / 4, WALL, 0.4, d / 4) } })
+        b.with("steel", () => b.box("beam", x, y0 + H - 0.55, z0, WALL, 0.15, d))
+        b.with("glass", () => { for (let c = 0; c < 2; c++) b.box("board", x + 0.19, y0 + 1.0, z0 + 0.2 + (c * (d - 0.4)) / 2, 0.12, H - 1.55, (d - 0.4) / 2) })
+      }
+    }
+    slab(b, -W / 2, -D / 2, W, D, y0 + H, T, 4 * n, 2 * n)
+  }
+  // A stone parapet round the roof.
+  const roof = G + T + N * (H + T)
+  b.with("stone", () => {
+    for (let i = 0; i < 8; i++) { b.box("block", -W / 2 + (i * W) / 8, roof, D / 2 - 0.6, W / 8, 0.9, 0.6); b.box("block", -W / 2 + (i * W) / 8, roof, -D / 2, W / 8, 0.9, 0.6) }
+    for (let j = 0; j < 4; j++) { const z0 = -D / 2 + 0.6 + (j * (D - 1.2)) / 4; b.box("block", -W / 2, roof, z0, 0.6, 0.9, (D - 1.2) / 4); b.box("block", W / 2 - 0.6, roof, z0, 0.6, 0.9, (D - 1.2) / 4) }
+  })
+  // The sign: two steel posts over the interior columns, a cross bar, and a painted board between them.
+  b.with("steel", () => {
+    for (const x of [-3.75, 3.45]) b.box("post", x, roof, -0.15, 0.3, 4.6, 0.3)
+    b.box("beam", -3.75, roof + 4.6, -0.15, 7.5, 0.3, 0.3)
+  })
+  b.with("wood", () => { for (let k = 0; k < 4; k++) b.box("board", -3.45 + k * 1.725, roof + 1.4, -0.15, 1.725, 3.2, 0.3) })
+  for (const p of b.pieces) if (p.material === "wood" && p.y > roof + 1) p.paint = 0xb3352a
+  return b.finish("hotel", "Hotel")
+}
+
+/**
+ * A ten-storey office tower: a steel frame (columns at every grid point, a steel ring beam at every floor), a concrete
+ * core in the middle that carries much of the weight, concrete floors, and a glass curtain wall all round.
+ */
+export function buildGlassTower(at: At, detail: number, idBase = 30000): Structure {
+  const b = new Builder(at, detail, idBase)
+  const S = 10.8, H = 3.2, T = 0.4, N = 10, C = 0.4
+  const lines = [-5.4, -1.8, 1.8, 5.4]
+  const n = chunks(detail)
+  const at0 = (c: number) => Math.min(S / 2 - C, Math.max(-S / 2, c - C / 2))
+  for (let s = 0; s < N; s++) {
+    const y0 = s * (H + T)
+    // Perimeter columns.
+    b.with("steel", () => {
+      for (const x of lines) for (const z of lines) if (Math.abs(x) > 2 || Math.abs(z) > 2) b.box("post", at0(x), y0, at0(z), C, H, C)
+    }, true)
+    // The core: four concrete walls round the middle bay.
+    b.with("concrete", () => {
+      b.box("block", -1.8, y0, -1.8, 3.6, H, 0.4); b.box("block", -1.8, y0, 1.4, 3.6, H, 0.4)
+      b.box("block", -1.8, y0, -1.4, 0.4, H, 2.8); b.box("block", 1.4, y0, -1.4, 0.4, H, 2.8)
+    }, true)
+    // Glass between the perimeter columns, two panes a bay.
+    b.with("glass", () => {
+      for (let i = 0; i < 3; i++) {
+        const a0 = at0(lines[i]) + C, a1 = at0(lines[i + 1]), w = (a1 - a0) / 2
+        for (let k = 0; k < 2; k++) {
+          b.box("board", a0 + k * w, y0, -S / 2, w, H, 0.1); b.box("board", a0 + k * w, y0, S / 2 - 0.1, w, H, 0.1)
+          b.box("board", -S / 2, y0, a0 + k * w, 0.1, H, w); b.box("board", S / 2 - 0.1, y0, a0 + k * w, 0.1, H, w)
+        }
+      }
+    })
+    // The floor above: a steel ring beam on the columns, concrete inside it.
+    const yf = y0 + H
+    b.with("steel", () => {
+      for (let i = 0; i < 3; i++) {
+        const a0 = -S / 2 + (i * S) / 3, w = S / 3
+        b.box("beam", a0, yf, -S / 2, w, T, C); b.box("beam", a0, yf, S / 2 - C, w, T, C)
+        b.box("beam", -S / 2, yf, a0 + (i === 0 ? C : 0), C, T, w - (i === 0 || i === 2 ? C : 0)); b.box("beam", S / 2 - C, yf, a0 + (i === 0 ? C : 0), C, T, w - (i === 0 || i === 2 ? C : 0))
+      }
+    }, true)
+    slab(b, -S / 2 + C, -S / 2 + C, S - 2 * C, S - 2 * C, yf, T, 3 * n, 3 * n)
+  }
+  // A lattice mast on the roof.
+  const roof = N * (H + T)
+  b.with("steel", () => {
+    for (let k = 0; k < 4; k++) { for (const [x, z] of [[-0.6, -0.6], [0.4, -0.6], [-0.6, 0.4], [0.4, 0.4]]) b.box("post", x, roof + k * 1.5, z, 0.2, 1.3, 0.2); b.box("board", -0.6, roof + k * 1.5 + 1.3, -0.6, 1.2, 0.2, 1.2) }
+  })
+  return b.finish("glass tower", "Office tower")
+}
+
+/** A four-level concrete car park: columns on a grid, slab decks, and a low wall round each deck. */
+export function buildGarage(at: At, detail: number, idBase = 40000): Structure {
+  const b = new Builder(at, detail, idBase)
+  const W = 16, D = 12, H = 2.7, T = 0.4, N = 4, C = 0.6
+  const xs = [-8, -4, 0, 4, 8], zs = [-6, -2, 2, 6]
+  const n = chunks(detail)
+  const pos = (c: number, half: number) => Math.min(half - C, Math.max(-half, c - C / 2))
+  for (let s = 0; s < N; s++) {
+    const y0 = s * (H + T)
+    b.with("concrete", () => { for (const x of xs) for (const z of zs) b.box("post", pos(x, W / 2), y0, pos(z, D / 2), C, H, C) }, true)
+    slab(b, -W / 2, -D / 2, W, D, y0 + H, T, 4 * n, 3 * n)
+    // The low wall on the deck: along the long sides and the back, open at the front for the ramp.
+    // The low wall on the deck, between the columns of the level above: along the long sides and the back, open at the front for the ramp.
+    b.with("concrete", () => {
+      for (let i = 0; i < 4; i++) {
+        const a = pos(xs[i], W / 2) + C, e = pos(xs[i + 1], W / 2), w = (e - a) / 2
+        for (let k = 0; k < 2; k++) { b.box("block", a + k * w, y0 + H + T, -D / 2, w, 1, 0.25); b.box("block", a + k * w, y0 + H + T, D / 2 - 0.25, w, 1, 0.25) }
+      }
+      for (let j = 0; j < 3; j++) { const a = pos(zs[j], D / 2) + C, e = pos(zs[j + 1], D / 2); b.box("block", -W / 2, y0 + H + T, a, 0.25, 1, e - a) }
+    })
+  }
+  return b.finish("garage", "Car park")
+}
+
+/**
+ * A long brick warehouse: walls of bricks in a running bond with steel lintels over tall windows, and a timber roof of
+ * beams across the building and boards along it.
+ */
+export function buildWarehouse(at: At, detail: number, idBase = 50000): Structure {
+  const b = new Builder(at, detail, idBase)
+  const L = 15, D = 9, WALL = 0.45, COURSE = 0.5, COURSES = 12, BRICK = 1.0
+  // Windows: on each long wall, three openings from course 3 to course 7, with a steel lintel in course 8 that reaches
+  // half a metre into the wall on each side, so it bears on the bricks below its ends.
+  const windows = [-5, 0, 5].map((c) => [c - 1, c + 1] as const)
+  /** One course of bricks along a wall from a to z (a < z), offset by half a brick on odd courses. */
+  const course = (a: number, z: number, c: number, put: (u0: number, u1: number) => void) => {
+    let u = a
+    const first = c % 2 ? BRICK / 2 : BRICK
+    for (let k = 0; u < z - 0.01; k++) { const u1 = Math.min(z, u + (k === 0 ? first : BRICK)); put(u, u1); u = u1 }
+  }
+  const gaps = (n: number) => (n >= 3 && n < 8 ? windows : n === 8 ? windows.map(([a, e]) => [a - 0.5, e + 0.5] as const) : [])
+  b.with("brick", () => {
+    for (let c = 0; c < COURSES; c++) {
+      const y = c * COURSE
+      for (const z of [-D / 2, D / 2 - WALL]) course(-L / 2, L / 2, c, (u0, u1) => {
+        // Bricks that would fill a window are left out; the ones round its edge are cut to the opening.
+        let pieces: [number, number][] = [[u0, u1]]
+        for (const [a, e] of gaps(c)) pieces = pieces.flatMap(([p0, p1]) => (p1 <= a || p0 >= e ? [[p0, p1]] : [[p0, Math.min(p1, a)], [Math.max(p0, e), p1]]) as [number, number][])
+        for (const [p0, p1] of pieces) if (p1 - p0 > 0.05) b.box("block", p0, y, z, p1 - p0, COURSE, WALL)
+      })
+      for (const x of [-L / 2, L / 2 - WALL]) course(-D / 2 + WALL, D / 2 - WALL, c + 1, (u0, u1) => b.box("block", x, y, u0, WALL, COURSE, u1 - u0))
+    }
+  }, true)
+  // Glass in the openings, and a steel lintel over each, carrying the bricks above.
+  for (const z of [-D / 2, D / 2 - WALL]) for (const [a, e] of windows) {
+    b.with("glass", () => { b.box("board", a, 3 * COURSE, z + 0.17, (e - a) / 2, 5 * COURSE, 0.1); b.box("board", a + (e - a) / 2, 3 * COURSE, z + 0.17, (e - a) / 2, 5 * COURSE, 0.1) })
+    b.with("steel", () => b.box("beam", a - 0.5, 8 * COURSE, z, e - a + 1, COURSE, WALL), true)
+  }
+  // The roof: timber beams across the building resting on the long walls, boards along it on top.
+  const top = COURSES * COURSE
+  b.with("wood", () => {
+    for (let i = 0; i < 6; i++) b.box("beam", -L / 2 + 0.6 + i * ((L - 1.6) / 5), top, -D / 2, 0.4, 0.5, D)
+    for (let k = 0; k < 6; k++) b.run("board", -L / 2, top + 0.5, -D / 2 + k * (D / 6), L, 0.15, D / 6, true)
+  })
+  return b.finish("warehouse", "Warehouse")
+}

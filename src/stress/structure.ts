@@ -4,6 +4,46 @@
 
 export type PieceKind = "post" | "board" | "beam" | "block"
 
+/**
+ * What a piece is made of. The material decides how heavy it is, how strong its joints are, how hard a knock it takes
+ * before it starts to break, and how it fails: glass shatters at the first real knock, brick crumbles brick by brick,
+ * concrete holds a lot and then snaps in big slabs, wood splinters and sags first, steel bends a long way before it gives.
+ */
+export type Material = "wood" | "stone" | "brick" | "concrete" | "glass" | "steel"
+
+export interface MaterialProps {
+  /** Weight per cubic metre, in the same units as the old plank densities (wood 0.55 to 0.7). */
+  density: number
+  /** Multiplies a joint's strength. A joint between two materials takes the weaker one. */
+  joint: number
+  /** Impact speed (m/s) below which a knock does it no harm. */
+  safeImpact: number
+  /** How much damage a hard knock does, relative to wood. */
+  impactDamage: number
+  /** Multiplies how far a blast reaches into it: glass is blown out well beyond the charge, steel only right next to it. */
+  blastReach: number
+  /** How much weight a joint can carry, relative to its strength (see support.ts). */
+  carry: number
+  /** Brittle materials fail all at once when overloaded; tough ones wear down over a few seconds first (sag and creak). */
+  brittle: boolean
+  /** Breaks into shards rather than coming loose in one piece. */
+  shatters: boolean
+  /** How far, in metres, it can reach out sideways from the column or wall under it before it can't hold itself up. */
+  span: number
+}
+
+export const MATERIALS: Record<Material, MaterialProps> = {
+  wood: { span: 5.5, density: 0.6, joint: 1, safeImpact: 3, impactDamage: 1, blastReach: 1, carry: 1, brittle: false, shatters: false },
+  stone: { span: 1.5, density: 2.4, joint: 1, safeImpact: 3, impactDamage: 1, blastReach: 1, carry: 1.6, brittle: true, shatters: false },
+  brick: { span: 1.5, density: 1.9, joint: 0.55, safeImpact: 2.2, impactDamage: 1.8, blastReach: 1.15, carry: 1.3, brittle: true, shatters: false },
+  concrete: { span: 3.2, density: 2.4, joint: 2.6, safeImpact: 3.5, impactDamage: 0.9, blastReach: 0.9, carry: 1.0, brittle: true, shatters: false },
+  glass: { span: 0, density: 2.5, joint: 0.2, safeImpact: 1.2, impactDamage: 5, blastReach: 2.6, carry: 0.05, brittle: true, shatters: true },
+  steel: { span: 6, density: 4.5, joint: 6, safeImpact: 8, impactDamage: 0.25, blastReach: 0.55, carry: 0.9, brittle: false, shatters: false },
+}
+
+/** Wood for planks, posts and beams; stone for blocks, unless a builder says otherwise. */
+export const materialOf = (p: Pick<Piece, "kind" | "material">): Material => p.material ?? (p.kind === "block" ? "stone" : "wood")
+
 export interface Piece {
   id: number
   kind: PieceKind
@@ -13,6 +53,12 @@ export interface Piece {
   mass: number
   /** Bolted into the ground: never moves, whatever happens to what stands on it. Only a blast can remove it. */
   anchored?: boolean
+  /** Left out for the old timber buildings: see materialOf. */
+  material?: Material
+  /** A colour to paint it, in place of its material's own (a sign, say). */
+  paint?: number
+  /** A column, pier or wall that carries the floors above it. Only used to point them out (and by tests). */
+  bearing?: boolean
 }
 
 export interface Joint {
@@ -26,6 +72,8 @@ export interface Joint {
 
 export interface Structure {
   name: string
+  /** For the big buildings: a name to show and where its footprint is, so the camera and scripts can find it. */
+  label?: string
   pieces: Piece[]
   joints: Joint[]
 }
@@ -34,14 +82,30 @@ export interface Vec { x: number; y: number; z: number }
 
 const DENSITY: Record<PieceKind, number> = { post: 0.7, board: 0.55, beam: 0.7, block: 2.4 }
 
-class Builder {
+export class Builder {
   pieces: Piece[] = []
-  constructor(private origin: { x: number; z: number }, private detail: number, private idBase: number) {}
+  /** The material new pieces get; undefined keeps the old timber-and-stone defaults. */
+  material: Material | undefined
+  /** Marks new pieces as load-bearing while set. */
+  bearing = false
+  constructor(private origin: { x: number; z: number }, readonly detail: number, private idBase: number) {}
 
   /** Adds a box from its low corner. */
   box(kind: PieceKind, x: number, y: number, z: number, sx: number, sy: number, sz: number, density?: number, anchored = false) {
-    const mass = sx * sy * sz * (density ?? DENSITY[kind])
-    this.pieces.push({ id: this.idBase + this.pieces.length, kind, x: this.origin.x + x + sx / 2, y: y + sy / 2, z: this.origin.z + z + sz / 2, sx, sy, sz, mass, anchored })
+    const material = this.material
+    const mass = sx * sy * sz * (density ?? (material ? MATERIALS[material].density : DENSITY[kind]))
+    const p: Piece = { id: this.idBase + this.pieces.length, kind, x: this.origin.x + x + sx / 2, y: y + sy / 2, z: this.origin.z + z + sz / 2, sx, sy, sz, mass, anchored }
+    if (material) p.material = material
+    if (this.bearing) p.bearing = true
+    this.pieces.push(p)
+  }
+
+  /** Runs `f` with pieces made of `m` (and load-bearing if `bearing`). */
+  with(m: Material, f: () => void, bearing = false) {
+    const was = this.material, wasB = this.bearing
+    this.material = m; this.bearing = bearing
+    f()
+    this.material = was; this.bearing = wasB
   }
 
   /** A run of boards along x or z, cut into `detail` parts along its length. */
@@ -54,8 +118,10 @@ class Builder {
     }
   }
 
-  finish(name: string): Structure {
-    return { name, pieces: this.pieces, joints: connect(this.pieces) }
+  finish(name: string, label?: string): Structure {
+    const st: Structure = { name, pieces: this.pieces, joints: connect(this.pieces) }
+    if (label) st.label = label
+    return st
   }
 }
 
@@ -64,7 +130,21 @@ const TOUCH = 0.03
 /** A joint wherever two pieces touch face to face; stronger the more face they share. */
 export function connect(pieces: Piece[]): Joint[] {
   const joints: Joint[] = []
-  for (let i = 0; i < pieces.length; i++) for (let j = i + 1; j < pieces.length; j++) {
+  // A grid of 2 m cells, so a building of thousands of pieces only compares neighbours.
+  const CELL = 2, grid = new Map<string, number[]>()
+  const key = (x: number, y: number, z: number) => `${x},${y},${z}`
+  const span = (c: number, s: number) => [Math.floor((c - s / 2 - TOUCH) / CELL), Math.floor((c + s / 2 + TOUCH) / CELL)]
+  pieces.forEach((p, i) => {
+    const [x0, x1] = span(p.x, p.sx), [y0, y1] = span(p.y, p.sy), [z0, z1] = span(p.z, p.sz)
+    for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) for (let z = z0; z <= z1; z++) { const k = key(x, y, z); const g = grid.get(k); if (g) g.push(i); else grid.set(k, [i]) }
+  })
+  const pairs = new Set<number>()
+  for (const g of grid.values()) for (let u = 0; u < g.length; u++) for (let v = u + 1; v < g.length; v++) {
+    const i = Math.min(g[u], g[v]), j = Math.max(g[u], g[v])
+    pairs.add(i * pieces.length + j)
+  }
+  for (const pair of [...pairs].sort((m, n) => m - n)) {
+    const i = Math.floor(pair / pieces.length), j = pair % pieces.length
     const a = pieces[i], b = pieces[j]
     const gx = Math.abs(a.x - b.x) - (a.sx + b.sx) / 2, gy = Math.abs(a.y - b.y) - (a.sy + b.sy) / 2, gz = Math.abs(a.z - b.z) - (a.sz + b.sz) / 2
     if (gx > TOUCH || gy > TOUCH || gz > TOUCH) continue
@@ -74,7 +154,7 @@ export function connect(pieces: Piece[]): Joint[] {
     // The face they share is the two overlaps that are positive; the third is about zero.
     const face = [ox, oy, oz].filter((v) => v > TOUCH).reduce((t, v) => t * v, 1)
     if ([ox, oy, oz].filter((v) => v > TOUCH).length < 2) continue
-    const strength = 14 + 55 * Math.min(face, 0.8)
+    const strength = (14 + 55 * Math.min(face, 0.8)) * Math.min(MATERIALS[materialOf(a)].joint, MATERIALS[materialOf(b)].joint)
     joints.push({ a: a.id, b: b.id, strength, health: strength })
   }
   return joints
@@ -120,7 +200,7 @@ export function blast(s: Structure, at: Vec, power: number): BlastResult {
       const n = d < 1e-6 ? { x: 0, y: 1, z: 0 } : { x: dx / d, y: dy / d + 0.25, z: dz / d }
       impulses.set(p.id, { x: n.x * k, y: n.y * k, z: n.z * k })
     }
-    if (d < radius) destroyed.push(p.id)
+    if (d < radius * MATERIALS[materialOf(p)].blastReach) destroyed.push(p.id)
   }
   let broken = 0
   for (const j of s.joints) {
