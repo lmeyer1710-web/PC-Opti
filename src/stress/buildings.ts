@@ -14,6 +14,11 @@ function slab(b: Builder, x0: number, z0: number, w: number, d: number, y: numbe
   })
 }
 
+/** A column in `segs` stacked pieces, so a charge at its foot can take out the bottom without the whole column. */
+function column(b: Builder, x: number, y: number, z: number, sx: number, h: number, sz: number, segs: number) {
+  for (let k = 0; k < segs; k++) b.box("post", x, y + (k * h) / segs, z, sx, h / segs, sz)
+}
+
 /** Chunks per bay along one side: more, smaller chunks at higher detail levels (more pieces for the physics to carry). */
 const chunks = (detail: number) => Math.min(4, 1 + Math.ceil(detail / 2))
 
@@ -31,7 +36,7 @@ export function buildHotel(at: At, detail: number, idBase = 20000): Structure {
   const colAtZ = (c: number, size: number) => Math.min(D / 2 - size, Math.max(-D / 2, c - size / 2))
 
   // Ground floor: a 5 by 3 grid of columns. These hold up everything.
-  b.with("concrete", () => { for (const x of xs) for (const z of zs) b.box("post", colAt(x, 0.8), 0, colAtZ(z, 0.8), 0.8, G, 0.8) }, true)
+  b.with("concrete", () => { for (const x of xs) for (const z of zs) column(b, colAt(x, 0.8), 0, colAtZ(z, 0.8), 0.8, G, 0.8, 3) }, true)
   // Shop windows in every bay of the front and the two sides, a brick wall at the back.
   b.with("glass", () => {
     for (let i = 0; i < 4; i++) {
@@ -111,7 +116,7 @@ export function buildGlassTower(at: At, detail: number, idBase = 30000): Structu
     const y0 = s * (H + T)
     // Perimeter columns.
     b.with("steel", () => {
-      for (const x of lines) for (const z of lines) if (Math.abs(x) > 2 || Math.abs(z) > 2) b.box("post", at0(x), y0, at0(z), C, H, C)
+      for (const x of lines) for (const z of lines) if (Math.abs(x) > 2 || Math.abs(z) > 2) column(b, at0(x), y0, at0(z), C, H, C, 2)
     }, true)
     // The core: four concrete walls round the middle bay.
     b.with("concrete", () => {
@@ -156,7 +161,7 @@ export function buildGarage(at: At, detail: number, idBase = 40000): Structure {
   const pos = (c: number, half: number) => Math.min(half - C, Math.max(-half, c - C / 2))
   for (let s = 0; s < N; s++) {
     const y0 = s * (H + T)
-    b.with("concrete", () => { for (const x of xs) for (const z of zs) b.box("post", pos(x, W / 2), y0, pos(z, D / 2), C, H, C) }, true)
+    b.with("concrete", () => { for (const x of xs) for (const z of zs) column(b, pos(x, W / 2), y0, pos(z, D / 2), C, H, C, 2) }, true)
     slab(b, -W / 2, -D / 2, W, D, y0 + H, T, 4 * n, 3 * n)
     // The low wall on the deck: along the long sides and the back, open at the front for the ramp.
     // The low wall on the deck, between the columns of the level above: along the long sides and the back, open at the front for the ramp.
@@ -167,6 +172,8 @@ export function buildGarage(at: At, detail: number, idBase = 40000): Structure {
       }
       for (let j = 0; j < 3; j++) { const a = pos(zs[j], D / 2) + C, e = pos(zs[j + 1], D / 2); b.box("block", -W / 2, y0 + H + T, a, 0.25, 1, e - a) }
     })
+    // A steel crash barrier along the open end of each deck, between the columns of the level above.
+    if (s < N - 1) b.with("steel", () => { for (let j = 0; j < 3; j++) { const a = pos(zs[j], D / 2) + C, e = pos(zs[j + 1], D / 2); b.box("beam", W / 2 - 0.2, y0 + H + T + 0.45, a, 0.12, 0.3, e - a) } })
   }
   return b.finish("garage", "Car park")
 }

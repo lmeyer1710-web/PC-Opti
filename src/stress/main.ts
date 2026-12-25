@@ -1,13 +1,14 @@
 // Block City: a tiny third-person voxel city that doubles as Lathe's graphics stress test. You can walk about, get into
 // cars and drive, while the load level keeps the graphics card busy. Nothing here touches the network or the disk.
 import {
-  DataTexture, DirectionalLight, Fog, Group, HemisphereLight, LinearFilter,
+  DataTexture, DirectionalLight, NoToneMapping, Fog, Group, HemisphereLight, LinearFilter,
   PCFSoftShadowMap, PerspectiveCamera, RGBAFormat, Scene, SRGBColorSpace, WebGLRenderer,
 } from "three"
 import { generateCity, KIND, SIZE } from "./city"
 import { buildScenery } from "./scenery"
 import { buildLights } from "./lights"
 import { createDemo, type Demo } from "./demo"
+import { makeSurfaces } from "./surfaces"
 import { PassRecorder, type RunResult } from "./passes"
 import { stopReason } from "./safety"
 import { createEffects } from "./post"
@@ -74,7 +75,9 @@ skyTexture.colorSpace = SRGBColorSpace
 skyTexture.magFilter = LinearFilter
 scene.background = skyTexture
 
-const scenery = buildScenery(scene, city, 1)
+// The painted surfaces are shared by the city and the demolition block.
+const surfaces = makeSurfaces(renderer)
+const scenery = buildScenery(scene, city, 1, surfaces)
 const lights = buildLights(scene)
 const effects = createEffects(renderer, scene, camera)
 
@@ -173,7 +176,7 @@ let mode: "city" | "demo" = params.get("mode") === "demolition" ? "demo" : "city
 let demo: Demo | null = null
 function setMode(m: "city" | "demo") {
   mode = m
-  if (m === "demo" && !demo) { demo = createDemo(renderer, canvas); load.auto = false; const sc = params.get("script"); if (sc) setTimeout(() => demo?.script(sc), 1500) }
+  if (m === "demo" && !demo) { demo = createDemo(renderer, canvas, surfaces); load.auto = false; const sc = params.get("script"); if (sc) setTimeout(() => demo?.script(sc), 1500) }
   if (cross) cross.style.display = m === "demo" ? "" : "none"
 }
 // A repeatable run: one warm-up thrown away, then three equal passes from the same camera at a fixed load level. It stops by itself
@@ -294,6 +297,7 @@ function frame(now: number) {
   sun.position.set(px + sky.sunDir[0] * 90, Math.max(8, sky.sunDir[1] * 90), py + sky.sunDir[2] * 90); sun.target.position.set(px, 0, py)
 
   const s = settingsFor(load.level)
+  renderer.toneMapping = NoToneMapping
   for (let i = 0; i < s.passes; i++) effects.render()
 
   if (load.frameMs) shown = load.frameMs

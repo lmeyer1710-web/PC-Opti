@@ -1,26 +1,28 @@
-// Demolition: a small yard with a tower, a house, a footbridge, a water tank and a crane, all made of planks and beams.
-// Place charges on them and set them off. Collapse comes from the physics in rubble.ts, not from a script.
+// Demolition: a city block late on a hazy afternoon, with a seven-storey hotel, a glass office tower, a concrete car park,
+// a brick warehouse and some smaller timber pieces. Place charges and set them off. Nothing is scripted: buildings come
+// down because the physics in rubble.ts and the load paths in support.ts say they must. Take out the columns under a
+// building and what they held falls; glass bursts, brick crumbles, concrete breaks in slabs, steel bends and sparks.
 import {
-  AmbientLight, BoxGeometry, Color, DirectionalLight, DoubleSide, Fog, HemisphereLight, InstancedMesh, Matrix4, Mesh,
-  Float32BufferAttribute, MeshBasicMaterial, MeshLambertMaterial, PCFSoftShadowMap, PerspectiveCamera, PlaneGeometry, PointLight, Quaternion,
-  Raycaster, Scene, SphereGeometry, Vector2, Vector3, type WebGLRenderer,
+  ACESFilmicToneMapping, BackSide, BoxGeometry, Color, DirectionalLight, DoubleSide, Float32BufferAttribute, FogExp2, HemisphereLight,
+  InstancedBufferAttribute, InstancedMesh, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial, type MeshStandardMaterialParameters, PCFSoftShadowMap, PerspectiveCamera,
+  PlaneGeometry, PMREMGenerator, PointLight, Quaternion, Raycaster, Scene, SphereGeometry, Vector2, Vector3, type Material as ThreeMaterial,
+  type WebGLRenderer,
 } from "three"
+import { buildGarage, buildGlassTower, buildHotel, buildWarehouse } from "./buildings"
+import { caught } from "./chain"
+import { Fx } from "./fx"
 import { debrisCap, settingsFor, type DebrisSetting, type LoadSettings } from "./load"
 import { createEffects } from "./post"
 import { Rubble } from "./rubble"
-import { caught } from "./chain"
-import { skyAt } from "./sky"
 import { Smoke } from "./smoke"
-import { buildBridge, buildCrane, buildCrates, buildFence, buildHouse, buildScaffold, buildTank, buildTower, buildWall, type Piece, type Structure } from "./structure"
+import { boxMapped, makeSurfaces, type BoxMapping, type Surface, type SurfaceName } from "./surfaces"
+import { buildBridge, buildCrane, buildCrates, buildFence, buildTank, buildTower, materialOf, type Material, type Piece, type Structure } from "./structure"
 
 export const MAX_CHARGES = 8
 /** Seconds between charges going off when you set them all off. */
 const FUSE_GAP = 0.45
 
-const COLORS: Record<string, number> = { post: 0xb98a4e, board: 0xd8ad6e, beam: 0x93683c, block: 0x8e9399 }
-const jitter = (id: number) => 0.9 + ((id * 2654435761) % 1000) / 1000 * 0.2
-
-/** More, smaller planks as the load level goes up. */
+/** More, smaller pieces as the load level goes up. */
 export const detailFor = (level: number) => 1 + Math.floor((Math.min(30, Math.max(1, level)) - 1) / 7)
 
 export interface DemoInfo {
@@ -40,7 +42,7 @@ interface Burst { mesh: Mesh; age: number; light: PointLight }
 
 export interface Demo {
   frame(dt: number, level: number): void
-  /** Starts the yard again. Detail (how many planks each wall is cut into) follows the load level. */
+  /** Starts the yard again. Detail (how many pieces each wall and floor is cut into) follows the load level. */
   reset(level: number): void
   detonate(): void
   /** Off, Light, Normal, Heavy or Auto (follows the load level). */
@@ -51,112 +53,180 @@ export interface Demo {
   /** Whether anything has been set off since the last reset. */
   fired(): boolean
   resize(): void
-  /** Sets up and sets off charges along one side of the tower's base, for screenshots. */
+  /** Sets charges at the foot of one building's columns and sets them off, for screenshots and the docs. */
   script(which: string): void
 }
 
+/** Where everything stands. The big buildings face the open square in the middle, where you start. */
+export const SITES = {
+  hotel: { x: -20, z: -14 },
+  glass: { x: 8, z: -24 },
+  garage: { x: 27, z: -2 },
+  warehouse: { x: -27, z: 13 },
+  tower: { x: 11, z: 11 },
+  crane: { x: 21, z: -23 },
+} as const
+
 function layout(detail: number): Structure[] {
   return [
-    buildTower({ x: -14, z: 0 }, detail),
-    buildHouse({ x: 6, z: -9 }, detail),
-    buildBridge({ x: 4, z: 12 }, detail),
-    buildTank({ x: 20, z: 8 }, detail),
-    buildCrane({ x: -4, z: -16 }, detail),
-    buildScaffold({ x: -24, z: -10 }, detail),
-    buildWall({ x: 24, z: -8 }, detail),
-    buildCrates({ x: -2, z: 7 }, detail),
-    buildFence({ x: -9, z: 14 }, detail),
-    buildFence({ x: 13, z: 1 }, detail, 8100),
+    buildHotel(SITES.hotel, detail),
+    buildGlassTower(SITES.glass, detail),
+    buildGarage(SITES.garage, detail),
+    buildWarehouse(SITES.warehouse, detail),
+    buildTower(SITES.tower, detail),
+    buildCrane(SITES.crane, detail),
+    buildTank({ x: 33, z: 12 }, detail),
+    buildBridge({ x: -26, z: 31 }, detail),
+    buildCrates({ x: -4, z: 13 }, detail),
+    buildFence({ x: -12, z: 24 }, detail),
+    buildFence({ x: 16, z: 24 }, detail, 8100),
   ]
 }
 
-export function createDemo(renderer: WebGLRenderer, canvas: HTMLCanvasElement): Demo {
+const jitter = (id: number) => 0.88 + (((id * 2654435761) >>> 0) % 1000) / 1000 * 0.22
+
+export function createDemo(renderer: WebGLRenderer, canvas: HTMLCanvasElement, painted?: Record<SurfaceName, Surface>): Demo {
   const scene = new Scene()
-  const camera = new PerspectiveCamera(55, 1, 0.3, 400)
-  const sky = skyAt(0.4)
-  scene.background = new Color(sky.horizon[0], sky.horizon[1], sky.horizon[2])
-  scene.fog = new Fog(scene.background as Color, 90, 260)
-  scene.add(new HemisphereLight(0xcfe3ff, 0x6b6250, 0.85), new AmbientLight(0xffffff, 0.15))
-  const sun = new DirectionalLight(0xfff0d2, 1.9)
-  sun.position.set(40, 70, 30)
+  const camera = new PerspectiveCamera(55, 1, 0.3, 700)
+  const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches
+  const surfaces = painted ?? makeSurfaces(renderer)
+
+  // ---------------------------------------------------------------- light and air
+  // Late afternoon through haze: a low warm sun behind the buildings from where you start, warm fill from the sky,
+  // and thick golden air that swallows the far side of the city.
+  const HAZE = new Color(0xc9ad86)
+  scene.fog = new FogExp2(HAZE, 0.0085)
+  const sunDir = new Vector3(-0.35, 0.36, -0.86).normalize()
+  const sky = new HemisphereLight(0xf0d2a6, 0x4a3d30, 1.15)
+  const sun = new DirectionalLight(0xffcf96, 3.4)
   sun.castShadow = true
-  sun.shadow.camera.left = -45; sun.shadow.camera.right = 45; sun.shadow.camera.top = 45; sun.shadow.camera.bottom = -45
-  sun.shadow.camera.near = 10; sun.shadow.camera.far = 200
-  sun.shadow.bias = -0.0006
-  scene.add(sun, sun.target)
+  sun.shadow.camera.left = -55; sun.shadow.camera.right = 55; sun.shadow.camera.top = 55; sun.shadow.camera.bottom = -55
+  sun.shadow.camera.near = 10; sun.shadow.camera.far = 400
+  sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.04
+  scene.add(sky, sun, sun.target)
   renderer.shadowMap.type = PCFSoftShadowMap
-  // Ground: flat where the buildings are (that is where the physics floor is), rolling hills further out.
-  const gg = new PlaneGeometry(300, 300, 150, 150)
-  const gp = gg.attributes.position, gc: number[] = []
-  const hill = (x: number, y: number) => Math.sin(x * 0.045) * Math.cos(y * 0.05) * 4 + Math.sin(x * 0.11 + y * 0.07) * 1.2
-  for (let i = 0; i < gp.count; i++) {
-    const x = gp.getX(i), y = gp.getY(i), d = Math.hypot(x, y)
-    const k = Math.min(1, Math.max(0, (d - 42) / 40))
-    const h = Math.max(0, hill(x, y) + 2) * k * k * (3 - 2 * k) * 1.4
-    gp.setZ(i, h)
-    const patch = 0.88 + 0.12 * Math.sin(x * 0.7) * Math.cos(y * 0.6)
-    const path = Math.abs(x * 0.35 - y * 0.2 + 3) < 1.4 && d < 36 ? 1 : 0
-    const c = new Color(path ? 0xb59c73 : h > 3 ? 0x6e8a4c : 0x7a9a5a).multiplyScalar(patch)
-    gc.push(c.r, c.g, c.b)
+
+  // The sky: a dome that runs from haze at the horizon to a pale warm blue overhead, with the sun's glow in it.
+  const dome = new SphereGeometry(600, 48, 24)
+  const dc: number[] = [], dp = dome.attributes.position, tmp = new Vector3(), top = new Color(0x7f93a6), glow = new Color(0xffe2b0)
+  for (let i = 0; i < dp.count; i++) {
+    tmp.set(dp.getX(i), dp.getY(i), dp.getZ(i)).normalize()
+    const up = Math.max(0, tmp.y)
+    const c = HAZE.clone().lerp(top, Math.pow(up, 0.55))
+    const s = Math.max(0, tmp.dot(sunDir))
+    c.lerp(glow, Math.pow(s, 12) * 0.9 + Math.pow(s, 3) * 0.15)
+    dc.push(c.r, c.g, c.b)
   }
-  gg.setAttribute("color", new Float32BufferAttribute(gc, 3))
-  gg.computeVertexNormals()
-  const ground = new Mesh(gg, new MeshLambertMaterial({ vertexColors: true }))
+  dome.setAttribute("color", new Float32BufferAttribute(dc, 3))
+  const skyMesh = new Mesh(dome, new MeshBasicMaterial({ vertexColors: true, side: BackSide, fog: false, depthWrite: false }))
+  scene.add(skyMesh)
+  const sunDisc = new Mesh(new SphereGeometry(14, 16, 8), new MeshBasicMaterial({ color: 0xfff1d0, fog: false }))
+  sunDisc.position.copy(sunDir).multiplyScalar(560)
+  scene.add(sunDisc)
+  // Reflections for glass and steel come from the same sky.
+  const pmrem = new PMREMGenerator(renderer)
+  const envScene = new Scene()
+  envScene.add(new Mesh(dome, skyMesh.material))
+  const envSun = new Mesh(new SphereGeometry(30, 8, 8), new MeshBasicMaterial({ color: new Color(6, 5, 3.6) }))
+  envSun.position.copy(sunDir).multiplyScalar(500)
+  envScene.add(envSun)
+  scene.environment = pmrem.fromScene(envScene, 0.04).texture
+  pmrem.dispose()
+
+  // ---------------------------------------------------------------- materials
+  const standard = (name: SurfaceName, extra: MeshStandardMaterialParameters = {}, mapping: BoxMapping = "rest") => {
+    const s: Surface = surfaces[name]
+    const m = new MeshStandardMaterial({ map: s.map, normalMap: s.normalMap, roughnessMap: s.roughnessMap, roughness: 1, metalness: 0, ...extra })
+    m.normalScale.set(1.2, 1.2)
+    return boxMapped(m, s.metres, mapping)
+  }
+  const PIECE_MATS: Record<Material, () => MeshStandardMaterial> = {
+    wood: () => standard("wood"),
+    stone: () => standard("stone"),
+    brick: () => standard("brick"),
+    concrete: () => standard("concrete"),
+    steel: () => standard("steel", { metalness: 0.55, envMapIntensity: 0.8 }),
+    glass: () => standard("glass", { color: 0x9db8c4, metalness: 0.3, roughness: 1, transparent: true, opacity: 0.42, depthWrite: false, envMapIntensity: 1.6, side: DoubleSide }),
+  }
+
+  // ---------------------------------------------------------------- the ground and what stands round the block
+  const ground = new Mesh(new PlaneGeometry(900, 900), standard("asphalt", {}, "world"))
   ground.rotation.x = -Math.PI / 2
   ground.receiveShadow = true
   scene.add(ground)
-  // Scenery that stays put: trees, rocks and lamp posts, in one instanced mesh each.
+  const decor = new Map<SurfaceName, { x: number; y: number; z: number; sx: number; sy: number; sz: number; rot?: number }[]>()
+  const put = (s: SurfaceName, b: { x: number; y: number; z: number; sx: number; sy: number; sz: number; rot?: number }) => { const l = decor.get(s); if (l) l.push(b); else decor.set(s, [b]) }
+  // Pavement round every big building and across the square; white lines on the roads between.
+  for (const [site, w, d] of [[SITES.hotel, 14.4, 10], [SITES.glass, 10.8, 10.8], [SITES.garage, 16, 12], [SITES.warehouse, 15, 9]] as const) put("pavers", { x: site.x, y: 0.01, z: site.z, sx: w + 6, sy: 0.02, sz: d + 6 })
+  put("pavers", { x: 2, y: 0.01, z: 6, sx: 26, sy: 0.02, sz: 22 })
+  for (let k = -6; k <= 6; k++) { put("concrete", { x: k * 7, y: 0.012, z: -5.5, sx: 3, sy: 0.01, sz: 0.18 }); put("concrete", { x: 14.5, y: 0.012, z: k * 7, sx: 0.18, sy: 0.01, sz: 3 }) }
+  // Grass verges outside the block, trees along them, and broken kerbs.
   let ps = 4242
   const pr = () => { ps = (ps * 1664525 + 1013904223) >>> 0; return ps / 4294967296 }
-  const heightAt = (x: number, z: number) => { const d = Math.hypot(x, z), k = Math.min(1, Math.max(0, (d - 42) / 40)); return Math.max(0, hill(x, -z) + 2) * k * k * (3 - 2 * k) * 1.4 }
-  const props: { x: number; y: number; z: number; sx: number; sy: number; sz: number; c: number }[] = []
-  for (let n = 0; n < 70; n++) {
-    const a = pr() * Math.PI * 2, d = 34 + pr() * 55, x = Math.cos(a) * d, z = Math.sin(a) * d, y = heightAt(x, z), h = 3 + pr() * 3
-    props.push({ x, y: y + h / 2, z, sx: 0.5, sy: h, sz: 0.5, c: 0x6b4a2b })
-    for (const [dy, w] of [[h, 3.2], [h + 1.3, 2.3], [h + 2.4, 1.3]]) props.push({ x, y: y + dy, z, sx: w, sy: 1.4, sz: w, c: n % 3 ? 0x3f7a3a : 0x55872f })
+  for (const [x, z, sx, sz] of [[-46, 0, 14, 90], [48, 0, 14, 90], [0, 40, 80, 12], [0, -46, 80, 12]] as const) put("grass", { x, y: 0.015, z, sx, sy: 0.03, sz })
+  for (let n = 0; n < 46; n++) {
+    const side = n % 4, t = (pr() - 0.5) * 80
+    const [x, z] = side === 0 ? [-44 + pr() * 6, t] : side === 1 ? [45 + pr() * 6, t] : side === 2 ? [t, 38 + pr() * 6] : [t, -44 - pr() * 6]
+    const h = 3.5 + pr() * 3
+    put("bark", { x, y: h / 2, z, sx: 0.45, sy: h, sz: 0.45 })
+    for (const [dy, w] of [[h - 0.3, 3.6], [h + 0.9, 2.8], [h + 2, 1.8]] as const) put("leaves", { x: x + (pr() - 0.5) * 0.6, y: dy, z: z + (pr() - 0.5) * 0.6, sx: w, sy: 1.5, sz: w * (0.8 + pr() * 0.4), rot: pr() * 3 })
   }
-  for (let n = 0; n < 40; n++) {
-    const a = pr() * Math.PI * 2, d = 22 + pr() * 40, x = Math.cos(a) * d, z = Math.sin(a) * d, w = 0.5 + pr() * 1.2
-    props.push({ x, y: heightAt(x, z) + w * 0.35, z, sx: w * 1.4, sy: w * 0.8, sz: w, c: 0x8a8d90 })
+  // The city beyond, fading into the haze.
+  for (let n = 0; n < 150; n++) {
+    const a = pr() * Math.PI * 2, d = 95 + pr() * 170, h = 12 + pr() * pr() * 70, w = 10 + pr() * 16
+    put("facade", { x: Math.cos(a) * d, y: h / 2, z: Math.sin(a) * d, sx: w, sy: h, sz: 8 + pr() * 14, rot: Math.round(pr() * 3) * (Math.PI / 2) + (pr() - 0.5) * 0.3 })
   }
-  for (let n = 0; n < 12; n++) {
-    const x = -34 + n * 6.2, z = 30 + Math.sin(n) * 1.5
-    props.push({ x, y: 2, z, sx: 0.15, sy: 4, sz: 0.15, c: 0x44484c }, { x, y: 4.1, z, sx: 0.7, sy: 0.25, sz: 0.7, c: 0xfff0b0 })
+  const cube = new BoxGeometry(1, 1, 1)
+  for (const [s, list] of decor) {
+    const mesh = new InstancedMesh(cube, standard(s, s === "leaves" ? { color: 0xd8dcc0 } : {}, "world-instanced"), list.length)
+    const m4 = new Matrix4(), q = new Quaternion(), up = new Vector3(0, 1, 0)
+    list.forEach((b, i) => { m4.compose(new Vector3(b.x, b.y, b.z), q.setFromAxisAngle(up, b.rot ?? 0), new Vector3(b.sx, b.sy, b.sz)); mesh.setMatrixAt(i, m4) })
+    mesh.receiveShadow = true; mesh.castShadow = s !== "facade" && s !== "pavers" && s !== "grass" && s !== "concrete"
+    scene.add(mesh)
   }
-  const propMesh = new InstancedMesh(new BoxGeometry(1, 1, 1), new MeshLambertMaterial({ color: 0xffffff }), props.length)
-  props.forEach((p, i) => { propMesh.setMatrixAt(i, new Matrix4().compose(new Vector3(p.x, p.y, p.z), new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), i), new Vector3(p.sx, p.sy, p.sz))); propMesh.setColorAt(i, new Color(p.c)) })
-  propMesh.castShadow = true; propMesh.receiveShadow = true; propMesh.frustumCulled = false
-  scene.add(propMesh)
   const effects = createEffects(renderer, scene, camera)
 
-  const cube = new BoxGeometry(1, 1, 1)
+  // ---------------------------------------------------------------- the buildings
   let rubble!: Rubble
   let pieces: Piece[] = []
-  let mesh!: InstancedMesh
+  let structures: Structure[] = []
+  /** One instanced mesh per material; `slots` says which mesh and which instance each piece is drawn by. */
+  let meshes: InstancedMesh[] = []
+  const slots = new Map<number, { mesh: InstancedMesh; i: number }>()
   let detail = 1
   let didFire = false
   let used = 0
 
   const build = (d: number) => {
     detail = d
-    if (mesh) { scene.remove(mesh); mesh.dispose() }
-    const structures = layout(d)
+    for (const m of meshes) { scene.remove(m); m.dispose(); (m.material as ThreeMaterial).dispose() }
+    meshes = []; slots.clear()
+    structures = layout(d)
     rubble = new Rubble(structures)
     pieces = structures.flatMap((s) => s.pieces)
-    mesh = new InstancedMesh(cube, new MeshLambertMaterial({ color: 0xffffff }), pieces.length)
-    mesh.castShadow = true; mesh.receiveShadow = true; mesh.frustumCulled = false
+    const byMat = new Map<Material, Piece[]>()
+    for (const p of pieces) { const m = materialOf(p); const l = byMat.get(m); if (l) l.push(p); else byMat.set(m, [p]) }
     const c = new Color()
-    pieces.forEach((p, i) => {
-      const water = p.kind === "block" && p.mass / (p.sx * p.sy * p.sz) < 1.5
-      mesh.setColorAt(i, c.setHex(water ? 0x6f93a8 : COLORS[p.kind]).multiplyScalar(jitter(p.id)))
-    })
-    scene.add(mesh)
+    for (const [m, list] of byMat) {
+      const mesh = new InstancedMesh(cube, PIECE_MATS[m](), list.length)
+      const rest = new Float32Array(list.length * 3)
+      list.forEach((p, i) => {
+        rest.set([p.x, p.y, p.z], i * 3)
+        slots.set(p.id, { mesh, i })
+        mesh.setColorAt(i, p.paint !== undefined ? c.setHex(p.paint) : c.setScalar(m === "glass" ? 1 : jitter(p.id)))
+      })
+      mesh.geometry = cube.clone()
+      mesh.geometry.setAttribute("aRest", new InstancedBufferAttribute(rest, 3))
+      mesh.castShadow = m !== "glass"; mesh.receiveShadow = true; mesh.frustumCulled = false
+      scene.add(mesh)
+      meshes.push(mesh)
+    }
     didFire = false
   }
 
-  // Charges: red crates with a fuse.
+  // ---------------------------------------------------------------- charges and what they throw about
   const charges: Charge[] = []
-  const crateMat = new MeshLambertMaterial({ color: 0xc0392b }), fuseMat = new MeshBasicMaterial({ color: 0xffd34d })
+  const crateMat = new MeshStandardMaterial({ color: 0xb8321f, roughness: 0.6 }), fuseMat = new MeshBasicMaterial({ color: 0xffd34d })
   const placeCharge = (at: Vector3) => {
     if (charges.length >= MAX_CHARGES) return
     const m = new Mesh(cube, crateMat)
@@ -169,70 +239,46 @@ export function createDemo(renderer: WebGLRenderer, canvas: HTMLCanvasElement): 
     charges.push({ x: at.x, y: at.y, z: at.z, mesh: m })
   }
 
-  // Sparks and splinters: a pool of small cubes thrown out by each blast.
-  const POOL = 2500
   let seed = 777
   const rand = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296 }
   let debrisSetting: DebrisSetting = "auto"
   let cap = 300
-  const bits = new InstancedMesh(cube, new MeshLambertMaterial({ color: 0xffffff }), POOL)
-  bits.frustumCulled = false
-  bits.count = 0
-  scene.add(bits)
-  const bit = { p: new Float32Array(POOL * 3), v: new Float32Array(POOL * 3), life: new Float32Array(POOL), size: new Float32Array(POOL), n: 0 }
-  const bitColor = new Color()
-  let ring = 0
-  const spawnBits = (at: { x: number; y: number; z: number }, count: number) => {
-    for (let k = 0; k < count && cap > 0; k++) {
-      // At the cap, the oldest splinter is reused.
-      const i = bit.n < cap ? bit.n++ : (ring = (ring + 1) % cap)
-      const a = rand() * Math.PI * 2, up = rand() * 0.9 + 0.1, sp = 4 + rand() * 10
-      bit.p.set([at.x, at.y, at.z], i * 3)
-      bit.v.set([Math.cos(a) * sp * (1 - up * 0.4), up * sp, Math.sin(a) * sp * (1 - up * 0.4)], i * 3)
-      bit.life[i] = 0.7 + rand() * 0.9
-      bit.size[i] = 0.1 + rand() * 0.22
-      bits.setColorAt(i, bitColor.setHex([0xffb347, 0xf2e2b8, 0x8a8f94, 0xd8ad6e][k % 4]))
-    }
-  }
-
-  // Smoke: grey puffs that rise from every blast. Same on/off and cap as the splinters, and fewer with reduced motion.
-  const SMOKE_POOL = 400
-  const smoke = new Smoke(SMOKE_POOL, rand)
-  const smokeMesh = new InstancedMesh(cube, new MeshLambertMaterial({ color: 0x6d6d70, transparent: true, opacity: 0.55, depthWrite: false }), SMOKE_POOL)
-  smokeMesh.frustumCulled = false
-  smokeMesh.count = 0
-  scene.add(smokeMesh)
-  // Flames: small bright puffs that burn at the foot of each blast for a couple of seconds, then die back into the smoke.
-  const FIRE_POOL = 120
+  const fx = new Fx(scene, rand, reduced)
+  // Flames at the foot of each blast for a couple of seconds.
+  const FIRE_POOL = 160
   const fire = new Smoke(FIRE_POOL, rand)
-  const fireMesh = new InstancedMesh(cube, new MeshBasicMaterial({ color: 0xff8a2a, transparent: true, opacity: 0.8, depthWrite: false }), FIRE_POOL)
+  const fireMesh = new InstancedMesh(cube, new MeshBasicMaterial({ color: 0xff9a3a, transparent: true, opacity: 0.85, depthWrite: false }), FIRE_POOL)
   fireMesh.frustumCulled = false
   fireMesh.count = 0
   scene.add(fireMesh)
 
   const bursts: Burst[] = []
-  const flashMat = new MeshBasicMaterial({ color: 0xffa640, transparent: true, opacity: 0.9, side: DoubleSide, depthWrite: false })
+  const flashMat = new MeshBasicMaterial({ color: 0xffb060, transparent: true, opacity: 0.9, side: DoubleSide, depthWrite: false })
   const flash = (at: Vector3) => {
     const m = new Mesh(new SphereGeometry(1, 16, 12), flashMat.clone())
     m.position.copy(at)
-    const light = new PointLight(0xffa040, 40, 30)
+    const light = new PointLight(0xffa040, 60, 40)
     light.position.copy(at)
     scene.add(m, light)
     bursts.push({ mesh: m, age: 0, light })
   }
 
-  // Camera: orbit round a point on the ground.
-  const view = { yaw: 0.9, pitch: 0.42, dist: 46, target: new Vector3(-2, 3, -2), shake: 0 }
-  // First person by default: walk the yard with the mouse and keys, cross-hair to place charges. V swaps to the orbit view.
-  const walker = { x: 8, z: 22, yaw: 0.3, pitch: -0.1, on: true, vy: 0, y: 0 }
-  const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches
+  // ---------------------------------------------------------------- camera and controls
+  const view = { yaw: 0.35, pitch: 0.32, dist: 70, target: new Vector3(-4, 6, -10), shake: 0 }
+  // First person by default: walk the block with the mouse and keys, cross-hair to place charges. V swaps to the orbit view.
+  const walker = { x: 4, z: 30, yaw: 0.2, pitch: 0.16, on: true, vy: 0, y: 0 }
+  // ?view=orbit starts in the orbit view (for screenshots of the whole block).
+  const params = new URLSearchParams(location.search)
+  if (params.get("view") === "orbit") walker.on = false
+  /** ?fx=1 turns ambient occlusion and bloom on at any level, to look at them in screenshots. */
+  const allFx = params.get("fx") === "1"
   const keys = new Set<string>()
   let dragged = 0, dragging = false
   canvas.addEventListener("pointerdown", () => { dragging = true; dragged = 0 })
   addEventListener("pointermove", (e) => {
     if (walker.on) { if (document.pointerLockElement === canvas) { walker.yaw -= e.movementX * 0.0022; walker.pitch = Math.min(1.5, Math.max(-1.5, walker.pitch - e.movementY * 0.0022)) } return }
     if (!dragging) return; dragged += Math.abs(e.movementX) + Math.abs(e.movementY); view.yaw -= e.movementX * 0.005; view.pitch = Math.min(1.45, Math.max(0.05, view.pitch + e.movementY * 0.004)) })
-  canvas.addEventListener("wheel", (e) => { view.dist = Math.min(110, Math.max(8, view.dist * (1 + Math.sign(e.deltaY) * 0.08))); e.preventDefault() }, { passive: false })
+  canvas.addEventListener("wheel", (e) => { view.dist = Math.min(160, Math.max(8, view.dist * (1 + Math.sign(e.deltaY) * 0.08))); e.preventDefault() }, { passive: false })
   addEventListener("keydown", (e) => { keys.add(e.key.toLowerCase()) })
   addEventListener("keyup", (e) => keys.delete(e.key.toLowerCase()))
 
@@ -241,20 +287,18 @@ export function createDemo(renderer: WebGLRenderer, canvas: HTMLCanvasElement): 
     dragging = false
     if (walker.on && document.pointerLockElement !== canvas) { canvas.requestPointerLock?.(); return }
     if (!walker.on && dragged > 6) return
-    if (paused) return
-    // A click puts a charge on whatever is under the pointer: a plank, or the ground.
+    // A click puts a charge on whatever is under the pointer: a piece of a building, or the ground.
     const r = canvas.getBoundingClientRect()
     ray.setFromCamera(walker.on ? new Vector2(0, 0) : new Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1), camera)
-    const hit = ray.intersectObjects([mesh, ground], false)[0]
-    if (!hit || hit.distance > 60) return
+    const hit = ray.intersectObjects([...meshes, ground], false)[0]
+    if (!hit || hit.distance > 70) return
     const n = hit.face ? hit.face.normal.clone() : new Vector3(0, 1, 0)
-    if (hit.object === mesh && hit.instanceId !== undefined) { const m = new Matrix4(); mesh.getMatrixAt(hit.instanceId, m); n.transformDirection(m) }
+    if (hit.object instanceof InstancedMesh && hit.instanceId !== undefined) { const m = new Matrix4(); hit.object.getMatrixAt(hit.instanceId, m); n.transformDirection(m) }
     else n.set(0, 1, 0)
     placeCharge(hit.point.clone().addScaledVector(n, 0.28))
   })
-  let paused = false
 
-  // Setting them off, one after another.
+  // ---------------------------------------------------------------- setting them off
   let queue: Charge[] = []
   let clock = 0
   const detonate = () => { if (!queue.length && charges.length) { queue = charges.splice(0, charges.length); clock = 0 } }
@@ -267,25 +311,55 @@ export function createDemo(renderer: WebGLRenderer, canvas: HTMLCanvasElement): 
     if (near.length) { const hit = near.map((i) => queue[i]); queue = [...hit, ...queue.filter((_, i) => !near.includes(i))]; clock = FUSE_GAP - 0.12 }
     rubble.detonate(at, 1)
     flash(at)
-    spawnBits(at, Math.min(cap, 60 + settingsFor(lastLevel).passes * 12) )
-    if (cap > 0) { smoke.spawn(at, reduced ? 8 : 24, 1.4); fire.spawn({ x: at.x, y: at.y - 0.2, z: at.z }, reduced ? 4 : 14, 1.0, 0.45) }
-    if (!reduced) view.shake = 0.5
+    const s = settingsFor(lastLevel)
+    fx.sparkBurst(at, 50 + s.passes * 8, 14)
+    fx.chunkBurst(at, 24 + s.passes * 4, "concrete", 0.35, 9)
+    fx.smokePlume(at, reduced ? 8 : 28)
+    fx.dustCloud(at, reduced ? 10 : 34, 2.2, "concrete", 1.6)
+    if (cap > 0) fire.spawn({ x: at.x, y: at.y - 0.2, z: at.z }, reduced ? 4 : 16, 1.0, 0.45)
+    if (!reduced) view.shake = Math.max(view.shake, 0.55)
   }
 
-  const q = new Quaternion(), pos = new Vector3(), scl = new Vector3(), m4 = new Matrix4()
+  /** What the physics reported since the last frame, shown: dust where masonry breaks, sparks where steel does, and so on. */
+  const showEvents = () => {
+    let impact = 0
+    for (const e of rubble.events) {
+      const at = { x: e.x, y: e.y, z: e.z }
+      switch (e.kind) {
+        case "shatter": fx.shatter(at, Math.min(28, 6 + Math.round(e.size * 6)), e.size * 0.5); break
+        case "creak": fx.trickle(at, e.material); break
+        case "break":
+          if (e.material === "steel") { fx.sparkBurst(at, 14, 7); fx.dustCloud(at, 1, 0.6, "steel", 0.3) }
+          else if (e.material === "wood") { fx.chunkBurst(at, 2, "wood", 0.25, 3); fx.dustCloud(at, 1, 0.7, "wood", 0.3) }
+          else if (e.material !== "glass") { fx.dustCloud(at, e.material === "brick" ? 3 : 2, 1.5 + e.size * 1.5, e.material, 0.8); if (rand() < 0.5) fx.chunkBurst(at, 2, e.material, 0.22, 2.5) }
+          break
+        case "impact":
+          impact += e.size
+          if (e.material === "steel") { if (e.size > 6) fx.sparkBurst(at, 8, e.size * 0.6) }
+          else fx.dustCloud(at, Math.min(6, 1 + Math.round(e.size / 3)), 1.2 + e.size * 0.25, e.material, 1.2)
+          if (e.material !== "steel" && e.size > 7 && rand() < 0.6) fx.chunkBurst(at, 3, e.material, 0.25, e.size * 0.4)
+          break
+      }
+    }
+    rubble.events.length = 0
+    // A floor landing makes the ground shake.
+    if (!reduced && impact > 40) view.shake = Math.min(0.9, Math.max(view.shake, impact / 400))
+  }
+
+  const q = new Quaternion(), pos = new Vector3(), scl = new Vector3(), m4 = new Matrix4(), zero = new Matrix4().makeScale(0, 0, 0)
   let lastLevel = 1
   const sized = { w: 0, h: 0, pr: 0 }
-  let acc = 0
 
   const syncPieces = () => {
-    pieces.forEach((p, i) => {
-      if (!rubble.pieces.has(p.id)) { m4.makeScale(0, 0, 0); mesh.setMatrixAt(i, m4); return }
+    for (const p of pieces) {
+      const slot = slots.get(p.id)!
+      if (!rubble.pieces.has(p.id)) { slot.mesh.setMatrixAt(slot.i, zero); continue }
       const t = rubble.transform(p.id)
       q.set(t.qx, t.qy, t.qz, t.qw); pos.set(t.x, t.y, t.z); scl.set(p.sx, p.sy, p.sz)
       m4.compose(pos, q, scl)
-      mesh.setMatrixAt(i, m4)
-    })
-    mesh.instanceMatrix.needsUpdate = true
+      slot.mesh.setMatrixAt(slot.i, m4)
+    }
+    for (const m of meshes) m.instanceMatrix.needsUpdate = true
   }
 
   build(1)
@@ -294,7 +368,7 @@ export function createDemo(renderer: WebGLRenderer, canvas: HTMLCanvasElement): 
   return {
     reset(level) {
       for (const c of charges) scene.remove(c.mesh)
-      charges.length = 0; queue = []; used = 0; smoke.n = 0; fire.n = 0
+      charges.length = 0; queue = []; used = 0; fire.n = 0; fx.clear()
       build(detailFor(level))
       syncPieces()
     },
@@ -307,7 +381,7 @@ export function createDemo(renderer: WebGLRenderer, canvas: HTMLCanvasElement): 
     },
     status() {
       const s = rubble.stats()
-      return `charges ${MAX_CHARGES - used} of ${MAX_CHARGES} left · ${pieces.length} planks, ${s.bodies} bodies, ${s.joints} joints holding · detail ${detail} · debris ${debrisSetting} (${cap})`
+      return `charges ${MAX_CHARGES - used} of ${MAX_CHARGES} left · ${pieces.length} pieces, ${s.bodies} bodies, ${s.joints} joints holding · detail ${detail} · debris ${debrisSetting} (${cap})`
     },
     resize() {
       camera.aspect = innerWidth / Math.max(1, innerHeight); camera.updateProjectionMatrix()
@@ -315,22 +389,32 @@ export function createDemo(renderer: WebGLRenderer, canvas: HTMLCanvasElement): 
       if (sized.w !== innerWidth || sized.h !== innerHeight || sized.pr !== pr) { sized.w = innerWidth; sized.h = innerHeight; sized.pr = pr; effects.setSize(innerWidth, innerHeight, pr) }
     },
     script(which) {
-      // The same thing you would do by clicking: charges along one side of a base.
-      const spots = which === "crane"
-        ? [[-2.2, 0.45, -17.8], [-2.2, 0.45, -16], [-2.2, 0.45, -14.2], [-4, 0.45, -17.8], [-4, 0.45, -14.2]]
-        : [[-12.3, 1, -1.7], [-12.3, 1, 0], [-12.3, 1, 1.7], [-13.2, 1, -1.7], [-13.2, 1, 1.7]]
-      for (const [x, y, z] of spots) placeCharge(new Vector3(x, y, z))
-      const look = which === "crane" ? { x: -4, z: -16, fx: 4, fz: -3, py: 5 } : { x: -14, z: 0, fx: 14, fz: 10, py: 5 }
-      walker.x = look.x + look.fx + (which === "crane" ? 8 : 6); walker.z = look.z + look.fz + (which === "crane" ? 12 : 14)
-      walker.yaw = Math.atan2(-(look.x - walker.x), -(look.z - walker.z)); walker.pitch = 0.12
-      if (which === "crane") { walker.x = -9; walker.z = -2; walker.yaw = Math.atan2(-(-4 - walker.x), -(-16 - walker.z)); walker.pitch = 0.3 }
-      if (which === "tower") { walker.x = -2; walker.z = 16; walker.yaw = Math.atan2(-(-14 - walker.x), -(0 - walker.z)); walker.pitch = 0.2 }
+      // The same thing you would do by clicking: charges at the foot of a building's front columns, then set them all off.
+      const near = (site: { x: number; z: number }, test: (p: Piece) => boolean, out: number, n = MAX_CHARGES) => {
+        const building = structures.find((st) => Math.hypot(st.pieces[0].x - site.x, st.pieces[0].z - site.z) < 12 && st.label)
+        const cols = (building?.pieces ?? []).filter((p) => p.bearing && p.y - p.sy / 2 < 0.05 && test(p)).sort((a, b) => a.x - b.x || a.z - b.z).slice(0, n)
+        for (const p of cols) placeCharge(new Vector3(p.x, p.y, p.z + (p.z > site.z ? 1 : -1) * (p.sz / 2 + out)))
+      }
+      const H = SITES.hotel, G = SITES.glass, P = SITES.garage
+      if (which === "hotel") { near(H, (p) => p.z > H.z + 3, 0.3); walker.x = H.x + 14; walker.z = H.z + 30 }
+      else if (which === "glass") { near(G, (p) => p.material === "steel" && (p.z > G.z + 4 || p.x > G.x + 4), 0.25); walker.x = G.x - 8; walker.z = G.z + 40 }
+      else if (which === "garage") { near(P, (p) => p.z > P.z + 5, 0.3); walker.x = P.x - 14; walker.z = P.z + 26 }
+      else if (which === "crane") { const C = SITES.crane; for (const [dx, dz] of [[1.8, -1.8], [1.8, 0], [1.8, 1.8], [0, -1.8], [0, 1.8]]) placeCharge(new Vector3(C.x + dx, 1.4, C.z + dz)); walker.x = C.x - 8; walker.z = C.z + 26 }
+      else { const T = SITES.tower; for (const [dx, dz] of [[1.7, -1.7], [1.7, 0], [1.7, 1.7], [0.8, -1.7], [0.8, 1.7]]) placeCharge(new Vector3(T.x + dx, 1, T.z + dz)); walker.x = T.x + 12; walker.z = T.z + 16 }
+      const target = which === "hotel" ? H : which === "glass" ? G : which === "garage" ? P : which === "crane" ? SITES.crane : SITES.tower
+      walker.yaw = Math.atan2(-(target.x - walker.x), -(target.z - walker.z))
+      walker.pitch = which === "glass" || which === "crane" ? 0.32 : 0.2
+      // The orbit view looks at the same building from the same side.
+      view.target.set(target.x, which === "glass" ? 14 : 8, target.z)
+      view.yaw = Math.atan2(walker.x - target.x, walker.z - target.z); view.pitch = 0.3; view.dist = which === "glass" ? 62 : 48
       detonate()
-    },    frame(dt, level) {
+    },
+    frame(dt, level) {
       lastLevel = level
-      cap = Math.min(POOL, debrisCap(debrisSetting, level))
-      if (bit.n > cap) bit.n = cap
+      cap = Math.min(2500, debrisCap(debrisSetting, level))
       const s: LoadSettings = settingsFor(level)
+      renderer.toneMapping = ACESFilmicToneMapping
+      renderer.toneMappingExposure = 1.05
       // Walking.
       if (keys.delete("v")) walker.on = !walker.on, document.exitPointerLock?.()
       if (walker.on) {
@@ -354,46 +438,25 @@ export function createDemo(renderer: WebGLRenderer, canvas: HTMLCanvasElement): 
       if (keys.has("r")) { keys.delete("r"); this.reset(level) }
       if (keys.has("z") || keys.has("backspace")) { keys.delete("z"); keys.delete("backspace"); const c = charges.pop(); if (c) { scene.remove(c.mesh); used-- } }
 
-      // Fuses.
+      // Fuses, physics, and what the physics says happened.
       if (queue.length) { clock += dt; if (clock >= FUSE_GAP) { clock = 0; goOff(queue.shift()!) } }
-      acc += dt
       rubble.step(dt)
       syncPieces()
+      fx.setCap(cap, innerHeight * renderer.getPixelRatio())
+      showEvents()
 
       // Effects.
       for (let i = bursts.length - 1; i >= 0; i--) {
         const b = bursts[i]
         b.age += dt
         const k = b.age / 0.55
-        b.mesh.scale.setScalar(1 + k * 3.2)
+        b.mesh.scale.setScalar(1 + k * 3.6)
         ;(b.mesh.material as MeshBasicMaterial).opacity = Math.max(0, 0.9 * (1 - k))
-        b.light.intensity = Math.max(0, 40 * (1 - k * 1.4))
+        b.light.intensity = Math.max(0, 60 * (1 - k * 1.4))
         if (k >= 1) { scene.remove(b.mesh, b.light); (b.mesh.material as MeshBasicMaterial).dispose(); b.mesh.geometry.dispose(); b.light.dispose(); bursts.splice(i, 1) }
       }
-      for (let i = 0; i < bit.n; i++) {
-        bit.life[i] -= dt
-        if (bit.life[i] <= 0) {
-          const last = --bit.n
-          if (i !== last) { bit.p.copyWithin(i * 3, last * 3, last * 3 + 3); bit.v.copyWithin(i * 3, last * 3, last * 3 + 3); bit.life[i] = bit.life[last]; bit.size[i] = bit.size[last]; bits.setColorAt(i, bitColor.fromArray(bits.instanceColor!.array as unknown as number[], last * 3)) }
-          i--; continue
-        }
-        bit.v[i * 3 + 1] -= 9.8 * dt
-        for (let k = 0; k < 3; k++) bit.p[i * 3 + k] += bit.v[i * 3 + k] * dt
-        if (bit.p[i * 3 + 1] < 0.05) { bit.p[i * 3 + 1] = 0.05; bit.v[i * 3 + 1] *= -0.3; bit.v[i * 3] *= 0.7; bit.v[i * 3 + 2] *= 0.7 }
-        const sz = bit.size[i] * Math.min(1, bit.life[i] * 2)
-        m4.makeScale(sz, sz, sz).setPosition(bit.p[i * 3], bit.p[i * 3 + 1], bit.p[i * 3 + 2])
-        bits.setMatrixAt(i, m4)
-      }
-      const smokeCap = Math.min(SMOKE_POOL, Math.round(cap * 0.6))
-      if (smokeCap === 0) smoke.n = 0
-      smoke.step(dt)
-      if (smoke.n > smokeCap) smoke.n = smokeCap
-      for (let i = 0; i < smoke.n; i++) {
-        const sz = smoke.sizeOf(i)
-        m4.makeScale(sz, sz, sz).setPosition(smoke.p[i * 3], smoke.p[i * 3 + 1], smoke.p[i * 3 + 2])
-        smokeMesh.setMatrixAt(i, m4)
-      }
-      if (smokeCap === 0) fire.n = 0
+      fx.step(dt)
+      if (cap === 0) fire.n = 0
       fire.step(dt)
       for (let i = 0; i < fire.n; i++) {
         const sz = fire.sizeOf(i) * 0.7
@@ -402,11 +465,6 @@ export function createDemo(renderer: WebGLRenderer, canvas: HTMLCanvasElement): 
       }
       fireMesh.count = fire.n
       fireMesh.instanceMatrix.needsUpdate = true
-      smokeMesh.count = smoke.n
-      smokeMesh.instanceMatrix.needsUpdate = true
-      bits.count = bit.n
-      bits.instanceMatrix.needsUpdate = true
-      if (bits.instanceColor) bits.instanceColor.needsUpdate = true
       for (const c of charges) c.mesh.rotation.y += dt
 
       // Rebuild at a different detail when nothing has been set off yet.
@@ -417,20 +475,23 @@ export function createDemo(renderer: WebGLRenderer, canvas: HTMLCanvasElement): 
       view.shake = Math.max(0, view.shake - dt * 1.6)
       const sh = view.shake * view.shake
       if (walker.on) {
-        camera.position.set(walker.x, 1.7 + walker.y, walker.z)
+        camera.position.set(walker.x + (rand() - 0.5) * sh * 0.4, 1.7 + walker.y + (rand() - 0.5) * sh * 0.4, walker.z)
         camera.rotation.set(walker.pitch, walker.yaw, 0, "YXZ")
       } else {
-      camera.position.set(
-        view.target.x + Math.sin(view.yaw) * Math.cos(view.pitch) * view.dist + (rand() - 0.5) * sh,
-        view.target.y + Math.sin(view.pitch) * view.dist + (rand() - 0.5) * sh,
-        view.target.z + Math.cos(view.yaw) * Math.cos(view.pitch) * view.dist + (rand() - 0.5) * sh,
-      )
-      camera.lookAt(view.target)
+        camera.position.set(
+          view.target.x + Math.sin(view.yaw) * Math.cos(view.pitch) * view.dist + (rand() - 0.5) * sh,
+          view.target.y + Math.sin(view.pitch) * view.dist + (rand() - 0.5) * sh,
+          view.target.z + Math.cos(view.yaw) * Math.cos(view.pitch) * view.dist + (rand() - 0.5) * sh,
+        )
+        camera.lookAt(view.target)
       }
-      sun.target.position.copy(view.target)
-      sun.position.copy(view.target).add(new Vector3(40, 70, 30))
+      // Shadows cover the ground in front of the camera.
+      const look = walker.on ? new Vector3(walker.x - Math.sin(walker.yaw) * 30, 0, walker.z - Math.cos(walker.yaw) * 30) : view.target
+      sun.target.position.copy(look)
+      sun.position.copy(look).addScaledVector(sunDir, 200)
+      skyMesh.position.copy(camera.position); sunDisc.position.copy(camera.position).addScaledVector(sunDir, 560)
       if (sun.shadow.mapSize.x !== s.shadowSize) { sun.shadow.mapSize.set(s.shadowSize, s.shadowSize); sun.shadow.map?.dispose(); sun.shadow.map = null }
-      effects.setLevel(s.occlusion, s.bloom)
+      effects.setLevel(s.occlusion || allFx, s.bloom || allFx)
       this.resize()
       for (let i = 0; i < s.passes; i++) effects.render()
     },

@@ -38,7 +38,7 @@ export const MATERIALS: Record<Material, MaterialProps> = {
   brick: { span: 1.5, density: 1.9, joint: 0.55, safeImpact: 2.2, impactDamage: 1.8, blastReach: 1.15, carry: 1.3, brittle: true, shatters: false },
   concrete: { span: 3.2, density: 2.4, joint: 2.6, safeImpact: 3.5, impactDamage: 0.9, blastReach: 0.9, carry: 1.0, brittle: true, shatters: false },
   glass: { span: 0, density: 2.5, joint: 0.2, safeImpact: 1.2, impactDamage: 5, blastReach: 2.6, carry: 0.05, brittle: true, shatters: true },
-  steel: { span: 6, density: 4.5, joint: 6, safeImpact: 8, impactDamage: 0.25, blastReach: 0.55, carry: 0.9, brittle: false, shatters: false },
+  steel: { span: 6, density: 4.5, joint: 6, safeImpact: 8, impactDamage: 0.25, blastReach: 0.8, carry: 2, brittle: false, shatters: false },
 }
 
 /** Wood for planks, posts and beams; stone for blocks, unless a builder says otherwise. */
@@ -271,8 +271,10 @@ export function buildBridge(at: At, detail: number, idBase = 2000): Structure {
   const b = new Builder(at, detail, idBase)
   const gap = 9, pw = 1.6
   for (const px of [-gap / 2 - pw, gap / 2]) for (let k = 0; k < 4; k++) b.box("block", px, k * 1.2, -1.2, pw, 1.2, 2.4)
-  for (let d = 0; d < 3; d++) b.run("board", -gap / 2 - pw, 4.8, -1.2 + d * 0.8, gap + 2 * pw, 0.4, 0.8, true)
-  for (const z of [-1.2, 1.0]) b.run("beam", -gap / 2 - pw, 5.2, z, gap + 2 * pw, 0.25, 0.2, true)
+  // Two steel girders from pylon to pylon carry the deck, so the long span holds however finely the boards are cut.
+  b.with("steel", () => { for (const z of [-1.2, 0.8]) b.run("beam", -gap / 2 - pw, 4.8, z, gap + 2 * pw, 0.4, 0.4, true) })
+  for (let d = 0; d < 3; d++) b.run("board", -gap / 2 - pw, 5.2, -1.2 + d * 0.8, gap + 2 * pw, 0.4, 0.8, true)
+  b.with("steel", () => { for (const z of [-1.2, 1.0]) b.run("beam", -gap / 2 - pw, 5.6, z, gap + 2 * pw, 0.25, 0.2, true) })
   return b.finish("bridge")
 }
 

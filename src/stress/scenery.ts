@@ -1,8 +1,9 @@
 // Turns the generated city into things three.js can draw: textured cubes in a handful of instanced meshes.
 import {
-  BoxGeometry, Color, DataTexture, InstancedMesh, LinearMipmapLinearFilter, Matrix4, MeshLambertMaterial, NearestFilter,
-  RepeatWrapping, RGBAFormat, Scene, SRGBColorSpace,
+  BoxGeometry, Color, DataTexture, InstancedMesh, LinearMipmapLinearFilter, Matrix4, MeshLambertMaterial, MeshStandardMaterial, NearestFilter,
+  RepeatWrapping, RGBAFormat, Scene, SRGBColorSpace, type Material,
 } from "three"
+import { boxMapped, type Surface, type SurfaceName } from "./surfaces"
 import { KIND, SIZE, STYLE, TINTS, type City } from "./city"
 import { makeTexture, SIZE_PX, type TextureName } from "./textures"
 
@@ -38,14 +39,23 @@ export interface Scenery {
   setNight(n: number): void
 }
 
-export function buildScenery(scene: Scene, city: City & { style: Uint8Array }, seed: number): Scenery {
+/** A city cell is about three metres, so the painted surfaces (sized in metres) are laid three times smaller. */
+const CELL_METRES = 3
+
+export function buildScenery(scene: Scene, city: City & { style: Uint8Array }, seed: number, surfaces?: Record<SurfaceName, Surface>): Scenery {
   const m4 = new Matrix4()
   const col = new Color()
 
   const material = (tex: TextureName, extra: Partial<ConstructorParameters<typeof MeshLambertMaterial>[0]> = {}) =>
     new MeshLambertMaterial({ map: textureFor(tex, seed), ...extra })
+  /** The detailed surfaces of the demolition block, where they have been painted; the pixel-art ones otherwise. */
+  const surface = (name: SurfaceName, fallback: TextureName): Material => {
+    const s = surfaces?.[name]
+    if (!s) return name === "bark" ? new MeshLambertMaterial({ color: 0xffffff }) : material(fallback)
+    return boxMapped(new MeshStandardMaterial({ map: s.map, normalMap: s.normalMap, roughnessMap: s.roughnessMap, roughness: 1, metalness: 0 }), s.metres / CELL_METRES, "world-instanced")
+  }
 
-  const make = (parts: Part[], mat: MeshLambertMaterial, cast: boolean, receive = true) => {
+  const make = (parts: Part[], mat: Material, cast: boolean, receive = true) => {
     if (!parts.length) return null
     const mesh = new InstancedMesh(cube, mat, parts.length)
     parts.forEach((p, i) => {
@@ -64,10 +74,10 @@ export function buildScenery(scene: Scene, city: City & { style: Uint8Array }, s
     const k = city.at(x, y)
     ground[k].push({ x: x + 0.5, y: -0.2, z: y + 0.5, sx: 1, sy: 0.4, sz: 1, color: 0xffffff })
   }
-  make(ground[KIND.road], material("asphalt"), false)
-  make(ground[KIND.sidewalk], material("concrete"), false)
-  make(ground[KIND.building], material("concrete"), false)
-  make(ground[KIND.park], material("grass"), false)
+  make(ground[KIND.road], surface("asphalt", "asphalt"), false)
+  make(ground[KIND.sidewalk], surface("pavers", "concrete"), false)
+  make(ground[KIND.building], surface("concrete", "concrete"), false)
+  make(ground[KIND.park], surface("grass", "grass"), false)
 
   // Dashes down the middle of the roads, in worn yellow paint.
   const dashes: Part[] = []
@@ -110,9 +120,9 @@ export function buildScenery(scene: Scene, city: City & { style: Uint8Array }, s
   make(groups.glass, material("glass"), true)
   make(groups.windows, material("window"), true)
   const lit = make(groups.windowsLit, material("windowLit", { emissive: new Color(0xffffff), emissiveMap: textureFor("windowLit", seed), emissiveIntensity: 0 }), true)
-  make(groups.brick, material("brick"), true)
-  make(groups.concrete, material("concrete"), true)
-  make(groups.roof, material("concrete"), true)
+  make(groups.brick, surface("brick", "brick"), true)
+  make(groups.concrete, surface("concrete", "concrete"), true)
+  make(groups.roof, surface("concrete", "concrete"), true)
 
   // Trees.
   const trunks: Part[] = [], leaves: Part[] = []
@@ -120,8 +130,8 @@ export function buildScenery(scene: Scene, city: City & { style: Uint8Array }, s
     trunks.push({ x: t.x + 0.5, y: 1, z: t.y + 0.5, sx: 0.4, sy: 2, sz: 0.4, color: 0x7a5230 })
     leaves.push({ x: t.x + 0.5, y: 3, z: t.y + 0.5, sx: 2, sy: 2, sz: 2, color: 0xffffff })
   }
-  make(trunks, new MeshLambertMaterial({ color: 0xffffff }), true)
-  make(leaves, material("leaves"), true)
+  make(trunks, surface("bark", "leaves"), true)
+  make(leaves, surface("leaves", "leaves"), true)
 
   return {
     setNight(n: number) { if (lit) (lit.material as MeshLambertMaterial).emissiveIntensity = n * 1.1 },
