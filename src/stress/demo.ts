@@ -23,6 +23,18 @@ const jitter = (id: number) => 0.9 + ((id * 2654435761) % 1000) / 1000 * 0.2
 /** More, smaller planks as the load level goes up. */
 export const detailFor = (level: number) => 1 + Math.floor((Math.min(30, Math.max(1, level)) - 1) / 7)
 
+export interface DemoInfo {
+  chargesLeft: number
+  maxCharges: number
+  /** Pieces in the yard, separate rigid bodies, and joints still holding. */
+  pieces: number
+  bodies: number
+  joints: number
+  debris: DebrisSetting
+  debrisCap: number
+  detail: number
+}
+
 interface Charge { x: number; y: number; z: number; mesh: Mesh }
 interface Burst { mesh: Mesh; age: number; light: PointLight }
 
@@ -34,6 +46,8 @@ export interface Demo {
   /** Off, Light, Normal, Heavy or Auto (follows the load level). */
   cycleDebris(): DebrisSetting
   status(): string
+  /** The same numbers as status(), for the HUD. */
+  info(): DemoInfo
   /** Whether anything has been set off since the last reset. */
   fired(): boolean
   resize(): void
@@ -287,6 +301,10 @@ export function createDemo(renderer: WebGLRenderer, canvas: HTMLCanvasElement): 
     detonate,
     cycleDebris() { const order: DebrisSetting[] = ["auto", "off", "light", "normal", "heavy"]; debrisSetting = order[(order.indexOf(debrisSetting) + 1) % order.length]; return debrisSetting },
     fired: () => didFire,
+    info() {
+      const s = rubble.stats()
+      return { chargesLeft: MAX_CHARGES - used, maxCharges: MAX_CHARGES, pieces: pieces.length, bodies: s.bodies, joints: s.joints, debris: debrisSetting, debrisCap: cap, detail }
+    },
     status() {
       const s = rubble.stats()
       return `charges ${MAX_CHARGES - used} of ${MAX_CHARGES} left · ${pieces.length} planks, ${s.bodies} bodies, ${s.joints} joints holding · detail ${detail} · debris ${debrisSetting} (${cap})`
