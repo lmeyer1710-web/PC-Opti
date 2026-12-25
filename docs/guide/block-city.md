@@ -28,6 +28,8 @@ The HUD shows frames per second, frame time and the **load level**. In **Auto** 
 - **Load −** / **Load +**, or `[` and `]`, set the level yourself.
 - **Auto load**, or `M`, switches automatic stepping on and off.
 
+Higher levels add sharper rendering, bigger shadow maps and more passes. From level 8 the picture gets ambient occlusion (soft shading in corners and under things), and from level 12 bloom. In the demolition block, level 10 adds reflections on glass and wet ground, traced at half size until level 20 and at full size from there.
+
 The HUD says it is a load test, not a score. Frames per second here means nothing about how a real game will run, because the city is built to be heavy, not realistic.
 
 ## Temperatures and repeatable runs
@@ -77,7 +79,7 @@ Big pieces of brick, stone and concrete that land hard break into smaller pieces
 
 ### What you see
 
-Dust billows where brick and concrete break and hangs in the low sun, and rolls out along the ground when a floor lands; sparks fly where steel tears; windows burst into shards; chunks of whatever broke scatter; charges go off in a fireball and leave smoke; burning timber gives off flames, embers and smoke and lights what is round it with a flicker. All surfaces (brick, concrete, stone, wood, steel, glass, road, paving, grass, trees) are painted by code when the window opens, with the wear of a real city: soot and rain streaks, formwork marks, cracks, rust and chipped paint. Nothing is copied from another game or loaded from a file. The drivable city uses the same surfaces.
+Dust billows where brick and concrete break and hangs in the low sun, and rolls out along the ground when a floor lands; sparks fly where steel tears; windows burst into shards; chunks of whatever broke scatter; charges go off in a fireball and leave smoke; burning timber gives off flames, embers and smoke and lights what is round it with a flicker. The haze is thickest down in the street and thins with height, and the road and paving are wet in patches, so puddles reflect the buildings and the fires (at load level 10 and up). All surfaces (brick, concrete, stone, wood, steel, glass, road, paving, grass, trees) are painted by code when the window opens, with the wear of a real city: soot and rain streaks, formwork marks, cracks, rust and chipped paint. Nothing is copied from another game or loaded from a file. The drivable city uses the same surfaces.
 
 ## What is preview
 

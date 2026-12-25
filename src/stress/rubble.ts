@@ -111,6 +111,15 @@ export class Rubble {
 
   private restPosition(id: number) { const p = this.pieces.get(id)!; return new CANNON.Vec3(p.x, p.y, p.z) }
 
+  /**
+   * The body a piece belongs to when that body cannot be moving (asleep, or fixed in place), or null when it may be.
+   * Lets the drawing skip pieces it has already put where they are.
+   */
+  stillBody(id: number): object | null {
+    const b = this.members.get(id)?.body
+    return b && (b.type !== CANNON.Body.DYNAMIC || b.sleepState === CANNON.Body.SLEEPING) ? b : null
+  }
+
   /** Where a piece is now. */
   transform(id: number): PieceTransform {
     const m = this.members.get(id)!

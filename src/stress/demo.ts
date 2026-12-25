@@ -12,6 +12,7 @@ import { buildChurch, buildGarage, buildGlassTower, buildHotel, buildWarehouse }
 import { caught } from "./chain"
 import { Fires } from "./fire"
 import { Fx } from "./fx"
+import { useHeightFog } from "./fog"
 import { debrisCap, settingsFor, type DebrisSetting, type LoadSettings } from "./load"
 import { createEffects } from "./post"
 import { Rubble } from "./rubble"
@@ -99,6 +100,7 @@ export function createDemo(renderer: WebGLRenderer, canvas: HTMLCanvasElement, p
   // Late afternoon through haze: a low warm sun behind the buildings from where you start, warm fill from the sky,
   // and thick golden air that swallows the far side of the city.
   const HAZE = new Color(0xc9ad86)
+  useHeightFog()
   scene.fog = new FogExp2(HAZE, 0.0085)
   const sunDir = new Vector3(-0.35, 0.36, -0.86).normalize()
   const sky = new HemisphereLight(0xf0d2a6, 0x4a3d30, 1.15)
@@ -184,14 +186,16 @@ export function createDemo(renderer: WebGLRenderer, canvas: HTMLCanvasElement, p
     put("facade", { x: Math.cos(a) * d, y: h / 2, z: Math.sin(a) * d, sx: w, sy: h, sz: 8 + pr() * 14, rot: Math.round(pr() * 3) * (Math.PI / 2) + (pr() - 0.5) * 0.3 })
   }
   const cube = new BoxGeometry(1, 1, 1)
+  const wet: Mesh[] = [ground]
   for (const [s, list] of decor) {
     const mesh = new InstancedMesh(cube, standard(s, s === "leaves" ? { color: 0xd8dcc0 } : {}, "world-instanced"), list.length)
+    if (s === "pavers") wet.push(mesh)
     const m4 = new Matrix4(), q = new Quaternion(), up = new Vector3(0, 1, 0)
     list.forEach((b, i) => { m4.compose(new Vector3(b.x, b.y, b.z), q.setFromAxisAngle(up, b.rot ?? 0), new Vector3(b.sx, b.sy, b.sz)); mesh.setMatrixAt(i, m4) })
     mesh.receiveShadow = true; mesh.castShadow = s !== "facade" && s !== "pavers" && s !== "grass" && s !== "concrete"
     scene.add(mesh)
   }
-  const effects = createEffects(renderer, scene, camera)
+  const effects = createEffects(renderer, scene, camera, 1.4)
 
   // ---------------------------------------------------------------- the buildings
   let rubble!: Rubble
@@ -209,7 +213,7 @@ export function createDemo(renderer: WebGLRenderer, canvas: HTMLCanvasElement, p
   const build = (d: number) => {
     detail = d
     for (const m of meshes) { scene.remove(m); m.dispose(); (m.material as ThreeMaterial).dispose() }
-    meshes = []; slots.clear()
+    meshes = []; slots.clear(); drawn.clear()
     structures = layout(d)
     rubble = new Rubble(structures, SPARE)
     free.clear()
@@ -235,6 +239,7 @@ export function createDemo(renderer: WebGLRenderer, canvas: HTMLCanvasElement, p
       scene.add(mesh)
       meshes.push(mesh)
     }
+    effects.setReflective([...wet, ...meshes.filter((_, i) => [...byMat.keys()][i] === "glass")])
     didFire = false
   }
 
@@ -399,17 +404,31 @@ export function createDemo(renderer: WebGLRenderer, canvas: HTMLCanvasElement, p
   let lastLevel = 1
   const sized = { w: 0, h: 0, pr: 0 }
 
+  /** Pieces already drawn where they are, by the still body (or gone marker) they were drawn for. */
+  const drawn = new Map<number, object>()
+  const ahead = new Vector3()
+  const GONE = {}
+  const touched = new Set<InstancedMesh>()
   const syncPieces = () => {
     for (const p of pieces) {
       const slot = slots.get(p.id)
       if (!slot) continue
-      if (!rubble.pieces.has(p.id)) { slot.mesh.setMatrixAt(slot.i, zero); continue }
-      const t = rubble.transform(p.id)
-      q.set(t.qx, t.qy, t.qz, t.qw); pos.set(t.x, t.y, t.z); scl.set(p.sx, p.sy, p.sz)
-      m4.compose(pos, q, scl)
-      slot.mesh.setMatrixAt(slot.i, m4)
+      // Only pieces that moved are written: a settled block is thousands of pieces that would otherwise be sent to the
+      // graphics card again every frame for nothing.
+      const still = rubble.pieces.has(p.id) ? rubble.stillBody(p.id) : GONE
+      if (still && drawn.get(p.id) === still) continue
+      if (still === GONE) slot.mesh.setMatrixAt(slot.i, zero)
+      else {
+        const t = rubble.transform(p.id)
+        q.set(t.qx, t.qy, t.qz, t.qw); pos.set(t.x, t.y, t.z); scl.set(p.sx, p.sy, p.sz)
+        m4.compose(pos, q, scl)
+        slot.mesh.setMatrixAt(slot.i, m4)
+      }
+      if (still) drawn.set(p.id, still); else drawn.delete(p.id)
+      touched.add(slot.mesh)
     }
-    for (const m of meshes) m.instanceMatrix.needsUpdate = true
+    for (const m of touched) m.instanceMatrix.needsUpdate = true
+    touched.clear()
   }
 
   build(1)
@@ -535,13 +554,13 @@ export function createDemo(renderer: WebGLRenderer, canvas: HTMLCanvasElement, p
         camera.lookAt(view.target)
       }
       // Shadows cover the ground in front of the camera.
-      const look = walker.on ? new Vector3(walker.x - Math.sin(walker.yaw) * 30, 0, walker.z - Math.cos(walker.yaw) * 30) : view.target
+      const look = walker.on ? ahead.set(walker.x - Math.sin(walker.yaw) * 30, 0, walker.z - Math.cos(walker.yaw) * 30) : view.target
       sun.target.position.copy(look)
       sun.position.copy(look).addScaledVector(sunDir, 200)
       skyMesh.position.copy(camera.position); sunDisc.position.copy(camera.position).addScaledVector(sunDir, 560)
       if (sun.shadow.mapSize.x !== s.shadowSize) { sun.shadow.mapSize.set(s.shadowSize, s.shadowSize); sun.shadow.map?.dispose(); sun.shadow.map = null }
       effects.setGrade(true)
-      effects.setLevel(s.occlusion || allFx, s.bloom || allFx)
+      effects.setLevel(s.occlusion || allFx, s.bloom || allFx, s.reflections || allFx, s.sharpReflections)
       this.resize()
       for (let i = 0; i < s.passes; i++) effects.render()
     },
