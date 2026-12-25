@@ -6,7 +6,7 @@ import { Hud } from "./Hud"
 import { bandOf, BANDS } from "./levels"
 
 const base: StressState = { ...initialState, loading: false, level: 5, auto: true, frameMs: 16.7, mode: "walk", cars: 40, pedestrians: 60, cpuTemp: null, gpuTemp: null }
-const yard = { chargesLeft: 6, maxCharges: 8, pieces: 412, bodies: 37, joints: 290, debris: "auto" as const, debrisCap: 300, detail: 2 }
+const yard = { chargesLeft: 6, maxCharges: 8, pieces: 412, bodies: 37, joints: 290, debris: "auto" as const, debrisCap: 300, detail: 2, threads: 1, threadsMax: 1, threadSetting: "auto", render: "native" as const }
 const demolition: StressState = { ...base, game: "demolition", demo: yard }
 
 describe("Block City HUD", () => {

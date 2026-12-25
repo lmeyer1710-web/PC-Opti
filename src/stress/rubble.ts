@@ -4,7 +4,8 @@
 // hard, the joints round the impact wear down, and when they break the group splits into smaller rigid bodies.
 import * as CANNON from "cannon-es"
 import { DESTROY_RADIUS, MATERIALS, blast, components, materialOf, type Joint, type Material, type Piece, type Structure, type Vec } from "./structure"
-import { GROUND, weigh, type SupportPiece } from "./support"
+import { GROUND, plainPiece, weighJob, type SupportJob, type SupportPiece, type SupportResult } from "./support"
+import type { WeighPool } from "./weigh-pool"
 import { useGridNarrowphase } from "./narrow"
 
 /** Impact speed, in world units a second, below which hitting something does no harm. */
@@ -73,6 +74,13 @@ export class Rubble {
   private glassOf = new Map<CANNON.Body, number[]>()
   /** Joints that have broken because they were carrying too much, since the start. */
   overloads = 0
+  /** Helper threads that weigh buildings, when there are any (see weigh-pool.ts). */
+  pool: WeighPool | null = null
+  /** Bodies out being weighed by the helpers. */
+  private weighing = new Set<CANNON.Body>()
+  /** A number for each body, so whatever draws the pieces can tell which have stayed put. */
+  private serials = new WeakMap<CANNON.Body, number>()
+  private nextSerial = 1
 
   /** `spare` is how many pieces breaking up may add, per material (none for a material left out). */
   constructor(structures: Structure[], spare: SpareRoom = {}) {
@@ -118,6 +126,18 @@ export class Rubble {
   stillBody(id: number): object | null {
     const b = this.members.get(id)?.body
     return b && (b.type !== CANNON.Body.DYNAMIC || b.sleepState === CANNON.Body.SLEEPING) ? b : null
+  }
+
+  /**
+   * A number for the body a piece belongs to when that body cannot be moving (asleep, or fixed in place); 0 when it may
+   * be. The same number means the piece hasn't moved since.
+   */
+  stillKey(id: number): number {
+    const b = this.members.get(id)?.body
+    if (!b || (b.type === CANNON.Body.DYNAMIC && b.sleepState !== CANNON.Body.SLEEPING)) return 0
+    let n = this.serials.get(b)
+    if (n === undefined) { n = this.nextSerial++; this.serials.set(b, n) }
+    return n
   }
 
   /** Where a piece is now. */
@@ -400,9 +420,10 @@ export class Rubble {
       m.set(u.id, (m.get(u.id) ?? 0) + hi.mass / under.length)
     }
     if (!this.dirty.size) return
-    const touched = new Set<number>()
+    const jobs: SupportJob<CANNON.Body>[] = []
     for (const body of [...this.dirty]) {
       if (!this.bodyPieces.has(body) || body.type !== CANNON.Body.DYNAMIC) { this.dirty.delete(body); continue }
+      if (this.weighing.has(body)) continue
       // Still moving: weigh it once it has settled.
       if (body.velocity.length() > 1.2 || body.angularVelocity.length() > 0.6) continue
       const q = body.quaternion
@@ -412,26 +433,57 @@ export class Rubble {
       const set = new Set(ids)
       const pieces: SupportPiece[] = ids.map((id) => ({ ...this.pieces.get(id)!, ...this.worldPos(id) }))
       if (!pieces.some((p) => p.y - p.sy / 2 < GROUND)) { this.dirty.delete(body); continue }
-      let creaking = false
-      const inner = this.joints.filter((j) => set.has(j.a) && set.has(j.b))
-      const w = weigh(pieces, inner, undefined, onTop.get(body))
-      for (const s of w.strains) {
-        if (s.ratio <= 1) continue
-        const j = s.joint
-        const m = weaker(this.materialAt(j.a), this.materialAt(j.b))
-        j.health -= MATERIALS[m].brittle ? j.strength * (s.ratio - 1 + 0.35) : j.strength * (0.06 + 0.2 * Math.min(1, s.ratio - 1))
-        if (j.health <= 0) { touched.add(j.a); touched.add(j.b); this.overloads++ }
-        else {
-          creaking = true
-          if (this.rand() < 0.3) { const a = this.worldPos(j.a), b = this.worldPos(j.b); this.emit({ kind: "creak", material: m, x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, z: (a.z + b.z) / 2, size: 1 }) }
-        }
-      }
-      // Whatever reaches out further than it can hold itself comes away from what can hold it, all along the line
-      // between them. Its weight was counted above, on the way to the ground, so what it hung from feels it too.
-      if (w.unsupported.size) for (const j of inner) if (w.unsupported.has(j.a) !== w.unsupported.has(j.b) && j.health > 0) { j.health = 0; touched.add(j.a); touched.add(j.b); this.overloads++ }
-      if (!creaking) this.dirty.delete(body)
+      jobs.push({ body, ids, pieces, joints: this.joints.filter((j) => set.has(j.a) && set.has(j.b)), extra: onTop.get(body) })
     }
+    if (!jobs.length) return
+    // With helper threads, the weighing happens there and comes back a step or two later; a body that has changed in
+    // the meantime (split, or gone) is weighed again from scratch rather than judged on its old shape.
+    if (this.pool) {
+      for (const job of jobs) this.weighing.add(job.body)
+      const sent = jobs.map((job) => ({ pieces: job.pieces.map(plainPiece), joints: job.joints.map((j) => ({ a: j.a, b: j.b, strength: j.strength, health: j.health })), extra: job.extra ? [...job.extra] : undefined }))
+      void this.pool.weigh(sent).then((results) => {
+        const touched = new Set<number>()
+        jobs.forEach((job, k) => {
+          this.weighing.delete(job.body)
+          if (this.bodyPieces.get(job.body) !== job.ids) return
+          this.apply(job, results[k], touched)
+        })
+        if (touched.size) this.rebuild(touched, new Set(), new Map())
+      })
+      return
+    }
+    const touched = new Set<number>()
+    for (const job of jobs) this.apply(job, weighJob(job.pieces, job.joints, job.extra), touched)
     if (touched.size) this.rebuild(touched, new Set(), new Map())
+  }
+
+  /** Acts on how one building was weighed: overloaded joints wear or break, and what can't hold itself comes away. */
+  private apply(job: SupportJob<CANNON.Body>, w: SupportResult, touched: Set<number>) {
+    let creaking = false
+    for (const s of w.strains) {
+      if (s.ratio <= 1) continue
+      const j = job.joints[s.joint]
+      if (j.health <= 0) continue
+      const m = weaker(this.materialAt(j.a), this.materialAt(j.b))
+      j.health -= MATERIALS[m].brittle ? j.strength * (s.ratio - 1 + 0.35) : j.strength * (0.06 + 0.2 * Math.min(1, s.ratio - 1))
+      if (j.health <= 0) { touched.add(j.a); touched.add(j.b); this.overloads++ }
+      else {
+        creaking = true
+        if (this.rand() < 0.3) { const a = this.worldPos(j.a), b = this.worldPos(j.b); this.emit({ kind: "creak", material: m, x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, z: (a.z + b.z) / 2, size: 1 }) }
+      }
+    }
+    // Whatever reaches out further than it can hold itself comes away from what can hold it, all along the line
+    // between them. Its weight was counted above, on the way to the ground, so what it hung from feels it too.
+    const unsupported = new Set(w.unsupported)
+    if (unsupported.size) for (const j of job.joints) if (unsupported.has(j.a) !== unsupported.has(j.b) && j.health > 0) { j.health = 0; touched.add(j.a); touched.add(j.b); this.overloads++ }
+    // A part (a bell tower) whose weight now leans out past what is left under it tears away from the rest and tips.
+    for (const o of w.overturn) {
+      if (o.ratio <= 1 || !o.cut.length) continue
+      for (const k of o.cut) { const j = job.joints[k]; if (j.health > 0) { j.health = 0; touched.add(j.a); touched.add(j.b); this.overloads++ } }
+      const a = this.worldPos(job.joints[o.cut[0]].a)
+      this.emit({ kind: "creak", material: this.materialAt(job.joints[o.cut[0]].a), x: a.x, y: a.y, z: a.z, size: 3 })
+    }
+    if (!creaking) this.dirty.delete(job.body)
   }
 
   /** Impacts wear down the joints of the piece that was hit; when they break, the group splits. */

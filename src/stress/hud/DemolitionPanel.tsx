@@ -1,6 +1,9 @@
-import { Group, Paper, Progress, Stack, Stat, Text } from "@mantine/core"
+import { Group, Paper, Progress, Select, Stack, Stat, Text } from "@mantine/core"
 import { useRef } from "react"
 import type { DemoInfo } from "../demo"
+import { threadsFor } from "../physics-host"
+import { stressStore } from "../state"
+import { RENDER_PRESETS } from "../upscale"
 
 /** The yard: charges left as the big number, then what is standing and how much of it still holds together. */
 export function DemolitionPanel({ d }: { d: DemoInfo }) {
@@ -13,6 +16,13 @@ export function DemolitionPanel({ d }: { d: DemoInfo }) {
     ["Separate bodies", String(d.bodies)],
     ["Debris", `${d.debris}, up to ${d.debrisCap}`],
     ["Detail", String(d.detail)],
+    ["Physics threads", d.threadsMax > 1 ? `${d.threads} of ${d.threadsMax}` : "1 (main)"],
+  ]
+  const scales = Object.entries(RENDER_PRESETS).map(([value, p]) => ({ value, label: p.label }))
+  const threads = [
+    { value: "auto", label: `Auto (up to ${threadsFor("auto")})` },
+    { value: "main", label: "Main thread only" },
+    ...[2, 4, 6, 8, 12].map((n) => ({ value: String(n), label: `Up to ${n}` })),
   ]
   return (
     <Paper w={250} aria-label="Demolition">
@@ -36,6 +46,8 @@ export function DemolitionPanel({ d }: { d: DemoInfo }) {
             </Group>
           ))}
         </Stack>
+        <Select size="xs" label="Render scale" data={scales} value={d.render} allowDeselect={false} onChange={(v) => v && stressStore.controls.setRenderPreset(v)} />
+        <Select size="xs" label="Physics threads" description="Changing this builds the block again" data={threads} value={d.threadSetting} allowDeselect={false} onChange={(v) => v && stressStore.controls.setThreads(v)} />
       </Stack>
     </Paper>
   )

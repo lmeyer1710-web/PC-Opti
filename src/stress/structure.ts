@@ -59,6 +59,12 @@ export interface Piece {
   paint?: number
   /** A column, pier or wall that carries the floors above it. Only used to point them out (and by tests). */
   bearing?: boolean
+  /**
+   * Which part of the building it belongs to, where a building is made of parts that stand on their own footing (a
+   * bell tower against a church, a mast on a roof). A part whose weight leans out past what is left under it pulls
+   * away from the rest and tips over, unless what joins it to the rest is strong enough to hold it.
+   */
+  part?: string
 }
 
 export interface Joint {
@@ -88,6 +94,8 @@ export class Builder {
   material: Material | undefined
   /** Marks new pieces as load-bearing while set. */
   bearing = false
+  /** The part new pieces belong to, while set (see Piece.part). */
+  part: string | undefined
   constructor(private origin: { x: number; z: number }, readonly detail: number, private idBase: number) {}
 
   /** Adds a box from its low corner. */
@@ -97,6 +105,7 @@ export class Builder {
     const p: Piece = { id: this.idBase + this.pieces.length, kind, x: this.origin.x + x + sx / 2, y: y + sy / 2, z: this.origin.z + z + sz / 2, sx, sy, sz, mass, anchored }
     if (material) p.material = material
     if (this.bearing) p.bearing = true
+    if (this.part) p.part = this.part
     this.pieces.push(p)
   }
 

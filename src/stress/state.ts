@@ -35,6 +35,10 @@ export interface StressControls {
   detonate?(): void
   reset?(): void
   cycleDebris?(): void
+  /** A render-scale choice: a key of RENDER_PRESETS in upscale.ts. */
+  setRenderPreset?(p: string): void
+  /** "auto", "main" or a number of threads for the physics. */
+  setThreads?(t: string): void
   toggleRun?(): void
   /** Ends the test. */
   stop?(): void
@@ -43,7 +47,7 @@ export interface StressControls {
 type Listener = (s: StressState) => void
 
 const noop = () => {}
-const defaults = (c: StressControls): Required<StressControls> => ({ switchGame: noop, detonate: noop, reset: noop, cycleDebris: noop, toggleRun: noop, stop: noop, ...c })
+const defaults = (c: StressControls): Required<StressControls> => ({ switchGame: noop, detonate: noop, reset: noop, cycleDebris: noop, setRenderPreset: noop, setThreads: noop, toggleRun: noop, stop: noop, ...c })
 
 const sameDemo = (a: DemoInfo | null, b: DemoInfo | null) => {
   if (a === b) return true

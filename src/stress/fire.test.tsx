@@ -4,6 +4,7 @@ import { buildTower } from "./structure"
 import { buildWarehouse } from "./buildings"
 import { Fires, MAX_BURNING } from "./fire"
 import { Rubble } from "./rubble"
+import { LocalWorld } from "./physics-host"
 
 const fx = { flames() {}, embers() {}, smokePlume() {} }
 const seeded = (s = 7) => () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296 }
@@ -11,7 +12,7 @@ const seeded = (s = 7) => () => { s = (s * 1664525 + 1013904223) >>> 0; return s
 describe("fire", () => {
   it("catches only timber, spreads along joints to more timber, and stops at the cap", () => {
     const s = buildWarehouse({ x: 0, z: 0 }, 1)
-    const r = new Rubble([s])
+    const r = new LocalWorld([s])
     const lights = [new PointLight(), new PointLight()]
     const fires = new Fires(() => r, fx as never, seeded(), lights)
     const roof = s.pieces.filter((p) => p.material === "wood")

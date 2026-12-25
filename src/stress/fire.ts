@@ -3,7 +3,7 @@
 // by itself. The flames, embers and light are only for show; the weakening goes through the physics like any damage.
 import type { PointLight } from "three"
 import type { Fx } from "./fx"
-import type { Rubble } from "./rubble"
+import type { PhysicsWorld } from "./physics-host"
 import { materialOf } from "./structure"
 
 /** Most pieces that can burn at once. */
@@ -20,7 +20,7 @@ export class Fires {
   private tick = 0
   private lightClock = 0
   /** `world` gives the current physics, which is replaced when the block is built again. */
-  constructor(private world: () => Rubble, private fx: Fx, private rand: () => number, private lights: PointLight[]) {}
+  constructor(private world: () => PhysicsWorld, private fx: Fx, private rand: () => number, private lights: PointLight[]) {}
 
   /** Lights the wood within `radius` metres of `at`. */
   ignite(at: { x: number; y: number; z: number }, radius: number) {

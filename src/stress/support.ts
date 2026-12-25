@@ -150,3 +150,96 @@ export function weigh(pieces: SupportPiece[], joints: Joint[], grounded: (p: Sup
   })
   return { strains: out, reach, unsupported, via: viaId }
 }
+
+/** How much of a joint's strength holds when it is pulled apart rather than pressed, by material (the weaker counts). */
+export const TENSION: Record<ReturnType<typeof materialOf>, number> = { wood: 0.5, stone: 0.08, brick: 0.06, concrete: 0.3, glass: 0, steel: 1.5 }
+/** Scales how much turning a part's joints to the rest of its building can resist before they tear. */
+export const TIP = 0.15
+
+export interface Overturn {
+  part: string
+  /** Turning from the part's weight leaning past its footing, over what the joints to the rest can hold: above 1 it tips. */
+  ratio: number
+  /** The joints between the part and the rest of the building, which tear when it tips. */
+  cut: Joint[]
+}
+
+/**
+ * Parts of a building (a bell tower against a church) stand on their own footing. When what is left under a part no
+ * longer reaches out as far as its centre of weight, its weight turns it outwards about the edge of that footing, and
+ * only the joints that tie it to the rest of the building hold it back, pulled apart (where masonry is weak) with a
+ * lever as long as their height above the footing. Rigid bodies can't feel that by themselves: the tower and the
+ * church are one body, whose weight is still well inside the church's walls.
+ */
+export function overturning(pieces: (SupportPiece & { part?: string })[], joints: Joint[], grounded: (p: SupportPiece) => boolean = (p) => !!p.anchored || p.y - p.sy / 2 < GROUND): Overturn[] {
+  const parts = new Map<string, number[]>()
+  pieces.forEach((p, i) => { if (p.part) { const l = parts.get(p.part); if (l) l.push(i); else parts.set(p.part, [i]) } })
+  if (!parts.size || [...parts.values()].reduce((n, l) => n + l.length, 0) === pieces.length && parts.size < 2) return []
+  const index = new Map<number, number>()
+  pieces.forEach((p, i) => index.set(p.id, i))
+  const out: Overturn[] = []
+  for (const [part, members] of parts) {
+    const inPart = new Set(members.map((i) => pieces[i].id))
+    let M = 0, cx = 0, cz = 0
+    for (const i of members) { const p = pieces[i]; M += p.mass; cx += p.x * p.mass; cz += p.z * p.mass }
+    if (M <= 0) continue
+    cx /= M; cz /= M
+    // The footing: pieces of the part on the ground, or standing on something that isn't the part.
+    let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity, base = Infinity
+    const foot = (p: SupportPiece) => { x0 = Math.min(x0, p.x - p.sx / 2); x1 = Math.max(x1, p.x + p.sx / 2); z0 = Math.min(z0, p.z - p.sz / 2); z1 = Math.max(z1, p.z + p.sz / 2); base = Math.min(base, p.y - p.sy / 2) }
+    const cut: Joint[] = []
+    for (const i of members) if (grounded(pieces[i])) foot(pieces[i])
+    for (const j of joints) {
+      if (j.health <= 0 || inPart.has(j.a) === inPart.has(j.b)) continue
+      const ia = index.get(j.a), ib = index.get(j.b)
+      if (ia === undefined || ib === undefined) continue
+      cut.push(j)
+      const [mine, other] = inPart.has(j.a) ? [pieces[ia], pieces[ib]] : [pieces[ib], pieces[ia]]
+      const onTop = Math.abs(mine.y - mine.sy / 2 - (other.y + other.sy / 2)) < 0.05 && Math.abs(mine.x - other.x) < (mine.sx + other.sx) / 2 - 0.02 && Math.abs(mine.z - other.z) < (mine.sz + other.sz) / 2 - 0.02
+      if (onTop) foot(mine)
+    }
+    if (!cut.length || !Number.isFinite(base)) continue
+    const lean = Math.hypot(Math.max(0, x0 - cx, cx - x1), Math.max(0, z0 - cz, cz - z1)) - 0.05
+    if (lean <= 0) { out.push({ part, ratio: 0, cut }); continue }
+    let hold = 0
+    for (const j of cut) {
+      const a = pieces[index.get(j.a)!], b = pieces[index.get(j.b)!]
+      const m = Math.min(TENSION[materialOf(a)], TENSION[materialOf(b)])
+      hold += Math.max(0, j.health) * m * Math.max(0.3, (a.y + b.y) / 2 - base)
+    }
+    out.push({ part, ratio: (M * lean) / Math.max(1e-6, hold * TIP), cut })
+  }
+  return out
+}
+
+/** One building to weigh, as it stood when it was sent off. */
+export interface SupportJob<B = unknown> {
+  body: B
+  ids: number[]
+  pieces: (SupportPiece & { part?: string })[]
+  joints: Joint[]
+  extra?: Map<number, number>
+}
+
+/** How a building was weighed, with joints given by their place in the job's list (so it can cross to another thread). */
+export interface SupportResult {
+  strains: { joint: number; ratio: number }[]
+  unsupported: number[]
+  overturn: { ratio: number; cut: number[] }[]
+}
+
+/** The part of a piece the weighing reads, as plain data to send to a helper thread. */
+export const plainPiece = (p: SupportPiece & { part?: string }): SupportPiece & { part?: string } =>
+  ({ id: p.id, x: p.x, y: p.y, z: p.z, sx: p.sx, sy: p.sy, sz: p.sz, mass: p.mass, kind: p.kind, material: p.material, anchored: p.anchored, part: p.part })
+
+/** Weighs one building and its parts' footing: the work a helper thread does. */
+export function weighJob(pieces: (SupportPiece & { part?: string })[], joints: Joint[], extra?: Map<number, number> | [number, number][]): SupportResult {
+  const at = new Map<Joint, number>()
+  joints.forEach((j, i) => at.set(j, i))
+  const w = weigh(pieces, joints, undefined, extra instanceof Map || extra === undefined ? extra : new Map(extra))
+  return {
+    strains: w.strains.map((s) => ({ joint: at.get(s.joint)!, ratio: s.ratio })),
+    unsupported: [...w.unsupported],
+    overturn: overturning(pieces, joints).map((o) => ({ ratio: o.ratio, cut: o.cut.map((j) => at.get(j)!) })),
+  }
+}

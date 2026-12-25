@@ -46,7 +46,9 @@ Press **Tab** (or **Switch game**) for the second game in the same window: a cit
 
 - **Click** to capture the mouse, then look with the mouse and walk with WASD. **Shift** runs, **Space** jumps, **V** swaps to an orbit view.
 - **Click** again to put a charge where the cross-hair points, up to 8. **B** (or **Detonate**) sets them all off, one after another. **Z** takes back the last one, **R** (or **Reset**) builds the block again.
-- **Debris** sets how much dust, smoke, sparks and rubble may be in the air at once: Off, Light, Normal, Heavy, or Auto, which follows the load level.
+- **Debris** sets how much dust, smoke, sparks and rubble may be in the air at once: Off, Light, Normal, Heavy, or Auto, which follows the load level. The graphics card moves every particle itself, so Heavy keeps tens of thousands in the air.
+- **Render scale** draws the scene smaller and grows it back to the window's size with a temporal upscaler: Native, Native + temporal AA (smoother edges at full size), Quality (77%), Balanced (67%) or Performance (50%). The upscaler nudges the camera by part of a pixel each frame and blends frames together, so a smaller frame still shows fine detail. It is the closest thing to DLSS that runs in a web view; real DLSS needs NVIDIA's own libraries.
+- **Physics threads** sets where the physics runs. Auto (the default) runs it on a thread of its own and starts weighing helpers only as a collapse needs them, up to every core but two. Main thread only keeps everything on one thread. Changing it builds the block again.
 
 ### The buildings
 
@@ -58,7 +60,7 @@ Press **Tab** (or **Switch game**) for the second game in the same window: a cit
 | Warehouse | Brick walls laid in a running bond, tall windows under steel lintels, and a timber roof |
 | Church | Thick stone walls with tall windows under stone lintels, a timber roof, and a stone bell tower with open arches, a bell on a timber floor and a timber spire |
 
-A timber tower, a crane, a water tank, a footbridge, crates and fences stand round them.
+A timber tower, a crane, a water tank, a footbridge, crates and fences stand round them. Wooden power poles round the square carry wires between them and down to the buildings, and one carries a transformer. Inside the big buildings, conduit runs along each floor from column to column.
 
 ### How things break
 
@@ -70,6 +72,10 @@ Each piece is made of a material, and the material decides how it fails:
 - **Wood** splinters, and creaks and sags for a moment before it gives.
 - **Steel** is hard to blow apart and bends a long way before it lets go, throwing sparks when it does.
 - **Stone** carries a lot straight down but little across, so a stone tower stands until its base goes, then drops onto itself.
+
+Parts of a building that stand on their own footing, like the church's bell tower, tip over when what is left under them no longer reaches out as far as their weight: blow the front and sides of the tower's foot and it tears away from the church and falls into the square.
+
+Cables rip when the things they are tied to move apart further than they can stretch, or are blown away. They arc blue-white where they let go, and the loose end swings down and crackles on the ground for a few seconds. A transformer that comes off its pole goes up in a big flash.
 
 A charge sets fire to any timber close to it. Fire spreads along the joints to the timber it touches, chars it black and eats at its joints, so a burning roof or timber frame sags and falls in after a while. At most 60 pieces burn at once.
 

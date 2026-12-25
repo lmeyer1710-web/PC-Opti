@@ -17,7 +17,7 @@ describe("stress state", () => {
   it("notices a change in the new fields and inside the yard's numbers, and not a copy of them", () => {
     const seen = vi.fn()
     const off = stressStore.subscribe(seen)
-    const yard = { chargesLeft: 8, maxCharges: 8, pieces: 10, bodies: 1, joints: 5, debris: "auto" as const, debrisCap: 300, detail: 1 }
+    const yard = { chargesLeft: 8, maxCharges: 8, pieces: 10, bodies: 1, joints: 5, debris: "auto" as const, debrisCap: 300, detail: 1, threads: 1, threadsMax: 1, threadSetting: "auto", render: "native" as const }
     stressStore.publish({ ...stressStore.get(), game: "demolition", demo: yard })
     expect(seen).toHaveBeenCalledTimes(1)
     stressStore.publish({ ...stressStore.get(), demo: { ...yard } })

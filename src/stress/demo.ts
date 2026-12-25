@@ -8,16 +8,20 @@ import {
   PlaneGeometry, PMREMGenerator, PointLight, Quaternion, Raycaster, Scene, SphereGeometry, Vector2, Vector3, type Material as ThreeMaterial,
   type WebGLRenderer,
 } from "three"
-import { buildChurch, buildGarage, buildGlassTower, buildHotel, buildWarehouse } from "./buildings"
+import { POLES, SITES, SPARE, layout } from "./layout"
 import { caught } from "./chain"
+import { Cables } from "./cables"
 import { Fires } from "./fire"
 import { Fx } from "./fx"
 import { useHeightFog } from "./fog"
 import { debrisCap, settingsFor, type DebrisSetting, type LoadSettings } from "./load"
 import { createEffects } from "./post"
-import { Rubble } from "./rubble"
+import { RENDER_PRESETS, type RenderPreset } from "./upscale"
+import { makeWorld, type PhysicsWorld, type ThreadSetting } from "./physics-host"
 import { boxMapped, makeSurfaces, type BoxMapping, type Surface, type SurfaceName } from "./surfaces"
-import { buildBridge, buildCrane, buildCrates, buildFence, buildTank, buildTower, materialOf, type Material, type Piece, type Structure } from "./structure"
+import { materialOf, type Material, type Piece, type Structure } from "./structure"
+
+export { SITES }
 
 export const MAX_CHARGES = 8
 /** Seconds between charges going off when you set them all off. */
@@ -36,7 +40,19 @@ export interface DemoInfo {
   debris: DebrisSetting
   debrisCap: number
   detail: number
+  /** Threads the physics is using now (1: the page's own), the most it may use, and the setting that chose that. */
+  threads: number
+  threadsMax: number
+  threadSetting: string
+  /** The render-scale choice (see RENDER_PRESETS in upscale.ts). */
+  render: RenderPreset
 }
+
+/**
+ * Where each frame's processor time goes on the page's own thread, averaged over the last second, with the slowest
+ * frame in it: for measuring frame pacing (set on window.__stressPerf, outside the HUD so it costs no redraws).
+ */
+export interface FramePerf { physicsMs: number; drawSyncMs: number; effectsMs: number; renderMs: number; frameMs: number; worstMs: number; frames: number; threads: number }
 
 interface Charge { x: number; y: number; z: number; mesh: Mesh }
 interface Burst { age: number; light: PointLight }
@@ -48,6 +64,10 @@ export interface Demo {
   detonate(): void
   /** Off, Light, Normal, Heavy or Auto (follows the load level). */
   cycleDebris(): DebrisSetting
+  /** Draws smaller and upscales, or blends frames over time (see upscale.ts). */
+  setRenderPreset(p: RenderPreset): void
+  /** Where the physics runs. Builds the block again, since the physics starts over. */
+  setThreads(t: ThreadSetting, level: number): void
   status(): string
   /** The same numbers as status(), for the HUD. */
   info(): DemoInfo
@@ -58,36 +78,10 @@ export interface Demo {
   script(which: string): void
 }
 
-/** Where everything stands. The big buildings face the open square in the middle, where you start. */
-export const SITES = {
-  hotel: { x: -20, z: -14 },
-  glass: { x: 8, z: -24 },
-  garage: { x: 27, z: -2 },
-  warehouse: { x: -27, z: 13 },
-  tower: { x: 11, z: 11 },
-  crane: { x: 21, z: -23 },
-  church: { x: 2, z: 36 },
-} as const
-
-function layout(detail: number): Structure[] {
-  return [
-    buildHotel(SITES.hotel, detail),
-    buildGlassTower(SITES.glass, detail),
-    buildGarage(SITES.garage, detail),
-    buildWarehouse(SITES.warehouse, detail),
-    buildTower(SITES.tower, detail),
-    buildCrane(SITES.crane, detail),
-    buildChurch(SITES.church, detail),
-    buildTank({ x: 33, z: 12 }, detail),
-    buildBridge({ x: -26, z: 31 }, detail),
-    buildCrates({ x: -4, z: 13 }, detail),
-    buildFence({ x: -12, z: 24 }, detail),
-    buildFence({ x: 16, z: 24 }, detail, 8100),
-  ]
-}
-
-/** How many pieces breaking up may add, per material: hard knocks break big brittle pieces into smaller ones. */
-const SPARE: Partial<Record<Material, number>> = { concrete: 900, brick: 900, stone: 240 }
+/** About one window in four has its lights on (the same ones every time). */
+/** The colour of a lit room: warm white, a little brighter in some rooms than others. */
+const warm = new Color(1, 0.93, 0.8)
+const lit = (id: number) => ((id * 2246822519) >>> 0) % 100 < 26
 const jitter = (id: number) => 0.88 + (((id * 2654435761) >>> 0) % 1000) / 1000 * 0.22
 
 export function createDemo(renderer: WebGLRenderer, canvas: HTMLCanvasElement, painted?: Record<SurfaceName, Surface>): Demo {
@@ -101,10 +95,10 @@ export function createDemo(renderer: WebGLRenderer, canvas: HTMLCanvasElement, p
   // and thick golden air that swallows the far side of the city.
   const HAZE = new Color(0xc9ad86)
   useHeightFog()
-  scene.fog = new FogExp2(HAZE, 0.0085)
+  scene.fog = new FogExp2(HAZE, 0.0075)
   const sunDir = new Vector3(-0.35, 0.36, -0.86).normalize()
-  const sky = new HemisphereLight(0xf0d2a6, 0x4a3d30, 1.15)
-  const sun = new DirectionalLight(0xffcf96, 3.4)
+  const sky = new HemisphereLight(0xf0d2a6, 0x4a3d30, 0.9)
+  const sun = new DirectionalLight(0xffcf96, 4.1)
   sun.castShadow = true
   sun.shadow.camera.left = -55; sun.shadow.camera.right = 55; sun.shadow.camera.top = 55; sun.shadow.camera.bottom = -55
   sun.shadow.camera.near = 10; sun.shadow.camera.far = 400
@@ -146,13 +140,28 @@ export function createDemo(renderer: WebGLRenderer, canvas: HTMLCanvasElement, p
     m.normalScale.set(1.2, 1.2)
     return boxMapped(m, s.metres, mapping)
   }
+  /**
+   * Windows with the lights on inside: a glass piece whose colour is above white glows warm by the amount it is above
+   * (the rest of the glass stays as it was). Rooms lit here and there make the buildings look lived in, and the glow
+   * blooms at higher load levels.
+   */
+  const litWindows = (m: MeshStandardMaterial) => {
+    const before = m.onBeforeCompile
+    m.onBeforeCompile = (shader, r) => {
+      before.call(m, shader, r)
+      shader.fragmentShader = shader.fragmentShader.replace("#include <emissivemap_fragment>", "#include <emissivemap_fragment>\n#ifdef USE_COLOR\n  totalEmissiveRadiance += max(vColor.rgb - vec3(0.9, 0.85, 0.75), 0.0) * vec3(2.2, 1.7, 1.1) * step(1.02, vColor.r);\n#endif")
+    }
+    const key = m.customProgramCacheKey.bind(m)
+    m.customProgramCacheKey = () => `${key()}-lit`
+    return m
+  }
   const PIECE_MATS: Record<Material, () => MeshStandardMaterial> = {
     wood: () => standard("wood"),
     stone: () => standard("stone"),
     brick: () => standard("brick"),
     concrete: () => standard("concrete"),
     steel: () => standard("steel", { metalness: 0.3, envMapIntensity: 1 }),
-    glass: () => standard("glass", { color: 0x9db8c4, metalness: 0.3, roughness: 1, transparent: true, opacity: 0.42, depthWrite: false, envMapIntensity: 1.6, side: DoubleSide }),
+    glass: () => litWindows(standard("glass", { color: 0x9db8c4, metalness: 0.3, roughness: 1, transparent: true, opacity: 0.42, depthWrite: false, envMapIntensity: 1.6, side: DoubleSide })),
   }
 
   // ---------------------------------------------------------------- the ground and what stands round the block
@@ -198,7 +207,10 @@ export function createDemo(renderer: WebGLRenderer, canvas: HTMLCanvasElement, p
   const effects = createEffects(renderer, scene, camera, 1.4)
 
   // ---------------------------------------------------------------- the buildings
-  let rubble!: Rubble
+  let rubble!: PhysicsWorld
+  // ?threads=main, auto or a number: where the physics runs (see physics-host.ts).
+  const askedThreads = new URLSearchParams(location.search).get("threads")
+  let threadSetting: ThreadSetting = askedThreads === "main" ? "main" : Number(askedThreads) > 0 ? Number(askedThreads) : "auto"
   let pieces: Piece[] = []
   let structures: Structure[] = []
   /** One instanced mesh per material; `slots` says which mesh and which instance each piece is drawn by. */
@@ -215,7 +227,9 @@ export function createDemo(renderer: WebGLRenderer, canvas: HTMLCanvasElement, p
     for (const m of meshes) { scene.remove(m); m.dispose(); (m.material as ThreeMaterial).dispose() }
     meshes = []; slots.clear(); drawn.clear()
     structures = layout(d)
-    rubble = new Rubble(structures, SPARE)
+    rubble?.dispose()
+    rubble = makeWorld(d, threadSetting, structures)
+    cables.build(structures)
     free.clear()
     pieces = structures.flatMap((s) => s.pieces)
     const byMat = new Map<Material, Piece[]>()
@@ -231,7 +245,7 @@ export function createDemo(renderer: WebGLRenderer, canvas: HTMLCanvasElement, p
       list.forEach((p, i) => {
         rest.set([p.x, p.y, p.z], i * 3)
         slots.set(p.id, { mesh, i })
-        mesh.setColorAt(i, p.paint !== undefined ? c.setHex(p.paint) : c.setScalar(m === "glass" ? 1 : jitter(p.id)))
+        mesh.setColorAt(i, p.paint !== undefined ? c.setHex(p.paint) : m === "glass" ? (lit(p.id) ? c.setRGB(1, 1, 1).addScalar(0.12 + (((p.id * 40503) >>> 0) % 100) / 100 * 0.2).multiply(warm) : c.setScalar(1)) : c.setScalar(jitter(p.id)))
       })
       mesh.geometry = cube.clone()
       mesh.geometry.setAttribute("aRest", new InstancedBufferAttribute(rest, 3))
@@ -260,7 +274,9 @@ export function createDemo(renderer: WebGLRenderer, canvas: HTMLCanvasElement, p
 
   let seed = 777
   const rand = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296 }
-  let debrisSetting: DebrisSetting = "auto"
+  // ?debris=heavy (or off, light, normal) starts on that Debris setting, for screenshots at a low load level.
+  const askedDebris = new URLSearchParams(location.search).get("debris")
+  let debrisSetting: DebrisSetting = askedDebris === "off" || askedDebris === "light" || askedDebris === "normal" || askedDebris === "heavy" ? askedDebris : "auto"
   let cap = 300
   const fx = new Fx(scene, rand, reduced)
   // Lights are made once and kept: adding or removing a light makes three.js rebuild every material, which would make
@@ -269,12 +285,15 @@ export function createDemo(renderer: WebGLRenderer, canvas: HTMLCanvasElement, p
   const fireLights = [0, 1, 2, 3].map(() => { const l = new PointLight(0xff8a30, 0, 22, 1.6); scene.add(l); return l })
   const bursts: Burst[] = []
   let nextFlash = 0
-  const flash = (at: Vector3) => {
+  const flashColor = new Color(0xffa040)
+  const flash = (at: Vector3, color = 0xffa040) => {
     const light = flashLights[nextFlash++ % flashLights.length]
     light.position.copy(at)
+    light.color.copy(flashColor.setHex(color))
     bursts.push({ age: 0, light })
   }
   const fires = new Fires(() => rubble, fx, rand, fireLights)
+  const cables = new Cables(scene, fx, flash, rand)
   const charcoal = new Color(0x15110e), tint = new Color()
   /** Darkens a burning piece towards charcoal. */
   const char = (id: number, k: number) => {
@@ -295,6 +314,9 @@ export function createDemo(renderer: WebGLRenderer, canvas: HTMLCanvasElement, p
   if (params.get("view") === "orbit") walker.on = false
   /** ?fx=1 turns ambient occlusion and bloom on at any level, to look at them in screenshots. */
   const allFx = params.get("fx") === "1"
+  // ?scale=0.5&taa=1 starts at that render scale, with or without frames blended over time (see upscale.ts).
+  let renderScale: { scale: number; temporal: boolean } = { scale: Number(params.get("scale")) || 1, temporal: params.get("taa") === "1" }
+  let renderPreset: RenderPreset = (Object.keys(RENDER_PRESETS) as RenderPreset[]).find((k) => RENDER_PRESETS[k].scale === renderScale.scale && RENDER_PRESETS[k].temporal === renderScale.temporal) ?? "native"
   // ?at=x,y,z,yaw,pitch stands you somewhere to look at something up close (for screenshots of the surfaces).
   const at = params.get("at")?.split(",").map(Number)
   if (at && at.length === 5 && at.every(Number.isFinite)) { walker.x = at[0]; walker.y = at[1] - 1.7; walker.z = at[2]; walker.yaw = at[3]; walker.pitch = at[4] }
@@ -405,9 +427,9 @@ export function createDemo(renderer: WebGLRenderer, canvas: HTMLCanvasElement, p
   const sized = { w: 0, h: 0, pr: 0 }
 
   /** Pieces already drawn where they are, by the still body (or gone marker) they were drawn for. */
-  const drawn = new Map<number, object>()
+  const drawn = new Map<number, number>()
   const ahead = new Vector3()
-  const GONE = {}
+  const GONE = -1
   const touched = new Set<InstancedMesh>()
   const syncPieces = () => {
     for (const p of pieces) {
@@ -415,8 +437,8 @@ export function createDemo(renderer: WebGLRenderer, canvas: HTMLCanvasElement, p
       if (!slot) continue
       // Only pieces that moved are written: a settled block is thousands of pieces that would otherwise be sent to the
       // graphics card again every frame for nothing.
-      const still = rubble.pieces.has(p.id) ? rubble.stillBody(p.id) : GONE
-      if (still && drawn.get(p.id) === still) continue
+      const still = rubble.pieces.has(p.id) ? rubble.stillKey(p.id) : GONE
+      if (still !== 0 && drawn.get(p.id) === still) continue
       if (still === GONE) slot.mesh.setMatrixAt(slot.i, zero)
       else {
         const t = rubble.transform(p.id)
@@ -424,15 +446,50 @@ export function createDemo(renderer: WebGLRenderer, canvas: HTMLCanvasElement, p
         m4.compose(pos, q, scl)
         slot.mesh.setMatrixAt(slot.i, m4)
       }
-      if (still) drawn.set(p.id, still); else drawn.delete(p.id)
+      if (still !== 0) drawn.set(p.id, still); else drawn.delete(p.id)
       touched.add(slot.mesh)
     }
     for (const m of touched) m.instanceMatrix.needsUpdate = true
     touched.clear()
   }
 
+  // Frame timing (see FramePerf): sums over the current second, published once a second.
+  const perfSum = { physicsMs: 0, drawSyncMs: 0, effectsMs: 0, renderMs: 0 }
+  let perfFrames = 0, perfWorst = 0, perfStart = performance.now(), lastFrameAt = 0
+  const notePerf = () => {
+    const now = performance.now()
+    if (lastFrameAt) perfWorst = Math.max(perfWorst, now - lastFrameAt)
+    lastFrameAt = now
+    perfFrames++
+    if (now - perfStart < 1000) return
+    const n = Math.max(1, perfFrames), r = (v: number) => Math.round((v / n) * 100) / 100
+    const out: FramePerf = { physicsMs: r(perfSum.physicsMs), drawSyncMs: r(perfSum.drawSyncMs), effectsMs: r(perfSum.effectsMs), renderMs: r(perfSum.renderMs), frameMs: Math.round(((now - perfStart) / n) * 100) / 100, worstMs: Math.round(perfWorst * 100) / 100, frames: perfFrames, threads: rubble.threads }
+    ;(window as unknown as { __stressPerf: FramePerf }).__stressPerf = out
+    perfSum.physicsMs = perfSum.drawSyncMs = perfSum.effectsMs = perfSum.renderMs = 0
+    perfFrames = 0; perfWorst = 0; perfStart = now
+  }
+
   build(1)
   syncPieces()
+  // Warm-up: draw one frame with every effect any load level can switch on, every particle kind and a charge, so all
+  // their shaders are built now rather than as a stutter on the first blast or the first step up in load.
+  {
+    const proto = new Mesh(cube, crateMat)
+    proto.add(new Mesh(cube, fuseMat))
+    proto.position.set(0, -50, 0)
+    scene.add(proto)
+    fx.warmUp(true)
+    for (const temporal of [false, true]) {
+      effects.setLevel(true, true, true, temporal)
+      effects.setRenderScale(temporal ? 0.5 : 1, temporal)
+      renderer.compile(scene, camera)
+      effects.render()
+    }
+    effects.setLevel(false, false, false, false)
+    effects.setRenderScale(1, false)
+    fx.warmUp(false)
+    scene.remove(proto)
+  }
 
   return {
     reset(level) {
@@ -442,11 +499,13 @@ export function createDemo(renderer: WebGLRenderer, canvas: HTMLCanvasElement, p
       syncPieces()
     },
     detonate,
+    setRenderPreset(p) { renderPreset = p; renderScale = { scale: RENDER_PRESETS[p].scale, temporal: RENDER_PRESETS[p].temporal } },
+    setThreads(t, level) { threadSetting = t; this.reset(level) },
     cycleDebris() { const order: DebrisSetting[] = ["auto", "off", "light", "normal", "heavy"]; debrisSetting = order[(order.indexOf(debrisSetting) + 1) % order.length]; return debrisSetting },
     fired: () => didFire,
     info() {
       const s = rubble.stats()
-      return { chargesLeft: MAX_CHARGES - used, maxCharges: MAX_CHARGES, pieces: pieces.length, bodies: s.bodies, joints: s.joints, debris: debrisSetting, debrisCap: cap, detail }
+      return { chargesLeft: MAX_CHARGES - used, maxCharges: MAX_CHARGES, pieces: pieces.length, bodies: s.bodies, joints: s.joints, debris: debrisSetting, debrisCap: cap, detail, threads: rubble.activeThreads, threadsMax: rubble.threads, threadSetting: String(threadSetting), render: renderPreset }
     },
     status() {
       const s = rubble.stats()
@@ -469,18 +528,21 @@ export function createDemo(renderer: WebGLRenderer, canvas: HTMLCanvasElement, p
       else if (which === "glass") { near(G, (p) => p.material === "steel" && (p.z > G.z + 4 || p.x > G.x + 4), 0.25); walker.x = G.x - 8; walker.z = G.z + 40 }
       else if (which === "garage") { near(P, (p) => p.z > P.z + 5, 0.3); walker.x = P.x - 14; walker.z = P.z + 26 }
       else if (which === "crane") { const C = SITES.crane; for (const [dx, dz] of [[1.8, -1.8], [1.8, 0], [1.8, 1.8], [0, -1.8], [0, 1.8]]) placeCharge(new Vector3(C.x + dx, 1.4, C.z + dz)); walker.x = C.x - 8; walker.z = C.z + 26 }
+      else if (which === "power") {
+        // Charges at the foot of the transformer pole and its neighbour: the wires rip, arc and fall.
+        for (const k of [0, 1]) { const P = POLES[k]; placeCharge(new Vector3(P.x + 0.5, 0.4, P.z + 0.4)); placeCharge(new Vector3(P.x - 0.5, 0.4, P.z - 0.4)) }
+        walker.x = -2; walker.z = 8
+      }
       else if (which === "church") {
-        // Charges spread round the foot of the bell tower, so it drops onto its own base, and one in the roof to start a fire.
-        const K = SITES.church, cx = K.x, cz = K.z - 11.25
-        const church = structures.find((st) => st.label === "Church")
-        const base = (church?.pieces ?? []).filter((p) => p.bearing && p.y - p.sy / 2 < 0.05 && p.z < K.z - 9)
-          .sort((a, b) => Math.atan2(a.z - cz, a.x - cx) - Math.atan2(b.z - cz, b.x - cx))
-        for (const p of base.filter((_, i, a) => i % Math.ceil(a.length / 7) === 0).slice(0, 7)) placeCharge(new Vector3(p.x + Math.sign(p.x - cx) * 0.6, p.y, p.z + Math.sign(p.z - cz) * 0.6))
+        // Charges at the foot of the bell tower's front and sides: its back wall still stands against the church, so it
+        // tears away and tips into the square. One more in the roof starts a fire.
+        const K = SITES.church
+        near(K, (p) => p.z < K.z - 10.2, 0.3, 7)
         placeCharge(new Vector3(K.x - 1, 8.4, K.z - 2))
         walker.x = K.x - 14; walker.z = K.z - 32
       }
       else { const T = SITES.tower; for (const [dx, dz] of [[1.7, -1.7], [1.7, 0], [1.7, 1.7], [0.8, -1.7], [0.8, 1.7]]) placeCharge(new Vector3(T.x + dx, 1, T.z + dz)); walker.x = T.x + 12; walker.z = T.z + 16 }
-      const target = which === "hotel" ? H : which === "glass" ? G : which === "garage" ? P : which === "crane" ? SITES.crane : which === "church" ? SITES.church : SITES.tower
+      const target = which === "hotel" ? H : which === "glass" ? G : which === "garage" ? P : which === "crane" ? SITES.crane : which === "church" ? SITES.church : which === "power" ? { x: -4, z: -5.5 } : SITES.tower
       walker.yaw = Math.atan2(-(target.x - walker.x), -(target.z - walker.z))
       walker.pitch = which === "glass" || which === "crane" || which === "church" ? 0.32 : 0.2
       // The orbit view looks at the same building from the same side.
@@ -519,10 +581,14 @@ export function createDemo(renderer: WebGLRenderer, canvas: HTMLCanvasElement, p
 
       // Fuses, physics, and what the physics says happened.
       if (queue.length) { clock += dt; if (clock >= FUSE_GAP) { clock = 0; goOff(queue.shift()!) } }
+      let mark = performance.now()
+      const lap = () => { const now = performance.now(), d = now - mark; mark = now; return d }
       rubble.step(dt)
+      perfSum.physicsMs += lap()
       fx.setCap(cap, innerHeight * renderer.getPixelRatio())
       showEvents()
       syncPieces()
+      perfSum.drawSyncMs += lap()
 
       // Effects.
       for (let i = bursts.length - 1; i >= 0; i--) {
@@ -532,7 +598,9 @@ export function createDemo(renderer: WebGLRenderer, canvas: HTMLCanvasElement, p
         if (b.age >= 0.5) { b.light.intensity = 0; bursts.splice(i, 1) }
       }
       fires.step(dt, char)
+      cables.step(dt, rubble)
       fx.step(dt)
+      perfSum.effectsMs += lap()
       for (const c of charges) c.mesh.rotation.y += dt
 
       // Rebuild at a different detail when nothing has been set off yet.
@@ -561,8 +629,11 @@ export function createDemo(renderer: WebGLRenderer, canvas: HTMLCanvasElement, p
       if (sun.shadow.mapSize.x !== s.shadowSize) { sun.shadow.mapSize.set(s.shadowSize, s.shadowSize); sun.shadow.map?.dispose(); sun.shadow.map = null }
       effects.setGrade(true)
       effects.setLevel(s.occlusion || allFx, s.bloom || allFx, s.reflections || allFx, s.sharpReflections)
+      effects.setRenderScale(renderScale.scale, renderScale.temporal)
       this.resize()
       for (let i = 0; i < s.passes; i++) effects.render()
+      perfSum.renderMs += lap()
+      notePerf()
     },
   }
 }

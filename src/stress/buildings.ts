@@ -272,6 +272,7 @@ export function buildChurch(at: At, detail: number, idBase = 60000): Structure {
       for (let i = 0; i < n; i++) b.run("board", -w / 2 + (i * w) / n, top + 0.45 + k * 0.5, -L / 2, L, 0.5, w / n, false)
     }
   })
+  b.part = "tower"
   // The tower: a square of thick walls in front of the nave, an open arch on each side near the top for the bell.
   const S = 4.5, TC = 24
   const z0 = -L / 2 - S
@@ -295,6 +296,24 @@ export function buildChurch(at: At, detail: number, idBase = 60000): Structure {
   b.with("steel", () => b.box("block", -0.45, 18 * C, z0 + S / 2 - 0.45, 0.9, 0.9, 0.9))
   // A timber spire on the cap, narrowing in steps.
   b.with("wood", () => { for (let k = 0; k < 6; k++) { const w = S * (0.8 - k * 0.13); b.box("board", -w / 2, TC * C + 0.5 + k * 0.9, z0 + S / 2 - w / 2, w, 0.9, w) } })
+  b.part = undefined
   for (const p of b.pieces) if (p.material === "steel") p.paint = 0x8a6a3a
   return b.finish("church", "Church")
+}
+
+/**
+ * A wooden power pole: a tall post in three lengths, a crossarm on top that carries the wires, and, with
+ * `transformer`, a steel transformer box bolted to its side. It stands on the ground unfixed, so a blast or falling
+ * rubble can bring it down (and the wires with it).
+ */
+export function buildPole(at: At, detail: number, idBase: number, transformer = false): Structure {
+  const b = new Builder(at, detail, idBase)
+  const H = 7.6, S = 0.32
+  b.with("wood", () => {
+    for (let k = 0; k < 3; k++) b.box("post", -S / 2, (k * H) / 3, -S / 2, S, H / 3, S)
+    b.box("beam", -1.25, H, -0.09, 2.5, 0.18, 0.18)
+  }, true)
+  if (transformer) b.with("steel", () => b.box("block", S / 2, 5.2, -0.3, 0.6, 0.8, 0.6))
+  for (const p of b.pieces) if (p.material === "steel") p.paint = 0x5f6a66
+  return b.finish("pole")
 }

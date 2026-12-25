@@ -1,7 +1,7 @@
 // Screen effects that make the city look richer and also cost the graphics card a lot: ambient occlusion (soft shading
 // in corners and under things), bloom (glow round lights) and, in the demolition block, screen-space reflections on
 // glass and wet ground. They switch on at higher load levels.
-import { ShaderMaterial, type Line, type Mesh, type Object3D, type PerspectiveCamera, type Points, type Sprite, type Scene, type WebGLRenderer } from "three"
+import { DepthTexture, HalfFloatType, ShaderMaterial, WebGLRenderTarget, type Line, type Mesh, type Object3D, type PerspectiveCamera, type Points, type Sprite, type Scene, type WebGLRenderer } from "three"
 import { SSRPass } from "three/examples/jsm/postprocessing/SSRPass.js"
 import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js"
 import { GTAOPass } from "three/examples/jsm/postprocessing/GTAOPass.js"
@@ -9,6 +9,8 @@ import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js"
 import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js"
 import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js"
 import { ShaderPass } from "three/examples/jsm/postprocessing/ShaderPass.js"
+import { Pass } from "three/examples/jsm/postprocessing/Pass.js"
+import { Upscaler, clampScale, internalSize, upscaling } from "./upscale"
 import { Vector2 } from "three"
 
 export interface Effects {
@@ -17,6 +19,12 @@ export interface Effects {
   setSize(w: number, h: number, pixelRatio: number): void
   /** Which effects this load level uses. Reflections need `setReflective` first; `sharp` traces them at full size. */
   setLevel(ao: boolean, bloom: boolean, reflections?: boolean, sharp?: boolean): void
+  /**
+   * Draws the scene at `scale` (0.5 to 1) of the window's size and grows it back to full size. With `temporal`, frames
+   * are blended over time with a nudged camera for more detail and steadier edges (also at scale 1, as anti-aliasing).
+   * Scale 1 without temporal is the plain path, with nothing added.
+   */
+  setRenderScale(scale: number, temporal: boolean): void
   /** What may show reflections: glass, and the ground and paving, which are wet in patches. */
   setReflective(objects: Mesh[]): void
   /** The demolition block's finishing grade (warm tint, a little contrast, darker corners, fine grain), on or off. */
@@ -79,9 +87,16 @@ const WetShader = {
     }`,
 }
 
+/**
+ * Things a plain override material would draw wrongly: points, lines and sprites, and meshes whose shader places them
+ * (flying debris), which a plain material would draw all in one heap at the middle of the scene.
+ */
+const drawnOwnWay = (o: Object3D) => !!((o as Points).isPoints || (o as Line).isLine || (o as Sprite).isSprite || o.userData.movedByShader)
+
 /** `aoRadius` is how far (in scene units) a corner darkens what is next to it. */
 export function createEffects(renderer: WebGLRenderer, scene: Scene, camera: PerspectiveCamera, aoRadius?: number): Effects {
-  const composer = new EffectComposer(renderer)
+  // The composer's pictures keep their depth, so the upscaler can follow each point from one frame to the next.
+  const composer = new EffectComposer(renderer, new WebGLRenderTarget(1, 1, { type: HalfFloatType, depthTexture: new DepthTexture(1, 1) }))
   const base = new RenderPass(scene, camera)
   const ao = new GTAOPass(scene, camera, 1, 1)
   ao.output = GTAOPass.OUTPUT.Default
@@ -94,6 +109,9 @@ export function createEffects(renderer: WebGLRenderer, scene: Scene, camera: Per
   // Fade each reflection by how reflective its pixel is, not just on or off.
   ssr.ssrMaterial.fragmentShader = ssr.ssrMaterial.fragmentShader.replace("gl_FragColor.a=op;", "gl_FragColor.a=op*metalness;")
   ssr.ssrMaterial.needsUpdate = true
+  // The same for ambient occlusion when it draws its own depth and normals.
+  const aoInner = ao as unknown as { _overrideVisibility: () => void; _visibilityCache: Object3D[] }
+  aoInner._overrideVisibility = () => { scene.traverseVisible((o) => { if (drawnOwnWay(o)) aoInner._visibilityCache.push(o) }); for (const o of aoInner._visibilityCache) o.visible = false }
   // Dust, smoke and sparks are points: they must not end up in the depth and normals that reflections and ambient
   // occlusion read, or every dust cloud turns into a black hole. Hide them while those are drawn.
   const inner = ssr as unknown as Record<"_renderOverride" | "_renderMetalness", (...a: unknown[]) => void>
@@ -101,7 +119,7 @@ export function createEffects(renderer: WebGLRenderer, scene: Scene, camera: Per
     const draw = inner[k].bind(ssr)
     inner[k] = (...a) => {
       const hidden: Object3D[] = []
-      scene.traverseVisible((o) => { if ((o as Points).isPoints || (o as Line).isLine || (o as Sprite).isSprite) hidden.push(o) })
+      scene.traverseVisible((o) => { if (drawnOwnWay(o)) hidden.push(o) })
       for (const o of hidden) o.visible = false
       try { draw(...a) } finally { for (const o of hidden) o.visible = true }
     }
@@ -111,19 +129,45 @@ export function createEffects(renderer: WebGLRenderer, scene: Scene, camera: Per
   const bloom = new UnrealBloomPass(new Vector2(1, 1), 0.45, 0.6, 0.85)
   const out = new OutputPass()
   const grade = new ShaderPass(GradeShader)
-  composer.addPass(base); composer.addPass(ssr); composer.addPass(ao); composer.addPass(bloom); composer.addPass(out); composer.addPass(grade)
+  // Notes which depth the plain render left (the composer swaps its two pictures, so it changes from frame to frame).
+  let depth: DepthTexture | null = null
+  const tap = Object.assign(new Pass(), { needsSwap: false, render: (_r: WebGLRenderer, _w: WebGLRenderTarget, read: WebGLRenderTarget) => { depth = read.depthTexture } })
+  const upscaler = new Upscaler(camera)
+  let scale = 1, temporal = false
+  composer.addPass(base); composer.addPass(tap); composer.addPass(ssr); composer.addPass(ao); composer.addPass(bloom); composer.addPass(out); composer.addPass(grade)
   ao.enabled = false; bloom.enabled = false; grade.enabled = false; ssr.enabled = false
   let any = false
   const t0 = performance.now()
+  const resize = () => {
+    const [cw, ch] = internalSize(size.w, size.h, scale)
+    composer.setPixelRatio(1); composer.setSize(cw, ch)
+    upscaler.setSize(size.w, size.h, cw, ch)
+    if (!shared) ao.setSize(cw, ch)
+  }
   return {
-    render() { grade.uniforms.time.value = ((performance.now() - t0) / 1000) % 100; if (any) composer.render(); else renderer.render(scene, camera) },
-    setSize(w, h, pr) { composer.setPixelRatio(pr); composer.setSize(w, h); size.w = Math.round(w * pr); size.h = Math.round(h * pr) },
+    render() {
+      grade.uniforms.time.value = ((performance.now() - t0) / 1000) % 100
+      if (!upscaling(scale, temporal)) { composer.renderToScreen = true; if (any) composer.render(); else renderer.render(scene, camera); return }
+      // Drawn small (and nudged, for the history), then grown to the window's size by the upscaler.
+      composer.renderToScreen = false
+      upscaler.nudge(temporal)
+      composer.render()
+      upscaler.draw(renderer, composer.readBuffer.texture, ssr.enabled ? ssr.beautyRenderTarget.depthTexture : depth, scale, temporal)
+      upscaler.restore()
+    },
+    setSize(w, h, pr) { size.w = Math.round(w * pr); size.h = Math.round(h * pr); resize() },
+    setRenderScale(s, t) {
+      const next = clampScale(s)
+      if (next === scale && t === temporal) return
+      scale = next; temporal = t
+      resize(); upscaler.reset()
+    },
     setLevel(a, b, r = false, full = false) {
       ao.enabled = a; bloom.enabled = b
       ssr.enabled = r && reflective; base.enabled = !ssr.enabled
       // With reflections on, ambient occlusion reads the depth and normals the reflections already drew, so the scene
       // is drawn one time fewer each frame.
-      if (ssr.enabled !== shared) { shared = ssr.enabled; if (shared) ao.setGBuffer(ssr.beautyRenderTarget.depthTexture as never, ssr.normalRenderTarget.texture as never); else { ao.setGBuffer(); ao.setSize(size.w, size.h) } }
+      if (ssr.enabled !== shared) { shared = ssr.enabled; if (shared) ao.setGBuffer(ssr.beautyRenderTarget.depthTexture as never, ssr.normalRenderTarget.texture as never); else { ao.setGBuffer(); const [cw, ch] = internalSize(size.w, size.h, scale); ao.setSize(cw, ch) } }
       // Half-size tracing is a quarter of the work; the top levels trace every pixel.
       if (full !== sharp) { sharp = full; ssr.resolutionScale = full ? 1 : 0.5 }
       any = a || b || ssr.enabled || grade.enabled

@@ -12,6 +12,7 @@ import { makeSurfaces } from "./surfaces"
 import { PassRecorder, type RunResult } from "./passes"
 import { stopReason } from "./safety"
 import { createEffects } from "./post"
+import { RENDER_PRESETS, type RenderPreset } from "./upscale"
 import { skyAt } from "./sky"
 import { CAR_KINDS, carModel, personModel } from "./art"
 import { LoadController, settingsFor } from "./load"
@@ -216,6 +217,8 @@ stressStore.controls = {
   detonate: () => demo?.detonate(),
   reset: () => demo?.reset(load.level),
   cycleDebris: () => { demo?.cycleDebris() },
+  setRenderPreset: (p) => { if (p in RENDER_PRESETS) demo?.setRenderPreset(p as RenderPreset) },
+  setThreads: (t) => demo?.setThreads(t === "auto" || t === "main" ? t : Math.max(1, Number(t) || 1), load.level),
   stop: () => { run?.cancel(); window.close() },
 }
 
