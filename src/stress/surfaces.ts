@@ -111,17 +111,18 @@ function canvasTexture(data: Uint8ClampedArray, size: number, srgb: boolean): Ca
 const brick = (size: number): Painter => {
   const ROWS = 16, PER = 4
   const speck = fbm(64, 3, 11), blotch = fbm(4, 4, 12), streak = fbm(8, 3, 13), chip = fbm(32, 3, 14)
-  const palette: Rgb[] = [[0.55, 0.22, 0.15], [0.62, 0.28, 0.18], [0.48, 0.2, 0.14], [0.66, 0.34, 0.22], [0.42, 0.18, 0.13], [0.58, 0.3, 0.22], [0.36, 0.17, 0.13]]
+  const palette: Rgb[] = [[0.52, 0.26, 0.18], [0.58, 0.31, 0.21], [0.47, 0.24, 0.17], [0.62, 0.37, 0.25], [0.44, 0.22, 0.16], [0.55, 0.34, 0.25], [0.4, 0.21, 0.16]]
   const mortar = 1.6 / size * ROWS
   return (u, v) => {
     const row = Math.floor(v * ROWS), fy = v * ROWS - row
     const off = row % 2 ? 0.5 : 0
     const bx = u * PER + off, col = Math.floor(bx), fx = bx - col
-    const id = ((row * 7919 + (((col % PER) + PER) % PER) * 104729) % 9973) / 9973
+    const wrapped = ((col % PER) + PER) % PER
+    const id = (Math.sin(row * 12.9898 + wrapped * 78.233) * 43758.5453) % 1 + (Math.sin(row * 12.9898 + wrapped * 78.233) * 43758.5453 < 0 ? 1 : 0)
     const edge = Math.min(fx * PER / ROWS * 4, (1 - fx) * PER / ROWS * 4, fy, 1 - fy)
     const ragged = mortar * (0.7 + chip(u, v) * 0.9)
     const inMortar = edge < ragged
-    const soot = smooth(0.35, 0.75, streak(u * 0.5, v * 0.15 + u)) * 0.45
+    const soot = smooth(0.45, 0.85, streak(u, v * 0.25)) * 0.28
     if (inMortar) {
       const m = 0.6 + speck(u, v) * 0.15
       return { c: scale([m, m * 0.95, m * 0.86], 1 - soot * 0.8), h: 0.1 + speck(u, v) * 0.1, r: 0.95 }
@@ -129,7 +130,7 @@ const brick = (size: number): Painter => {
     let c = palette[Math.floor(id * palette.length)]
     c = scale(c, 0.85 + speck(u * 3, v * 3) * 0.3 + (blotch(u, v) - 0.5) * 0.3)
     // A few bricks are burnt dark, a few have a pale bloom of salt.
-    if (id > 0.93) c = scale(c, 0.6)
+    if (id > 0.95) c = scale(c, 0.72)
     if (id < 0.05) c = mixRgb(c, [0.75, 0.7, 0.62], 0.35)
     c = scale(c, 1 - soot)
     const pit = speck(u * 4, v * 4) > 0.82 ? 0.12 : 0
@@ -208,9 +209,9 @@ const wood = (): Painter => {
 const steel = (): Painter => {
   const chip = fbm(8, 5, 51), fine = fbm(128, 2, 52), scratch = fbm(32, 2, 53), runs = fbm(6, 3, 54)
   return (u, v) => {
-    const rustAmt = smooth(0.62, 0.7, chip(u, v))
+    const rustAmt = smooth(0.66, 0.74, chip(u, v))
     const rivet = (() => { const rx = (u * 8) % 1, ry = v % 0.5; return Math.hypot(rx - 0.5, (ry - 0.06) * 8) < 0.12 || Math.hypot(rx - 0.5, (ry - 0.44) * 8) < 0.12 })()
-    let c: Rgb = scale([0.24, 0.27, 0.3], 0.9 + (fine(u, v) - 0.5) * 0.15)
+    let c: Rgb = scale([0.36, 0.39, 0.43], 0.9 + (fine(u, v) - 0.5) * 0.15)
     const rust: Rgb = mixRgb([0.42, 0.2, 0.08], [0.62, 0.32, 0.12], fine(u * 2, v * 2))
     c = mixRgb(c, rust, rustAmt)
     // Rust stains running down below the chips.
@@ -275,7 +276,7 @@ const leaves = (): Painter => {
   return (u, v) => {
     const t = cell(u, v), f = fine(u, v)
     const lit = smooth(0.35, 0.75, t)
-    const c: Rgb = scale(mixRgb([0.12, 0.2, 0.07], [0.36, 0.44, 0.16], lit), 0.8 + f * 0.4)
+    const c: Rgb = scale(mixRgb([0.16, 0.25, 0.09], [0.46, 0.54, 0.22], lit), 0.85 + f * 0.4)
     return { c, h: t * 0.8 + f * 0.2, r: 0.8 }
   }
 }

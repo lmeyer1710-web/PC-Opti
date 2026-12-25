@@ -14,7 +14,6 @@ import { Fx } from "./fx"
 import { debrisCap, settingsFor, type DebrisSetting, type LoadSettings } from "./load"
 import { createEffects } from "./post"
 import { Rubble } from "./rubble"
-import { Smoke } from "./smoke"
 import { boxMapped, makeSurfaces, type BoxMapping, type Surface, type SurfaceName } from "./surfaces"
 import { buildBridge, buildCrane, buildCrates, buildFence, buildTank, buildTower, materialOf, type Material, type Piece, type Structure } from "./structure"
 
@@ -38,7 +37,7 @@ export interface DemoInfo {
 }
 
 interface Charge { x: number; y: number; z: number; mesh: Mesh }
-interface Burst { mesh: Mesh; age: number; light: PointLight }
+interface Burst { age: number; light: PointLight }
 
 export interface Demo {
   frame(dt: number, level: number): void
@@ -145,7 +144,7 @@ export function createDemo(renderer: WebGLRenderer, canvas: HTMLCanvasElement, p
     stone: () => standard("stone"),
     brick: () => standard("brick"),
     concrete: () => standard("concrete"),
-    steel: () => standard("steel", { metalness: 0.55, envMapIntensity: 0.8 }),
+    steel: () => standard("steel", { metalness: 0.3, envMapIntensity: 1 }),
     glass: () => standard("glass", { color: 0x9db8c4, metalness: 0.3, roughness: 1, transparent: true, opacity: 0.42, depthWrite: false, envMapIntensity: 1.6, side: DoubleSide }),
   }
 
@@ -244,23 +243,13 @@ export function createDemo(renderer: WebGLRenderer, canvas: HTMLCanvasElement, p
   let debrisSetting: DebrisSetting = "auto"
   let cap = 300
   const fx = new Fx(scene, rand, reduced)
-  // Flames at the foot of each blast for a couple of seconds.
-  const FIRE_POOL = 160
-  const fire = new Smoke(FIRE_POOL, rand)
-  const fireMesh = new InstancedMesh(cube, new MeshBasicMaterial({ color: 0xff9a3a, transparent: true, opacity: 0.85, depthWrite: false }), FIRE_POOL)
-  fireMesh.frustumCulled = false
-  fireMesh.count = 0
-  scene.add(fireMesh)
-
+  // The flash of each blast lights up everything round it for half a second.
   const bursts: Burst[] = []
-  const flashMat = new MeshBasicMaterial({ color: 0xffb060, transparent: true, opacity: 0.9, side: DoubleSide, depthWrite: false })
   const flash = (at: Vector3) => {
-    const m = new Mesh(new SphereGeometry(1, 16, 12), flashMat.clone())
-    m.position.copy(at)
-    const light = new PointLight(0xffa040, 60, 40)
+    const light = new PointLight(0xffa040, 80, 45)
     light.position.copy(at)
-    scene.add(m, light)
-    bursts.push({ mesh: m, age: 0, light })
+    scene.add(light)
+    bursts.push({ age: 0, light })
   }
 
   // ---------------------------------------------------------------- camera and controls
@@ -272,6 +261,9 @@ export function createDemo(renderer: WebGLRenderer, canvas: HTMLCanvasElement, p
   if (params.get("view") === "orbit") walker.on = false
   /** ?fx=1 turns ambient occlusion and bloom on at any level, to look at them in screenshots. */
   const allFx = params.get("fx") === "1"
+  // ?at=x,y,z,yaw,pitch stands you somewhere to look at something up close (for screenshots of the surfaces).
+  const at = params.get("at")?.split(",").map(Number)
+  if (at && at.length === 5 && at.every(Number.isFinite)) { walker.x = at[0]; walker.y = at[1] - 1.7; walker.z = at[2]; walker.yaw = at[3]; walker.pitch = at[4] }
   const keys = new Set<string>()
   let dragged = 0, dragging = false
   canvas.addEventListener("pointerdown", () => { dragging = true; dragged = 0 })
@@ -316,7 +308,7 @@ export function createDemo(renderer: WebGLRenderer, canvas: HTMLCanvasElement, p
     fx.chunkBurst(at, 24 + s.passes * 4, "concrete", 0.35, 9)
     fx.smokePlume(at, reduced ? 8 : 28)
     fx.dustCloud(at, reduced ? 10 : 34, 2.2, "concrete", 1.6)
-    if (cap > 0) fire.spawn({ x: at.x, y: at.y - 0.2, z: at.z }, reduced ? 4 : 16, 1.0, 0.45)
+    fx.fireball(at, reduced ? 20 : 70)
     if (!reduced) view.shake = Math.max(view.shake, 0.55)
   }
 
@@ -368,7 +360,7 @@ export function createDemo(renderer: WebGLRenderer, canvas: HTMLCanvasElement, p
   return {
     reset(level) {
       for (const c of charges) scene.remove(c.mesh)
-      charges.length = 0; queue = []; used = 0; fire.n = 0; fx.clear()
+      charges.length = 0; queue = []; used = 0; fx.clear()
       build(detailFor(level))
       syncPieces()
     },
@@ -424,7 +416,7 @@ export function createDemo(renderer: WebGLRenderer, canvas: HTMLCanvasElement, p
         walker.z += (-Math.cos(walker.yaw) * fwd - Math.sin(walker.yaw) * side) * sp
         walker.x = Math.min(60, Math.max(-60, walker.x)); walker.z = Math.min(60, Math.max(-60, walker.z))
         if (keys.has(" ") && walker.y <= 0.001) walker.vy = 5
-        walker.vy -= 14 * dt; walker.y = Math.max(0, walker.y + walker.vy * dt); if (walker.y === 0) walker.vy = 0
+        if (!at || walker.y <= 0) { walker.vy -= 14 * dt; walker.y = Math.max(0, walker.y + walker.vy * dt); if (walker.y === 0) walker.vy = 0 }
       }
       // Camera controls.
       const pan = walker.on ? 0 : (keys.has("w") ? 1 : 0) - (keys.has("s") ? 1 : 0), strafe = walker.on ? 0 : (keys.has("d") ? 1 : 0) - (keys.has("a") ? 1 : 0)
@@ -449,22 +441,10 @@ export function createDemo(renderer: WebGLRenderer, canvas: HTMLCanvasElement, p
       for (let i = bursts.length - 1; i >= 0; i--) {
         const b = bursts[i]
         b.age += dt
-        const k = b.age / 0.55
-        b.mesh.scale.setScalar(1 + k * 3.6)
-        ;(b.mesh.material as MeshBasicMaterial).opacity = Math.max(0, 0.9 * (1 - k))
-        b.light.intensity = Math.max(0, 60 * (1 - k * 1.4))
-        if (k >= 1) { scene.remove(b.mesh, b.light); (b.mesh.material as MeshBasicMaterial).dispose(); b.mesh.geometry.dispose(); b.light.dispose(); bursts.splice(i, 1) }
+        b.light.intensity = Math.max(0, 80 * (1 - b.age / 0.5))
+        if (b.age >= 0.5) { scene.remove(b.light); b.light.dispose(); bursts.splice(i, 1) }
       }
       fx.step(dt)
-      if (cap === 0) fire.n = 0
-      fire.step(dt)
-      for (let i = 0; i < fire.n; i++) {
-        const sz = fire.sizeOf(i) * 0.7
-        m4.makeScale(sz, sz, sz).setPosition(fire.p[i * 3], fire.p[i * 3 + 1], fire.p[i * 3 + 2])
-        fireMesh.setMatrixAt(i, m4)
-      }
-      fireMesh.count = fire.n
-      fireMesh.instanceMatrix.needsUpdate = true
       for (const c of charges) c.mesh.rotation.y += dt
 
       // Rebuild at a different detail when nothing has been set off yet.

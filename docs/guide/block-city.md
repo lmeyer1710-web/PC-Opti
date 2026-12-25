@@ -38,6 +38,41 @@ For comparing one run with another, Block City can do a **repeatable run**: one 
 
 Pedestrians walk the sidewalks.
 
+## Demolition
+
+Press **Tab** (or **Switch game**) for the second game in the same window: a city block late on a hazy afternoon, with buildings to bring down. It loads the graphics card harder than the city, and the physics loads the processor too.
+
+- **Click** to capture the mouse, then look with the mouse and walk with WASD. **Shift** runs, **Space** jumps, **V** swaps to an orbit view.
+- **Click** again to put a charge where the cross-hair points, up to 8. **B** (or **Detonate**) sets them all off, one after another. **Z** takes back the last one, **R** (or **Reset**) builds the block again.
+- **Debris** sets how much dust, smoke, sparks and rubble may be in the air at once: Off, Light, Normal, Heavy, or Auto, which follows the load level.
+
+### The buildings
+
+| Building | Built from |
+|---|---|
+| Hotel | Seven storeys. A ground floor of concrete columns with glass shop fronts, brick walls with steel lintels over tall windows, concrete floors, a stone parapet and a sign on a steel frame |
+| Office tower | Ten storeys. A steel frame round a concrete core, concrete floors, glass all round |
+| Car park | Four levels of concrete columns and slabs, low concrete walls and a steel barrier |
+| Warehouse | Brick walls laid in a running bond, tall windows under steel lintels, and a timber roof |
+
+A timber tower, a crane, a water tank, a footbridge, crates and fences stand round them.
+
+### How things break
+
+Each piece is made of a material, and the material decides how it fails:
+
+- **Glass** carries nothing and shatters at the first real knock, or when the building it is in starts to move.
+- **Brick** has weak mortar: walls crumble brick by brick.
+- **Concrete** carries a lot, then breaks along the lines of its slabs, all at once.
+- **Wood** splinters, and creaks and sags for a moment before it gives.
+- **Steel** is hard to blow apart and bends a long way before it lets go, throwing sparks when it does.
+
+Buildings stand because their weight reaches the ground through columns and walls. Block City works out that path for every building that changes. Take out the columns under part of a building and the floors over them have to carry the weight sideways to the columns that are left. If that is more than their joints can take, they break, and what they held comes down. Joints that are close to their limit shed dust for a moment first. So taking out one column may only crack things, while taking out a row brings down everything above it.
+
+### What you see
+
+Dust billows where brick and concrete break and hangs in the low sun; sparks fly where steel tears; windows burst into shards; chunks of whatever broke scatter; charges go off in a fireball and leave smoke. All surfaces (brick, concrete, stone, wood, steel, glass, road, paving, grass, trees) are painted by code when the window opens, with the wear of a real city: soot and rain streaks, formwork marks, cracks, rust and chipped paint. Nothing is copied from another game or loaded from a file. The drivable city uses the same surfaces.
+
 ## What is preview
 
-Block City has not been run on a real PC yet, so the load level it settles at on a real card is unknown, and the repeatable run's spread on real hardware is unmeasured.
+Block City has not been run on a real PC yet, so the load level it settles at on a real card is unknown, and the repeatable run's spread on real hardware is unmeasured. The demolition block has only been run in a software renderer, so how smoothly a big collapse runs on a real PC is unmeasured too: while a building comes down, the physics can take tens of milliseconds a step.

@@ -7,18 +7,21 @@ import {
 } from "three"
 import type { Material as Mat } from "./structure"
 
-/** A soft round puff, drawn once. */
+/** A soft round puff, drawn once: bright in the middle, falling off to nothing at the edge, with a ragged rim. */
 function puffTexture(): CanvasTexture {
   const c = document.createElement("canvas")
   c.width = c.height = 64
   const g = c.getContext("2d")!
-  const grad = g.createRadialGradient(32, 32, 0, 32, 32, 32)
-  grad.addColorStop(0, "rgba(255,255,255,1)"); grad.addColorStop(0.45, "rgba(255,255,255,0.55)"); grad.addColorStop(1, "rgba(255,255,255,0)")
-  g.fillStyle = grad; g.fillRect(0, 0, 64, 64)
-  // Break up the edge so puffs don't look like discs.
-  const img = g.getImageData(0, 0, 64, 64)
+  const img = g.createImageData(64, 64)
   let s = 7
-  for (let i = 0; i < img.data.length; i += 4) { s = (s * 1664525 + 1013904223) >>> 0; img.data[i + 3] *= 0.75 + (s / 4294967296) * 0.25 }
+  for (let y = 0; y < 64; y++) for (let x = 0; x < 64; x++) {
+    const d = Math.hypot(x - 31.5, y - 31.5) / 32
+    const fall = d >= 1 ? 0 : d < 0.45 ? 1 - d * 1 : 0.55 * (1 - (d - 0.45) / 0.55)
+    s = (s * 1664525 + 1013904223) >>> 0
+    const i = (y * 64 + x) * 4
+    img.data[i] = img.data[i + 1] = img.data[i + 2] = 255
+    img.data[i + 3] = Math.max(0, fall) * (0.75 + (s / 4294967296) * 0.25) * 255
+  }
   g.putImageData(img, 0, 0)
   return new CanvasTexture(c)
 }
@@ -171,7 +174,7 @@ const DUST: Record<Mat, number> = { wood: 0x9a8a72, stone: 0xc9bca2, brick: 0xb0
 export interface FxSpawn { x: number; y: number; z: number }
 
 export class Fx {
-  private dust: Cloud; private smoke: Cloud; private sparks: Cloud; private chunks: Bits; private shards: Bits
+  private dust: Cloud; private smoke: Cloud; private sparks: Cloud; private flame: Cloud; private chunks: Bits; private shards: Bits
   private c = new Color()
   /** The most of each that may be alive, from the debris setting. */
   private cap = 300
@@ -180,14 +183,15 @@ export class Fx {
     this.dust = new Cloud(reduced ? 800 : 3000, puff, false, 0.3, 0, 0.1)
     this.smoke = new Cloud(reduced ? 200 : 800, puff, false, 0.25, 0, 0.9)
     this.sparks = new Cloud(1500, puff, true, 0.6, 9.8, 0)
+    this.flame = new Cloud(600, puff, true, 1.5, 0, 4)
     this.chunks = new Bits(2500, new MeshStandardMaterial({ roughness: 0.9, metalness: 0 }), false)
     this.shards = new Bits(1500, new MeshStandardMaterial({ color: 0xffffff, roughness: 0.05, metalness: 0.6, transparent: true, opacity: 0.8 }), true)
-    scene.add(this.dust.points, this.smoke.points, this.sparks.points, this.chunks.mesh, this.shards.mesh)
+    scene.add(this.dust.points, this.smoke.points, this.sparks.points, this.flame.points, this.chunks.mesh, this.shards.mesh)
   }
   /** Debris cap (from the load level or the Debris setting), and the screen height, which sets how big a puff looks. */
   setCap(cap: number, screenHeight: number) {
     this.cap = cap
-    for (const c of [this.dust, this.smoke, this.sparks]) c.setScale(screenHeight * 0.9)
+    for (const c of [this.dust, this.smoke, this.sparks, this.flame]) c.setScale(screenHeight * 0.9)
   }
   /** Dust is most of the look of a collapse, so it gets twice the debris cap (and at least a little when debris is on). */
   private get dustCap() { return this.cap > 0 ? Math.max(400, this.cap * 2) : 0 }
@@ -215,6 +219,15 @@ export class Fx {
         4 + this.rand() * 4, 1.2 + this.rand(), 2.2, 0.55, this.c, Math.round(this.cap * 0.35))
     }
   }
+  /** The fireball of a charge: a quick bright ball that rolls upward, then flames licking at the foot for a moment. */
+  fireball(at: FxSpawn, count: number) {
+    for (let k = 0; k < count; k++) {
+      const a = this.rand() * Math.PI * 2, r = this.rand(), early = k < count / 2
+      this.c.setRGB(1, 0.45 + this.rand() * 0.35, 0.12 + this.rand() * 0.15).multiplyScalar(early ? 1.4 : 0.9)
+      this.flame.spawn(at.x + Math.cos(a) * r * 0.6, at.y + this.rand() * 0.5, at.z + Math.sin(a) * r * 0.6, Math.cos(a) * r * (early ? 6 : 1), (early ? 2 : 0.5) + this.rand() * 2, Math.sin(a) * r * (early ? 6 : 1),
+        early ? 0.35 + this.rand() * 0.3 : 0.8 + this.rand() * 1.6, early ? 2.2 : 0.9, early ? 1.4 : 0.6, 0.9, this.c, 600)
+    }
+  }
   sparkBurst(at: FxSpawn, count: number, speed = 9) {
     for (let k = 0; k < count; k++) {
       const a = this.rand() * Math.PI * 2, up = this.rand() * 0.9 + 0.1, sp = speed * (0.4 + this.rand())
@@ -237,10 +250,10 @@ export class Fx {
     }
   }
   step(dt: number) {
-    this.dust.step(dt, this.dustCap); this.smoke.step(dt, Math.round(this.cap * 0.35)); this.sparks.step(dt, Math.round(this.cap * 0.5))
+    this.dust.step(dt, this.dustCap); this.smoke.step(dt, Math.round(this.cap * 0.35)); this.sparks.step(dt, Math.round(this.cap * 0.5)); this.flame.step(dt, 600)
     this.chunks.step(dt, this.cap); this.shards.step(dt, Math.round(this.cap * 0.6))
   }
   /** How much is in the air, for the HUD. */
-  count() { return this.dust.n + this.smoke.n + this.sparks.n + this.chunks.n + this.shards.n }
-  clear() { for (const c of [this.dust, this.smoke, this.sparks]) c.n = 0; this.chunks.n = 0; this.shards.n = 0 }
+  count() { return this.dust.n + this.smoke.n + this.sparks.n + this.flame.n + this.chunks.n + this.shards.n }
+  clear() { for (const c of [this.dust, this.smoke, this.sparks, this.flame]) c.n = 0; this.chunks.n = 0; this.shards.n = 0 }
 }
