@@ -8,8 +8,9 @@ import {
   PlaneGeometry, PMREMGenerator, PointLight, Quaternion, Raycaster, Scene, SphereGeometry, Vector2, Vector3, type Material as ThreeMaterial,
   type WebGLRenderer,
 } from "three"
-import { buildGarage, buildGlassTower, buildHotel, buildWarehouse } from "./buildings"
+import { buildChurch, buildGarage, buildGlassTower, buildHotel, buildWarehouse } from "./buildings"
 import { caught } from "./chain"
+import { Fires } from "./fire"
 import { Fx } from "./fx"
 import { debrisCap, settingsFor, type DebrisSetting, type LoadSettings } from "./load"
 import { createEffects } from "./post"
@@ -64,6 +65,7 @@ export const SITES = {
   warehouse: { x: -27, z: 13 },
   tower: { x: 11, z: 11 },
   crane: { x: 21, z: -23 },
+  church: { x: 2, z: 36 },
 } as const
 
 function layout(detail: number): Structure[] {
@@ -74,6 +76,7 @@ function layout(detail: number): Structure[] {
     buildWarehouse(SITES.warehouse, detail),
     buildTower(SITES.tower, detail),
     buildCrane(SITES.crane, detail),
+    buildChurch(SITES.church, detail),
     buildTank({ x: 33, z: 12 }, detail),
     buildBridge({ x: -26, z: 31 }, detail),
     buildCrates({ x: -4, z: 13 }, detail),
@@ -160,15 +163,18 @@ export function createDemo(renderer: WebGLRenderer, canvas: HTMLCanvasElement, p
   // Pavement round every big building and across the square; white lines on the roads between.
   for (const [site, w, d] of [[SITES.hotel, 14.4, 10], [SITES.glass, 10.8, 10.8], [SITES.garage, 16, 12], [SITES.warehouse, 15, 9]] as const) put("pavers", { x: site.x, y: 0.01, z: site.z, sx: w + 6, sy: 0.02, sz: d + 6 })
   put("pavers", { x: 2, y: 0.01, z: 6, sx: 26, sy: 0.02, sz: 22 })
+  put("pavers", { x: SITES.church.x, y: 0.01, z: SITES.church.z - 2.25, sx: 16.5, sy: 0.02, sz: 28.5 })
   for (let k = -6; k <= 6; k++) { put("concrete", { x: k * 7, y: 0.012, z: -5.5, sx: 3, sy: 0.01, sz: 0.18 }); put("concrete", { x: 14.5, y: 0.012, z: k * 7, sx: 0.18, sy: 0.01, sz: 3 }) }
   // Grass verges outside the block, trees along them, and broken kerbs.
   let ps = 4242
   const pr = () => { ps = (ps * 1664525 + 1013904223) >>> 0; return ps / 4294967296 }
-  for (const [x, z, sx, sz] of [[-46, 0, 14, 90], [48, 0, 14, 90], [0, 40, 80, 12], [0, -46, 80, 12]] as const) put("grass", { x, y: 0.015, z, sx, sy: 0.03, sz })
+  for (const [x, z, sx, sz] of [[-46, 0, 14, 90], [48, 0, 14, 90], [-23.5, 40, 33, 12], [25.5, 40, 29, 12], [0, -46, 80, 12]] as const) put("grass", { x, y: 0.015, z, sx, sy: 0.03, sz })
   for (let n = 0; n < 46; n++) {
     const side = n % 4, t = (pr() - 0.5) * 80
     const [x, z] = side === 0 ? [-44 + pr() * 6, t] : side === 1 ? [45 + pr() * 6, t] : side === 2 ? [t, 38 + pr() * 6] : [t, -44 - pr() * 6]
     const h = 3.5 + pr() * 3
+    // Leave the churchyard clear.
+    if (Math.abs(x - SITES.church.x - 2) < 10 && z > 20) continue
     put("bark", { x, y: h / 2, z, sx: 0.45, sy: h, sz: 0.45 })
     for (const [dy, w] of [[h - 0.3, 3.6], [h + 0.9, 2.8], [h + 2, 1.8]] as const) put("leaves", { x: x + (pr() - 0.5) * 0.6, y: dy, z: z + (pr() - 0.5) * 0.6, sx: w, sy: 1.5, sz: w * (0.8 + pr() * 0.4), rot: pr() * 3 })
   }
@@ -252,13 +258,27 @@ export function createDemo(renderer: WebGLRenderer, canvas: HTMLCanvasElement, p
   let debrisSetting: DebrisSetting = "auto"
   let cap = 300
   const fx = new Fx(scene, rand, reduced)
-  // The flash of each blast lights up everything round it for half a second.
+  // Lights are made once and kept: adding or removing a light makes three.js rebuild every material, which would make
+  // each blast hitch. Three take turns lighting up the flash of each blast; four follow the biggest fires.
+  const flashLights = [0, 1, 2].map(() => { const l = new PointLight(0xffa040, 0, 45); scene.add(l); return l })
+  const fireLights = [0, 1, 2, 3].map(() => { const l = new PointLight(0xff8a30, 0, 22, 1.6); scene.add(l); return l })
   const bursts: Burst[] = []
+  let nextFlash = 0
   const flash = (at: Vector3) => {
-    const light = new PointLight(0xffa040, 80, 45)
+    const light = flashLights[nextFlash++ % flashLights.length]
     light.position.copy(at)
-    scene.add(light)
     bursts.push({ age: 0, light })
+  }
+  const fires = new Fires(() => rubble, fx, rand, fireLights)
+  const charcoal = new Color(0x15110e), tint = new Color()
+  /** Darkens a burning piece towards charcoal. */
+  const char = (id: number, k: number) => {
+    const slot = slots.get(id)
+    if (!slot) return
+    slot.mesh.getColorAt(slot.i, tint)
+    tint.lerp(charcoal, Math.min(1, k * 0.04))
+    slot.mesh.setColorAt(slot.i, tint)
+    if (slot.mesh.instanceColor) slot.mesh.instanceColor.needsUpdate = true
   }
 
   // ---------------------------------------------------------------- camera and controls
@@ -318,6 +338,7 @@ export function createDemo(renderer: WebGLRenderer, canvas: HTMLCanvasElement, p
     fx.smokePlume(at, reduced ? 8 : 28)
     fx.dustCloud(at, reduced ? 10 : 34, 2.2, "concrete", 1.6)
     fx.fireball(at, reduced ? 20 : 70)
+    fires.ignite(at, 4)
     if (!reduced) view.shake = Math.max(view.shake, 0.55)
   }
 
@@ -397,7 +418,7 @@ export function createDemo(renderer: WebGLRenderer, canvas: HTMLCanvasElement, p
   return {
     reset(level) {
       for (const c of charges) scene.remove(c.mesh)
-      charges.length = 0; queue = []; used = 0; fx.clear()
+      charges.length = 0; queue = []; used = 0; fx.clear(); fires.clear()
       build(detailFor(level))
       syncPieces()
     },
@@ -429,13 +450,23 @@ export function createDemo(renderer: WebGLRenderer, canvas: HTMLCanvasElement, p
       else if (which === "glass") { near(G, (p) => p.material === "steel" && (p.z > G.z + 4 || p.x > G.x + 4), 0.25); walker.x = G.x - 8; walker.z = G.z + 40 }
       else if (which === "garage") { near(P, (p) => p.z > P.z + 5, 0.3); walker.x = P.x - 14; walker.z = P.z + 26 }
       else if (which === "crane") { const C = SITES.crane; for (const [dx, dz] of [[1.8, -1.8], [1.8, 0], [1.8, 1.8], [0, -1.8], [0, 1.8]]) placeCharge(new Vector3(C.x + dx, 1.4, C.z + dz)); walker.x = C.x - 8; walker.z = C.z + 26 }
+      else if (which === "church") {
+        // Charges spread round the foot of the bell tower, so it drops onto its own base, and one in the roof to start a fire.
+        const K = SITES.church, cx = K.x, cz = K.z - 11.25
+        const church = structures.find((st) => st.label === "Church")
+        const base = (church?.pieces ?? []).filter((p) => p.bearing && p.y - p.sy / 2 < 0.05 && p.z < K.z - 9)
+          .sort((a, b) => Math.atan2(a.z - cz, a.x - cx) - Math.atan2(b.z - cz, b.x - cx))
+        for (const p of base.filter((_, i, a) => i % Math.ceil(a.length / 7) === 0).slice(0, 7)) placeCharge(new Vector3(p.x + Math.sign(p.x - cx) * 0.6, p.y, p.z + Math.sign(p.z - cz) * 0.6))
+        placeCharge(new Vector3(K.x - 1, 8.4, K.z - 2))
+        walker.x = K.x - 14; walker.z = K.z - 32
+      }
       else { const T = SITES.tower; for (const [dx, dz] of [[1.7, -1.7], [1.7, 0], [1.7, 1.7], [0.8, -1.7], [0.8, 1.7]]) placeCharge(new Vector3(T.x + dx, 1, T.z + dz)); walker.x = T.x + 12; walker.z = T.z + 16 }
-      const target = which === "hotel" ? H : which === "glass" ? G : which === "garage" ? P : which === "crane" ? SITES.crane : SITES.tower
+      const target = which === "hotel" ? H : which === "glass" ? G : which === "garage" ? P : which === "crane" ? SITES.crane : which === "church" ? SITES.church : SITES.tower
       walker.yaw = Math.atan2(-(target.x - walker.x), -(target.z - walker.z))
-      walker.pitch = which === "glass" || which === "crane" ? 0.32 : 0.2
+      walker.pitch = which === "glass" || which === "crane" || which === "church" ? 0.32 : 0.2
       // The orbit view looks at the same building from the same side.
-      view.target.set(target.x, which === "glass" ? 14 : 8, target.z)
-      view.yaw = Math.atan2(walker.x - target.x, walker.z - target.z); view.pitch = 0.3; view.dist = which === "glass" ? 62 : 48
+      view.target.set(target.x, which === "glass" || which === "church" ? 12 : 8, target.z - (which === "church" ? 6 : 0))
+      view.yaw = Math.atan2(walker.x - target.x, walker.z - target.z); view.pitch = 0.3; view.dist = which === "glass" ? 62 : which === "church" ? 44 : 48
       detonate()
     },
     frame(dt, level) {
@@ -479,8 +510,9 @@ export function createDemo(renderer: WebGLRenderer, canvas: HTMLCanvasElement, p
         const b = bursts[i]
         b.age += dt
         b.light.intensity = Math.max(0, 80 * (1 - b.age / 0.5))
-        if (b.age >= 0.5) { scene.remove(b.light); b.light.dispose(); bursts.splice(i, 1) }
+        if (b.age >= 0.5) { b.light.intensity = 0; bursts.splice(i, 1) }
       }
+      fires.step(dt, char)
       fx.step(dt)
       for (const c of charges) c.mesh.rotation.y += dt
 
@@ -508,6 +540,7 @@ export function createDemo(renderer: WebGLRenderer, canvas: HTMLCanvasElement, p
       sun.position.copy(look).addScaledVector(sunDir, 200)
       skyMesh.position.copy(camera.position); sunDisc.position.copy(camera.position).addScaledVector(sunDir, 560)
       if (sun.shadow.mapSize.x !== s.shadowSize) { sun.shadow.mapSize.set(s.shadowSize, s.shadowSize); sun.shadow.map?.dispose(); sun.shadow.map = null }
+      effects.setGrade(true)
       effects.setLevel(s.occlusion || allFx, s.bloom || allFx)
       this.resize()
       for (let i = 0; i < s.passes; i++) effects.render()

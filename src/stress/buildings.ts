@@ -220,3 +220,81 @@ export function buildWarehouse(at: At, detail: number, idBase = 50000): Structur
   })
   return b.finish("warehouse", "Warehouse")
 }
+
+/**
+ * A stone church: a nave of thick ashlar walls with tall narrow windows under stone lintels, a timber roof of beams and
+ * stepped boards, and a square bell tower at the front with open arches, a bell hung from a beam, and a timber spire.
+ * The front (with the door and the tower) faces -z.
+ */
+export function buildChurch(at: At, detail: number, idBase = 60000): Structure {
+  const b = new Builder(at, detail, idBase)
+  const W = 10.5, L = 18, T = 0.75, C = 0.75, BLOCK = 1.5, COURSES = 10
+  /** One course of blocks along a wall from a to e, offset by half a block on odd courses, leaving out the gaps. */
+  const course = (a: number, e: number, c: number, gaps: (readonly [number, number])[], put: (u0: number, u1: number) => void) => {
+    let u = a
+    for (let k = 0; u < e - 0.01; k++) {
+      const u1 = Math.min(e, u + (k === 0 && c % 2 ? BLOCK / 2 : BLOCK))
+      let parts: [number, number][] = [[u, u1]]
+      for (const [g0, g1] of gaps) parts = parts.flatMap(([p0, p1]) => (p1 <= g0 || p0 >= g1 ? [[p0, p1]] : [[p0, Math.min(p1, g0)], [Math.max(p0, g1), p1]]) as [number, number][])
+      for (const [p0, p1] of parts) if (p1 - p0 > 0.05) put(p0, p1)
+      u = u1
+    }
+  }
+  // Windows down each long wall from course 2 to course 7, with a lintel in course 8 bearing half a block each side.
+  const windows = [-6, -2, 2, 6].map((z) => [z - 0.6, z + 0.6] as const)
+  const sideGaps = (c: number) => (c >= 2 && c < 8 ? windows : c === 8 ? windows.map(([a, e]) => [a - 0.45, e + 0.45] as const) : [])
+  // A door in the front wall up to course 4, its lintel in course 4; a tall window in the back wall.
+  const door = [[-1.1, 1.1] as const], back = [[-0.7, 0.7] as const]
+  const frontGaps = (c: number) => (c < 4 ? door : c === 4 ? [[-1.6, 1.6] as const] : [])
+  const backGaps = (c: number) => (c >= 2 && c < 8 ? back : c === 8 ? [[-1.2, 1.2] as const] : [])
+  b.with("stone", () => {
+    for (let c = 0; c < COURSES; c++) {
+      const y = c * C
+      for (const x of [-W / 2, W / 2 - T]) course(-L / 2, L / 2, c, sideGaps(c), (u0, u1) => b.box("block", x, y, u0, T, C, u1 - u0))
+      course(-W / 2 + T, W / 2 - T, c + 1, frontGaps(c), (u0, u1) => b.box("block", u0, y, -L / 2, u1 - u0, C, T))
+      course(-W / 2 + T, W / 2 - T, c + 1, backGaps(c), (u0, u1) => b.box("block", u0, y, L / 2 - T, u1 - u0, C, T))
+    }
+    for (const x of [-W / 2, W / 2 - T]) for (const [a, e] of windows) b.box("block", x, 8 * C, a - 0.45, T, C, e - a + 0.9)
+    b.box("block", -1.6, 4 * C, -L / 2, 3.2, C, T)
+    b.box("block", -1.2, 8 * C, L / 2 - T, 2.4, C, T)
+  }, true)
+  b.with("glass", () => {
+    for (const x of [-W / 2 + 0.3, W / 2 - 0.42]) for (const [a, e] of windows) b.box("board", x, 2 * C, a, 0.12, 6 * C, e - a)
+    b.box("board", -0.7, 2 * C, L / 2 - 0.45, 1.4, 6 * C, 0.12)
+  })
+  // The roof: beams across on the wall tops, then boards along the nave, each layer narrower, up to a ridge.
+  const top = COURSES * C
+  b.with("wood", () => {
+    for (let i = 0; i < 8; i++) b.box("beam", -W / 2, top, -L / 2 + 0.2 + i * ((L - 0.8) / 7), W, 0.45, 0.4)
+    for (let k = 0; k < 5; k++) {
+      const w = W * (1 - k * 0.19)
+      const n = Math.max(1, Math.round(w / 2.2))
+      for (let i = 0; i < n; i++) b.run("board", -w / 2 + (i * w) / n, top + 0.45 + k * 0.5, -L / 2, L, 0.5, w / n, false)
+    }
+  })
+  // The tower: a square of thick walls in front of the nave, an open arch on each side near the top for the bell.
+  const S = 4.5, TC = 24
+  const z0 = -L / 2 - S
+  const arch = (c: number) => (c >= 18 && c < 22 ? [[-0.8, 0.8] as const] : c === 22 ? [[-1.25, 1.25] as const] : [])
+  b.with("stone", () => {
+    for (let c = 0; c < TC; c++) {
+      const y = c * C
+      // Front and back walls of the tower run the full width; the side walls fit between them. The back wall touches the nave.
+      course(-S / 2, S / 2, c, c < 4 ? door : c === 4 ? [[-1.6, 1.6] as const] : arch(c), (u0, u1) => b.box("block", u0, y, z0, u1 - u0, C, T))
+      course(-S / 2, S / 2, c, arch(c), (u0, u1) => b.box("block", u0, y, z0 + S - T, u1 - u0, C, T))
+      for (const x of [-S / 2, S / 2 - T]) course(z0 + T - (z0 + T), S - 2 * T, c + 1, arch(c).map(([a, e]) => [a + (S / 2 - T), e + (S / 2 - T)] as const), (u0, u1) => b.box("block", x, y, z0 + T + u0, T, C, u1 - u0))
+    }
+    // Lintels over the arches (and the tower door), and a stone cap over the top.
+    b.box("block", -1.25, 22 * C, z0, 2.5, C, T); b.box("block", -1.25, 22 * C, z0 + S - T, 2.5, C, T)
+    for (const x of [-S / 2, S / 2 - T]) b.box("block", x, 22 * C, z0 + S / 2 - 1.25, T, C, 2.5)
+    b.box("block", -1.6, 4 * C, z0, 3.2, C, T)
+    for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) b.box("block", -S / 2 + (i * S) / 3, TC * C, z0 + (j * S) / 3, S / 3, 0.5, S / 3)
+  }, true)
+  // A timber belfry floor across the tower at the foot of the arches, and the bell standing on it.
+  b.with("wood", () => { for (let i = 0; i < 3; i++) b.box("board", -S / 2 + T, 18 * C - 0.3, z0 + T + (i * (S - 2 * T)) / 3, S - 2 * T, 0.3, (S - 2 * T) / 3) })
+  b.with("steel", () => b.box("block", -0.45, 18 * C, z0 + S / 2 - 0.45, 0.9, 0.9, 0.9))
+  // A timber spire on the cap, narrowing in steps.
+  b.with("wood", () => { for (let k = 0; k < 6; k++) { const w = S * (0.8 - k * 0.13); b.box("board", -w / 2, TC * C + 0.5 + k * 0.9, z0 + S / 2 - w / 2, w, 0.9, w) } })
+  for (const p of b.pieces) if (p.material === "steel") p.paint = 0x8a6a3a
+  return b.finish("church", "Church")
+}

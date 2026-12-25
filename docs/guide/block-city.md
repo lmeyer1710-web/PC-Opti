@@ -54,6 +54,7 @@ Press **Tab** (or **Switch game**) for the second game in the same window: a cit
 | Office tower | Ten storeys. A steel frame round a concrete core, concrete floors, glass all round |
 | Car park | Four levels of concrete columns and slabs, low concrete walls and a steel barrier |
 | Warehouse | Brick walls laid in a running bond, tall windows under steel lintels, and a timber roof |
+| Church | Thick stone walls with tall windows under stone lintels, a timber roof, and a stone bell tower with open arches, a bell on a timber floor and a timber spire |
 
 A timber tower, a crane, a water tank, a footbridge, crates and fences stand round them.
 
@@ -66,6 +67,9 @@ Each piece is made of a material, and the material decides how it fails:
 - **Concrete** carries a lot, then breaks along the lines of its slabs, all at once.
 - **Wood** splinters, and creaks and sags for a moment before it gives.
 - **Steel** is hard to blow apart and bends a long way before it lets go, throwing sparks when it does.
+- **Stone** carries a lot straight down but little across, so a stone tower stands until its base goes, then drops onto itself.
+
+A charge sets fire to any timber close to it. Fire spreads along the joints to the timber it touches, chars it black and eats at its joints, so a burning roof or timber frame sags and falls in after a while. At most 60 pieces burn at once.
 
 Buildings stand because their weight reaches the ground through columns and walls. Block City works out that path for every building that changes. Take out the columns under part of a building and the floors over them have to carry the weight sideways to the columns that are left. If that is more than their joints can take, they break, and what they held comes down. Joints that are close to their limit shed dust for a moment first. So taking out one column may only crack things, while taking out a row brings down everything above it.
 
@@ -73,7 +77,7 @@ Big pieces of brick, stone and concrete that land hard break into smaller pieces
 
 ### What you see
 
-Dust billows where brick and concrete break and hangs in the low sun, and rolls out along the ground when a floor lands; sparks fly where steel tears; windows burst into shards; chunks of whatever broke scatter; charges go off in a fireball and leave smoke. All surfaces (brick, concrete, stone, wood, steel, glass, road, paving, grass, trees) are painted by code when the window opens, with the wear of a real city: soot and rain streaks, formwork marks, cracks, rust and chipped paint. Nothing is copied from another game or loaded from a file. The drivable city uses the same surfaces.
+Dust billows where brick and concrete break and hangs in the low sun, and rolls out along the ground when a floor lands; sparks fly where steel tears; windows burst into shards; chunks of whatever broke scatter; charges go off in a fireball and leave smoke; burning timber gives off flames, embers and smoke and lights what is round it with a flicker. All surfaces (brick, concrete, stone, wood, steel, glass, road, paving, grass, trees) are painted by code when the window opens, with the wear of a real city: soot and rain streaks, formwork marks, cracks, rust and chipped paint. Nothing is copied from another game or loaded from a file. The drivable city uses the same surfaces.
 
 ## What is preview
 

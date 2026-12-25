@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest"
-import { buildGarage, buildGlassTower, buildHotel, buildWarehouse } from "./buildings"
+import { buildChurch, buildGarage, buildGlassTower, buildHotel, buildWarehouse } from "./buildings"
 import { components, materialOf, type Structure } from "./structure"
 
-const all = [["hotel", buildHotel], ["office tower", buildGlassTower], ["car park", buildGarage], ["warehouse", buildWarehouse]] as const
+const all = [["hotel", buildHotel], ["office tower", buildGlassTower], ["car park", buildGarage], ["warehouse", buildWarehouse], ["church", buildChurch]] as const
 
 const overlaps = (s: Structure) => {
   // Pieces sorted by x, so only near neighbours are compared.

@@ -177,7 +177,7 @@ const DUST: Record<Mat, number> = { wood: 0x9a8a72, stone: 0xc9bca2, brick: 0xb0
 export interface FxSpawn { x: number; y: number; z: number }
 
 export class Fx {
-  private dust: Cloud; private smoke: Cloud; private sparks: Cloud; private flame: Cloud; private chunks: Bits; private shards: Bits
+  private dust: Cloud; private smoke: Cloud; private sparks: Cloud; private flame: Cloud; private ember: Cloud; private chunks: Bits; private shards: Bits
   private c = new Color()
   /** The most of each that may be alive, from the debris setting. */
   private cap = 300
@@ -186,15 +186,16 @@ export class Fx {
     this.dust = new Cloud(reduced ? 800 : 3000, puff, false, 0.3, 0, 0.1)
     this.smoke = new Cloud(reduced ? 200 : 800, puff, false, 0.25, 0, 0.9)
     this.sparks = new Cloud(1500, puff, true, 0.6, 9.8, 0)
-    this.flame = new Cloud(600, puff, true, 1.5, 0, 4)
+    this.flame = new Cloud(1400, puff, true, 1.5, 0, 4)
+    this.ember = new Cloud(900, puff, true, 0.4, -0.6, 0)
     this.chunks = new Bits(2500, new MeshStandardMaterial({ roughness: 0.9, metalness: 0 }), false)
     this.shards = new Bits(1500, new MeshStandardMaterial({ color: 0xffffff, roughness: 0.05, metalness: 0.6, transparent: true, opacity: 0.8 }), true)
-    scene.add(this.dust.points, this.smoke.points, this.sparks.points, this.flame.points, this.chunks.mesh, this.shards.mesh)
+    scene.add(this.dust.points, this.smoke.points, this.sparks.points, this.flame.points, this.ember.points, this.chunks.mesh, this.shards.mesh)
   }
   /** Debris cap (from the load level or the Debris setting), and the screen height, which sets how big a puff looks. */
   setCap(cap: number, screenHeight: number) {
     this.cap = cap
-    for (const c of [this.dust, this.smoke, this.sparks, this.flame]) c.setScale(screenHeight * 0.9)
+    for (const c of [this.dust, this.smoke, this.sparks, this.flame, this.ember]) c.setScale(screenHeight * 0.9)
   }
   /** Dust is most of the look of a collapse, so it gets twice the debris cap (and at least a little when debris is on). */
   private get dustCap() { return this.cap > 0 ? Math.max(400, this.cap * 2) : 0 }
@@ -237,7 +238,23 @@ export class Fx {
       const a = this.rand() * Math.PI * 2, r = this.rand(), early = k < count / 2
       this.c.setRGB(1, 0.45 + this.rand() * 0.35, 0.12 + this.rand() * 0.15).multiplyScalar(early ? 1.4 : 0.9)
       this.flame.spawn(at.x + Math.cos(a) * r * 0.6, at.y + this.rand() * 0.5, at.z + Math.sin(a) * r * 0.6, Math.cos(a) * r * (early ? 6 : 1), (early ? 2 : 0.5) + this.rand() * 2, Math.sin(a) * r * (early ? 6 : 1),
-        early ? 0.35 + this.rand() * 0.3 : 0.8 + this.rand() * 1.6, early ? 2.2 : 0.9, early ? 1.4 : 0.6, 0.9, this.c, 600)
+        early ? 0.35 + this.rand() * 0.3 : 0.8 + this.rand() * 1.6, early ? 2.2 : 0.9, early ? 1.4 : 0.6, 0.9, this.c, 1400)
+    }
+  }
+  /** Flames licking up from burning timber; `heat` (0 to 1) makes them taller and brighter. */
+  flames(at: FxSpawn, count: number, heat: number) {
+    for (let k = 0; k < count; k++) {
+      this.c.setRGB(1, 0.38 + this.rand() * 0.3, 0.08 + this.rand() * 0.1).multiplyScalar(0.7 + heat * 0.6)
+      this.flame.spawn(at.x + (this.rand() - 0.5) * 0.8, at.y, at.z + (this.rand() - 0.5) * 0.8, (this.rand() - 0.5) * 0.4, 0.8 + heat * 1.6, (this.rand() - 0.5) * 0.4,
+        0.5 + this.rand() * 0.6, 0.45 + heat * 0.5, 0.8, 0.85, this.c, 1400)
+    }
+  }
+  /** Embers: sparks that drift up and away on the heat and glow for a few seconds. */
+  embers(at: FxSpawn, count: number) {
+    for (let k = 0; k < count; k++) {
+      this.c.setRGB(1, 0.45 + this.rand() * 0.25, 0.1)
+      this.ember.spawn(at.x + (this.rand() - 0.5) * 0.6, at.y, at.z + (this.rand() - 0.5) * 0.6, (this.rand() - 0.5) * 1.6, 1.2 + this.rand() * 2, (this.rand() - 0.5) * 1.6,
+        2 + this.rand() * 3, 0.06, -0.3, 1, this.c, 900)
     }
   }
   sparkBurst(at: FxSpawn, count: number, speed = 9) {
@@ -262,10 +279,10 @@ export class Fx {
     }
   }
   step(dt: number) {
-    this.dust.step(dt, this.dustCap); this.smoke.step(dt, Math.round(this.cap * 0.35)); this.sparks.step(dt, Math.round(this.cap * 0.5)); this.flame.step(dt, 600)
+    this.dust.step(dt, this.dustCap); this.smoke.step(dt, Math.round(this.cap * 0.35)); this.sparks.step(dt, Math.round(this.cap * 0.5)); this.flame.step(dt, 1400); this.ember.step(dt, 900)
     this.chunks.step(dt, this.cap); this.shards.step(dt, Math.round(this.cap * 0.6))
   }
   /** How much is in the air, for the HUD. */
-  count() { return this.dust.n + this.smoke.n + this.sparks.n + this.flame.n + this.chunks.n + this.shards.n }
-  clear() { for (const c of [this.dust, this.smoke, this.sparks, this.flame]) c.n = 0; this.chunks.n = 0; this.shards.n = 0 }
+  count() { return this.dust.n + this.smoke.n + this.sparks.n + this.flame.n + this.ember.n + this.chunks.n + this.shards.n }
+  clear() { for (const c of [this.dust, this.smoke, this.sparks, this.flame, this.ember]) c.n = 0; this.chunks.n = 0; this.shards.n = 0 }
 }

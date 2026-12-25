@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { buildBridge, buildCrane, buildFence, buildHouse, buildScaffold, buildTank, buildTower, buildWall, type Structure } from "./structure"
-import { buildGarage, buildGlassTower, buildHotel, buildWarehouse } from "./buildings"
+import { buildChurch, buildGarage, buildGlassTower, buildHotel, buildWarehouse } from "./buildings"
 import { Rubble } from "./rubble"
 import { weigh } from "./support"
 
@@ -9,7 +9,7 @@ const worst = (w: ReturnType<typeof weigh>) => Math.max(0, ...w.strains.map((s) 
 
 describe("load paths", () => {
   it("leave every building standing as built: no joint overloaded, nothing reaching out further than it can", () => {
-    const builds = [buildHotel, buildGlassTower, buildGarage, buildWarehouse, buildTower, buildHouse, buildBridge, buildTank, buildScaffold, buildWall, buildFence]
+    const builds = [buildHotel, buildGlassTower, buildGarage, buildWarehouse, buildChurch, buildTower, buildHouse, buildBridge, buildTank, buildScaffold, buildWall, buildFence]
     for (const b of builds) for (const detail of [1, 3, 5]) {
       const s = b({ x: 0, z: 0 }, detail)
       const w = weigh(s.pieces, s.joints)

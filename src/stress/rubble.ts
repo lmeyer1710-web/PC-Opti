@@ -286,6 +286,23 @@ export class Rubble {
     this.wakeAll()
   }
 
+  /**
+   * Wears down every joint of the given pieces by `amount` (fire eating at timber, say). Joints that reach zero break
+   * and the buildings they were in split; the rest are weighed again, since a weakened joint carries less.
+   */
+  weaken(ids: Iterable<number>, amount: number) {
+    const set = new Set(ids)
+    if (!set.size) return
+    const touched = new Set<number>()
+    for (const j of this.joints) {
+      if (!set.has(j.a) && !set.has(j.b)) continue
+      j.health -= amount
+      if (j.health <= 0) { touched.add(j.a); touched.add(j.b) }
+    }
+    for (const id of set) { const m = this.members.get(id); if (m) this.dirty.add(m.body) }
+    if (touched.size) this.rebuild(touched, new Set(), new Map())
+  }
+
   /** Removes pieces outright, with no push, as if they had been cut away. Used by tests and for set-ups. */
   remove(ids: number[]) {
     const freed = new Set(ids)
