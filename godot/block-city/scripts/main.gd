@@ -125,8 +125,8 @@ func place_camera(which: String) -> void:
 	elif which == "tower":
 		# The glass tower from across the square, for its staged demolition.
 		var G: Vector2 = Buildings.SITES.glass
-		at = Vector3(G.x + 30, 12.0, G.y + 38)
-		look = Vector3(G.x, 14.0, G.y)
+		at = Vector3(G.x - 14, 20.0, G.y + 44)
+		look = Vector3(G.x, 13.0, G.y)
 	elif which == "orbit":
 		var yw := atan2(14.0, 30.0)
 		at = Vector3(H.x + sin(yw) * cos(0.3) * 48, 8 + sin(0.3) * 48, H.y + cos(yw) * cos(0.3) * 48)
