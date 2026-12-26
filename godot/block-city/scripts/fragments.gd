@@ -232,9 +232,25 @@ func _physics_process(dt: float) -> void:
 	stats.awake = awake
 
 
+var _step := -1
+
 func _process(_dt: float) -> void:
+	# Drawn between their last two physics places, as the pieces are (smooth at any refresh rate).
+	var step := Engine.get_physics_frames()
+	var refresh := step != _step
+	_step = step
+	var frac := Engine.get_physics_interpolation_fraction()
 	for f in awake_list:
-		_draw_one(f)
+		if not f.body.is_valid() or f.still:
+			continue
+		if refresh or not f.has("cur"):
+			var t: Transform3D = PhysicsServer3D.body_get_state(f.body, PhysicsServer3D.BODY_STATE_TRANSFORM)
+			f["prev"] = f.get("cur", t)
+			f["cur"] = t
+		var tt: Transform3D = (f.prev as Transform3D).interpolate_with(f.cur, frac)
+		var mm: MultiMesh = mms[f.key]
+		var q: float = roundi(f.scale * 20) / 20.0
+		mm.set_instance_transform(f.slot, Transform3D(tt.basis.scaled_local(f.stretch * q), tt.origin))
 	# Chunks that went still since the last frame are drawn once more where they came to rest.
 	for f in _just_still:
 		_draw_one(f)
@@ -263,6 +279,7 @@ func blast(at: Vector3, power := 1.0) -> void:
 				f.still = false
 				f.calm = 0.0
 				f.age = 0.0
+				f.erase("cur")
 				awake_list.append(f)
 			var dir := (t.origin - at).normalized() + Vector3(0, 0.4, 0)
 			PhysicsServer3D.body_set_state(f.body, PhysicsServer3D.BODY_STATE_LINEAR_VELOCITY, dir * (12.0 * (1.0 - d / (5.0 * power))))

@@ -224,6 +224,7 @@ func free_piece(i: int, vel := Vector3.ZERO, spin := Vector3.ZERO) -> void:
 	moving[i] = 1
 	moving_list.append(i)
 	var b := bodies[i]
+	_xf.erase(b)
 	if sag_xform.has(i):
 		PhysicsServer3D.body_set_state(b, PhysicsServer3D.BODY_STATE_TRANSFORM, sag_xform[i])
 	PhysicsServer3D.body_set_mode(b, PhysicsServer3D.BODY_MODE_RIGID)
@@ -1031,6 +1032,7 @@ func _report(i: int, on: bool) -> void:
 
 func _harden(i: int) -> void:
 	var b := bodies[i]
+	_xf.erase(b)
 	if reporting[i]:
 		_report(i, false)
 	var t: Transform3D = PhysicsServer3D.body_get_state(b, PhysicsServer3D.BODY_STATE_TRANSFORM)
@@ -1056,6 +1058,7 @@ func _wake(i: int) -> void:
 	calm[i] = 0.0
 	moving_list.append(i)
 	var b := bodies[i]
+	_xf.erase(b)
 	PhysicsServer3D.body_set_mode(b, PhysicsServer3D.BODY_MODE_RIGID)
 	PhysicsServer3D.body_set_state(b, PhysicsServer3D.BODY_STATE_SLEEPING, false)
 
@@ -1335,12 +1338,41 @@ func _shatter(k: int) -> void:
 	c.joint = RID()
 
 
+## Smooth motion on screens faster than the physics: moving bodies are drawn between where they were at the last
+## two physics steps (Godot's interpolation fraction), so at 144 Hz a falling piece glides instead of stepping 60
+## times a second. Their places are read from Jolt once per physics step that has happened, not every frame.
+var _xf := {}                      # body -> [previous transform, latest transform, sleeping]
+var _xf_step := -1
+var _refresh := false
+var _frac := 1.0
+
+func _smooth(b: RID) -> Transform3D:
+	var e: Array = _xf.get(b, [])
+	if _refresh or e.is_empty():
+		var t: Transform3D = PhysicsServer3D.body_get_state(b, PhysicsServer3D.BODY_STATE_TRANSFORM)
+		if e.is_empty():
+			e = [t, t, false]
+			_xf[b] = e
+		else:
+			e[0] = e[1]
+			e[1] = t
+	if _frac >= 0.999:
+		return e[1]
+	return (e[0] as Transform3D).interpolate_with(e[1], _frac)
+
+
 func _process(dt: float) -> void:
+	var step := Engine.get_physics_frames()
+	_refresh = step != _xf_step
+	_xf_step = step
+	_frac = Engine.get_physics_interpolation_fraction()
+	if _refresh and _xf.size() > moving_list.size() + active.size() * 2 + 256:
+		_xf.clear()          # bodies that stopped moving or went
 	for k in active:
 		var c: Dictionary = clusters[k]
 		if not c.body.is_valid():
 			continue
-		var t: Transform3D = PhysicsServer3D.body_get_state(c.body, PhysicsServer3D.BODY_STATE_TRANSFORM)
+		var t: Transform3D = _smooth(c.body)
 		for n in c.members.size():
 			var i: int = c.members[n]
 			var pt: Transform3D = t * c.offsets[n]
@@ -1363,10 +1395,15 @@ func _process(dt: float) -> void:
 		if not alive[i]:
 			continue
 		var b := bodies[i]
-		if PhysicsServer3D.body_get_state(b, PhysicsServer3D.BODY_STATE_SLEEPING):
-			continue
-		var t: Transform3D = PhysicsServer3D.body_get_state(b, PhysicsServer3D.BODY_STATE_TRANSFORM)
-		_draw_piece(i, t)
+		var e: Array = _xf.get(b, [])
+		if _refresh:
+			var sleeping: bool = PhysicsServer3D.body_get_state(b, PhysicsServer3D.BODY_STATE_SLEEPING)
+			if sleeping and not e.is_empty() and e[2]:
+				continue
+			_draw_piece(i, _smooth(b))
+			_xf[b][2] = sleeping
+		elif e.is_empty() or not e[2]:
+			_draw_piece(i, _smooth(b))
 
 
 ## A building that has lost its power: its lit windows flicker and go dark over a second or two.
