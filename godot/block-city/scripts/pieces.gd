@@ -41,7 +41,7 @@ var support_dirty := false
 var support_wait := 0.0
 var settle_timer := 0.0
 var shrinking: Array = []          # [index, age]: destroyed pieces shrinking away under the dust
-var stats := {"freed": 0, "destroyed": 0, "hardened": 0, "awake": 0, "clumps": 0, "physics_ms": 0.0, "support_ms": 0.0}
+var stats := {"freed": 0, "destroyed": 0, "hardened": 0, "awake": 0, "clumps": 0, "yielded": 0, "physics_ms": 0.0, "support_ms": 0.0}
 
 ## Settle and harden: a fallen piece that has stayed nearly still for this long stops being simulated and becomes a
 ## still body where it lies (so a whole block of rubble costs almost nothing). A new blast or a hard hit wakes it.
@@ -141,7 +141,14 @@ func _make_meshes() -> void:
 		mm.use_colors = true
 		mm.use_custom_data = true
 		mm.mesh = cube
-		mm.instance_count = idx.size()
+		mm.instance_count = idx.size() + (SPARE_STEEL if m == "steel" else 0)
+		if m == "steel":
+			steel_mm = mm
+			for k in SPARE_STEEL:
+				var slot := idx.size() + k
+				spare_slots.append(slot)
+				mm.set_instance_transform(slot, Transform3D(Basis.from_scale(Vector3.ONE * 0.0001), Vector3(0, -50, 0)))
+				mm.set_instance_color(slot, Color(1, 1, 1))
 		for k in idx.size():
 			var i := idx[k]
 			var p := pieces[i]
@@ -231,6 +238,8 @@ func free_piece(i: int, vel := Vector3.ZERO, spin := Vector3.ZERO) -> void:
 	PhysicsServer3D.body_set_state(b, PhysicsServer3D.BODY_STATE_LINEAR_VELOCITY, vel)
 	PhysicsServer3D.body_set_state(b, PhysicsServer3D.BODY_STATE_ANGULAR_VELOCITY, spin)
 	PhysicsServer3D.body_set_state(b, PhysicsServer3D.BODY_STATE_SLEEPING, false)
+	if _can_yield(i):
+		_yield(i, vel, spin)
 	stats.freed += 1
 	support_dirty = true
 	dirty[owner_of[i]] = true
@@ -247,6 +256,8 @@ func destroy(i: int, vel := Vector3.ZERO, debris := 1.0) -> void:
 	var t := transform_of(i)
 	alive[i] = 0
 	PhysicsServer3D.body_set_space(bodies[i], RID())
+	if twins.has(i):
+		_unyield(i)
 	# Wake whatever was resting on it, or it would hang in the air (Jolt doesn't wake neighbours of a removed body).
 	for j in pieces[i].neighbours:
 		if alive[j] and moving[j]:
@@ -732,7 +743,7 @@ func _settle(dt: float) -> void:
 		keep.append(i)
 		if not sleeping:
 			awake.append([speed, i])
-			if v.length() < CLUMP_SPEED and pos.y < 12.0:
+			if v.length() < CLUMP_SPEED and pos.y < 12.0 and not twins.has(i):
 				var cell := Vector3i((pos / CLUMP_CELL).floor())
 				if not slow.has(cell):
 					slow[cell] = []
@@ -844,6 +855,101 @@ func _rest_clump(k: int) -> void:
 	c.body = RID()
 
 
+## Steel bends instead of snapping. A long steel beam that comes loose is two halves joined at the middle by a hinge
+## that bends under load and stays bent (a plastic hinge): it folds over what it lands on and stays in one piece. The
+## second half is drawn in a spare instance of the steel multimesh.
+const SPARE_STEEL := 64
+const YIELD_MIN_LENGTH := 2.4
+const YIELD_LIMIT := 1.2           # radians it can fold either way
+var steel_mm: MultiMesh
+var spare_slots := PackedInt32Array()
+var twins := {}                    # piece -> {body, joint, slot, half (size), axis}
+
+
+func _can_yield(i: int) -> bool:
+	var p := pieces[i]
+	if p.mat != "steel" or spare_slots.is_empty() or twins.has(i) or cluster_of[i] >= 0:
+		return false
+	var long := maxf(p.size.x, p.size.z)
+	return long >= YIELD_MIN_LENGTH and p.size.y < 0.7 and minf(p.size.x, p.size.z) < 0.7
+
+
+func _yield(i: int, vel: Vector3, spin: Vector3) -> void:
+	var p := pieces[i]
+	var b := bodies[i]
+	var axis := 0 if p.size.x >= p.size.z else 2
+	var dir := Vector3.ZERO
+	dir[axis] = 1.0
+	var length: float = p.size[axis]
+	var half := p.size
+	half[axis] = length / 2
+	var t: Transform3D = PhysicsServer3D.body_get_state(b, PhysicsServer3D.BODY_STATE_TRANSFORM)
+	var shape := _shape_for(half)
+	PhysicsServer3D.body_clear_shapes(b)
+	PhysicsServer3D.body_add_shape(b, shape)
+	PhysicsServer3D.body_set_state(b, PhysicsServer3D.BODY_STATE_TRANSFORM, t.translated_local(-dir * length / 4))
+	var m := clampf(p.mass * 0.5, 0.25, 10.0)
+	PhysicsServer3D.body_set_param(b, PhysicsServer3D.BODY_PARAM_MASS, m)
+	var b2 := PhysicsServer3D.body_create()
+	PhysicsServer3D.body_set_mode(b2, PhysicsServer3D.BODY_MODE_RIGID)
+	PhysicsServer3D.body_add_shape(b2, shape)
+	PhysicsServer3D.body_set_param(b2, PhysicsServer3D.BODY_PARAM_MASS, m)
+	PhysicsServer3D.body_set_param(b2, PhysicsServer3D.BODY_PARAM_FRICTION, 0.8)
+	PhysicsServer3D.body_set_param(b2, PhysicsServer3D.BODY_PARAM_BOUNCE, 0.0)
+	PhysicsServer3D.body_set_param(b2, PhysicsServer3D.BODY_PARAM_ANGULAR_DAMP, 0.3)
+	PhysicsServer3D.body_set_space(b2, space)
+	PhysicsServer3D.body_set_state(b2, PhysicsServer3D.BODY_STATE_TRANSFORM, t.translated_local(dir * length / 4))
+	PhysicsServer3D.body_set_state(b2, PhysicsServer3D.BODY_STATE_LINEAR_VELOCITY, vel)
+	PhysicsServer3D.body_set_state(b2, PhysicsServer3D.BODY_STATE_ANGULAR_VELOCITY, spin)
+	rid_to_piece[b2] = i
+	# The hinge turns about the beam's horizontal cross axis (the way gravity bends it), at the middle of the beam.
+	var cross := Vector3.FORWARD if axis == 0 else Vector3.RIGHT
+	var frame := Basis(dir.cross(cross).normalized(), dir, cross).orthonormalized()
+	if frame.z.dot(cross) < 0.0:
+		frame = Basis(-frame.x, frame.y, -frame.z)
+	var j := PhysicsServer3D.joint_create()
+	PhysicsServer3D.joint_make_hinge(j, b, Transform3D(frame, dir * length / 4), b2, Transform3D(frame, -dir * length / 4))
+	PhysicsServer3D.hinge_joint_set_flag(j, PhysicsServer3D.HINGE_JOINT_FLAG_USE_LIMIT, true)
+	PhysicsServer3D.hinge_joint_set_param(j, PhysicsServer3D.HINGE_JOINT_LIMIT_LOWER, -YIELD_LIMIT)
+	PhysicsServer3D.hinge_joint_set_param(j, PhysicsServer3D.HINGE_JOINT_LIMIT_UPPER, YIELD_LIMIT)
+	# A motor holding the hinge still, too weak to stop it bending under a real load: the steel's yield.
+	PhysicsServer3D.hinge_joint_set_flag(j, PhysicsServer3D.HINGE_JOINT_FLAG_ENABLE_MOTOR, true)
+	PhysicsServer3D.hinge_joint_set_param(j, PhysicsServer3D.HINGE_JOINT_MOTOR_TARGET_VELOCITY, 0.0)
+	PhysicsServer3D.hinge_joint_set_param(j, PhysicsServer3D.HINGE_JOINT_MOTOR_MAX_IMPULSE, YIELD_STIFF * m * length)
+	PhysicsServer3D.joint_disable_collisions_between_bodies(j, true)
+	var slot := spare_slots[spare_slots.size() - 1]
+	spare_slots.resize(spare_slots.size() - 1)
+	steel_mm.set_instance_color(slot, base_color[i])
+	steel_mm.set_instance_custom_data(slot, Color(p.pos.x, p.pos.y, p.pos.z, 0.0))
+	twins[i] = {"body": b2, "joint": j, "slot": slot, "half": half, "axis": axis}
+	stats.yielded += 1
+
+## How stiff a steel hinge is, per tonne and metre of the beam (the motor's most impulse a step).
+const YIELD_STIFF := 0.04
+
+
+func _unyield(i: int) -> void:
+	var tw: Dictionary = twins[i]
+	PhysicsServer3D.free_rid(tw.joint)
+	rid_to_piece.erase(tw.body)
+	PhysicsServer3D.free_rid(tw.body)
+	steel_mm.set_instance_transform(tw.slot, Transform3D(Basis.from_scale(Vector3.ONE * 0.0001), Vector3(0, -50, 0)))
+	spare_slots.append(tw.slot)
+	twins.erase(i)
+
+
+## Draws a piece where its body is (both halves of a bent steel beam).
+func _draw_piece(i: int, t: Transform3D) -> void:
+	var mm: MultiMesh = slot_mm[i]
+	if twins.has(i):
+		var tw: Dictionary = twins[i]
+		mm.set_instance_transform(slot_i[i], Transform3D(t.basis.scaled_local(tw.half), t.origin))
+		var t2: Transform3D = PhysicsServer3D.body_get_state(tw.body, PhysicsServer3D.BODY_STATE_TRANSFORM)
+		steel_mm.set_instance_transform(tw.slot, Transform3D(t2.basis.scaled_local(tw.half), t2.origin))
+		return
+	mm.set_instance_transform(slot_i[i], Transform3D(t.basis.scaled_local(pieces[i].size), t.origin))
+
+
 ## Contacts are only collected for a piece moving fast enough to knock something loose: below REPORT_SPEED it can't
 ## (the softest material takes 1.6 m/s), and collecting contacts for every moving body was the biggest cost on the main
 ## thread while a block came down.
@@ -864,8 +970,12 @@ func _harden(i: int) -> void:
 	moving[i] = 0
 	hardened[i] = 1
 	stats.hardened += 1
-	var mm: MultiMesh = slot_mm[i]
-	mm.set_instance_transform(slot_i[i], Transform3D(t.basis.scaled_local(pieces[i].size), t.origin))
+	if twins.has(i):
+		var tw: Dictionary = twins[i]
+		var t2: Transform3D = PhysicsServer3D.body_get_state(tw.body, PhysicsServer3D.BODY_STATE_TRANSFORM)
+		PhysicsServer3D.body_set_mode(tw.body, PhysicsServer3D.BODY_MODE_STATIC)
+		PhysicsServer3D.body_set_state(tw.body, PhysicsServer3D.BODY_STATE_TRANSFORM, t2)
+	_draw_piece(i, t)
 
 
 ## Hardened rubble becomes a rigid body again (a blast nearby, a hard hit, or what it rests on going).
@@ -1078,8 +1188,7 @@ func _process(dt: float) -> void:
 		if PhysicsServer3D.body_get_state(b, PhysicsServer3D.BODY_STATE_SLEEPING):
 			continue
 		var t: Transform3D = PhysicsServer3D.body_get_state(b, PhysicsServer3D.BODY_STATE_TRANSFORM)
-		var mm: MultiMesh = slot_mm[i]
-		mm.set_instance_transform(slot_i[i], Transform3D(t.basis.scaled_local(pieces[i].size), t.origin))
+		_draw_piece(i, t)
 
 
 ## Bearing pieces at the foot of a building, for scripted demolitions (the web version's script()).
@@ -1124,6 +1233,8 @@ func awake_count() -> int:
 func _exit_tree() -> void:
 	if _task >= 0:
 		WorkerThreadPool.wait_for_task_completion(_task)
+	for i in twins.keys():
+		_unyield(i)
 	for c in clusters:
 		if c.joint.is_valid():
 			PhysicsServer3D.free_rid(c.joint)
