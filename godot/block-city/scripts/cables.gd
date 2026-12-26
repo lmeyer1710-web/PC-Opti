@@ -488,7 +488,10 @@ func _swing(c: Cable, steps: int, dt: float) -> bool:
 	var g := 9.8 * STEP * STEP
 	var pin = _end_at(r.pinned) if r.pinned else null
 	var moved := 0.0
-	for s in steps:
+	# Conduit inside a building swings out of sight under the rubble: fewer passes are plenty for it. A slow frame
+	# moves a rope two steps at most (a rope swinging a little slower for a moment can't be seen; the time can).
+	var passes := 3 if c.kind == "conduit" else 6
+	for s in mini(steps, 2):
 		for k in ROPE:
 			if k == 0 and pin != null:
 				r.p[0] = pin
@@ -498,7 +501,7 @@ func _swing(c: Cable, steps: int, dt: float) -> bool:
 			r.p[k] = x + (x - r.q[k]) * 0.985 + Vector3(0, -g, 0)
 			r.q[k] = x
 		# Keep each link at its length: nudge both ends of it together (only the free one, at the tied end).
-		for it in 6:
+		for it in passes:
 			for k in ROPE - 1:
 				var d := r.p[k + 1] - r.p[k]
 				var l := maxf(d.length(), 1e-6)
@@ -516,11 +519,11 @@ func _swing(c: Cable, steps: int, dt: float) -> bool:
 				r.q[k] = Vector3(p.x * 0.4 + q.x * 0.6, q.y, p.z * 0.4 + q.z * 0.6)
 		for k in ROPE:
 			moved = maxf(moved, r.p[k].distance_squared_to(r.q[k]))
-	# Once it has stopped crackling and barely moved (under 2 mm a step) for half a second, it lies still for good: this
+	# Once it has barely moved (under 2 mm a step) for half a second, it lies still for good: this
 	# also stops the slow creep of a chain whose hanging part keeps tugging the part lying on the street.
 	if steps > 0:
 		r.still = r.still + steps if moved < 4e-6 else 0
-		if r.still >= 30 and clock > r.until and (r.pinned == null or _at_rest(r.pinned.i)):
+		if r.still >= 30 and (r.pinned == null or _at_rest(r.pinned.i)):
 			r.asleep = true
 	for k in SEG:
 		if k < ROPE - 1:

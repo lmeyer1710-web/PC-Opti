@@ -23,6 +23,7 @@ var alive: PackedByteArray
 var moving: PackedByteArray        # 1 while a piece is a rigid body
 var hardened: PackedByteArray      # 1 once fallen rubble has settled and turned back into a still body
 var calm: PackedFloat32Array       # seconds a moving piece has been nearly still
+var reporting: PackedByteArray     # 1 while Jolt collects contacts for a piece (only while it moves fast enough to matter)
 var moving_list: PackedInt32Array = PackedInt32Array()
 var slot_mm: Array = []            # piece -> MultiMesh
 var slot_i: PackedInt32Array
@@ -37,7 +38,7 @@ var support_dirty := false
 var support_wait := 0.0
 var settle_timer := 0.0
 var shrinking: Array = []          # [index, age]: destroyed pieces shrinking away under the dust
-var stats := {"freed": 0, "destroyed": 0, "hardened": 0, "awake": 0, "physics_ms": 0.0, "support_ms": 0.0}
+var stats := {"freed": 0, "destroyed": 0, "hardened": 0, "awake": 0, "clumps": 0, "physics_ms": 0.0, "support_ms": 0.0}
 
 ## Settle and harden: a fallen piece that has stayed nearly still for this long stops being simulated and becomes a
 ## still body where it lies (so a whole block of rubble costs almost nothing). A new blast or a hard hit wakes it.
@@ -60,6 +61,7 @@ const SHATTER_SPEED := 2.2
 const HINGE_BREAK := 0.26          # radians (about 15 degrees) a hinged section bends before it tears away
 const HINGE_MAX_TIME := 3.0
 var clusters: Array = []           # {body, members, offsets, joint, age, last_speed, calm}
+var active: PackedInt32Array = PackedInt32Array()   # indices of clusters still falling (the rest are finished)
 var cluster_of: PackedInt32Array
 
 
@@ -90,6 +92,7 @@ func build(w: World, list: Array[Structure]) -> void:
 	hardened.resize(n)
 	hardened.fill(0)
 	calm.resize(n)
+	reporting.resize(n)
 	cluster_of.resize(n)
 	cluster_of.fill(-1)
 	slot_i.resize(n)
@@ -206,7 +209,7 @@ func free_piece(i: int, vel := Vector3.ZERO, spin := Vector3.ZERO) -> void:
 	PhysicsServer3D.body_set_enable_continuous_collision_detection(b, small)
 	PhysicsServer3D.body_set_param(b, PhysicsServer3D.BODY_PARAM_LINEAR_DAMP, 0.02)
 	PhysicsServer3D.body_set_param(b, PhysicsServer3D.BODY_PARAM_ANGULAR_DAMP, 0.15)
-	PhysicsServer3D.body_set_max_contacts_reported(b, 4)
+	_report(i, true)
 	PhysicsServer3D.body_set_state(b, PhysicsServer3D.BODY_STATE_LINEAR_VELOCITY, vel)
 	PhysicsServer3D.body_set_state(b, PhysicsServer3D.BODY_STATE_ANGULAR_VELOCITY, spin)
 	PhysicsServer3D.body_set_state(b, PhysicsServer3D.BODY_STATE_SLEEPING, false)
@@ -243,7 +246,7 @@ func destroy(i: int, vel := Vector3.ZERO, debris := 1.0) -> void:
 ## A charge going off at `at`. Pieces right next to it are destroyed, pieces near it are thrown, and glass further out
 ## shatters. Then whatever lost its support falls.
 func blast(at: Vector3, power := 1.0) -> void:
-	for k in clusters.size():
+	for k in active.duplicate():
 		var c: Dictionary = clusters[k]
 		if c.body.is_valid():
 			var t: Transform3D = PhysicsServer3D.body_get_state(c.body, PhysicsServer3D.BODY_STATE_TRANSFORM)
@@ -417,7 +420,13 @@ func _physics_process(_dt: float) -> void:
 	# Hard knocks from moving rubble free (or, for glass, shatter) the still pieces they hit.
 	var knocked := 0
 	var smashed := 0
-	for i in moving_list:
+	# Half the moving pieces are looked at on even steps, the other half on odd ones: 30 looks a second still catches
+	# every hard hit, at half the cost.
+	var parity := Engine.get_physics_frames() & 1
+	for n in moving_list.size():
+		if (n & 1) != parity:
+			continue
+		var i := moving_list[n]
 		if not alive[i]:
 			continue
 		var b := bodies[i]
@@ -427,6 +436,9 @@ func _physics_process(_dt: float) -> void:
 		var v := st.linear_velocity
 		var speed := v.length()
 		if speed < 1.0:
+			continue
+		if not reporting[i]:
+			_report(i, true)
 			continue
 		# Brittle pieces that land very hard break into chunks.
 		if speed > SMASH_SPEED and st.get_contact_count() > 0 and pieces[i].mat in ["brick", "concrete", "stone"] and smashed < MAX_SMASH_PER_STEP:
@@ -472,6 +484,7 @@ func _physics_process(_dt: float) -> void:
 func _settle(dt: float) -> void:
 	var keep := PackedInt32Array()
 	var awake: Array = []
+	var slow := {}
 	for i in moving_list:
 		if not alive[i] or not moving[i]:
 			continue
@@ -480,6 +493,8 @@ func _settle(dt: float) -> void:
 		var v: Vector3 = PhysicsServer3D.body_get_state(b, PhysicsServer3D.BODY_STATE_LINEAR_VELOCITY)
 		var w: Vector3 = PhysicsServer3D.body_get_state(b, PhysicsServer3D.BODY_STATE_ANGULAR_VELOCITY)
 		var speed := v.length() + w.length() * 0.3
+		if reporting[i] and v.length() < REPORT_SPEED:
+			_report(i, false)
 		if sleeping or speed < SETTLE_SPEED:
 			calm[i] += dt
 		else:
@@ -492,7 +507,13 @@ func _settle(dt: float) -> void:
 		keep.append(i)
 		if not sleeping:
 			awake.append([speed, i])
+			if v.length() < CLUMP_SPEED and pos.y < 12.0:
+				var cell := Vector3i((pos / CLUMP_CELL).floor())
+				if not slow.has(cell):
+					slow[cell] = []
+				slow[cell].append([i, v])
 	moving_list = keep
+	_make_clumps(slow)
 	stats.awake = awake.size()
 	if awake.size() > AWAKE_BUDGET:
 		awake.sort_custom(func(x, y): return x[0] < y[0])
@@ -505,8 +526,113 @@ func _settle(dt: float) -> void:
 		moving_list = still
 
 
+## Merging rubble: pieces sliding and rolling slowly together in a heap (same 2.5 m cell, moving the same way) are
+## joined into one rigid clump, the way a slumping pile moves as a mass. One body instead of a dozen while the heap
+## comes to rest, and when it does the clump turns straight into still rubble where it lies. A hard hit or a blast
+## breaks it back into its pieces.
+const CLUMP_SPEED := 1.2
+const CLUMP_CELL := 2.5
+const CLUMP_MIN := 4
+const CLUMP_SPREAD := 0.6          # m/s: members must move within this of the clump's average
+
+func _make_clumps(slow: Dictionary) -> void:
+	var taken := {}
+	for cell in slow:
+		var list: Array = slow[cell]
+		if list.size() < CLUMP_MIN:
+			continue
+		var mean := Vector3.ZERO
+		for e in list:
+			mean += e[1]
+		mean /= list.size()
+		var members := PackedInt32Array()
+		for e in list:
+			if (e[1] - mean).length() < CLUMP_SPREAD and not taken.has(e[0]):
+				members.append(e[0])
+		if members.size() < CLUMP_MIN:
+			continue
+		for i in members:
+			taken[i] = true
+		_make_clump(members, mean)
+	if not taken.is_empty():
+		var rest := PackedInt32Array()
+		for i in moving_list:
+			if not taken.has(i):
+				rest.append(i)
+		moving_list = rest
+
+
+func _make_clump(members: PackedInt32Array, vel: Vector3) -> void:
+	var total := 0.0
+	var com := Vector3.ZERO
+	var at: Array = []
+	for i in members:
+		var t: Transform3D = PhysicsServer3D.body_get_state(bodies[i], PhysicsServer3D.BODY_STATE_TRANSFORM)
+		at.append(t)
+		total += pieces[i].mass
+		com += t.origin * pieces[i].mass
+	com /= maxf(total, 1e-6)
+	var body := PhysicsServer3D.body_create()
+	PhysicsServer3D.body_set_mode(body, PhysicsServer3D.BODY_MODE_RIGID)
+	var offsets: Array = []
+	var k := clusters.size()
+	for n in members.size():
+		var i := members[n]
+		var off := Transform3D(at[n].basis, at[n].origin - com)
+		PhysicsServer3D.body_add_shape(body, _shape_for(pieces[i].size), off)
+		offsets.append(off)
+		PhysicsServer3D.body_set_space(bodies[i], RID())
+		if reporting[i]:
+			_report(i, false)
+		cluster_of[i] = k
+	PhysicsServer3D.body_set_param(body, PhysicsServer3D.BODY_PARAM_MASS, clampf(total * 0.5, 2.0, 40.0))
+	PhysicsServer3D.body_set_param(body, PhysicsServer3D.BODY_PARAM_FRICTION, 0.9)
+	PhysicsServer3D.body_set_param(body, PhysicsServer3D.BODY_PARAM_BOUNCE, 0.0)
+	PhysicsServer3D.body_set_param(body, PhysicsServer3D.BODY_PARAM_ANGULAR_DAMP, 1.0)
+	PhysicsServer3D.body_set_max_contacts_reported(body, 4)
+	PhysicsServer3D.body_set_space(body, space)
+	PhysicsServer3D.body_set_state(body, PhysicsServer3D.BODY_STATE_TRANSFORM, Transform3D(Basis(), com))
+	PhysicsServer3D.body_set_state(body, PhysicsServer3D.BODY_STATE_LINEAR_VELOCITY, vel)
+	rid_to_cluster[body] = k
+	active.append(k)
+	clusters.append({"body": body, "members": members, "offsets": offsets, "joint": RID(), "age": 0.0, "last_speed": vel.length(), "calm": 0.0, "mass": total, "clump": true})
+	stats.clumps += 1
+
+
+## A clump that has come to rest: its pieces become still rubble where they lie, with no second wait.
+func _rest_clump(k: int) -> void:
+	var c: Dictionary = clusters[k]
+	var t: Transform3D = PhysicsServer3D.body_get_state(c.body, PhysicsServer3D.BODY_STATE_TRANSFORM)
+	for n in c.members.size():
+		var i: int = c.members[n]
+		cluster_of[i] = -1
+		if not alive[i]:
+			continue
+		var pt: Transform3D = t * c.offsets[n]
+		var b := bodies[i]
+		PhysicsServer3D.body_set_mode(b, PhysicsServer3D.BODY_MODE_STATIC)
+		PhysicsServer3D.body_set_state(b, PhysicsServer3D.BODY_STATE_TRANSFORM, pt)
+		PhysicsServer3D.body_set_space(b, space)
+		_harden(i)
+	rid_to_cluster.erase(c.body)
+	PhysicsServer3D.free_rid(c.body)
+	c.body = RID()
+
+
+## Contacts are only collected for a piece moving fast enough to knock something loose: below REPORT_SPEED it can't
+## (the softest material takes 1.6 m/s), and collecting contacts for every moving body was the biggest cost on the main
+## thread while a block came down.
+const REPORT_SPEED := 0.8
+
+func _report(i: int, on: bool) -> void:
+	reporting[i] = 1 if on else 0
+	PhysicsServer3D.body_set_max_contacts_reported(bodies[i], 4 if on else 0)
+
+
 func _harden(i: int) -> void:
 	var b := bodies[i]
+	if reporting[i]:
+		_report(i, false)
 	var t: Transform3D = PhysicsServer3D.body_get_state(b, PhysicsServer3D.BODY_STATE_TRANSFORM)
 	PhysicsServer3D.body_set_mode(b, PhysicsServer3D.BODY_MODE_STATIC)
 	PhysicsServer3D.body_set_state(b, PhysicsServer3D.BODY_STATE_TRANSFORM, t)
@@ -578,6 +704,7 @@ func _make_cluster(members: PackedInt32Array) -> void:
 			var basis := Basis(axis.cross(Vector3.UP), Vector3.UP, axis).orthonormalized()
 			joint = PhysicsServer3D.joint_create()
 			PhysicsServer3D.joint_make_hinge(joint, body, Transform3D(basis, pivot - com), bodies[holder], Transform3D(basis, pivot - pieces[holder].pos))
+	active.append(k)
 	clusters.append({"body": body, "members": members, "offsets": offsets, "joint": joint, "age": 0.0, "last_speed": 0.0, "calm": 0.0, "mass": total})
 	stats.freed += members.size()
 	support_dirty = true
@@ -586,7 +713,12 @@ func _make_cluster(members: PackedInt32Array) -> void:
 var rid_to_cluster := {}
 
 func _step_clusters(dt: float) -> void:
-	for k in clusters.size():
+	var still_falling := PackedInt32Array()
+	for k in active:
+		if clusters[k].body.is_valid():
+			still_falling.append(k)
+	active = still_falling
+	for k in active:
 		var c: Dictionary = clusters[k]
 		if not c.body.is_valid():
 			continue
@@ -619,7 +751,10 @@ func _step_clusters(dt: float) -> void:
 		if speed < 0.2:
 			c.calm += dt
 			if c.calm > 0.6:
-				_shatter(k)
+				if c.get("clump", false):
+					_rest_clump(k)
+				else:
+					_shatter(k)
 				continue
 		else:
 			c.calm = 0.0
@@ -658,7 +793,8 @@ func _shatter(k: int) -> void:
 
 
 func _process(dt: float) -> void:
-	for c in clusters:
+	for k in active:
+		var c: Dictionary = clusters[k]
 		if not c.body.is_valid():
 			continue
 		var t: Transform3D = PhysicsServer3D.body_get_state(c.body, PhysicsServer3D.BODY_STATE_TRANSFORM)
@@ -718,8 +854,8 @@ func _count(building: String) -> int:
 ## Rigid bodies still awake (pieces and falling sections), for the frame timer.
 func awake_count() -> int:
 	var n := 0
-	for c in clusters:
-		if c.body.is_valid():
+	for k in active:
+		if clusters[k].body.is_valid():
 			n += 1
 	for i in moving_list:
 		if alive[i] and moving[i] and not PhysicsServer3D.body_get_state(bodies[i], PhysicsServer3D.BODY_STATE_SLEEPING):

@@ -9,9 +9,13 @@ extends Node3D
 ## material and uses the same painted textures as the pieces.
 
 const SHAPES := 12
-const MAX_ALIVE := 1200           # fragments kept at once; the oldest shrink away past this
-const SETTLE_SPEED := 0.15
-const SETTLE_TIME := 1.0
+const MAX_ALIVE := 900            # fragments kept at once; the oldest shrink away past this
+const SETTLE_SPEED := 0.22
+const SETTLE_TIME := 0.7
+const MAX_AGE := 10.0             # a chunk still rocking after this long is made still where it is
+## The most chunks made in one physics step. A hundred charges at once smash a thousand pieces; past this the rest
+## turn to dust and chips only, which costs nothing on the processor.
+const SPAWN_PER_STEP := 90
 const MATS := ["concrete", "brick", "stone"]
 
 var world: World
@@ -20,7 +24,10 @@ var hulls: Array = []             # [points (PackedVector3Array), mesh]
 var shape_cache := {}             # "shape:scale" -> RID
 var mms := {}                     # "mat:shape" -> MultiMesh
 var free_slots := {}              # "mat:shape" -> PackedInt32Array of unused instances
-var live: Array = []              # {body, key, slot, scale, calm, still, rest}
+var live: Array = []              # {body, key, slot, scale, calm, still, age}
+var awake_list: Array = []        # the entries of live still moving (checked on alternate steps, half at a time)
+var spawned_step := 0
+var spawned_this_step := 0
 var rng := RandomNumberGenerator.new()
 var stats := {"spawned": 0, "awake": 0}
 
@@ -107,7 +114,14 @@ func smash(pos: Vector3, size: Vector3, mat: String, vel: Vector3, debris := 1.0
 	var volume := size.x * size.y * size.z
 	if volume < 0.02:
 		return
+	var step := Engine.get_physics_frames()
+	if step != spawned_step:
+		spawned_step = step
+		spawned_this_step = 0
+	if spawned_this_step >= SPAWN_PER_STEP:
+		return
 	var n := clampi(int(volume * 6 * debris), 1 if debris < 1.0 else 2, 4)
+	spawned_this_step += n
 	var s := clampf(pow(volume / n, 1.0 / 3.0) * 1.15, 0.12, 0.9)
 	for c in n:
 		var k := rng.randi_range(0, SHAPES - 1)
@@ -139,7 +153,9 @@ func smash(pos: Vector3, size: Vector3, mat: String, vel: Vector3, debris := 1.0
 		var shade := rng.randf_range(0.8, 1.0)
 		mm.set_instance_color(slot, Color(shade, shade, shade))
 		mm.set_instance_custom_data(slot, Color(at.x, at.y, at.z, 0.0))
-		live.append({"body": b, "key": key, "slot": slot, "scale": s, "calm": 0.0, "still": false, "age": 0.0})
+		var f := {"body": b, "key": key, "slot": slot, "scale": s, "calm": 0.0, "still": false, "age": 0.0, "drawn": false}
+		live.append(f)
+		awake_list.append(f)
 		stats.spawned += 1
 
 
@@ -148,6 +164,8 @@ func _retire_oldest() -> void:
 		return
 	var f: Dictionary = live.pop_front()
 	PhysicsServer3D.free_rid(f.body)
+	f.still = true
+	f.body = RID()
 	var mm: MultiMesh = mms[f.key]
 	mm.set_instance_transform(f.slot, Transform3D(Basis.from_scale(Vector3.ONE * 0.0001), Vector3(0, -50, 0)))
 	var slots: PackedInt32Array = free_slots[f.key]
@@ -156,41 +174,60 @@ func _retire_oldest() -> void:
 
 
 func _physics_process(dt: float) -> void:
-	var awake := 0
-	for f in live:
+	# Half the moving chunks are looked at on even steps, the other half on odd ones.
+	var parity := Engine.get_physics_frames() & 1
+	var keep: Array = []
+	for n in awake_list.size():
+		var f: Dictionary = awake_list[n]
 		if f.still:
 			continue
-		f.age += dt
-		var b: RID = f.body
-		var v: Vector3 = PhysicsServer3D.body_get_state(b, PhysicsServer3D.BODY_STATE_LINEAR_VELOCITY)
-		var w: Vector3 = PhysicsServer3D.body_get_state(b, PhysicsServer3D.BODY_STATE_ANGULAR_VELOCITY)
-		if v.length() + w.length() * 0.2 < SETTLE_SPEED:
-			f.calm += dt
+		keep.append(f)
+		if (n & 1) != parity:
+			continue
+		var step := dt * 2.0
+		f.age += step
+		var st := PhysicsServer3D.body_get_direct_state(f.body)
+		if st == null:
+			continue
+		if st.sleeping or st.linear_velocity.length() + st.angular_velocity.length() * 0.2 < SETTLE_SPEED:
+			f.calm += step
 		else:
 			f.calm = 0.0
-		var t: Transform3D = PhysicsServer3D.body_get_state(b, PhysicsServer3D.BODY_STATE_TRANSFORM)
+		var t := st.transform
 		if t.origin.y < -10:
 			f.calm = 99.0
 		# Settle and harden, as the pieces do: a chunk lying still becomes a still body and costs nothing more.
-		if f.calm > SETTLE_TIME or f.age > 20.0:
-			PhysicsServer3D.body_set_mode(b, PhysicsServer3D.BODY_MODE_STATIC)
-			PhysicsServer3D.body_set_state(b, PhysicsServer3D.BODY_STATE_TRANSFORM, t)
+		if f.calm > SETTLE_TIME or f.age > MAX_AGE:
+			PhysicsServer3D.body_set_mode(f.body, PhysicsServer3D.BODY_MODE_STATIC)
+			PhysicsServer3D.body_set_state(f.body, PhysicsServer3D.BODY_STATE_TRANSFORM, t)
 			f.still = true
-		else:
+			_just_still.append(f)
+	awake_list = keep
+	var awake := 0
+	for f in awake_list:
+		if not f.still:
 			awake += 1
 	stats.awake = awake
 
 
 func _process(_dt: float) -> void:
-	for f in live:
-		if f.still and f.get("drawn", false):
-			continue
-		var t: Transform3D = PhysicsServer3D.body_get_state(f.body, PhysicsServer3D.BODY_STATE_TRANSFORM)
-		var mm: MultiMesh = mms[f.key]
-		var q: float = roundi(f.scale * 20) / 20.0
-		mm.set_instance_transform(f.slot, Transform3D(t.basis.scaled_local(Vector3.ONE * q), t.origin))
-		if f.still:
-			f["drawn"] = true
+	for f in awake_list:
+		_draw_one(f)
+	# Chunks that went still since the last frame are drawn once more where they came to rest.
+	for f in _just_still:
+		_draw_one(f)
+	_just_still.clear()
+
+
+var _just_still: Array = []
+
+func _draw_one(f: Dictionary) -> void:
+	if not f.body.is_valid():
+		return
+	var t: Transform3D = PhysicsServer3D.body_get_state(f.body, PhysicsServer3D.BODY_STATE_TRANSFORM)
+	var mm: MultiMesh = mms[f.key]
+	var q: float = roundi(f.scale * 20) / 20.0
+	mm.set_instance_transform(f.slot, Transform3D(t.basis.scaled_local(Vector3.ONE * q), t.origin))
 
 
 ## A blast wakes the still chunks near it so they are thrown again.
@@ -202,9 +239,9 @@ func blast(at: Vector3, power := 1.0) -> void:
 			if f.still:
 				PhysicsServer3D.body_set_mode(f.body, PhysicsServer3D.BODY_MODE_RIGID)
 				f.still = false
-				f.drawn = false
 				f.calm = 0.0
 				f.age = 0.0
+				awake_list.append(f)
 			var dir := (t.origin - at).normalized() + Vector3(0, 0.4, 0)
 			PhysicsServer3D.body_set_state(f.body, PhysicsServer3D.BODY_STATE_LINEAR_VELOCITY, dir * (12.0 * (1.0 - d / (5.0 * power))))
 
