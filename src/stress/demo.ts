@@ -16,11 +16,12 @@ import { Fx } from "./fx"
 import { useHeightFog } from "./fog"
 import { debrisCap, settingsFor, type DebrisSetting, type LoadSettings } from "./load"
 import { createEffects } from "./post"
-import { Rubble } from "./rubble"
-import { caught } from "./chain"
-import { skyAt } from "./sky"
-import { Smoke } from "./smoke"
-import { buildBridge, buildCrane, buildCrates, buildFence, buildHouse, buildScaffold, buildTank, buildTower, buildWall, standing, type Piece, type Structure } from "./structure"
+import { RENDER_PRESETS, type RenderPreset } from "./upscale"
+import { makeWorld, type PhysicsWorld, type ThreadSetting } from "./physics-host"
+import { boxMapped, makeSurfaces, type BoxMapping, type Surface, type SurfaceName } from "./surfaces"
+import { materialOf, type Material, type Piece, type Structure, standing } from "./structure"
+
+export { SITES }
 
 export const MAX_CHARGES = 8
 /** Seconds between charges going off when you set them all off. */
@@ -212,16 +213,24 @@ export function createDemo(renderer: WebGLRenderer, canvas: HTMLCanvasElement, p
   let threadSetting: ThreadSetting = askedThreads === "main" ? "main" : Number(askedThreads) > 0 ? Number(askedThreads) : "auto"
   let pieces: Piece[] = []
   let structures: Structure[] = []
-  let mesh!: InstancedMesh
+  /** One instanced mesh per material; `slots` says which mesh and which instance each piece is drawn by. */
+  let meshes: InstancedMesh[] = []
+  const slots = new Map<number, { mesh: InstancedMesh; i: number }>()
+  /** The next unused instance at the end of each mesh, for pieces that come from a split. */
+  const free = new Map<InstancedMesh, number>()
   let detail = 1
   let didFire = false
   let used = 0
 
   const build = (d: number) => {
     detail = d
-    if (mesh) { scene.remove(mesh); mesh.dispose() }
+    for (const m of meshes) { scene.remove(m); m.dispose(); (m.material as ThreeMaterial).dispose() }
+    meshes = []; slots.clear(); drawn.clear()
     structures = layout(d)
-    rubble = new Rubble(structures)
+    rubble?.dispose()
+    rubble = makeWorld(d, threadSetting, structures)
+    cables.build(structures)
+    free.clear()
     pieces = structures.flatMap((s) => s.pieces)
     const byMat = new Map<Material, Piece[]>()
     for (const p of pieces) { const m = materialOf(p); const l = byMat.get(m); if (l) l.push(p); else byMat.set(m, [p]) }

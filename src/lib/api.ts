@@ -9,17 +9,20 @@ import { sampleFastStartup, samplePageFile, sampleRestoreCheck, sampleVram, type
 import { sampleComparison, type Comparison } from "@/lib/scanCompare"
 import { sampleUnlogged, type UnloggedValue } from "@/lib/unlogged"
 import { sampleCrashes, type CrashGroup, type ProblemDay } from "@/lib/crashes"
+import { sampleInventory, type DeviceInventory } from "@/lib/deviceInventory"
+import { sampleDigest, sampleProblemDays, sampleReliability, sampleStartupEntries, type ErrorDigest, type ReliabilityTimeline, type StartupEntries } from "@/lib/extras"
 import { sampleReset, sampleScans, sampleSinceFine, sampleTimeline, type ResetTweak, type ScanPoint, type SinceFine, type TimelineEvent } from "@/lib/history"
 import { getAutoFixLevel, sampleReport, setAutoFixLevel, stepNames, type AutoFixLevel, type IgnoredFinding, type ReappearedFinding, type ScanFinding, type ScanOptions, type ScanReport, type Scenario } from "@/lib/scan"
 import { sampleBackups, sampleUpgrades, type GameUpgrade, type UpgradeBackup } from "@/lib/upgrades"
 import { scenarioParam } from "@/lib/nav"
-import type { AlertsView } from "@/lib/alerts"
+import { sampleAlerts, type AlertsView } from "@/lib/alerts"
+import { sampleShortcuts, type SettingsShortcut } from "@/lib/settingsLinks"
 import type { SupportCard } from "@/lib/support"
 import { sampleStartup, type StartupItem, type StartupList } from "@/lib/startup"
 import { sampleDriveLatency, sampleDriveStatus, type DriveLatencyStatus, type DriveLatencyView } from "@/lib/driveLatency"
 import { SPEED_LABEL, sampleSpeed, type SavedSpeed, type SpeedProgress } from "@/lib/pcSpeed"
 import type { PendingRestart } from "@/lib/restart"
-import { sampleDiskReport, sampleGameSaves, sampleSaveStatus, sampleTools, type DiskReport, type GameSaves, type GameTool, type SaveBackup, type SaveListStatus } from "@/lib/gameExtras"
+import { sampleDiskReport, sampleGameSaves, sampleReadiness, sampleSaveStatus, sampleTools, type DiskReport, type GameReadiness, type GameSaves, type GameTool, type SaveBackup, type SaveListStatus } from "@/lib/gameExtras"
 import { setMotionSetting } from "@/lib/motion"
 import { getTempUnit, resetDisplayDefaults, saveRefreshMs, savedRefreshMs, setTempUnit } from "./units"
 
@@ -645,20 +648,6 @@ export function subscribeTelemetry(cb: (s: Telemetry) => void, intervalMs = sett
 
 // ---------------------------------------------------------------- calls
 
-const NOW_S = Math.floor(Date.now() / 1000)
-let alertsState: AlertsView = {
-  alerts: [
-    { key: "sample-dump", source: "scan", title: "Crash recording is turned off", text: "The next crash would leave no evidence.", severity: "warn", firstSeen: NOW_S - 86_400 },
-    { key: "sample-wifi", source: "scan", title: "Wi-Fi dropped 14 times this week", text: "Most drops were within a minute of each other.", severity: "problem", firstSeen: NOW_S - 3 * 86_400 },
-  ],
-  history: [{ alert: { key: "sample-old", source: "scan", title: "Page file is very small", text: "", severity: "warn", firstSeen: NOW_S - 9 * 86_400 }, how: "cleared", at: NOW_S - 5 * 86_400 }],
-  count: 2,
-}
-const alertsAfter = (key: string, how: "dismissed", at: number): AlertsView => {
-  const gone = alertsState.alerts.find((a) => a.key === key)
-  const alerts = alertsState.alerts.filter((a) => a.key !== key)
-  return { alerts, history: gone ? [{ alert: gone, how, at }, ...alertsState.history] : alertsState.history, count: alerts.length }
-}
 export type ConflictAction = "fans" | "gameFiles"
 
 export const api = {
@@ -997,8 +986,18 @@ export const api = {
     if (!isTauri()) throw new Error("The report is saved by the desktop app.")
     return call<string>("scan_report_save", { format })
   },
+  /** What the first scan reads, for the first-scan page. The browser has no scan, so the page keeps its own text. */
+  async getFirstScanPlan(): Promise<FirstScanItem[]> { return isTauri() ? call<FirstScanItem[]>("get_first_scan_plan") : [] },
   /** Programs that start with Windows. The browser shows labelled samples. */
   async getStartupItems(): Promise<StartupList> { return isTauri() ? call<StartupList>("get_startup_items") : structuredClone(startupState) },
+  /** Errors Windows keeps logging on several days, from the last scan. The browser shows a labelled sample. */
+  async getErrorDigest(): Promise<ErrorDigest> { return isTauri() ? call<ErrorDigest>("get_error_digest") : structuredClone(sampleDigest) },
+  /** Startup programs and who signed each file, from the last scan. The browser shows a labelled sample. */
+  async getStartupEntries(): Promise<StartupEntries> { return isTauri() ? call<StartupEntries>("get_startup_entries") : structuredClone(sampleStartupEntries) },
+  /** Windows' reliability records per day, from the last scan. The browser shows a labelled sample. */
+  async getReliabilityTimeline(): Promise<ReliabilityTimeline> { return isTauri() ? call<ReliabilityTimeline>("get_reliability_timeline") : structuredClone(sampleReliability) },
+  /** The parts of this PC by model name, from the last scan. The browser shows a labelled sample. */
+  async getDeviceInventory(): Promise<DeviceInventory> { return isTauri() ? call<DeviceInventory>("get_device_inventory") : structuredClone(sampleInventory) },
   /** Switches one startup entry on or off without deleting it. Returns false when it was already in that state. */
   async setStartupItem(item: StartupItem, enabled: boolean): Promise<boolean> {
     if (isTauri()) { const changed = await call<boolean>("set_startup_item", { id: item.id, enabled }); if (changed) emit(enabled ? "Startup item switched on" : "Startup item switched off", "restore"); return changed }
@@ -1077,15 +1076,16 @@ export const api = {
   },
   // "What changed since it was fine?" The browser shows labelled samples; the desktop app only shows what the scan history holds.
   // Alerts: kept only from real scan findings. The browser shows labelled samples.
-  async getAlerts(): Promise<AlertsView> { return isTauri() ? call<AlertsView>("get_alerts") : structuredClone(alertsState) },
+  async getAlerts(): Promise<AlertsView> { return isTauri() ? call<AlertsView>("get_alerts") : alertsState() },
   async dismissAlert(key: string): Promise<AlertsView> {
     if (isTauri()) return call<AlertsView>("dismiss_alert", { key })
-    alertsState = alertsAfter(key, "dismissed", Math.floor(Date.now() / 1000)); return structuredClone(alertsState)
+    alertsSample = dropAlert(key)
+    return alertsState()
   },
   async snoozeAlert(key: string, hours: number): Promise<AlertsView> {
     if (isTauri()) return call<AlertsView>("snooze_alert", { key, hours })
-    const alerts = alertsState.alerts.filter((a) => a.key !== key)
-    alertsState = { ...alertsState, alerts, count: alerts.length }; return structuredClone(alertsState)
+    alertsSample = dropAlert(key)
+    return alertsState()
   },
   async getTimeline(): Promise<TimelineEvent[]> { return isTauri() ? call<TimelineEvent[]>("get_timeline") : sampleTimeline.map((e) => ({ ...e })) },
   async getSinceFine(): Promise<SinceFine | null> {
@@ -1209,6 +1209,8 @@ export const api = {
   // Save backup. The save-location list is downloaded only when the user clicks; the browser shows labelled samples.
   async getSaveStatus(): Promise<SaveListStatus> { return isTauri() ? call<SaveListStatus>("saves_status") : { ...sampleSaveStatus } },
   async downloadSaveList(): Promise<SaveListStatus> { return isTauri() ? call<SaveListStatus>("saves_download") : { ...sampleSaveStatus } },
+  /** One game's readiness rows. Browser preview shows a labelled sample. */
+  async getGameReadiness(gameId: string): Promise<GameReadiness> { return isTauri() ? call<GameReadiness>("get_game_readiness", { id: gameId }) : structuredClone(sampleReadiness) },
   /** Each game's size and what kind of drive it is on. Read-only. Browser preview shows one labelled sample game. */
   async getDiskReport(): Promise<DiskReport> { return isTauri() ? call<DiskReport>("get_disk_report") : structuredClone(sampleDiskReport) },
   async getGameSaves(gameId: string): Promise<GameSaves> { return isTauri() ? call<GameSaves>("saves_for_game", { id: gameId }) : structuredClone(savesState) },
