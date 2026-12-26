@@ -710,6 +710,7 @@ func _physics_process(_dt: float) -> void:
 	# Hard knocks from moving rubble free (or, for glass, shatter) the still pieces they hit.
 	var knocked := 0
 	var smashed := 0
+	var sparked := 0
 	# Half the moving pieces are looked at on even steps, the other half on odd ones: 30 looks a second still catches
 	# every hard hit, at half the cost.
 	var parity := Engine.get_physics_frames() & 1
@@ -737,6 +738,10 @@ func _physics_process(_dt: float) -> void:
 		if not reporting[i]:
 			_report(i, true)
 			continue
+		# Steel striking something hard throws sparks.
+		if pieces[i].mat == "steel" and speed > 5.0 and st.get_contact_count() > 0 and sparked < 6:
+			steel_hit.emit(st.get_contact_local_position(0), v)
+			sparked += 1
 		# Brittle pieces that land very hard break into chunks.
 		if speed > SMASH_SPEED and st.get_contact_count() > 0 and pieces[i].mat in ["brick", "concrete", "stone"] and smashed < MAX_SMASH_PER_STEP:
 			destroy(i, v * 0.4)
@@ -1303,6 +1308,8 @@ func _step_clusters(dt: float) -> void:
 
 
 signal hinge_torn(pos: Vector3)
+## Steel striking something hard (where, how fast).
+signal steel_hit(pos: Vector3, vel: Vector3)
 ## Wood set alight by a blast.
 signal ignited(index: int)
 ## A falling section hit the ground or the floor below hard (where, how heavy in tonnes, how fast in m/s).

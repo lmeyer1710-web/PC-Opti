@@ -129,10 +129,19 @@ func build(world: PieceWorld) -> void:
 	for s in pw.structures:
 		if s.label == "" or s.name == "church":
 			continue
+		# Only at real floors: where a floor slab sits on the columns (a column made of several segments has joints
+		# part way up a storey, and conduit strung there hung across the windows).
+		var slab_at := {}
+		for p in s.pieces:
+			if p.size.y <= 0.6 and minf(p.size.x, p.size.z) >= 0.8 and p.mat != "glass":
+				slab_at[roundi((p.pos.y - p.size.y / 2) * 10)] = true
 		var floors := {}
 		for p in s.pieces:
 			if p.bearing and (p.mat == "concrete" or p.mat == "steel" or p.mat == "brick") and p.size.y > 1:
-				var k := roundi((p.pos.y + p.size.y / 2) * 2)
+				var top := roundi((p.pos.y + p.size.y / 2) * 10)
+				if not (slab_at.has(top) or slab_at.has(top - 1) or slab_at.has(top + 1)):
+					continue
+				var k := top
 				if not floors.has(k):
 					floors[k] = []
 				floors[k].append(p)
@@ -146,9 +155,10 @@ func build(world: PieceWorld) -> void:
 				var q: Structure.Piece = list[k + 1]
 				if absf(p.pos.z - q.pos.z) > 0.6 or q.pos.x - p.pos.x < 2 or q.pos.x - p.pos.x > 8:
 					continue
-				var y := p.pos.y + p.size.y / 2 - 0.25
+				# Run tight just under the ceiling, above the window heads.
+				var y := p.pos.y + p.size.y / 2 - 0.1
 				var cd := _add(End.new(pw.index_of_id[p.id], Vector3(p.size.x / 2, y - p.pos.y, 0)),
-					End.new(pw.index_of_id[q.id], Vector3(-q.size.x / 2, y - q.pos.y, 0)), 1.015, 0.035, "conduit")
+					End.new(pw.index_of_id[q.id], Vector3(-q.size.x / 2, y - q.pos.y, 0)), 1.002, 0.03, "conduit")
 				if cd:
 					cd.building = pw.structures.find(s)
 				n += 1
@@ -346,6 +356,17 @@ func arc(at: Vector3, n: int) -> void:
 	for k in maxi(2, roundi(n / 10.0)):
 		var j := Vector3(rng.randf() - 0.5, rng.randf() - 0.5, rng.randf() - 0.5) * spread
 		glow.emit_particle(Transform3D(Basis(), at + j), Vector3.ZERO, Color(0.85, 0.92, 1.0), Color(), flags)
+
+
+## Steel scraping and striking concrete or steel: a spray of orange sparks, without an electric arc's glow.
+func grind(at: Vector3, n: int, dir := Vector3.ZERO) -> void:
+	var flags := GPUParticles3D.EMIT_FLAG_POSITION | GPUParticles3D.EMIT_FLAG_VELOCITY | GPUParticles3D.EMIT_FLAG_COLOR
+	for k in n:
+		var a := rng.randf() * TAU
+		var sp := 3.0 + rng.randf() * 7.0
+		var w := 0.7 + rng.randf() * 0.3
+		var v := Vector3(cos(a) * sp, rng.randf_range(0.2, 1.0) * sp, sin(a) * sp) + dir * 0.4
+		sparks.emit_particle(Transform3D(Basis(), at), v, Color(1.0 * w, 0.55 * w, 0.18 * w), Color(), flags)
 
 
 ## A flash of blue-white light that lights the street for a moment.

@@ -103,6 +103,7 @@ func build() -> void:
 	add_child(cables)
 	cables.build(pieces)
 	cables.power_lost.connect(func(k): pieces.go_dark(k))
+	pieces.steel_hit.connect(func(pos, vel): cables.grind(pos, clampi(int(vel.length() * 2.0), 6, 24), vel))
 
 
 func set_beyond(on: bool) -> void:
