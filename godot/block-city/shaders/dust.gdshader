@@ -43,9 +43,9 @@ void fragment() {
 	vec4 world = INV_PROJECTION_MATRIX * vec4(SCREEN_UV * 2.0 - 1.0, depth, 1.0);
 	float scene_z = -world.z / world.w;
 	float soft = clamp((scene_z - (-VERTEX.z)) / 1.5, 0.0, 1.0);
-	ALBEDO = tint * (0.75 + 0.3 * n);
+	ALBEDO = tint * (0.55 + 0.25 * n);
 	// A rounded normal so the side towards the sun is lit and the far side falls into shadow.
 	NORMAL = normalize(vec3(p.x * 1.4, -p.y * 1.4, 0.7));
-	BACKLIGHT = tint * 0.6;
+	BACKLIGHT = tint * 0.25;
 	ALPHA = clamp(shape * alpha * soft, 0.0, 1.0);
 }

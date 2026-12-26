@@ -38,7 +38,7 @@ func _system(amount: int, life: float, pm: ParticleProcessMaterial, mesh: Mesh) 
 	var p := GPUParticles3D.new()
 	p.amount = amount
 	p.lifetime = life
-	p.emitting = true
+	p.emitting = false   # every particle comes from emit_particle(); amount_ratio must stay 1 for those to show
 	p.explosiveness = 0.0
 	p.amount_ratio = 1.0
 	p.process_material = pm
@@ -49,7 +49,7 @@ func _system(amount: int, life: float, pm: ParticleProcessMaterial, mesh: Mesh) 
 	p.local_coords = false
 	# Emit nothing by itself: every particle comes from emit_particle() at the place something broke.
 	pm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_POINT
-	p.amount_ratio = 0.0
+	p.amount_ratio = 1.0
 	add_child(p)
 	return p
 
@@ -174,7 +174,7 @@ func _fire_mesh() -> Mesh:
 	m.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
 	m.vertex_color_use_as_albedo = true
 	m.albedo_texture = _soft_dot()
-	m.albedo_color = Color(4, 3, 2)
+	m.albedo_color = Color(1.6, 1.15, 0.75)
 	q.material = m
 	return q
 
@@ -235,7 +235,7 @@ func impact(pos: Vector3, mat: String, strength: float) -> void:
 func charge(at: Vector3) -> void:
 	var l := OmniLight3D.new()
 	l.light_color = Color(1.0, 0.7, 0.4)
-	l.light_energy = 30.0
+	l.light_energy = 16.0
 	l.omni_range = 24.0
 	l.omni_attenuation = 1.4
 	l.shadow_enabled = true
@@ -243,8 +243,8 @@ func charge(at: Vector3) -> void:
 	l.position = at
 	add_child(l)
 	flashes.append([l, 0.0])
-	for k in 14:
-		var v := Vector3(rng.randf_range(-1, 1), rng.randf_range(0.2, 1.2), rng.randf_range(-1, 1)).normalized() * rng.randf_range(2, 7)
+	for k in 6:
+		var v := Vector3(rng.randf_range(-1, 1), rng.randf_range(0.2, 1.2), rng.randf_range(-1, 1)).normalized() * rng.randf_range(2, 6)
 		_emit(fire, at, v, Color.WHITE)
 	for k in 26:
 		var a := float(k) / 26.0 * TAU + rng.randf() * 0.2
@@ -285,7 +285,7 @@ func _process(dt: float) -> void:
 	for f in flashes.duplicate():
 		f[1] += dt
 		var l: OmniLight3D = f[0]
-		l.light_energy = 30.0 * exp(-f[1] * 9.0)
+		l.light_energy = 16.0 * exp(-f[1] * 9.0)
 		if f[1] > 0.8:
 			l.queue_free()
 			flashes.erase(f)

@@ -115,10 +115,13 @@ func _make_overlay() -> void:
 	layer.add_child(help)
 
 
-## The scripted hotel demolition (the web version's script("hotel")): charges at the foot of the front columns.
+## The scripted hotel demolition: charges at the foot of the front and middle columns.
 func script_hotel() -> void:
 	var H: Vector2 = Buildings.SITES.hotel
-	for i in pieces.ground_columns("hotel", func(p): return p.pos.z > H.y + 3, MAX_CHARGES):
+	# The five columns along the front and the three in the middle of the building, as a demolition crew would.
+	var cols := pieces.ground_columns("hotel", func(p): return p.pos.z > H.y + 3, 5)
+	cols += pieces.ground_columns("hotel", func(p): return absf(p.pos.z - H.y) < 1 and absf(p.pos.x - H.x) < 5, 3)
+	for i in cols:
 		var p: Structure.Piece = pieces.pieces[i]
 		var out := 1.0 if p.pos.z > H.y else -1.0
 		add_charge(Vector3(p.pos.x, p.pos.y, p.pos.z + out * (p.size.z / 2 + 0.3)))

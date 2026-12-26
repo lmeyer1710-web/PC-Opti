@@ -6,7 +6,7 @@ extends RefCounted
 ## What each material weighs and how it behaves. span: how far (m) it can reach out sideways from something holding it up.
 ## density in tonnes per cubic metre. reach: how far a blast carries through it. safe_impact: a knock (m/s) it takes unhurt.
 const MATERIALS := {
-	"wood": {"span": 5.5, "density": 0.6, "reach": 1.0, "safe_impact": 3.0},
+	"wood": {"span": 9.0, "density": 0.6, "reach": 1.0, "safe_impact": 3.0},
 	"stone": {"span": 1.5, "density": 2.4, "reach": 1.0, "safe_impact": 3.0},
 	"brick": {"span": 1.5, "density": 1.9, "reach": 1.15, "safe_impact": 2.2},
 	"concrete": {"span": 3.2, "density": 2.4, "reach": 0.9, "safe_impact": 3.5},

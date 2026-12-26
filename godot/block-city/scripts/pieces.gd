@@ -27,6 +27,9 @@ var slot_mm: Array = []            # piece -> MultiMesh
 var slot_i: PackedInt32Array
 var rid_to_piece := {}
 var index_of_id := {}          # piece id -> index into pieces
+var owner_of: PackedInt32Array      # piece -> index of its structure
+var ranges: Array = []           # structure -> [first piece, count]
+var dirty := {}                  # structures to check again
 var shapes := {}
 var space: RID
 var support_dirty := false
@@ -44,18 +47,17 @@ const AWAKE_BUDGET := 2200
 ## How often the structural check may run while things are falling (seconds).
 const SUPPORT_EVERY := 0.1
 var debug_support := false
-var last_parent := PackedInt32Array()
-var last_best := PackedFloat64Array()
-var last_load := PackedFloat64Array()
 
 
 func build(w: World, list: Array[Structure]) -> void:
 	world = w
 	structures = list
 	space = get_world_3d().space
-	for s in structures:
-		for p in s.pieces:
+	for k in structures.size():
+		ranges.append([pieces.size(), structures[k].pieces.size()])
+		for p in structures[k].pieces:
 			index_of_id[p.id] = pieces.size()
+			owner_of.append(k)
 			pieces.append(p)
 	# Neighbours were stored per structure; shift them to indices into the flat list.
 	var base := 0
@@ -189,6 +191,7 @@ func free_piece(i: int, vel := Vector3.ZERO, spin := Vector3.ZERO) -> void:
 	PhysicsServer3D.body_set_state(b, PhysicsServer3D.BODY_STATE_SLEEPING, false)
 	stats.freed += 1
 	support_dirty = true
+	dirty[owner_of[i]] = true
 	piece_freed.emit(i)
 
 
@@ -209,6 +212,7 @@ func destroy(i: int, vel := Vector3.ZERO) -> void:
 	shrinking.append([i, 0.0, t])
 	stats.destroyed += 1
 	support_dirty = true
+	dirty[owner_of[i]] = true
 	piece_destroyed.emit(i, t.origin, pieces[i].size, pieces[i].mat, vel)
 
 
@@ -247,30 +251,66 @@ func blast(at: Vector3, power := 1.0) -> void:
 ## stone hold little). Failures are taken out and the check runs again, so a collapse spreads the way it would.
 func check_support() -> void:
 	support_dirty = false
+	var which := dirty.keys()
+	dirty.clear()
+	if which.is_empty():
+		return
+	for i in _structural_failures(which, _still_mask()):
+		free_piece(i, Vector3(0, -0.3, 0))
+
+
+var _last_check_ms := 0.0
+
+func _still_mask() -> PackedByteArray:
+	var m := PackedByteArray()
+	m.resize(pieces.size())
+	for i in pieces.size():
+		m[i] = 1 if _still(i) else 0
+	return m
+
+
+## Runs the check over the given buildings until nothing more fails (a collapse spreading), on a copy of which
+## pieces are still standing. Safe to run on a worker thread: it only reads the pieces.
+func _structural_failures(which: Array, mask: PackedByteArray) -> PackedInt32Array:
+	var t0 := Time.get_ticks_usec()
+	var all := PackedInt32Array()
 	for pass_n in 6:
-		var failed := _support_pass()
+		var failed := PackedInt32Array()
+		for k in which:
+			failed.append_array(_support_pass(ranges[k][0], ranges[k][1], mask))
 		if failed.is_empty():
 			break
 		for i in failed:
-			free_piece(i, Vector3(0, -0.3, 0))
+			if mask[i]:
+				mask[i] = 0
+				all.append(i)
+	_last_check_ms = (Time.get_ticks_usec() - t0) / 1000.0
+	return all
 
 
-func _support_pass() -> PackedInt32Array:
+func _support_pass(first: int, count: int, mask: PackedByteArray) -> PackedInt32Array:
 	var n := pieces.size()
+	var last := n if count < 0 else first + count
+	# 1. Can each piece reach the ground? A search outwards from the pieces on the ground. Standing on something
+	#    (its centre over what is under it) costs nothing; hanging off a neighbour costs the distance between them,
+	#    added up along a run of hanging pieces and limited by the hanging piece's material span.
 	var best := PackedFloat64Array()
 	best.resize(n)
 	best.fill(INF)
+	var done := PackedByteArray()
+	done.resize(n)
+	var rank := PackedInt32Array()
+	rank.resize(n)
+	rank.fill(-1)
+	var order := PackedInt32Array()
 	var parent := PackedInt32Array()
 	parent.resize(n)
 	parent.fill(-1)
-	var order := PackedInt32Array()
 	var heap: Array = []   # [cost, index], a binary heap
-	for i in n:
-		if _still(i) and (pieces[i].anchored or pieces[i].bolted):
+	for i in range(first, last):
+		if mask[i] and (pieces[i].anchored or pieces[i].bolted):
 			best[i] = 0.0
 			_push(heap, [0.0, i])
-	var done := PackedByteArray()
-	done.resize(n)
 	while not heap.is_empty():
 		var top: Array = _pop(heap)
 		var cost: float = top[0]
@@ -278,105 +318,152 @@ func _support_pass() -> PackedInt32Array:
 		if done[i]:
 			continue
 		done[i] = 1
+		rank[i] = order.size()
 		order.append(i)
 		var a := pieces[i]
+		# Glass is held by its frame and holds nothing up itself.
+		if a.mat == "glass":
+			continue
 		for j in a.neighbours:
-			if done[j] or not _still(j):
+			if done[j] or not mask[j]:
 				continue
 			var b := pieces[j]
-			var stacked := b.pos.y > a.pos.y and absf(absf(a.pos.y - b.pos.y) - (a.size.y + b.size.y) / 2) < 0.04
-			var step := 0.0 if stacked else Vector2(a.pos.x - b.pos.x, a.pos.z - b.pos.z).length()
-			var c2 := cost + step
-			var span: float = Structure.MATERIALS[b.mat].span * SPAN_K
-			if b.bearing:
-				span = maxf(span, 1.0)
-			if c2 > maxf(span, 0.6 if stacked else 0.0) + 0.01:
-				continue
-			# Prefer standing on something (cost 0) over hanging off a neighbour.
+			var c2 := 0.0 if _on_top(a, b) else cost + Vector2(a.pos.x - b.pos.x, a.pos.z - b.pos.z).length()
+			if not _on_top(a, b):
+				var span: float = Structure.MATERIALS[b.mat].span * SPAN_K
+				if b.bearing:
+					span = maxf(span, 1.0)
+				if c2 > span + 0.01:
+					continue
 			if c2 < best[j] - 1e-6:
 				best[j] = c2
 				parent[j] = i
 				_push(heap, [c2, j])
-	last_parent = parent
-	last_best = best
 	var failed := PackedInt32Array()
-	for i in n:
-		if _still(i) and not done[i]:
+	for i in range(first, last):
+		if mask[i] and not done[i]:
 			failed.append(i)
-	# Weight: each piece passes its own weight and everything resting on it down to what holds it up. A piece standing
-	# on several others shares its load among them by how much of it rests on each (a slab on three columns puts a
-	# third on each); a piece hanging off the side passes it to the one it hangs from. Going through the pieces in
-	# reverse of the order they were reached means every piece is done before the ones holding it.
-	var rank := PackedInt32Array()
-	rank.resize(n)
-	rank.fill(-1)
-	for k in order.size():
-		rank[order[k]] = k
+	# 2. Weight. Each piece passes its own weight and everything resting on it down to the pieces holding it: shared
+	#    among everything it stands on, by how much of it rests on each (a slab on three columns puts a third on
+	#    each), or, if it stands on nothing, among the neighbours it hangs off. Going through the pieces in reverse
+	#    of the order they were reached means each is done before the pieces holding it.
 	var load := PackedFloat64Array()
 	load.resize(n)
-	var carried := PackedFloat64Array()   # load arriving at a piece from above, for the crushing check
+	var carried := PackedFloat64Array()   # weight arriving from above, for crushing
 	carried.resize(n)
-	for k in range(order.size() - 1, -1, -1):
-		var i := order[k]
-		load[i] += pieces[i].mass
+	# Weight moves downwards, so the pieces are taken from the top down (and, at one height, furthest from a
+	# support first), which gives every piece all its load before it passes it on.
+	var seq: Array = Array(order)
+	seq.sort_custom(func(x, y):
+		var hx := pieces[x].pos.y - pieces[x].size.y / 2
+		var hy := pieces[y].pos.y - pieces[y].size.y / 2
+		if absf(hx - hy) > 0.01:
+			return hx > hy
+		return best[x] > best[y])
+	var at := PackedInt32Array()
+	at.resize(n)
+	at.fill(-1)
+	for k in seq.size():
+		at[seq[k]] = k
+	for k in seq.size():
+		var i: int = seq[k]
 		var b := pieces[i]
-		var under: Array = []
+		load[i] += b.mass
+		if b.anchored or b.bolted:
+			continue   # standing on the ground: the ground takes it
+		# Everything it rests on or is joined to on the sides shares its weight: most to what it stands squarely
+		# on, less to what it rests on off-centre, least to side joints (a floor slab is held mostly by its columns
+		# but also by the slab around it). Off-centre and side shares bend the joint they go through.
+		var holders: Array = []   # [index, weight, kind: 0 on top, 1 off-centre, 2 side, section]
 		var total := 0.0
 		for j in b.neighbours:
-			if rank[j] < 0 or rank[j] >= k:
+			if at[j] <= k:
 				continue
 			var a := pieces[j]
-			if b.pos.y > a.pos.y and absf(absf(a.pos.y - b.pos.y) - (a.size.y + b.size.y) / 2) < 0.04:
-				var share := _face_area(a, b)
-				under.append([j, share])
-				total += share
-		if not under.is_empty():
-			for u in under:
-				var part: float = load[i] * u[1] / total
-				load[u[0]] += part
-				carried[u[0]] += part
-		elif parent[i] >= 0:
-			load[parent[i]] += load[i]
-	last_load = load
-	for k in order.size():
-		var i := order[k]
-		var h := parent[i]
-		if h < 0:
+			if a.mat == "glass":
+				continue
+			var resting := b.pos.y > a.pos.y and absf(absf(a.pos.y - b.pos.y) - (a.size.y + b.size.y) / 2) < 0.04
+			var f := _face_area(a, b)
+			var w := 0.0
+			var kind := 0
+			if resting and _on_top(a, b):
+				w = f
+			elif resting:
+				w = f * 0.5; kind = 1
+			elif a.pos.y - a.size.y / 2 < b.pos.y + b.size.y / 2 - 0.02:
+				w = f * 0.3; kind = 2
+			else:
+				continue
+			# A hanging piece only leans on neighbours nearer to a support than itself, so weight flows towards the
+			# columns and walls, never away from them.
+			if kind > 0 and best[j] >= best[i] - 1e-6:
+				continue
+			holders.append([j, w, kind])
+			total += w
+		if holders.is_empty():
 			continue
-		var a := pieces[h]
-		var b := pieces[i]
-		# Glass is held in its frame and carries nothing; it only breaks when hit or blasted.
-		if a.mat == "glass" or b.mat == "glass":
+		# Something standing squarely on supports gives them all its weight (a brick on the course below doesn't
+		# hang off the bricks beside it); only what has nothing squarely under it leans on the rest.
+		var square := holders.filter(func(u): return u[2] == 0)
+		if not square.is_empty():
+			holders = square
+			total = 0.0
+			for u in holders:
+				total += u[1]
+		var bent := false
+		for u in holders:
+			var j: int = u[0]
+			var part: float = load[i] * u[1] / total
+			load[j] += part
+			if u[2] < 2:
+				carried[j] += part
+			if u[2] == 0 or b.mat == "glass" or pieces[j].mat == "glass":
+				continue
+			var a := pieces[j]
+			var lever := 0.0
+			var hold := 0.0
+			if u[2] == 1:
+				# Off-centre: how far its centre sits beyond the edge of what it rests on, bending its own section.
+				lever = Vector2(maxf(absf(b.pos.x - a.pos.x) - a.size.x / 2, 0.0), maxf(absf(b.pos.z - a.pos.z) - a.size.z / 2, 0.0)).length() * 2.0
+				hold = STRENGTH[b.mat].bend * minf(b.size.x, b.size.z) * b.size.y * b.size.y / 6.0 * 3.0
+			else:
+				lever = Vector2(a.pos.x - b.pos.x, a.pos.z - b.pos.z).length()
+				hold = STRENGTH[b.mat].bend * _section(a, b)
+			if part * lever * 0.5 > hold:
+				bent = true
+				if debug_support: print("bend ", a.mat, "-", b.mat, " ", b.kind, " kind ", u[2], " part ", part, " lever ", lever, " hold ", hold, " at ", b.pos)
+		if bent:
+			failed.append(i)
+	# 4. Crushing: everything standing on a piece against its own cross-section.
+	for i in order:
+		var a := pieces[i]
+		if a.mat == "glass" or carried[i] <= 0.0:
 			continue
-		var stacked := b.pos.y > a.pos.y and absf(absf(a.pos.y - b.pos.y) - (a.size.y + b.size.y) / 2) < 0.04
-		if stacked:
-			# Crushing: everything standing on a piece against its own cross-section.
-			var area := a.size.x * a.size.z
-			var crush: float = STRENGTH[a.mat].crush * area
-			if carried[h] > crush:
-				failed.append(h)
-				if debug_support: print("crush ", pieces[h].mat, " ", pieces[h].kind, " load ", carried[h], " cap ", crush, " at ", pieces[h].pos)
-		else:
-			# Bending: the weight hanging off a sideways joint times how far it reaches out.
-			var lever := Vector2(a.pos.x - b.pos.x, a.pos.z - b.pos.z).length()
-			var face := _face_area(a, b)
-			var hold: float = STRENGTH[b.mat].bend * face
-			if load[i] * lever * 0.5 > hold:
-				failed.append(i)
-				if debug_support: print("bend ", a.mat, "-", b.mat, " ", b.kind, " load ", load[i], " lever ", lever, " hold ", hold, " face ", face, " at ", b.pos)
+		var crush: float = STRENGTH[a.mat].crush * a.size.x * a.size.z
+		if carried[i] > crush:
+			failed.append(i)
+			if debug_support: print("crush ", a.mat, " ", a.kind, " load ", carried[i], " cap ", crush, " at ", a.pos)
 	return failed
 
 
+## Whether b stands on a: resting on its top face, with b's centre over it (give or take a quarter metre).
+func _on_top(a: Structure.Piece, b: Structure.Piece) -> bool:
+	if b.pos.y <= a.pos.y or absf(absf(a.pos.y - b.pos.y) - (a.size.y + b.size.y) / 2) > 0.04:
+		return false
+	return absf(b.pos.x - a.pos.x) <= a.size.x / 2 + 0.25 and absf(b.pos.z - a.pos.z) <= a.size.z / 2 + 0.25
+
+
 ## How strong each material is, in game units tuned so the buildings stand with room to spare and fail the way real
-## ones do. crush: tonnes per square metre of cross-section a piece carries straight down. bend: tonne-metres per
-## square metre of joint face a sideways joint holds (concrete's reinforcing bars make it many times brick's).
+## ones do. crush: tonnes per square metre of cross-section a piece carries straight down. bend: how hard a sideways
+## joint resists bending, per unit of its section (width times depth squared over six, as for a real beam), so a deep
+## joint holds far more than a thin one. Concrete's reinforcing bars make it many times brick or stone.
 const STRENGTH := {
-	"concrete": {"crush": 1800.0, "bend": 55.0},
-	"steel": {"crush": 6000.0, "bend": 220.0},
-	"wood": {"crush": 450.0, "bend": 30.0},
-	"brick": {"crush": 950.0, "bend": 5.0},
-	"stone": {"crush": 750.0, "bend": 6.0},
-	"glass": {"crush": 60.0, "bend": 0.6},
+	"concrete": {"crush": 1800.0, "bend": 1500.0},
+	"steel": {"crush": 6000.0, "bend": 90000.0},
+	"wood": {"crush": 450.0, "bend": 3200.0},
+	"brick": {"crush": 950.0, "bend": 160.0},
+	"stone": {"crush": 750.0, "bend": 320.0},
+	"glass": {"crush": 60.0, "bend": 5.0},
 }
 
 
@@ -388,6 +475,17 @@ func _face_area(a: Structure.Piece, b: Structure.Piece) -> float:
 	var v := [e.x, e.y, e.z]
 	v.sort()
 	return maxf(v[1] * v[2], 0.01)
+
+
+## The bending section of the joint between two pieces: width times depth squared over six. Depth is the joint's
+## height (a slab bends over its thickness), width the other way along the face.
+func _section(a: Structure.Piece, b: Structure.Piece) -> float:
+	var lo := (a.pos - a.size / 2).max(b.pos - b.size / 2)
+	var hi := (a.pos + a.size / 2).min(b.pos + b.size / 2)
+	var e := (hi - lo).abs()
+	var depth := e.y
+	var width := maxf(e.x, e.z)
+	return maxf(width * depth * depth / 6.0, 0.0005)
 
 
 func _still(i: int) -> bool:
@@ -458,9 +556,8 @@ func _physics_process(_dt: float) -> void:
 			destroy(i)
 	support_wait -= _dt
 	if support_dirty and support_wait <= 0.0:
-		var t0 := Time.get_ticks_usec()
 		check_support()
-		stats.support_ms = (Time.get_ticks_usec() - t0) / 1000.0
+		stats.support_ms = _last_check_ms
 		support_wait = SUPPORT_EVERY
 	settle_timer += _dt
 	if settle_timer >= 0.25:

@@ -270,14 +270,14 @@ func _system(amount: int, life: float, pm: ParticleProcessMaterial, size: float,
 	var p := GPUParticles3D.new()
 	p.amount = amount
 	p.lifetime = life
-	p.emitting = true
+	p.emitting = false
 	p.local_coords = false
 	p.interpolate = true
 	p.process_material = pm
 	p.visibility_aabb = AABB(Vector3(-200, -10, -200), Vector3(400, 120, 400))
 	pm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_POINT
 	# Emit nothing by itself: every particle comes from emit_particle() where a cable arcs (as in fx.gd).
-	p.amount_ratio = 0.0
+	p.amount_ratio = 1.0
 	var q := QuadMesh.new()
 	q.size = Vector2(size, size)
 	var m := StandardMaterial3D.new()
