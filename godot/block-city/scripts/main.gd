@@ -93,6 +93,12 @@ func build() -> void:
 	pieces.straining.connect(func(pos, mat): fx.crack(pos, mat))
 	pieces.landed.connect(func(pos, mass, speed): fx.landing(pos, mass, speed))
 	fragments.pw = pieces
+	fx.pw = pieces
+	for b in fx.burning:
+		if b[2] != null:
+			b[2].queue_free()
+	fx.burning.clear()
+	pieces.ignited.connect(func(i): fx.ignite(i))
 	cables = Cables.new()
 	add_child(cables)
 	cables.build(pieces)

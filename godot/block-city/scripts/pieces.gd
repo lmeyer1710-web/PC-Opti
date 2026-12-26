@@ -340,6 +340,8 @@ func blast(at: Vector3, power := 1.0, kind := "standard") -> void:
 			var k := 1.0 - d / (2.4 * reach)
 			var push := (dir + Vector3(0, 0.35, 0)).normalized() * (3.0 + 11.0 * k) * throw / sqrt(maxf(p.mass, 0.3))
 			_hurt(i, 0.5 + 0.5 * k)
+			if p.mat == "wood" and rng.randf() < 0.35 * k + 0.1:
+				ignited.emit(i)
 			free_piece(i, push, Vector3(rng.randf_range(-1, 1), rng.randf_range(-1, 1), rng.randf_range(-1, 1)) * 4.0 * k)
 		elif p.mat == "glass" and d < 7.0 * reach / Structure.MATERIALS.glass.reach * (1.0 + 0.5 * damage[i]):
 			destroy(i, dir * (8.0 * (1.0 - d / (7.0 * power)) + 1.0))
@@ -1058,6 +1060,15 @@ func _wake(i: int) -> void:
 	PhysicsServer3D.body_set_state(b, PhysicsServer3D.BODY_STATE_SLEEPING, false)
 
 
+## Wood that has burned: darker and drawn with its damage.
+func scorch(i: int) -> void:
+	var c := base_color[i]
+	base_color[i] = Color(c.r * 0.28, c.g * 0.25, c.b * 0.23, c.a)
+	damage[i] = maxf(damage[i], 0.5)
+	drawn_damage[i] = -1.0
+	_show_damage(i)
+
+
 ## A chunk of flying debris hitting a piece: glass breaks, anything else is cracked, and knocked loose if the hit is
 ## hard enough for its material (as a falling piece would knock it).
 func debris_hit(j: int, vel: Vector3, mass: float) -> void:
@@ -1289,6 +1300,8 @@ func _step_clusters(dt: float) -> void:
 
 
 signal hinge_torn(pos: Vector3)
+## Wood set alight by a blast.
+signal ignited(index: int)
 ## A falling section hit the ground or the floor below hard (where, how heavy in tonnes, how fast in m/s).
 signal landed(pos: Vector3, mass: float, speed: float)
 

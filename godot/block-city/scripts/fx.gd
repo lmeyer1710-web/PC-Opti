@@ -16,6 +16,12 @@ var volumes := false
 var rng := RandomNumberGenerator.new()
 var noise_pool: Array[NoiseTexture3D] = []
 var height: GPUParticlesCollisionHeightField3D
+## Wood set alight by a blast: small flames and dark smoke rising from it for a while (following it if it moves), a
+## few with a flickering warm light, and it is left charred. Capped, since every flame is drawn and lit.
+var pw: PieceWorld
+var burning: Array = []          # [piece, seconds left, OmniLight3D or null]
+const MAX_BURNING := 10
+const BURN_LIGHTS := 3
 var busy := 0.0                  # seconds left in which the rubble may still be changing shape
 var _height_wait := 0.0
 
@@ -287,6 +293,56 @@ func landing(pos: Vector3, mass: float, speed: float) -> void:
 		_cloud(ground, int(strength), Vector3(cos(a), 0.0, sin(a)) * 1.5 * sqrt(strength))
 
 
+func ignite(i: int) -> void:
+	if burning.size() >= MAX_BURNING:
+		return
+	for b in burning:
+		if b[0] == i:
+			return
+	var light: OmniLight3D = null
+	var lit := 0
+	for b in burning:
+		if b[2] != null:
+			lit += 1
+	if lit < BURN_LIGHTS:
+		light = OmniLight3D.new()
+		light.light_color = Color(1.0, 0.55, 0.22)
+		light.omni_range = 6.0
+		light.light_energy = 0.0
+		light.shadow_enabled = false
+		add_child(light)
+	burning.append([i, rng.randf_range(6.0, 14.0), light])
+
+
+func _burn(dt: float) -> void:
+	for b in burning.duplicate():
+		var i: int = b[0]
+		b[1] -= dt
+		if b[1] <= 0.0 or not pw or not is_instance_valid(pw) or not pw.alive[i]:
+			if b[2] != null:
+				b[2].queue_free()
+			if pw and is_instance_valid(pw) and pw.alive[i]:
+				pw.scorch(i)
+			burning.erase(b)
+			continue
+		var at := pw.transform_of(i).origin
+		var size: Vector3 = pw.pieces[i].size
+		var top := at + Vector3(0, size.y * 0.5, 0)
+		var dying := clampf(b[1] / 3.0, 0.0, 1.0)
+		if rng.randf() < 0.5 * dying:
+			var sc := rng.randf_range(0.18, 0.38) * dying
+			var basis := Basis(Vector3.BACK, rng.randf() * TAU).scaled(Vector3.ONE * sc)
+			fire.emit_particle(Transform3D(basis, top + _jitter(size) * Vector3(1, 0, 1)), Vector3(0, rng.randf_range(0.4, 1.2), 0), Color.WHITE, Color(),
+				GPUParticles3D.EMIT_FLAG_POSITION | GPUParticles3D.EMIT_FLAG_ROTATION_SCALE | GPUParticles3D.EMIT_FLAG_VELOCITY)
+		if rng.randf() < 0.12:
+			var g := rng.randf_range(0.12, 0.22)
+			_emit(dust, top + Vector3(0, 0.4, 0), Vector3(rng.randf_range(-0.2, 0.2), rng.randf_range(0.6, 1.4), rng.randf_range(-0.2, 0.2)), Color(g, g * 0.95, g * 0.9))
+		if b[2] != null:
+			var l: OmniLight3D = b[2]
+			l.position = top + Vector3(0, 0.3, 0)
+			l.light_energy = (1.2 + rng.randf() * 0.8) * dying
+
+
 ## A piece cracking under too much load: a little dust and grit falling from underneath it.
 func crack(pos: Vector3, mat: String) -> void:
 	var base: Color = DUST_COLORS.get(mat, Color(0.7, 0.68, 0.64))
@@ -377,6 +433,8 @@ func _cloud(at: Vector3, count := 1, push := Vector3.ZERO) -> void:
 
 
 func _process(dt: float) -> void:
+	if not burning.is_empty():
+		_burn(dt)
 	if busy > 0.0:
 		busy -= dt
 		_height_wait -= dt
