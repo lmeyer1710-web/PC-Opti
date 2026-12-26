@@ -122,6 +122,11 @@ func place_camera(which: String) -> void:
 		# Near the foot of the hotel's front, for the cracks, the sparks and the dust at street level.
 		at = Vector3(H.x + 8, 2.2, H.y + 14)
 		look = Vector3(H.x + 1, 3.5, H.y + 4)
+	elif which == "tower":
+		# The glass tower from across the square, for its staged demolition.
+		var G: Vector2 = Buildings.SITES.glass
+		at = Vector3(G.x + 30, 12.0, G.y + 38)
+		look = Vector3(G.x, 14.0, G.y)
 	elif which == "orbit":
 		var yw := atan2(14.0, 30.0)
 		at = Vector3(H.x + sin(yw) * cos(0.3) * 48, 8 + sin(0.3) * 48, H.y + cos(yw) * cos(0.3) * 48)
@@ -163,6 +168,29 @@ func script_hotel() -> void:
 		var p: Structure.Piece = pieces.pieces[i]
 		var out := 1.0 if p.pos.z > H.y else -1.0
 		add_charge(Vector3(p.pos.x, p.pos.y, p.pos.z + out * (p.size.z / 2 + 0.3)))
+
+
+## The scripted glass tower demolition, in two groups: the four core columns first, the perimeter half a second
+## later, with cutting charges (the columns are steel).
+func script_tower() -> void:
+	var G: Vector2 = Buildings.SITES.glass
+	var name := pieces.structures[1].name
+	rig.kind = "cutter"
+	rig.group = 0
+	rig.delay[0] = 0.0
+	for i in pieces.ground_columns(name, func(p): return absf(p.pos.x - G.x) < 2.5 and absf(p.pos.z - G.y) < 2.5, 4):
+		var p: Structure.Piece = pieces.pieces[i]
+		rig.add(Vector3(p.pos.x, p.pos.y, p.pos.z + p.size.z / 2 + 0.15))
+	rig.group = 1
+	rig.delay[1] = 0.5
+	rig.stagger[1] = 0.04
+	for i in pieces.ground_columns(name, func(p): return absf(p.pos.x - G.x) > 4.5 or absf(p.pos.z - G.y) > 4.5, 12):
+		var p: Structure.Piece = pieces.pieces[i]
+		var out := Vector3(p.pos.x - G.x, 0, p.pos.z - G.y).normalized()
+		rig.add(Vector3(p.pos.x, p.pos.y, p.pos.z) + out * 0.35)
+	rig.kind = "standard"
+	rig.group = 0
+	print("tower: ", rig.count(0), " core charges, ", rig.count(1), " perimeter charges")
 
 
 func add_charge(at: Vector3) -> void:
@@ -228,7 +256,10 @@ func _process(dt: float) -> void:
 
 func _capture_step() -> void:
 	if frame == 30:
-		script_hotel()
+		if shot == "tower":
+			script_tower()
+		else:
+			script_hotel()
 	if frame == 40 + 2:
 		detonate()
 	if schedule.has(frame):
