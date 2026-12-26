@@ -5,6 +5,7 @@ import { IgnoreForm } from "@/components/IgnoreForm"
 import { WrongForm } from "@/components/WrongForm"
 import { IgnoredList } from "@/components/IgnoredList"
 import { CrashCards } from "@/components/CrashCards"
+import { ScanExtras } from "@/components/ScanExtras"
 import { Metric } from "@/components/Metric"
 import { PageHeader } from "@/components/PageHeader"
 import { FindingBadge, OpinionBadge, VerdictBadge } from "@/components/ScanBadges"
@@ -155,6 +156,7 @@ export function ScanResults(p: ScanResultsProps) {
       ))}
       {p.onUnignore && <IgnoredList ignored={r.ignored ?? []} reappeared={r.reappeared} onUnignore={p.onUnignore} />}
       <CrashCards groups={p.crashes ?? []} sample={!isTauri()} />
+      <ScanExtras />
       <Stack gap="sm">
         {drawers.map((d) => (
           <Stack key={d.id} gap="xs">
