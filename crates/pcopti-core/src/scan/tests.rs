@@ -117,6 +117,59 @@ fn old_undated_or_stale_probes_say_nothing() {
     assert_eq!(with(json!({})).findings.len(), 1);
 }
 
+// ---- anti-cheat readiness ----
+
+#[test]
+fn secure_boot_off_is_reported_for_anticheat() {
+    let f = file(json!([{"id":"sys.secure_boot","state":"ok","value":0}]));
+    let r = run(&f);
+    assert_eq!(rules(&r), ["game.anticheat"]);
+    assert_eq!(r.findings[0].evidence, ["sys.secure_boot"]);
+    assert!(r.automatic_fixes.is_empty(), "BIOS settings are never changed by the app");
+}
+
+#[test]
+fn secure_boot_on_and_a_tpm_2_is_quiet() {
+    let f = file(json!([
+        {"id":"sys.secure_boot","state":"ok","value":1},
+        {"id":"sys.tpm.present","state":"ok","value":true},
+        {"id":"sys.tpm.version","state":"ok","value":"2.0"}
+    ]));
+    assert!(run(&f).findings.is_empty());
+}
+
+#[test]
+fn a_missing_tpm_or_an_old_one_is_reported() {
+    let none = file(json!([{"id":"sys.tpm.present","state":"ok","value":false}]));
+    assert_eq!(run(&none).findings[0].evidence, ["sys.tpm.present"]);
+    let old = file(json!([{"id":"sys.tpm.present","state":"ok","value":true},{"id":"sys.tpm.version","state":"ok","value":"1.2"}]));
+    assert_eq!(run(&old).findings[0].evidence, ["sys.tpm.version"]);
+}
+
+#[test]
+fn unread_anticheat_facts_are_not_checked_not_passed() {
+    // No admin rights: the TPM query is denied. Secure Boot not set means a BIOS-mode PC; neither is "off".
+    let f = file(json!([
+        {"id":"sys.secure_boot","state":"not_set","value":null},
+        {"id":"sys.tpm.present","state":"denied","value":null}
+    ]));
+    let r = run(&f);
+    assert!(r.findings.is_empty());
+    assert!(r.not_checked.contains(&"sys.tpm.present".to_string()));
+}
+
+#[test]
+fn all_three_gaps_make_one_finding_with_all_evidence() {
+    let f = file(json!([
+        {"id":"sys.secure_boot","state":"ok","value":0},
+        {"id":"sys.tpm.present","state":"ok","value":true},
+        {"id":"sys.tpm.version","state":"ok","value":"1.2"}
+    ]));
+    let r = run(&f);
+    assert_eq!(r.findings.len(), 1);
+    assert_eq!(r.findings[0].evidence, ["sys.secure_boot", "sys.tpm.version"]);
+}
+
 fn throttle(id: &str, reasons: serde_json::Value) -> serde_json::Value {
     json!({"id":id,"state":"ok","value":reasons,"privacy":"send","readAt":NOW})
 }
