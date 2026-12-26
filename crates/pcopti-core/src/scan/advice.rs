@@ -62,7 +62,7 @@ pub const ADVICE: &[Advice] = &[
     Advice { rule: "boot.nondefault", steps: &["Microsoft says test signing is for driver developers. If you did not turn it on for that, it is a setting to review."], links: &[TESTSIGN], lathe_own: false },
     Advice { rule: "driver.verifier-on", steps: &["Driver Verifier is a testing tool. Microsoft's page explains what it checks and how to stop it."], links: &[VERIFIER], lathe_own: false },
     Advice { rule: "disk.system-low", steps: &["Microsoft's page lists safe ways to free space on the Windows drive, such as Storage settings and Disk Cleanup. Nothing is deleted for you."], links: &[FREE_SPACE], lathe_own: false },
-    Advice { rule: "ram.speed-below-rated", steps: &[], links: &[], lathe_own: false },
+    Advice { rule: "game.anticheat", steps: &[], links: &[], lathe_own: false },
     Advice { rule: "display.refresh-below-max", steps: &[], links: &[], lathe_own: false },
     Advice { rule: "update.repeated-failure", steps: &["Microsoft's page walks through the Windows Update troubleshooter and the common causes of failed installs."], links: &[UPDATE_FIX], lathe_own: false },
     Advice { rule: "disk.errors", steps: &["Back up what matters first.", "Microsoft's chkdsk page describes how to check a drive for errors."], links: &[CHKDSK], lathe_own: false },

@@ -2,7 +2,7 @@
   "name": "pc-opti",
   "private": true,
   "license": "MIT",
-  "version": "0.9.6",
+  "version": "0.9.7",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -10,6 +10,7 @@
     "preview": "vite preview",
     "tauri": "tauri",
     "screenshots": "node scripts/screenshots.mjs",
+    "screenshot:set": "node scripts/screenshot-set.mjs",
     "check:style": "node scripts/check-style.mjs",
     "test": "vitest run",
     "storybook": "storybook dev -p 6006",

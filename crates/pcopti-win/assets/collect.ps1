@@ -302,6 +302,26 @@ $Collectors['system'] = {
   try { Add-Fact 'sys.has_battery' ([bool](@(Get-CimInstance Win32_Battery -Property Availability).Count -gt 0)) 'ok' 'cim:Win32_Battery' 'send' }
   catch { Add-Fact 'sys.has_battery' $null (Get-FailState $_) 'cim:Win32_Battery' 'send' }
 
+  # Anti-cheat readiness. Secure Boot is read from the registry (no admin needed); a PC in legacy BIOS mode has no
+  # such value, which is "not set", not "off". The TPM query may be denied without admin rights.
+  Add-RegNumber 'sys.secure_boot' 'SYSTEM\CurrentControlSet\Control\SecureBoot\State' 'UEFISecureBootEnabled'
+  try {
+    $t = @(Get-CimInstance -Namespace 'root/cimv2/Security/MicrosoftTpm' -ClassName Win32_Tpm -Property SpecVersion) | Select-Object -First 1
+    if ($null -ne $t) {
+      Add-Fact 'sys.tpm.present' $true 'ok' 'cim:Win32_Tpm' 'send'
+      Add-Value 'sys.tpm.version' ([string]$t.SpecVersion -split ',' | Select-Object -First 1) 'cim:Win32_Tpm'
+    } else {
+      # An empty answer may only mean the query was not allowed to see the TPM. "No TPM" is said only when a
+      # second source that any user can read agrees: no TPM device in the device list. The device is matched by its
+      # hardware id (not its display name, which is translated), and when Windows is not in English and nothing
+      # matched, the answer stays "unconfirmed" rather than a false "no TPM".
+      $dev = @(Get-CimInstance Win32_PnPEntity -Filter "DeviceID LIKE 'ACPI\\MSFT0101%' OR DeviceID LIKE 'ACPI\\IFX0%' OR DeviceID LIKE 'ACPI\\NTC0%' OR DeviceID LIKE 'ACPI\\STM0%' OR DeviceID LIKE 'ACPI\\INT340%' OR DeviceID LIKE 'ACPI\\MSFT0200%' OR Name LIKE '%Trusted Platform Module%'" -Property Name)
+      $english = $false
+      try { $english = ((Get-UICulture).TwoLetterISOLanguageName -eq 'en') } catch { }
+      if ($dev.Count -eq 0 -and $english) { Add-Fact 'sys.tpm.present' $false 'ok' 'cim:Win32_Tpm+Win32_PnPEntity' 'send' }
+      else { Add-Fact 'sys.tpm.present' $null 'not_set' 'cim:Win32_Tpm' 'send' $null 'unconfirmed' }
+    }
+  } catch { Add-Fact 'sys.tpm.present' $null (Get-FailState $_) 'cim:Win32_Tpm' 'send' }
   try {
     $sd = $env:SystemDrive; if (-not $sd) { $sd = 'C:' }
     $v = Get-CimInstance Win32_LogicalDisk -Filter "DeviceID='$sd'" -Property FreeSpace
@@ -508,6 +528,48 @@ $Collectors['crash.files'] = {
     catch { if ($_.Exception.GetBaseException() -isnot [IO.DirectoryNotFoundException]) { throw } }
     Add-Fact 'gpu.live_report_count' $live.Count 'ok' 'file:LiveKernelReports' 'send'
   } catch { Add-Fact 'gpu.live_report_count' $null (Get-FailState $_) 'file:LiveKernelReports' 'send' }
+}
+
+$Collectors['startup'] = {
+  # Programs that start with Windows, from the three Run keys (not the Startup folder, scheduled tasks or services).
+  # For each: the entry's name, the program's file name (never the folder, which can hold a user name), which key it
+  # came from, and who signed the file. The signature is read from the file itself with no online check, so nothing
+  # leaves the PC; a file whose signature lives in a Windows catalog shows as "none" here, and "none" is not "bad".
+  $src = 'reg:Run keys; file:embedded signature'
+  try {
+    $keys = @(
+      @('HKLM Run', 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run'),
+      @('HKLM Run (32-bit)', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Run'),
+      @('HKCU Run', 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'))
+    $n = 0; $skip = 'PSPath', 'PSParentPath', 'PSChildName', 'PSDrive', 'PSProvider'
+    foreach ($k in $keys) {
+      $props = Get-ItemProperty -LiteralPath $k[1] -ErrorAction SilentlyContinue
+      if (-not $props) { continue }
+      foreach ($p in $props.PSObject.Properties) {
+        if ($p.MemberType -ne 'NoteProperty' -or $skip -contains $p.Name -or $n -ge 60) { continue }
+        $cmd = [string]$p.Value; $exe = $null
+        if ($cmd -match '^\s*"([^"]+)"') { $exe = $Matches[1] }
+        elseif ($cmd -match '^\s*(.+?\.(?:exe|com|bat|cmd))(\s|$)') { $exe = $Matches[1] }
+        $program = $null; $publisher = $null; $sig = 'unknown'
+        if ($exe) {
+          $exe = [Environment]::ExpandEnvironmentVariables($exe)
+          $program = Limit-Text (Split-Path -Leaf $exe)
+          if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { $sig = 'missing' }
+          else {
+            try {
+              $c = [Security.Cryptography.X509Certificates.X509Certificate]::CreateFromSignedFile($exe)
+              $sig = 'embedded'
+              $m = [regex]::Match([string]$c.Subject, '(?:^|, )CN=(?:"([^"]+)"|([^,]+))')
+              if ($m.Success) { $publisher = Limit-Text ($m.Groups[1].Value + $m.Groups[2].Value) }
+            } catch { if ($_.Exception.HResult -eq -2146885623) { $sig = 'none' } }
+          }
+        }
+        $n++
+        Add-Fact "startup.entry#$n" ([ordered]@{ name = (Limit-Text $p.Name); program = $program; from = $k[0]; signature = $sig; publisher = $publisher }) 'ok' $src 'local_only'
+      }
+    }
+    if ($n -eq 0) { Add-Fact 'startup.entry#0' $null 'not_set' $src 'local_only' }
+  } catch { Add-Fact 'startup.entry#0' $null (Get-FailState $_) $src 'local_only' }
 }
 
 $Collectors['devices'] = {
@@ -953,6 +1015,7 @@ $Owns = @{
   'crash.events' = @('crash.unclean_restart', 'crash.bugcheck', 'crash.suspected_driver', 'crash.dump_problem', 'hw.thermal_shutdown', 'crash.unexpected_shutdown', 'crash.planned_shutdown', 'crash.dump_setup_failed', 'crash.dump_write_failed', 'hw.whea#*', 'gpu.timeout', 'gpu.driver_event#*', 'app.crash', 'app.hang', 'mem.low_virtual', 'disk.event#*', 'update.install_failed')
   'errors.recurring' = @('errors.recurring')
   'crash.files' = @('crash.dump_count', 'crash.dump#*', 'crash.full_dump_present', 'gpu.live_report_count')
+  'startup' = @('startup.entry#*')
   'devices' = @('device.inventory')
   'defender' = @('defender.exclusions')
   'crash.config' = @('crash.config.*', 'gpu.config.*', 'driver.verifier.drivers')

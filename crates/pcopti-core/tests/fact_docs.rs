@@ -5,8 +5,8 @@ use std::path::Path;
 
 /// Documented but not collected yet. The test also fails if one of these starts being collected, so the list shrinks.
 const PLANNED: &[&str] = &[
-    "boot.option", "display.count", "game.anticheat", "journal.change", 
-    "display.hdr", "display.height", "display.max_refresh_millihz", "display.refresh_millihz", "display.width", "sys.secure_boot", "sys.tpm.present", "sys.tpm.version", "watch.internet_ok", "watch.router_ok",
+    "boot.option", "display.count", "game.anticheat", "journal.change", "ram.configured_mts", "ram.module_count", "ram.rated_mts",
+    "ram.total_bytes", "display.hdr", "display.height", "display.max_refresh_millihz", "display.refresh_millihz", "display.width", "watch.internet_ok", "watch.router_ok",
 ];
 
 fn read(rel: &str) -> String {
