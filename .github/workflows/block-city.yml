@@ -47,6 +47,8 @@ jobs:
         run: ~/godot/godot --headless --path godot/block-city --import
       - name: Check the block builds
         run: ~/godot/godot --headless --path godot/block-city --script res://tests/check_layout.gd
+      - name: Check the block stands, and falls when cut
+        run: ~/godot/godot --headless --path godot/block-city --script res://tests/check_structure.gd
       - name: Export for Windows
         run: |
           mkdir -p godot/block-city/build

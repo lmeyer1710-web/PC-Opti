@@ -48,6 +48,18 @@ const AWAKE_BUDGET := 2200
 const SUPPORT_EVERY := 0.1
 var debug_support := false
 
+## Clusters: a run of pieces that loses its support together (a stretch of floor, a section of wall) falls as one
+## body, the way a real slab comes down in one piece, instead of as a shower of separate bricks. If it is still
+## joined to standing structure along one side, it first swings down on that edge like a hinge (the floor sagging and
+## tearing), and lets go once it has bent too far. When it hits something hard enough, it breaks into its pieces.
+## Fewer bodies while things fall, and a collapse that reads as heavy.
+const CLUSTER_MIN := 6
+const SHATTER_SPEED := 2.2
+const HINGE_BREAK := 0.26          # radians (about 15 degrees) a hinged section bends before it tears away
+const HINGE_MAX_TIME := 3.0
+var clusters: Array = []           # {body, members, offsets, joint, age, last_speed, calm}
+var cluster_of: PackedInt32Array
+
 
 func build(w: World, list: Array[Structure]) -> void:
 	world = w
@@ -76,6 +88,8 @@ func build(w: World, list: Array[Structure]) -> void:
 	hardened.resize(n)
 	hardened.fill(0)
 	calm.resize(n)
+	cluster_of.resize(n)
+	cluster_of.fill(-1)
 	slot_i.resize(n)
 	slot_mm.resize(n)
 	bodies.resize(n)
@@ -157,6 +171,10 @@ func _make_bodies() -> void:
 
 
 func transform_of(i: int) -> Transform3D:
+	if cluster_of[i] >= 0:
+		var c: Dictionary = clusters[cluster_of[i]]
+		var t: Transform3D = PhysicsServer3D.body_get_state(c.body, PhysicsServer3D.BODY_STATE_TRANSFORM)
+		return t * c.offsets[c.members.find(i)]
 	if (moving[i] or hardened[i]) and alive[i]:
 		return PhysicsServer3D.body_get_state(bodies[i], PhysicsServer3D.BODY_STATE_TRANSFORM)
 	return Transform3D(Basis(), pieces[i].pos)
@@ -199,6 +217,8 @@ func free_piece(i: int, vel := Vector3.ZERO, spin := Vector3.ZERO) -> void:
 func destroy(i: int, vel := Vector3.ZERO) -> void:
 	if not alive[i]:
 		return
+	if cluster_of[i] >= 0:
+		_shatter(cluster_of[i])
 	var t := transform_of(i)
 	alive[i] = 0
 	PhysicsServer3D.body_set_space(bodies[i], RID())
@@ -219,6 +239,12 @@ func destroy(i: int, vel := Vector3.ZERO) -> void:
 ## A charge going off at `at`. Pieces right next to it are destroyed, pieces near it are thrown, and glass further out
 ## shatters. Then whatever lost its support falls.
 func blast(at: Vector3, power := 1.0) -> void:
+	for k in clusters.size():
+		var c: Dictionary = clusters[k]
+		if c.body.is_valid():
+			var t: Transform3D = PhysicsServer3D.body_get_state(c.body, PhysicsServer3D.BODY_STATE_TRANSFORM)
+			if t.origin.distance_to(at) < 8.0 * power:
+				_shatter(k)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = int(at.x * 1000 + at.z * 7)
 	for i in pieces.size():
@@ -255,8 +281,40 @@ func check_support() -> void:
 	dirty.clear()
 	if which.is_empty():
 		return
-	for i in _structural_failures(which, _still_mask()):
-		free_piece(i, Vector3(0, -0.3, 0))
+	_fall(_structural_failures(which, _still_mask()))
+
+
+## Lets go of the pieces the structural check found unsupported: connected runs of them fall as clusters, odd
+## pieces on their own.
+func _fall(failed: PackedInt32Array) -> void:
+	var is_failed := {}
+	for i in failed:
+		is_failed[i] = true
+	var seen := {}
+	for i in failed:
+		if seen.has(i) or not _still(i):
+			continue
+		var group := PackedInt32Array()
+		var stack := [i]
+		seen[i] = true
+		while not stack.is_empty():
+			var a: int = stack.pop_back()
+			group.append(a)
+			for j in pieces[a].neighbours:
+				if is_failed.has(j) and not seen.has(j) and _still(j):
+					seen[j] = true
+					stack.append(j)
+		var solid := PackedInt32Array()
+		for a in group:
+			if pieces[a].mat == "glass":
+				destroy(a, Vector3(0, -1, 0))
+			else:
+				solid.append(a)
+		if solid.size() >= CLUSTER_MIN:
+			_make_cluster(solid)
+		else:
+			for a in solid:
+				free_piece(a, Vector3(0, -0.3, 0))
 
 
 var _last_check_ms := 0.0
@@ -554,6 +612,7 @@ func _physics_process(_dt: float) -> void:
 		# Pieces that fall out of the world are tidied away.
 		if st.transform.origin.y < -20:
 			destroy(i)
+	_step_clusters(_dt)
 	support_wait -= _dt
 	if support_dirty and support_wait <= 0.0:
 		check_support()
@@ -627,7 +686,143 @@ func _wake(i: int) -> void:
 	PhysicsServer3D.body_set_state(b, PhysicsServer3D.BODY_STATE_SLEEPING, false)
 
 
+func _make_cluster(members: PackedInt32Array) -> void:
+	var total := 0.0
+	var com := Vector3.ZERO
+	for i in members:
+		total += pieces[i].mass
+		com += pieces[i].pos * pieces[i].mass
+	com /= maxf(total, 1e-6)
+	var body := PhysicsServer3D.body_create()
+	PhysicsServer3D.body_set_mode(body, PhysicsServer3D.BODY_MODE_RIGID)
+	var offsets: Array = []
+	var k := clusters.size()
+	for i in members:
+		var off := Transform3D(Basis(), pieces[i].pos - com)
+		PhysicsServer3D.body_add_shape(body, _shape_for(pieces[i].size), off)
+		offsets.append(off)
+		PhysicsServer3D.body_set_space(bodies[i], RID())
+		moving[i] = 1
+		hardened[i] = 0
+		cluster_of[i] = k
+		dirty[owner_of[i]] = true
+	PhysicsServer3D.body_set_param(body, PhysicsServer3D.BODY_PARAM_MASS, clampf(total * 0.5, 2.0, 40.0))
+	PhysicsServer3D.body_set_param(body, PhysicsServer3D.BODY_PARAM_FRICTION, 0.8)
+	PhysicsServer3D.body_set_param(body, PhysicsServer3D.BODY_PARAM_BOUNCE, 0.0)
+	PhysicsServer3D.body_set_param(body, PhysicsServer3D.BODY_PARAM_ANGULAR_DAMP, 0.3)
+	PhysicsServer3D.body_set_max_contacts_reported(body, 8)
+	PhysicsServer3D.body_set_space(body, space)
+	PhysicsServer3D.body_set_state(body, PhysicsServer3D.BODY_STATE_TRANSFORM, Transform3D(Basis(), com))
+	rid_to_cluster[body] = k
+	# Still joined to standing structure? Then it hinges down on that edge first.
+	var contacts: Array = []
+	var holder := -1
+	for i in members:
+		for j in pieces[i].neighbours:
+			if _still(j) and pieces[j].mat != "glass":
+				contacts.append((pieces[i].pos + pieces[j].pos) * 0.5)
+				holder = j
+	var joint := RID()
+	if not contacts.is_empty() and holder >= 0:
+		var pivot := Vector3.ZERO
+		for c in contacts:
+			pivot += c
+		pivot /= contacts.size()
+		var out := Vector3(com.x - pivot.x, 0, com.z - pivot.z)
+		if out.length() > 0.3:
+			var axis := out.normalized().cross(Vector3.UP).normalized()
+			var basis := Basis(axis.cross(Vector3.UP), Vector3.UP, axis).orthonormalized()
+			joint = PhysicsServer3D.joint_create()
+			PhysicsServer3D.joint_make_hinge(joint, body, Transform3D(basis, pivot - com), bodies[holder], Transform3D(basis, pivot - pieces[holder].pos))
+	clusters.append({"body": body, "members": members, "offsets": offsets, "joint": joint, "age": 0.0, "last_speed": 0.0, "calm": 0.0, "mass": total})
+	stats.freed += members.size()
+	support_dirty = true
+
+
+var rid_to_cluster := {}
+
+func _step_clusters(dt: float) -> void:
+	for k in clusters.size():
+		var c: Dictionary = clusters[k]
+		if not c.body.is_valid():
+			continue
+		c.age += dt
+		var st := PhysicsServer3D.body_get_direct_state(c.body)
+		if st == null:
+			continue
+		var speed := st.linear_velocity.length() + st.angular_velocity.length() * 2.0
+		if c.joint.is_valid():
+			var bent := st.transform.basis.get_rotation_quaternion().get_angle()
+			if bent > HINGE_BREAK or c.age > HINGE_MAX_TIME:
+				PhysicsServer3D.free_rid(c.joint)
+				c.joint = RID()
+				hinge_torn.emit(st.transform.origin)
+		# A hard landing breaks it into its pieces; so does coming to rest (then the pieces harden as rubble).
+		var hit := false
+		for n in st.get_contact_count():
+			var other: RID = st.get_contact_collider(n)
+			if rid_to_piece.has(other):
+				var j: int = rid_to_piece[other]
+				if alive[j] and not moving[j]:
+					var q := pieces[j]
+					var heft := clampf(c.mass / maxf(q.mass, 0.05), 0.0, 4.0)
+					if c.last_speed * sqrt(heft) > Structure.MATERIALS[q.mat].safe_impact * IMPACT_K:
+						free_piece(j, st.linear_velocity * 0.3)
+			hit = true
+		if hit and c.last_speed > SHATTER_SPEED and not c.joint.is_valid():
+			_shatter(k)
+			continue
+		if speed < 0.2:
+			c.calm += dt
+			if c.calm > 0.6:
+				_shatter(k)
+				continue
+		else:
+			c.calm = 0.0
+		c.last_speed = st.linear_velocity.length()
+
+
+signal hinge_torn(pos: Vector3)
+
+## Breaks a cluster into its pieces, each moving as the cluster was.
+func _shatter(k: int) -> void:
+	var c: Dictionary = clusters[k]
+	if not c.body.is_valid():
+		return
+	var st := PhysicsServer3D.body_get_direct_state(c.body)
+	var t: Transform3D = st.transform
+	var v := st.linear_velocity
+	var w := st.angular_velocity
+	if c.joint.is_valid():
+		PhysicsServer3D.free_rid(c.joint)
+	for n in c.members.size():
+		var i: int = c.members[n]
+		cluster_of[i] = -1
+		if not alive[i]:
+			continue
+		var pt: Transform3D = t * c.offsets[n]
+		var b := bodies[i]
+		PhysicsServer3D.body_set_state(b, PhysicsServer3D.BODY_STATE_TRANSFORM, pt)
+		PhysicsServer3D.body_set_space(b, space)
+		moving[i] = 0
+		free_piece(i, v + w.cross(pt.origin - t.origin), w)
+		stats.freed -= 1
+	rid_to_cluster.erase(c.body)
+	PhysicsServer3D.free_rid(c.body)
+	c.body = RID()
+	c.joint = RID()
+
+
 func _process(dt: float) -> void:
+	for c in clusters:
+		if not c.body.is_valid():
+			continue
+		var t: Transform3D = PhysicsServer3D.body_get_state(c.body, PhysicsServer3D.BODY_STATE_TRANSFORM)
+		for n in c.members.size():
+			var i: int = c.members[n]
+			var pt: Transform3D = t * c.offsets[n]
+			var mm: MultiMesh = slot_mm[i]
+			mm.set_instance_transform(slot_i[i], Transform3D(pt.basis.scaled_local(pieces[i].size), pt.origin))
 	for e in shrinking.duplicate():
 		e[1] += dt
 		var k: float = 1.0 - clampf(e[1] / 0.25, 0.0, 1.0)
@@ -677,6 +872,11 @@ func _count(building: String) -> int:
 
 
 func _exit_tree() -> void:
+	for c in clusters:
+		if c.joint.is_valid():
+			PhysicsServer3D.free_rid(c.joint)
+		if c.body.is_valid():
+			PhysicsServer3D.free_rid(c.body)
 	for b in bodies:
 		if b.is_valid():
 			PhysicsServer3D.free_rid(b)
