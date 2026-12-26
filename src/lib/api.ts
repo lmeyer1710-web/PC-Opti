@@ -2,6 +2,7 @@
 // returns realistic mock data; the Tauri build will route the same calls to Rust
 // commands (registry, services, power plans, NVAPI) later.
 
+import { sampleHistory, type TweakChange } from "@/lib/tweakHistory"
 import { sampleSelfCheck, type SelfCheckRow } from "@/lib/selfCheck"
 import type { NetStatus, NetSummary } from "@/lib/netLog"
 import { sampleFastStartup, samplePageFile, sampleRestoreCheck, sampleVram, type FastStartupView, type PageFileView, type RestoreCheckView, type VramView } from "@/lib/pcFacts"
@@ -18,9 +19,9 @@ import { sampleStartup, type StartupItem, type StartupList } from "@/lib/startup
 import { sampleDriveLatency, sampleDriveStatus, type DriveLatencyStatus, type DriveLatencyView } from "@/lib/driveLatency"
 import { SPEED_LABEL, sampleSpeed, type SavedSpeed, type SpeedProgress } from "@/lib/pcSpeed"
 import type { PendingRestart } from "@/lib/restart"
+import { sampleDiskReport, sampleGameSaves, sampleSaveStatus, sampleTools, type DiskReport, type GameSaves, type GameTool, type SaveBackup, type SaveListStatus } from "@/lib/gameExtras"
 import { setMotionSetting } from "@/lib/motion"
 import { getTempUnit, resetDisplayDefaults, saveRefreshMs, savedRefreshMs, setTempUnit } from "./units"
-import { sampleGameSaves, sampleSaveStatus, sampleTools, type GameSaves, type GameTool, type SaveBackup, type SaveListStatus } from "@/lib/gameExtras"
 
 export { toAppError } from "@/lib/appError"
 export type { AppError, ErrorCode } from "@/lib/appError"
@@ -73,6 +74,8 @@ export interface Telemetry {
   gpuLoad: number | null
   gpuClock: number | null
   ramUsedGb: number | null
+  /** What the graphics card is drawing, from the card itself. Not the whole PC, and not the processor. */
+  gpuPowerW?: number | null
 }
 
 /** What Lathe itself uses: its own process plus the web view processes it started. */
@@ -590,7 +593,7 @@ export function onActivity(cb: (a: Activity | null) => void): () => void {
 
 // ---------------------------------------------------------------- telemetry
 
-let last = { t: Date.now(), cpuTemp: 62, cpuLoad: 38, cpuClock: 4950, gpuTemp: 58, gpuLoad: 71, gpuClock: 1905, ramUsedGb: 14.2 }
+let last = { t: Date.now(), cpuTemp: 62, cpuLoad: 38, cpuClock: 4950, gpuTemp: 58, gpuLoad: 71, gpuClock: 1905, ramUsedGb: 14.2, gpuPowerW: 210 }
 const walk = (v: number, step: number, lo: number, hi: number) => clamp(v + (Math.random() - 0.5) * step, lo, hi)
 
 function nextSample(): Telemetry & { [K in keyof Telemetry]: number } {
@@ -605,6 +608,7 @@ function nextSample(): Telemetry & { [K in keyof Telemetry]: number } {
     cpuClock: Math.round(clamp(4400 + cpuLoad * 6 + (Math.random() - 0.5) * 80, 3800, 5050)),
     gpuClock: Math.round(clamp(1650 + gpuLoad * 2.8 + (Math.random() - 0.5) * 40, 1400, 1980)),
     ramUsedGb: clamp(last.ramUsedGb + (Math.random() - 0.5) * 0.2, 11, 18),
+    gpuPowerW: Math.round(clamp(60 + gpuLoad * 2.3 + (Math.random() - 0.5) * 10, 40, 320)),
   }
   return last
 }
@@ -967,6 +971,8 @@ export const api = {
     await wait(400)
   },
 
+  /** The change log grouped by action. The browser shows a labelled sample. */
+  async getTweakHistory(): Promise<TweakChange[]> { return isTauri() ? call<TweakChange[]>("get_tweak_history") : sampleHistory.map((c) => ({ ...c, values: c.values.map((v) => ({ ...v })) })) },
   async getLog(): Promise<LogEntry[]> {
     if (isTauri()) return call<LogEntry[]>("get_log")
     return log.map((l) => ({ ...l })) },
@@ -1177,6 +1183,8 @@ export const api = {
   // Save backup. The save-location list is downloaded only when the user clicks; the browser shows labelled samples.
   async getSaveStatus(): Promise<SaveListStatus> { return isTauri() ? call<SaveListStatus>("saves_status") : { ...sampleSaveStatus } },
   async downloadSaveList(): Promise<SaveListStatus> { return isTauri() ? call<SaveListStatus>("saves_download") : { ...sampleSaveStatus } },
+  /** Each game's size and what kind of drive it is on. Read-only. Browser preview shows one labelled sample game. */
+  async getDiskReport(): Promise<DiskReport> { return isTauri() ? call<DiskReport>("get_disk_report") : structuredClone(sampleDiskReport) },
   async getGameSaves(gameId: string): Promise<GameSaves> { return isTauri() ? call<GameSaves>("saves_for_game", { id: gameId }) : structuredClone(savesState) },
   async backupSaves(gameId: string): Promise<SaveBackup> {
     if (isTauri()) { const b = await call<SaveBackup>("saves_backup", { id: gameId }); emit("Saves backed up"); return b }
@@ -1304,6 +1312,9 @@ export const api = {
   async getFastStartup(): Promise<FastStartupView> { return isTauri() ? call<FastStartupView>("get_fast_startup") : { ...sampleFastStartup } },
   async getPageFile(): Promise<PageFileView> { return isTauri() ? call<PageFileView>("get_page_file") : { ...samplePageFile } },
   async getVram(): Promise<VramView> { return isTauri() ? call<VramView>("get_vram") : { ...sampleVram } },
+  /** The cleaned note Lathe left if it crashed last time, or null. Desktop only; nothing is sent anywhere. */
+  async crashNotePending(): Promise<string | null> { return isTauri() ? call<string | null>("crash_note_pending") : null },
+  async crashNoteDismiss(): Promise<void> { if (isTauri()) await call<void>("crash_note_dismiss") },
   async getRestoreCheck(): Promise<RestoreCheckView> { return isTauri() ? call<RestoreCheckView>("get_restore_check") : { ...sampleRestoreCheck } },
   async getSelfCost(): Promise<SelfCost> {
     if (isTauri()) return call<SelfCost>("get_self_cost")
