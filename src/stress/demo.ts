@@ -16,12 +16,11 @@ import { Fx } from "./fx"
 import { useHeightFog } from "./fog"
 import { debrisCap, settingsFor, type DebrisSetting, type LoadSettings } from "./load"
 import { createEffects } from "./post"
-import { RENDER_PRESETS, type RenderPreset } from "./upscale"
-import { makeWorld, type PhysicsWorld, type ThreadSetting } from "./physics-host"
-import { boxMapped, makeSurfaces, type BoxMapping, type Surface, type SurfaceName } from "./surfaces"
-import { materialOf, type Material, type Piece, type Structure } from "./structure"
-
-export { SITES }
+import { Rubble } from "./rubble"
+import { caught } from "./chain"
+import { skyAt } from "./sky"
+import { Smoke } from "./smoke"
+import { buildBridge, buildCrane, buildCrates, buildFence, buildHouse, buildScaffold, buildTank, buildTower, buildWall, standing, type Piece, type Structure } from "./structure"
 
 export const MAX_CHARGES = 8
 /** Seconds between charges going off when you set them all off. */
@@ -213,24 +212,16 @@ export function createDemo(renderer: WebGLRenderer, canvas: HTMLCanvasElement, p
   let threadSetting: ThreadSetting = askedThreads === "main" ? "main" : Number(askedThreads) > 0 ? Number(askedThreads) : "auto"
   let pieces: Piece[] = []
   let structures: Structure[] = []
-  /** One instanced mesh per material; `slots` says which mesh and which instance each piece is drawn by. */
-  let meshes: InstancedMesh[] = []
-  const slots = new Map<number, { mesh: InstancedMesh; i: number }>()
-  /** The next unused instance at the end of each mesh, for pieces that come from a split. */
-  const free = new Map<InstancedMesh, number>()
+  let mesh!: InstancedMesh
   let detail = 1
   let didFire = false
   let used = 0
 
   const build = (d: number) => {
     detail = d
-    for (const m of meshes) { scene.remove(m); m.dispose(); (m.material as ThreeMaterial).dispose() }
-    meshes = []; slots.clear(); drawn.clear()
+    if (mesh) { scene.remove(mesh); mesh.dispose() }
     structures = layout(d)
-    rubble?.dispose()
-    rubble = makeWorld(d, threadSetting, structures)
-    cables.build(structures)
-    free.clear()
+    rubble = new Rubble(structures)
     pieces = structures.flatMap((s) => s.pieces)
     const byMat = new Map<Material, Piece[]>()
     for (const p of pieces) { const m = materialOf(p); const l = byMat.get(m); if (l) l.push(p); else byMat.set(m, [p]) }
@@ -509,7 +500,9 @@ export function createDemo(renderer: WebGLRenderer, canvas: HTMLCanvasElement, p
     },
     status() {
       const s = rubble.stats()
-      return `charges ${MAX_CHARGES - used} of ${MAX_CHARGES} left · ${pieces.length} pieces, ${s.bodies} bodies, ${s.joints} joints holding · detail ${detail} · debris ${debrisSetting} (${cap})`
+      const up = structures.filter((st) => standing(st, (id) => (rubble.pieces.has(id) ? rubble.transform(id).y + (rubble.pieces.get(id)!.sy / 2) : null))).length
+      const left = up === 0 ? "everything is down" : `${up} of ${structures.length} structures still standing`
+      return `${left} · charges ${MAX_CHARGES - used} of ${MAX_CHARGES} left · ${pieces.length} planks, ${s.bodies} bodies, ${s.joints} joints holding · detail ${detail} · debris ${debrisSetting} (${cap})`
     },
     resize() {
       camera.aspect = innerWidth / Math.max(1, innerHeight); camera.updateProjectionMatrix()

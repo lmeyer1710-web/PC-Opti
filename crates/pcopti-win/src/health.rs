@@ -20,6 +20,22 @@ fn f(id: &'static str, area: &'static str, check: &'static str, severity: &'stat
     Finding { id, area, check, severity, detail, fix: fix.into(), fix_kind: kind }
 }
 
+/// Memory Integrity (core isolation, HVCI): on or off, read-only. Info level only, never a recommendation.
+/// The figures are Tom's Hardware's test of March 2023 on one system, not a measurement of this PC: about 5% lower at
+/// 1080p, about 2% at 4K ultra, about 10% on average in Microsoft Flight Simulator, and little change in many games. It names the
+/// security trade-off, offers no way to turn it off, and Lathe changes nothing.
+pub fn memory_integrity(hvci: Option<bool>) -> Option<Finding> {
+    match hvci {
+        Some(true) => Some(f("vbs", "Windows", "Memory Integrity", "info",
+            "Memory Integrity (core isolation) is on. It stops malicious or faulty drivers from loading, which is a security protection. It can cost some game speed. One March 2023 test by Tom's Hardware, on one system, saw about 5% lower at 1080p, about 2% at 4K ultra and about 10% on average in Microsoft Flight Simulator, with little change in many games. Your PC may differ.".into(),
+            "Lathe leaves this alone. It trades some speed for protection, and the numbers are one test, not a promise for your PC.", None)),
+        Some(false) => Some(f("vbs", "Windows", "Memory Integrity", "info",
+            "Memory Integrity (core isolation) is off. It is a Windows security protection against malicious or faulty drivers loading. Windows updates can turn it on, so this is checked every time.".into(),
+            "Lathe leaves this alone.", None)),
+        None => None,
+    }
+}
+
 /// Real findings from what Windows reports. `today` is "YYYY-MM-DD".
 pub fn findings(raw: &Raw, startup_count: usize, today: &str) -> Vec<Finding> {
     let mut out = Vec::new();
@@ -69,15 +85,7 @@ pub fn findings(raw: &Raw, startup_count: usize, today: &str) -> Vec<Finding> {
         });
     }
 
-    // Memory Integrity: Windows turns it on by default from the 13 October 2026 update.
-    // Independent tests measured about 5% lower average FPS, up to 10-15% in some games.
-    match raw.hvci {
-        Some(true) => out.push(f("vbs", "Windows", "Memory Integrity", "info",
-            "Memory Integrity (core isolation) is on. It blocks malicious drivers; in tests it cost games about 5% FPS on average, more in some titles.".into(),
-            "Your call: Windows Security > Device security > Core isolation details > Memory integrity off, then restart. This removes a protection against kernel malware. Benchmark before and after to see if it matters on your PC.", Some("manual"))),
-        Some(false) => out.push(f("vbs", "Windows", "Memory Integrity", "ok", "Off. Windows updates can turn it back on, so this is checked every time.".into(), "", None)),
-        None => {}
-    }
+    out.extend(memory_integrity(raw.hvci));
 
     // Dual-die X3D chips: games belong on the die with the extra cache. AMD's chipset driver
     // (3D V-Cache Performance Optimizer) and Game Mode steer them there, with the Balanced plan.
@@ -108,4 +116,29 @@ pub fn findings(raw: &Raw, startup_count: usize, today: &str) -> Vec<Finding> {
         out.push(f("admin", "Windows", "Administrator rights", "warn", "PC-Opti isn't running as administrator, so optimizations that change system settings will fail.".into(), "Close PC-Opti, then open it with Run as administrator.", Some("manual")));
     }
     out
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn memory_integrity_shows_on_or_off_as_info_with_the_caveat_and_no_way_to_turn_it_off() {
+        assert!(memory_integrity(None).is_none(), "unknown shows nothing");
+        let on = memory_integrity(Some(true)).unwrap();
+        assert_eq!((on.id, on.severity, on.fix_kind), ("vbs", "info", None));
+        for needle in ["March 2023", "Tom's Hardware", "one system", "about 5%", "about 2%", "about 10%", "Flight Simulator", "Your PC may differ", "security"] {
+            assert!(on.detail.contains(needle), "{needle}");
+        }
+        let off = memory_integrity(Some(false)).unwrap();
+        assert_eq!(off.severity, "info");
+        assert!(off.detail.contains("security"));
+        for t in [&on, &off] {
+            let all = format!("{} {}", t.detail, t.fix).to_lowercase();
+            for bad in ["turn it off", "turn off", "disable", "switch off", "core isolation details", "benchmark before"] {
+                assert!(!all.contains(bad), "{bad}");
+            }
+        }
+    }
 }

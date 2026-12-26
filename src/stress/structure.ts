@@ -356,3 +356,15 @@ export function buildCrane(at: At, detail: number, idBase = 4000): Structure {
   b.box("block", cwX - 0.8, top + 0.9, -0.5, 1.6, 1.4, 1, cwMass / (1.6 * 1.4 * 1))
   return b.finish("crane")
 }
+
+/** Share of a building's original height that must still be up for it to count as standing. */
+export const STANDING_RATIO = 0.6
+
+/** Is a building still standing? `topOf` gives where a piece's top is now, or null if the piece was removed. A building stands while
+ *  its highest remaining piece is at least `STANDING_RATIO` of its original height. */
+export function standing(s: Structure, topOf: (id: number) => number | null): boolean {
+  const original = Math.max(...s.pieces.map((p) => p.y + p.sy / 2))
+  let now = -Infinity
+  for (const p of s.pieces) { const t = topOf(p.id); if (t !== null && t > now) now = t }
+  return now >= original * STANDING_RATIO
+}
