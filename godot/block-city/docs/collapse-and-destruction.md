@@ -1,0 +1,258 @@
+# Block City: realistic collapse and destruction, the plan
+
+How to push Block City's physics and graphics further towards a believable progressive collapse while staying in
+Godot 4.5 and Jolt through `PhysicsServer3D`. It builds on what is there: the load-flow check in `solver.gd`
+(`StructureSolver`), settle-and-harden and falling sections in `pieces.gd` (`PieceWorld`), jagged chunks in
+`fragments.gd`, effects in `fx.gd` and the cables in `cables.gd`. Every item ends in a test that can be run headless.
+
+Blasts here are game mechanics: a pressure that falls off with distance and is shadowed by solid pieces, impulses,
+damage and chain reactions. Nothing in this project models real explosives or real demolition methods.
+
+All timings below come from the whole-block test (`godot --headless --path godot/block-city -- --bench`: 152 charges,
+one at the foot of every bearing piece on the ground, all set off at once) on a cloud computer with 4 cores and no
+graphics card. They show where the time goes and whether a change helps. They are not numbers for a gaming PC.
+
+## What the measurements say
+
+| | Start of round 2 | End of round 3 |
+|---|---|---|
+| Worst frame (152 charges at once) | 4,086 ms | 136–155 ms |
+| 95th-percentile frame during the collapse | 102 ms | 66–76 ms |
+| Frames over 50 ms | 97 | 59–69 |
+| Game time until everything is still | 17.5 s | 14–17 s |
+
+- **The blast-frame stall** was not physics. Every charge built its own shadow-casting light and its own fog volume
+  with a freshly generated 48³ noise texture (about 23 ms each), and every charge scanned all 4,362 pieces. Charges
+  close together now share one flash and one dust cloud (`Fx.charges`), only the three biggest flashes cast shadows,
+  the cloud textures are made once at start-up, and a blast looks pieces up in a 4 m grid (`PieceWorld._near`).
+- **The collapse frames are bound by the main thread, not by Jolt's solver.** A profile of the collapse shows the main
+  thread busy 75% of the time and Jolt's four worker threads about 26% each. Cutting Jolt's velocity steps from 10 to
+  6, or making bodies sleep sooner, changed nothing measurable. Switching off contact reports cut the 95th-percentile
+  frame from 102 ms to 77 ms: collecting contacts for every moving body is the biggest single cost in Godot's Jolt
+  bridge. GDScript loops that query every moving body every physics step (knocks, chunk settling, drawing) are about
+  a third of the main thread.
+- **The structural check is cheap**: under 3 ms a run on its worker thread for a whole building.
+
+## 1. Collapse and debris: changes to the solver and the pieces
+
+### 1.1 Damage instead of pass or fail
+
+Today a piece either stands or falls. `_support_pass` already works out, for every piece, the load it carries
+against its crushing strength (`carried / crush`) and the bending at each sideways joint (`part * lever * 0.5 /
+hold`). Keep those ratios instead of throwing them away:
+
+- `StructureSolver.util: PackedFloat32Array`, the highest ratio a piece reached in the last run (0 = idle,
+  1 = at its limit). Written in pass 2 and 3 at no extra cost.
+- `PieceWorld.damage: PackedFloat32Array`, what a piece has taken and keeps: blast pressure, hard knocks, and
+  creep from standing overloaded. A piece's real strength is `strength * (1 - damage)`, passed to the solver with the
+  still mask.
+- A piece fails when `util > 1` for long enough, not at once (1.3). Between 0.7 and 1 it shows cracks (3.1) and, if
+  it is a slab, sags (1.4).
+
+Test: `tests/check_structure.gd` gets a case that damages the hotel's front columns to 0.6 without removing them and
+checks that nothing falls, then to 0.95 and checks that the floors above start to go.
+
+### 1.2 Joints that tear
+
+Neighbours are faces that touch (`Structure.connect_pieces`). Give each face a strength that can be used up:
+`joint_hp: PackedFloat32Array` parallel to the solver's `nb` list, from the face area and the weaker material.
+Bending above the limit, a blast, or a hard knock takes hit points off. A joint at zero no longer carries load in
+`_support_pass` (skip the edge). This lets a wall tear away from a slab or a slab tear along a line of columns
+without either piece being destroyed, and it tells `_make_cluster` where the hinge is: along the joints that still
+hold, not at the average of every contact as now.
+
+Cost: one float per face (about 30,000 faces in the block), read in the same loops as now.
+
+### 1.3 Collapse that spreads over time
+
+When a column goes, the floor above should not drop in the same physics step. Real structures shed load onto their
+neighbours, sag, and then go one after another. In `_fall`:
+
+- Pieces that lost every way to the ground (pass 1) go at once, as now.
+- Pieces that are only overloaded (pass 2 and 3) get a delay of about `0.15 s / (util - 1)`, capped at 2 s, and are
+  checked again when it runs out. Just over the limit waits; far over goes almost at once.
+- Weight arriving from above when a falling section lands (1.5) counts double for a short while, the way a sudden load
+  hits harder than the same load set down gently.
+
+This spreads the collapse storey by storey and, as a side effect, spreads its cost over many frames instead of one.
+
+Test: the bench logs how many pieces start falling in each second after the blast. Today almost everything goes
+in the first half second; afterwards it should spread over several seconds.
+
+### 1.4 Slabs that sag and bend
+
+`_make_cluster` already hinges a falling run off the edge that still holds (`HINGE_BREAK`). Next step, before
+anything breaks:
+
+- A slab bay whose joints are between 0.7 and 1 of their limit is drawn sagging: its pieces are moved down in the
+  multimesh by a curve that is zero at the supports and deepest in the middle (a parabola over the bay, a few cm up to
+  about 20 cm). Drawing only: the bodies stay put, so there is no physics cost and no jitter.
+- When it does fail, a bay longer than about 6 m is cut into two or three sections along its length joined by
+  `PhysicsServer3D.joint_make_generic_6dof` with a small angular limit and soft angular springs, so it folds in the
+  middle as it comes down instead of dropping as one stiff plate. A joint tears (is freed) past about 15 degrees,
+  the way the hinge does now.
+
+Test: one bay of the garage with its middle column removed; check headless that the mid-span sag drawn is larger
+than at the supports, and that the section falls in two or more parts.
+
+### 1.5 Floors that bring down the floors below
+
+A section landing on a still slab already frees pieces it hits hard (`_step_clusters`). Feed its momentum into the
+structure as well: `extra_load[j] += cluster_mass * landing_speed * k` for the still pieces it lands on, consumed in
+the next structural check. If the floor below can't take it, it goes too: a storey-by-storey pancake with nothing
+scripted.
+
+### 1.6 Each material breaks its own way
+
+| Material | How it fails | Where |
+|---|---|---|
+| Concrete, brick, stone | Crushing (`carried > crush`) spalls: the piece is replaced by 2–4 chunks from `fragments.gd` plus dust, as smashing does now. Brick walls part along the courses (they are already one piece per brick run). Concrete keeps a little strength when damaged (its bars), brick and stone none. | `pieces.gd` `_fall`, `fragments.gd` |
+| Steel | Yields instead of snapping. Past its bending limit a beam or column is split into two bodies at the middle joined by a hinge with friction (a plastic hinge), so it folds and stays in one piece. A column under too much load bends sideways (buckles) the same way. Steel hitting steel or concrete hard throws sparks (reuse `cables.gd`'s arc particles). | new `_yield(i)` in `pieces.gd` |
+| Glass | Cracks first, then shatters. Below the shatter pressure it takes damage and shows a crack pattern (3.1); past it, it bursts into shards as now. | `blast`, glass shader |
+| Wood | Breaks across the grain into long splinters (a second set of chunk shapes in `fragments.gd`, stretched along one axis). Near a flash it chars (darker, rougher in the shader). Real fire is costly and is left as an option: a few small emitters on charred wood, capped at 8 at once. | `fragments.gd`, piece shader |
+
+### 1.7 Blast loading as game physics
+
+`PieceWorld.blast` today has three rings: destroyed, thrown, glass shattered. Replace them with one pressure:
+
+- `p(d) = P0 * power / (1 + (d / r0)^2)` with `d` the distance from the charge to the nearest point of the piece.
+- Shadowing: pieces behind a solid piece get much less. One ray per candidate from the charge to the piece centre
+  against still pieces, capped at about 150 rays a charge; beyond the cap, assume open.
+- The impulse on a piece is `p * face_area_towards_the_charge`, through its centre of mass with a little spin, and
+  its damage rises by `p / strength`. Over 1 it is destroyed (chunks and dust), over 0.5 it is freed, below that it
+  just keeps the damage, so the next charge or the weight above finishes it.
+- Chunks thrown out (`fragments.smash`) carry their momentum into what they hit through the knock check, so debris
+  from one charge damages and frees pieces further out: secondary impulses with nothing scripted.
+- Charge kinds in the game are defined only by these numbers: `P0`, `r0`, and which material their pressure works
+  best on.
+
+Test: two charges on either side of a column wall: pieces on the far side of the wall get less damage than those in
+the open at the same distance.
+
+### 1.8 Rubble that settles without jitter or growing cost
+
+Settle-and-harden exists (`_settle`, `_harden`, `_wake`). Three additions:
+
+- **Merge still rubble.** Hardened pieces and still chunks in the same 3 m cell are moved into one static body with
+  one shape each (a compound). Hundreds of bodies instead of thousands; what is drawn does not change. A blast or a
+  hard knock nearby splits the cell back into separate bodies before waking the one hit.
+- **Only report contacts while it matters.** A body slower than 1 m/s can't knock anything loose (`IMPACT_K` times
+  the softest `safe_impact` is 1.6 m/s), so it doesn't need contact reports. `_settle` turns reporting on and off
+  every quarter second by speed.
+- **Look at moving bodies less often.** Knocks and chunk settling are checked for half the bodies on even steps and
+  half on odd ones: 30 checks a second is plenty to catch a hard hit.
+
+### 1.9 Keeping the structural check fast
+
+- Only the building that changed is checked (`dirty`), already. Narrow it further to the connected region above and
+  around what was removed: a breadth-first search from the removed pieces' neighbours, upwards and sideways, marks the
+  pieces whose way to the ground may have changed; pass 1 starts from the grounded pieces but only settles marked
+  ones.
+- The heap and arrays are already flat. If one building's check ever goes over about 5 ms, the same code as a small
+  C++ GDExtension would be 20–50 times faster; GDScript is fine at today's 1–3 ms.
+- The sort in pass 2 (`seq.sort_custom` with a lambda) is the slowest part of a run. Sorting once at build time by
+  height and re-sorting only when `best` changes enough would remove most of it.
+
+## 2. Jolt settings and body management
+
+- Keep `velocity_steps` at 10 and `position_steps` at 2: fewer made no measurable difference here and stacks hold
+  better with 10.
+- Contact reports (`body_set_max_contacts_reported`) on fast bodies only (1.8).
+- Continuous collision only for small pieces that are actually fast: switch it on when a piece under 0.25 m moves
+  faster than about 8 m/s and off when it slows, instead of for every small piece for its whole fall.
+- Mass ratios clamped (already 0.25–10 for pieces, 2–40 for sections). Keep chunks within the same range as the
+  pieces they rest on.
+- No restitution (already). Angular damping 0.15 while falling, raised to about 1.0 once a piece is slow, which kills
+  the rocking that keeps rubble awake.
+- Shapes shrunk by 3 mm (already) so pieces that start touching don't push each other apart.
+- `max_physics_steps_per_frame` 4 means a slow frame runs up to four steps in the next one and gets slower still.
+  At 2, a very heavy moment plays in slight slow motion instead of stuttering. Worth trying once the main thread is
+  lighter.
+- Budgets: `AWAKE_BUDGET` 2,200 rigid pieces and `Fragments.MAX_ALIVE` 1,200 chunks. Chunk shapes are convex hulls,
+  dearer than boxes; under 0.15 m a chunk should be dust, not a body.
+
+## 3. Graphics and effects
+
+### 3.1 Damage you can see before a piece fails
+
+The piece shader (`shaders/piece.gdshader`) gets each piece's colour (`COLOR`) and its custom data
+(`INSTANCE_CUSTOM`: original position for the box mapping, and a glow amount for lit windows). The colour's alpha
+is unused: put damage there (0–1).
+
+- Cracks: a crack mask painted with the other textures (`tools/paint_textures.ts`), shown above 0.3 damage, wider
+  and darker as damage rises, with the normal map bent along the cracks.
+- Concrete above 0.7 shows spalled patches with darker aggregate and a hint of rusty bar.
+- Brick shows open mortar joints, stone chipped corners, wood charred (darker, rougher), glass a radial crack
+  pattern from the side the hit came from.
+- Broken faces: chunks get the material's broken-surface variant (no paint layer, rougher, a little darker).
+
+Cost: one texture read and a few instructions per pixel. Safe on mid-range cards.
+
+### 3.2 Dust and smoke that react to the collapse
+
+- A dust cloud where a falling section lands, sized by its mass and speed, from the shared noise textures (no new
+  textures at run time), capped with the blast clouds (`Fx.MAX_CLOUDS`).
+- Clouds pushed outwards and along the street by falling mass (move the volume's centre away from the impact for a
+  second or two), then drifting with a light wind.
+- Dust particles collide with a height field of the rubble (`GPUParticlesCollisionHeightField3D` updated every
+  second near the collapse) instead of the flat ground box, so they roll over the piles.
+
+### 3.3 Sparks, shards and small debris
+
+- Sparks: steel impacts and torn cables (`cables.gd` already arcs and flashes).
+- Glass shards: already particles with collision; add sun glints with a high specular and a short flicker.
+- Small debris below 0.15 m: particles only (`fx.chips`), never bodies.
+
+### 3.4 Debris that looks solid and lit
+
+- Chunks cast shadows (multimesh shadows on) and get ambient occlusion and bounced light (SSAO, SSIL) like the pieces.
+- A sharp contact shadow under each moving chunk would cost a lot; SSAO covers it at no extra cost.
+
+### 3.5 Light and air
+
+- SDFGI (light bouncing round the block) with G: keep cascades at 4 and use the half-resolution option on mid-range
+  cards.
+- Volumetric fog lit by the sun with the dust volumes in it: `volume_size` 160 and `volume_depth` 96 are heavy. On
+  mid-range cards 96 and 64 look almost the same.
+- Blast flashes: grouped, three with shadows at most (done this round).
+- Height fog in the street to soften the far side of the block.
+
+## 4. Performance risks and how to keep them in hand
+
+| Risk | Why it costs | What keeps it in hand |
+|---|---|---|
+| Many lights in one frame | Each shadow-casting omni light draws the scene six times | Grouped flashes, 3 with shadows, 16 at most (done) |
+| Fog volumes | Each one adds to every froxel it covers | 20 at most, removed after 45 s (done) |
+| Contact reports | Collected on the main thread for every body that has them | Only fast bodies (next) |
+| GDScript loops over all moving bodies | Thousands of server calls every step | Half the bodies per step, merged static rubble (next) |
+| Thousands of static rubble bodies | Broadphase size and memory | Merge by cell (next) |
+| Convex chunks | Dearer collisions than boxes | Cap 1,200, dust under 0.15 m |
+| Structural check | Grows with building size | Worker thread (done), narrower region, C++ if over 5 ms |
+| SDFGI and volumetric fog | Big on mid-range cards | G turns them off; lower settings listed above |
+
+## Done so far (rounds 2 and 3)
+
+- 1.1 damage and strain: `StructureSolver.util`, `PieceWorld.damage`, cracks in the piece shader, weaker damaged pieces.
+- 1.3 delayed failure of overloaded pieces (`pending`, `OVER_DELAY`), with dust and grit as they crack.
+- 1.4 sag drawn from strain; falling floor sections joined by folding hinges (`_link_sections`).
+- 1.5 impact load from landing sections (`impact_load`).
+- 1.6 steel plastic hinges (`_yield`), wood splinters, glass that cracks before it shatters.
+- 1.7 shelter from solid pieces (`_sheltered`); charge kinds by reach, throw and best material (`charges.gd`).
+- 1.8 slow rubble clumps, contacts only on fast pieces, fast-list knock checks, cheaper chunks.
+- 3.2 landing clouds that drift, lingering haze; grouped blast flashes; live wiring that sparks while on the grid.
+- Charge panel (Tab): groups, delays, spacing.
+
+## 5. Next steps, each one small and testable
+
+1. Contact reports only on fast bodies; knock and chunk checks on alternate steps. Test: the bench's 95th-percentile
+   frame drops and the destroyed count stays about the same.
+2. Merge still rubble by cell, split on wake. Test: body count after settling (printed by the bench) falls from
+   thousands to hundreds; frame time after settling.
+3. `util` and `damage` arrays out of the solver; cracks in the shader above 0.3. Test: the new structure case, and a
+   render of a damaged column.
+4. Delayed failure for overloaded pieces (1.3). Test: pieces freed per second spread out over time in the bench log.
+5. Sagging slab bays (drawing only), then folding sections with 6DOF joints. Test: the garage bay case.
+6. Pressure-based blast with shadowing and damage (1.7). Test: the wall-shadow case.
+7. Steel plastic hinges. Test: a crane or tower steel member bends and stays in one piece.
+8. Charge placement panel in game: place, group, stagger, set delays and charge kind. Test: a scripted group with
+   delays goes off in order (logged).

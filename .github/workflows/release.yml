@@ -41,18 +41,17 @@ jobs:
           tagName: ${{ github.ref_type == 'tag' && github.ref_name || 'v__VERSION__' }}
           releaseName: Lathe v__VERSION__ (preview)
           releaseBody: |
-            **Lathe v0.9.6 (preview)**
+            **Lathe v0.9.7 (preview)**
 
-            More screens for what Lathe already measures, and a few new read-only checks. Still a preview, and most of it has not run on a real PC yet.
+            The final release of this round: more screens for what Lathe already reads, a few new checks, and groundwork with no screen yet. Still a preview, and most of it has not run on a real PC.
 
-            - **On screen:** a Startup manager on the Optimizations screen (switch a startup program off or on; it takes effect at the next sign-in, and protected entries are locked), a PC speed test on the Benchmarks screen (a synthetic test of raw speed, not frame rates; it uses every core for about a minute and writes one temporary 256 MB file that it deletes), a drive latency view (opt-in, off until you switch it on), a Network quality log on the Wi-Fi radar screen (off until you switch it on), a GPU memory watcher that can say video memory keeps climbing but never which program holds it, and "How Lathe decided" now shows how strong the evidence is for each finding.
-            - **New check:** the screen running below its highest listed refresh rate (information only).
-            - **Under the hood, no screen of their own yet:** a check for which kind of drive a game is on (hard drive or SSD; nothing shows it yet and Lathe never moves files), the alerts list behind Home (real findings only, snooze and dismiss), a per-program crash and hang timeline, a tool that turns a redacted scan into a test file, and open-only shortcuts to six Windows settings pages (buttons still to come).
-            - **Docs:** the guides now cover the screens above and the in-app Help shapes.
-            - **Block City:** a stepped gable roof on the demolition house. It is a test toy, not a benchmark.
-            - **CI:** a push no longer runs every check twice.
+            - **On screen:** "Who woke my PC" (read-only, asks for administrator rights only when you press Check now); an About Lathe section, "What Lathe can read" and "Reset Lathe's settings" in Settings; a Windows support card under full scan results; a Home banner when Windows put back a setting Lathe changed; a notice on Fans and the Games hub when another program may control the same fans or a mod manager is running; edit a game tool, and see when its file is gone; the network quality log on the Wi-Fi screen can now record (off until you switch it on); a Temperature sound screen (off by default, volume capped); and one failing part of a screen no longer blanks the whole window.
+            - **New checks:** Windows low virtual memory events (information for one or two in 30 days, a warning for three or more); the Documents folder kept in OneDrive (information; saves there can be synced or restored from the cloud).
+            - **No screen yet:** a known-issue list matched in the scan data with source and expiry, with five AMD driver entries from AMD's own release notes worded as "reported"; a DNS change that is offered only if it is measurably faster, with a way back; adding a game by hand; a device list by model name (never serial numbers, MAC or IP addresses); backing up and restoring Lathe's own data; a report of how long each scan step took; and a signed known-issue list update. That last one is switched off: no signing key is built in, so only the list that ships with Lathe is used.
+            - **Block City:** traffic lights that cars obey, and a blast sets off charges within 5 metres. It is a test toy, not a benchmark.
+            - **Under the hood:** the release carries a latest.json with each installer's address, size and checksum (unsigned for now), and CI checks more and runs less twice.
 
-            Still a preview: the installer isn't code-signed, so Windows SmartScreen will say "Windows protected your PC" (click **More info**, then **Run anyway**). Benchmarks still can't record frame rates, and most tweaks are advice only. Automatic update install stays off by default. Check the log and use Undo or a restore point if anything looks wrong.
+            Still a preview: the installer isn't code-signed, so Windows SmartScreen will say "Windows protected your PC" (click **More info**, then **Run anyway**). Updates are not signature-checked yet either. Benchmarks still can't record frame rates, and most tweaks are advice only. Automatic update install stays off by default. Check the log and use Undo or a restore point if anything looks wrong.
           releaseDraft: false
           prerelease: true
       # Provenance: GitHub signs a statement that these exact files were built by this workflow from this commit.
