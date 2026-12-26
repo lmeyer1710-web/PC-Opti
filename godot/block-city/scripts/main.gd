@@ -7,7 +7,7 @@ extends Node3D
 ## how far apart its charges go off); B fires; R builds the block again; G turns the settings beyond the web version
 ## (bounced light and volumetric dust) on and off; F1 hides the help.
 ##
-## Screenshots without a window: godot --path godot/block-city -- --capture <folder> [--shot hotel] [--classic]
+## Screenshots without a window: godot --path godot/block-city -- --capture <folder> [--shot hotel|street|close|orbit] [--classic]
 
 
 var world: World
@@ -109,8 +109,12 @@ func place_camera(which: String) -> void:
 	var at := Vector3(H.x + 15, 13.0, H.y + 38)
 	var look := Vector3(H.x - 1, 9.0, H.y)
 	if which == "street":
-		at = Vector3(H.x + 16, 1.7, H.y + 30)
+		at = Vector3(H.x + 10, 1.7, H.y + 23)
 		look = Vector3(H.x, 6, H.y)
+	elif which == "close":
+		# Near the foot of the hotel's front, for the cracks, the sparks and the dust at street level.
+		at = Vector3(H.x + 8, 2.2, H.y + 14)
+		look = Vector3(H.x + 1, 3.5, H.y + 4)
 	elif which == "orbit":
 		var yw := atan2(14.0, 30.0)
 		at = Vector3(H.x + sin(yw) * cos(0.3) * 48, 8 + sin(0.3) * 48, H.y + cos(yw) * cos(0.3) * 48)
