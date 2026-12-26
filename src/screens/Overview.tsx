@@ -3,14 +3,17 @@ import { notifications } from "@mantine/notifications"
 import { useEffect, useState } from "react"
 import { Anchor, Button, Collapse, DataList, Group, Stack, Text, Title } from "@mantine/core"
 import { useDisclosure } from "@mantine/hooks"
+import { AlertsList } from "@/components/AlertsList"
 import { GamesStrip } from "@/components/GamesStrip"
 import { Metric } from "@/components/Metric"
+import { PowerDraw } from "@/components/PowerDraw"
 import { ReapplyBanner } from "@/components/ReapplyBanner"
 import { NeedsLook } from "@/components/NeedsLook"
 import { Reveal } from "@/components/Reveal"
 import { PageHeader } from "@/components/PageHeader"
 import { TrendChart } from "@/components/TrendChart"
-import { api, type Game, type HealthFinding, type LogEntry, type SystemInfo, type SystemScore, type UpdateStatus } from "@/lib/api"
+import { api, isTauri, type Game, type HealthFinding, type LogEntry, type SystemInfo, type SystemScore, type UpdateStatus } from "@/lib/api"
+import type { AlertsView } from "@/lib/alerts"
 import type { ResetTweak } from "@/lib/history"
 import { homeStatus, needsLook, recentGames } from "@/lib/home"
 import { kindLabel, shortTarget } from "@/components/ChangeList"
@@ -28,18 +31,21 @@ export function Overview() {
   const [healthFailed, setHealthFailed] = useState(false)
   const [update, setUpdate] = useState<UpdateStatus | null>(null)
   const [games, setGames] = useState<Game[]>([])
+  const [alerts, setAlerts] = useState<AlertsView | null>(null)
   const [reset, setReset] = useState<ResetTweak[]>([])
   const [tweakNames, setTweakNames] = useState<Record<string, string>>({})
   const [busy, setBusy] = useState(false)
   const [breakdown, { toggle: toggleBreakdown }] = useDisclosure(false)
   const [sensors, { toggle: toggleSensors }] = useDisclosure(false)
   const [graph, { toggle: toggleGraph }] = useDisclosure(false)
+  const [power, { toggle: togglePower }] = useDisclosure(false)
 
   useEffect(() => {
     const fail = (e: unknown) => notifications.show({ color: "red", title: "Couldn't read your system", message: String(e) })
     api.getSystemInfo().then(setSys).catch(fail)
     api.getScore().then(setScore).catch(() => undefined)
     api.getHealth().then(setFindings).catch(() => setHealthFailed(true))
+    api.getAlerts().then((v) => setAlerts(v && Array.isArray(v.alerts) && Array.isArray(v.history) ? v : null)).catch(() => undefined)
     api.getUpdateStatus().then(setUpdate).catch(() => undefined)
     api.getGames().then((g) => setGames(recentGames(g))).catch(() => undefined)
     api.getResetTweaks().then(setReset).catch(() => undefined)
@@ -61,7 +67,14 @@ export function Overview() {
 
   return (
     <Stack gap="xl" maw={1100}>
-      <PageHeader title="Home" context={sys && `${sys.cpu} · ${sys.gpu} · ${sys.windows}`} />
+      <PageHeader
+        title="Home"
+        context={sys && `${sys.cpu} · ${sys.gpu} · ${sys.windows}`}
+        actions={<>
+          <Button variant="default" onClick={() => go("health")}>Run health check</Button>
+          <Button variant="default" onClick={restorePoint} loading={busy}>Create restore point</Button>
+        </>}
+      />
 
       <Reveal><Stack gap="sm">
         <Group gap="xl" align="flex-end">
@@ -92,14 +105,31 @@ export function Overview() {
 
       <ReapplyBanner items={reset} names={tweakNames} onReview={() => go("restore")} />
 
+      {alerts && (
+        <Reveal index={2}>
+          <AlertsList
+            view={alerts}
+            sample={!isTauri()}
+            onDismiss={(key) => api.dismissAlert(key).then(setAlerts).catch((e) => notifications.show({ color: "red", title: "Could not dismiss that alert", message: String(e) }))}
+            onSnooze={(key, hours) => api.snoozeAlert(key, hours).then(setAlerts).catch((e) => notifications.show({ color: "red", title: "Could not snooze that alert", message: String(e) }))}
+          />
+        </Reveal>
+      )}
+
       {(findings || healthFailed) && (
-        <Reveal index={2}><Stack gap="sm">
+        <Reveal index={4}><Stack gap="sm">
           <Title order={2}>Needs a look</Title>
           <NeedsLook items={items} unchecked={findings === null} onOpen={(i) => go(i.screen, i.focus)} onAll={() => go("health")} />
         </Stack></Reveal>
       )}
 
-      <Reveal index={4}><Stack gap="md">
+      {games.length > 0 && (
+        <Reveal index={6}><Stack gap="sm">
+          <Title order={2}>Your games</Title>
+          <GamesStrip games={games} onOpen={() => go("profiles")} />
+        </Stack></Reveal>
+      )}
+      <Reveal index={8}><Stack gap="md">
         <Title order={2}>Right now</Title>
         <Group gap={56}>
           <Metric value={now.cpuTemp == null ? null : toUnit(now.cpuTemp, unit)} decimals={0} unit={unitLabel(unit)} label="CPU temperature" />
@@ -117,6 +147,8 @@ export function Overview() {
             yDomain={[toUnit(30, unit), toUnit(90, unit)]}
           />
         )}
+        <Anchor size="sm" component="button" onClick={togglePower} w="fit-content">{power ? "Hide power draw" : "Power draw (parts only)"}</Anchor>
+        {power && <PowerDraw samples={history} />}
         <Anchor size="sm" component="button" onClick={toggleSensors} w="fit-content">{sensors ? "Hide sensors" : "Clocks, memory and driver versions"}</Anchor>
         <Collapse expanded={sensors}>
           <DataList withDivider labelWidth={160} maw={420}>
@@ -130,16 +162,8 @@ export function Overview() {
         </Collapse>
       </Stack></Reveal>
 
-      <Reveal index={6}><Stack gap="sm">
-        <Title order={2}>Quick actions</Title>
-        <Group gap="sm">
-          <Button variant="default" onClick={() => go("health")}>Run health check</Button>
-          <Button variant="default" onClick={restorePoint} loading={busy}>Create restore point</Button>
-        </Group>
-      </Stack></Reveal>
-
       {recent.length > 0 && (
-        <Reveal index={8}><Stack gap="md">
+        <Reveal index={10}><Stack gap="md">
           <Group justify="space-between">
             <Title order={2}>Recent changes</Title>
             <Anchor size="sm" component="button" onClick={() => go("restore")}>All changes and restore points</Anchor>
@@ -158,12 +182,6 @@ export function Overview() {
         </Stack></Reveal>
       )}
 
-      {games.length > 0 && (
-        <Reveal index={10}><Stack gap="sm">
-          <Title order={2}>Your games</Title>
-          <GamesStrip games={games} onOpen={() => go("profiles")} />
-        </Stack></Reveal>
-      )}
     </Stack>
   )
 }

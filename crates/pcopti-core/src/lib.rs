@@ -4,6 +4,7 @@
 //! Nothing here touches Windows. The registry is reached through the [`Registry`]
 //! trait; the app implements it with the real registry and the tests with memory.
 
+pub mod data_backup;
 pub mod dns;
 pub mod alerts;
 pub mod bench;
@@ -52,7 +53,9 @@ pub mod tray;
 pub mod tweak_history;
 pub mod tweaks;
 pub mod updates;
+pub mod usb_map;
 pub mod wake;
+pub mod crash_note;
 pub mod vram;
 pub mod upscaler_view;
 pub mod upscalers;

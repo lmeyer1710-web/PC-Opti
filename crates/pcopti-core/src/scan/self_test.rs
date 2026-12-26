@@ -10,6 +10,9 @@ use serde::Serialize;
 
 /// Longest note kept, in characters.
 const MAX_NOTE: usize = 160;
+/// The collector's own limits, in milliseconds. A test keeps these equal to the defaults in `collect.ps1`.
+pub const COLLECTOR_LIMIT_MS: u64 = 45_000;
+pub const TOTAL_BUDGET_MS: u64 = 150_000;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -23,6 +26,10 @@ pub struct SelfTestStep {
     /// Facts this step should write, and how many of them came back read.
     pub facts_expected: usize,
     pub facts_read: usize,
+    /// Its share of the time all steps took together, in whole percent.
+    pub share_percent: u32,
+    /// It used at least four fifths of its own limit, so a slower PC would see it time out.
+    pub near_limit: bool,
     /// Cleaned and shortened; names and addresses removed.
     pub note: Option<String>,
 }
@@ -32,6 +39,11 @@ pub struct SelfTestStep {
 pub struct SelfTest {
     pub steps: Vec<SelfTestStep>,
     pub total_ms: u64,
+    /// The time the whole scan may take, and how much of it the steps used, in whole percent.
+    pub budget_ms: u64,
+    pub used_percent: u32,
+    /// The step that took longest, with its time.
+    pub slowest: Option<(String, u64)>,
     pub worked: usize,
     pub not_measured: usize,
     pub errors: usize,
@@ -62,19 +74,27 @@ pub fn summarize(file: &FactFile, private: &[String]) -> SelfTest {
             "error" => "error",
             _ => "not measured",
         };
-        steps.push(SelfTestStep { id: redact_text(&c.id, private), result, state, ms: c.ms, facts_expected: owned.len(), facts_read: read, note: c.note.as_deref().and_then(|n| clean_note(n, private)) });
+        steps.push(SelfTestStep { id: redact_text(&c.id, private), result, state, ms: c.ms, facts_expected: owned.len(), facts_read: read, share_percent: 0, near_limit: c.ms * 5 >= COLLECTOR_LIMIT_MS * 4, note: c.note.as_deref().and_then(|n| clean_note(n, private)) });
     }
-    let total_ms = steps.iter().map(|s| s.ms).sum();
+    let total_ms: u64 = steps.iter().map(|s| s.ms).sum();
+    for s in steps.iter_mut() {
+        s.share_percent = if total_ms == 0 { 0 } else { (s.ms * 100 / total_ms) as u32 };
+    }
+    let slowest = steps.iter().max_by_key(|s| s.ms).filter(|s| s.ms > 0).map(|s| (s.id.clone(), s.ms));
+    let used_percent = (total_ms * 100 / TOTAL_BUDGET_MS) as u32;
     let count = |r: &str| steps.iter().filter(|s| s.result == r).count();
     let (worked, not_measured, errors) = (count("worked"), count("not measured"), count("error"));
-    let mut text = format!("Lathe collector self-test: {worked} worked, {not_measured} not measured, {errors} with an error, {total_ms} ms in total.\n");
+    let mut text = format!("Lathe collector self-test: {worked} worked, {not_measured} not measured, {errors} with an error, {total_ms} ms in total ({used_percent}% of the {} s the scan may take).\n", TOTAL_BUDGET_MS / 1000);
+    if let Some((id, ms)) = &slowest {
+        text.push_str(&format!("Slowest step: {id}, {ms} ms.\n"));
+    }
     if steps.is_empty() {
         text.push_str("The scan wrote no step status, so nothing can be said about the steps.\n");
     }
     for s in &steps {
-        text.push_str(&format!("- {}: {} ({} ms, {} of {} facts read){}\n", s.id, s.result, s.ms, s.facts_read, s.facts_expected, s.note.as_deref().map(|n| format!(" - {n}")).unwrap_or_default()));
+        text.push_str(&format!("- {}: {} ({} ms, {}% of the time{}, {} of {} facts read){}\n", s.id, s.result, s.ms, s.share_percent, if s.near_limit { ", close to its limit" } else { "" }, s.facts_read, s.facts_expected, s.note.as_deref().map(|n| format!(" - {n}")).unwrap_or_default()));
     }
-    SelfTest { steps, total_ms, worked, not_measured, errors, text }
+    SelfTest { steps, total_ms, budget_ms: TOTAL_BUDGET_MS, used_percent, slowest, worked, not_measured, errors, text }
 }
 
 #[cfg(test)]
@@ -117,7 +137,7 @@ mod tests {
             assert!(!all.to_lowercase().contains(&gone.to_lowercase()), "{gone} survived: {all}");
         }
         assert!(t.steps.iter().all(|s| s.note.as_deref().map_or(true, |n| n.chars().count() <= 160 && !n.contains('\n'))));
-        assert!(t.text.lines().count() == 1 + t.steps.len());
+        assert!(t.text.lines().count() == 2 + t.steps.len(), "a summary line, the slowest step, and one line per step");
     }
 
     #[test]
@@ -127,5 +147,28 @@ mod tests {
         let t = summarize(&f, &[]);
         assert_eq!((t.worked, t.steps.len()), (0, 0));
         assert!(t.text.contains("no step status"));
+    }
+
+    #[test]
+    fn the_budget_report_shows_each_steps_share_the_slowest_step_and_how_close_it_ran_to_its_limit() {
+        let t = summarize(&file(), &[]);
+        let by = |id: &str| t.steps.iter().find(|s| s.id == id).unwrap();
+        assert_eq!(t.slowest, Some(("crash.events".to_string(), 45_000)));
+        assert_eq!(t.used_percent, 31);
+        assert_eq!(by("crash.events").share_percent, 96);
+        assert!(by("crash.events").near_limit && !by("system").near_limit);
+        assert!(t.steps.iter().map(|s| s.share_percent).sum::<u32>() <= 100);
+        assert!(t.text.contains("Slowest step: crash.events, 45000 ms") && t.text.contains("close to its limit"));
+        let mut f = file();
+        f.collectors.iter_mut().for_each(|c| c.ms = 0);
+        let z = summarize(&f, &[]);
+        assert!(z.slowest.is_none() && z.used_percent == 0 && z.steps.iter().all(|s| s.share_percent == 0));
+    }
+
+    #[test]
+    fn the_limits_here_are_the_ones_the_collector_script_uses() {
+        let script = include_str!("../../../pcopti-win/assets/collect.ps1");
+        assert!(script.contains(&format!("[int]$CollectorTimeoutSeconds = {}", COLLECTOR_LIMIT_MS / 1000)));
+        assert!(script.contains(&format!("[int]$TotalBudgetSeconds = {}", TOTAL_BUDGET_MS / 1000)));
     }
 }
