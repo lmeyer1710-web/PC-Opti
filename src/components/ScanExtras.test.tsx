@@ -16,9 +16,18 @@ describe("ScanExtras", () => {
   it("lists the reliability days and shows the parts of the PC", async () => {
     render(<ScanExtras />)
     fireEvent.click(await screen.findByRole("button", { name: "Windows reliability history" }))
-    expect(screen.getByText("Day")).toBeTruthy()
+    expect(screen.getAllByText("Day").length).toBeGreaterThan(0)
     expect(await screen.findByText("Parts of this PC")).toBeTruthy()
     expect(screen.getByText("NVIDIA GeForce RTX 4070")).toBeTruthy()
+  })
+  it("lists errors that keep coming back with Microsoft's note and the crash timeline by day", async () => {
+    render(<ScanExtras />)
+    fireEvent.click(await screen.findByRole("button", { name: /Errors that keep coming back \(2\)/ }))
+    expect(screen.getByText(/can be ignored/)).toBeTruthy()
+    expect(screen.getByText("2 other errors were seen only a few times and left out.")).toBeTruthy()
+    fireEvent.click(await screen.findByRole("button", { name: /Crashes and hangs by day \(2\)/ }))
+    expect(screen.getByText("game.exe (game)")).toBeTruthy()
+    expect(screen.getByText(/says nothing about why/)).toBeTruthy()
   })
   it("says what each signature state means in plain words", () => {
     const e = { name: "A", program: "a.exe", from: "HKCU Run", publisher: null }

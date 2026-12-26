@@ -1183,7 +1183,7 @@ export const api = {
   },
   /** Crashes and hangs per program per day for the last scan. Desktop only: the browser has no scan, so it is empty. */
   async getCrashTimeline(): Promise<ProblemDay[]> {
-    return isTauri() ? call<ProblemDay[]>("scan_crash_timeline") : []
+    return isTauri() ? call<ProblemDay[]>("scan_crash_timeline") : sampleProblemDays.map((d) => ({ ...d }))
   },
 
   /** The warning to show before Lathe touches fans or game files because another program controls the same thing, or null. Read-only. Null in the browser: there is no PC to ask. */
