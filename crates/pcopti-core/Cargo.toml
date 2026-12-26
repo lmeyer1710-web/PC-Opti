@@ -1,6 +1,6 @@
 [package]
 name = "pcopti-core"
-version = "0.9.7"
+version = "0.9.8"
 edition = "2021"
 description = "PC-Opti core logic: tweak definitions, change journal and revert. No Windows or Tauri dependency, so it is tested everywhere."
 
