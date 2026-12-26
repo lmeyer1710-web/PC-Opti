@@ -23,7 +23,6 @@ var burning: Array = []          # [piece, seconds left, OmniLight3D or null]
 const MAX_BURNING := 10
 const BURN_LIGHTS := 3
 var busy := 0.0                  # seconds left in which the rubble may still be changing shape
-var _height_wait := 0.0
 
 ## Charges set off together within this distance (m) share one flash and one dust cloud: a hundred charges round a
 ## building read as one blast, and a hundred lights and fog volumes made in the same frame would stall it.
@@ -64,8 +63,8 @@ func setup(w: World) -> void:
 	col.size = Vector3(600, 10, 600)
 	col.position = Vector3(0, -5, 0)
 	add_child(col)
-	# The shape of the rubble from above, for the dust and chips to land on: drawn again about once a second while
-	# things are breaking, never while the block stands still.
+	# The shape of the rubble from above, for the dust and chips to land on: drawn again every frame while things
+	# are breaking, never while the block stands still.
 	height = GPUParticlesCollisionHeightField3D.new()
 	height.size = Vector3(150, 50, 150)
 	height.position = Vector3(0, 24, 0)
@@ -435,13 +434,15 @@ func _cloud(at: Vector3, count := 1, push := Vector3.ZERO) -> void:
 func _process(dt: float) -> void:
 	if not burning.is_empty():
 		_burn(dt)
+	# While things are breaking the height field is drawn again every frame (one small depth view from above); once
+	# the rubble has been still for a while it keeps the last one. (Nudging it doesn't redraw it: Godot only does
+	# that when it moves by more than a texel.)
 	if busy > 0.0:
 		busy -= dt
-		_height_wait -= dt
-		if _height_wait <= 0.0:
-			_height_wait = 1.0
-			# Moving it a hair makes Godot draw the height field again.
-			height.position.x = 0.001 if height.position.x == 0.0 else 0.0
+		if height.update_mode != GPUParticlesCollisionHeightField3D.UPDATE_MODE_ALWAYS:
+			height.update_mode = GPUParticlesCollisionHeightField3D.UPDATE_MODE_ALWAYS
+	elif height.update_mode != GPUParticlesCollisionHeightField3D.UPDATE_MODE_WHEN_MOVED:
+		height.update_mode = GPUParticlesCollisionHeightField3D.UPDATE_MODE_WHEN_MOVED
 	for f in flashes.duplicate():
 		f[1] += dt
 		var l: OmniLight3D = f[0]
