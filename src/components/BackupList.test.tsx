@@ -19,4 +19,13 @@ describe("BackupList", () => {
     render(<Empty />)
     expect(screen.getByText(/Nothing replaced yet/)).toBeTruthy()
   })
+  it("says a swap was undone, and offers Apply again instead of Restore, never applying by itself", () => {
+    const onReapply = vi.fn()
+    render(<Default onReapply={onReapply} />)
+    expect(screen.getByText(/The swap was undone/)).toBeTruthy()
+    expect(screen.getByText(/original file is back/)).toBeTruthy()
+    expect(onReapply).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole("button", { name: "Apply again" }))
+    expect(onReapply).toHaveBeenCalledWith(expect.objectContaining({ id: "b3", gameId: "cp2077" }))
+  })
 })

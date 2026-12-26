@@ -89,7 +89,7 @@ pub struct Folder {
 #[serde(rename_all = "camelCase")]
 pub struct Backup {
     dir_name: String,
-    taken_at: String,
+    pub(crate) taken_at: String,
     /// "manual" or "before-restore".
     kind: String,
     files: usize,
@@ -104,13 +104,13 @@ fn backup_of(dir_name: String, n: &Note) -> Backup {
 #[serde(rename_all = "camelCase")]
 pub struct GameSaves {
     /// The list has been downloaded.
-    list_downloaded: bool,
+    pub(crate) list_downloaded: bool,
     /// The game is in the list.
-    known: bool,
-    folders: Vec<Folder>,
-    backups: Vec<Backup>,
+    pub(crate) known: bool,
+    pub(crate) folders: Vec<Folder>,
+    pub(crate) backups: Vec<Backup>,
     /// The game's program is running now, so a backup or restore would be refused.
-    running: bool,
+    pub(crate) running: bool,
 }
 
 /// Whether the game may be running. When the list of programs cannot be read this says yes, the same as the

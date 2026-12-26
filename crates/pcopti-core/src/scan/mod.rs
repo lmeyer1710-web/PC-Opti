@@ -21,6 +21,7 @@ mod known_report;
 pub mod known_download;
 pub mod known_issues;
 mod rules;
+mod first_scan;
 mod evidence;
 mod fixture_report;
 mod severity;
@@ -35,6 +36,7 @@ pub mod win_support;
 #[cfg(test)]
 mod wording;
 
+pub use first_scan::{first_scan_plan, PlanItem};
 pub use evidence::tier_of as evidence_tier;
 pub use fact::{parse_time, Fact, FactFile, FactState, Facts, Privacy, Record, Time};
 pub use ai_input::{build_input, fmt_time, AiInput, Catalog, CatalogItem};

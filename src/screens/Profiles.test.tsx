@@ -7,7 +7,7 @@ describe("Games", () => {
   it("is one page per game with Launch as the primary button, and its crash and upgrades", async () => {
     render(<Profiles />)
     expect(await screen.findByRole("button", { name: "Launch with its profile" })).toBeTruthy()
-    expect(await screen.findByText("Last crash")).toBeTruthy()
+    expect(await screen.findByRole("heading", { name: "Last crash" })).toBeTruthy()
     expect(await screen.findByText("DLSS 3.5.10")).toBeTruthy()
     expect(screen.getByText("Upgrades")).toBeTruthy()
   })

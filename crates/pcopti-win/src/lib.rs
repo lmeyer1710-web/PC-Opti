@@ -52,6 +52,12 @@ pub fn now_local() -> String {
     chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string()
 }
 
+/// Seconds since 1970 to "YYYY-MM-DD HH:MM:SS" local time; the reverse of `local_to_epoch`.
+pub fn epoch_to_local(at: i64) -> String {
+    use chrono::TimeZone;
+    chrono::Local.timestamp_opt(at, 0).single().map(|d| d.format("%Y-%m-%d %H:%M:%S").to_string()).unwrap_or_default()
+}
+
 /// "YYYY-MM-DD HH:MM:SS" local time to seconds since 1970, or None for text that is not that layout.
 pub fn local_to_epoch(s: &str) -> Option<i64> {
     use chrono::TimeZone;

@@ -1,24 +1,34 @@
-import { Badge, Button, Stack, Text } from "@mantine/core"
+import { Badge, Button, Group, Stack } from "@mantine/core"
 import { stressStore } from "../state"
+import { DemolitionPanel } from "./DemolitionPanel"
+import { GameToolbar } from "./GameToolbar"
 import { LoadControl } from "./LoadControl"
 import { StatsPanel } from "./StatsPanel"
+import { StatusOverlay } from "./StatusOverlay"
 import { useStress } from "./useStress"
 
 /** The overlay on the game. Each corner is its own box, so the rest of the window stays free for the mouse.
- *  `onStop` ends the test; by default it closes this window, which Lathe opened. */
-export function Hud({ onStop = () => window.close() }: { onStop?: () => void }) {
+ *  `onStop` ends the test; by default it asks the game, which closes this window that Lathe opened. */
+export function Hud({ onStop = () => stressStore.controls.stop() }: { onStop?: () => void }) {
   const s = useStress()
+  if (s.error) return <StatusOverlay loading={false} error={s.error} onStop={onStop} />
   return (
     <>
-      <Stack gap={4} pos="fixed" top={16} left={16}>
+      <Stack gap={6} pos="fixed" top={12} left={12}>
         <StatsPanel s={s} />
-        <Text size="xs" c="dimmed" maw={250}>WASD to move or drive, F for a car, Q and E to turn the camera.</Text>
+        {s.game === "demolition" && s.demo && <DemolitionPanel d={s.demo} />}
       </Stack>
-      <Stack gap="xs" align="flex-end" pos="fixed" top={16} right={16}>
+      <Stack gap={6} align="flex-end" pos="fixed" top={12} right={12}>
+        <Group gap="xs">
+          <Badge variant="light" size="lg">Stress test running</Badge>
+          <Button onClick={onStop}>Stop test</Button>
+        </Group>
         <LoadControl level={s.level} auto={s.auto} onLevel={(n) => stressStore.controls.setLevel(n)} onAuto={(b) => stressStore.controls.setAuto(b)} />
-        <Button onClick={onStop}>Stop test</Button>
       </Stack>
-      <Badge color="yellow" variant="light" size="lg" pos="fixed" bottom={16} left="calc(50% - 90px)">Stress test running</Badge>
+      <Stack pos="fixed" bottom={12} left={12}>
+        <GameToolbar s={s} />
+      </Stack>
+      <StatusOverlay loading={s.loading} error={null} onStop={onStop} />
     </>
   )
 }

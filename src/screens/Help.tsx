@@ -1,6 +1,7 @@
 import { useMemo, useState, type ReactNode } from "react"
 import { Anchor, Group, List, Stack, Text, TextInput, Title } from "@mantine/core"
 import { focusParam, go } from "@/lib/nav"
+import { AppLogViewer } from "@/components/AppLogViewer"
 import { SavedReportViewer } from "@/components/SavedReportViewer"
 import { guideById, guides, search, type Block } from "@/lib/help"
 
@@ -37,6 +38,7 @@ function Blocks({ blocks, open }: { blocks: Block[]; open: (id: string) => void 
         : <List key={i} size="sm" spacing={4}>{b.items.map((it, j) => <List.Item key={j}>{inline(it, open)}</List.Item>)}</List>,
       )}
       <SavedReportViewer />
+      <AppLogViewer />
     </Stack>
   )
 }
@@ -77,6 +79,7 @@ export function HelpScreen() {
         </List>
       )}
       <SavedReportViewer />
+      <AppLogViewer />
     </Stack>
   )
 }

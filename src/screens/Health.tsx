@@ -12,7 +12,7 @@ import { PageHeader } from "@/components/PageHeader"
 import { SeverityBadge } from "@/components/Severity"
 import type { CrashGroup } from "@/lib/crashes"
 import { hasStartedScan, markScanStarted } from "@/lib/firstScan"
-import { api, isTauri, type HealthFinding, type Severity } from "@/lib/api"
+import { api, isTauri, type FirstScanItem, type HealthFinding, type Severity } from "@/lib/api"
 import { ClaudePreview } from "@/components/ClaudePreview"
 import { ReportDialog } from "@/components/ReportDialog"
 import { FirstScanGuide } from "@/components/FirstScanGuide"
@@ -40,6 +40,8 @@ export function Health() {
   useEffect(() => { api.getScanLevel().then(setLevel, () => setLevel("ask")) }, [])
   // Crash groups come from the same scan; if they cannot be read the section just stays out.
   useEffect(() => { if (mode === "results") api.getCrashGroups().then(setCrashes, () => setCrashes([])) }, [mode])
+  const [plan, setPlan] = useState<FirstScanItem[]>([])
+  useEffect(() => { api.getFirstScanPlan().then(setPlan, () => setPlan([])) }, [])
   const [report, setReport] = useState<ScanReport | null>(null)
   const [scan, setScan] = useState<{ steps: string[]; current: number; waiting?: string } | null>(null)
   const [preview, setPreview] = useState<{ text: string; answer: (send: boolean) => void } | null>(null)
@@ -118,7 +120,7 @@ export function Health() {
           <>
             <PageHeader title="Health check" context={mode === "scanning" ? (scan && scan.steps[scan.current] === "Safe fixes" ? "Applying safe fixes. Each one is logged." : "Scanning. You can keep using your PC.") : "A full scan looks for what's behind crashes, Wi-Fi drops and wrong settings."} actions={<Button variant="default" onClick={() => (mode === "scanning" ? cancelScan() : setMode("quick"))}>{mode === "scanning" ? "Cancel" : "Back to quick check"}</Button>} />
             {mode === "options" && level !== null && !guideSkipped && !hasStartedScan() && (
-              <FirstScanGuide onStart={() => startScan({ symptoms: [], since: "Not sure", note: "", deep: false, ai: false, level })} onOptions={() => setGuideSkipped(true)} />
+              <FirstScanGuide plan={plan} onStart={() => startScan({ symptoms: [], since: "Not sure", note: "", deep: false, ai: false, level })} onOptions={() => setGuideSkipped(true)} />
             )}
             {mode === "options" && keySaved !== null && level !== null && (guideSkipped || hasStartedScan()) && <ScanOptions key={String(keySaved)} level={level} onLevelChange={changeLevel} onStart={startScan} claudeAvailable={keySaved} />}
             {mode === "scanning" && scan && <ScanProgress steps={scan.steps} current={scan.current} waiting={scan.waiting} onCancel={cancelScan} />}
