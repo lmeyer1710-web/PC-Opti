@@ -385,6 +385,18 @@ fn disk_health(f: &Facts) -> Option<Finding> {
     if ev.is_empty() { None } else { finding("disk.health", ev) }
 }
 
+/// Memory runs at least a tenth slower than the speed its modules report. Information only: the modules'
+/// "reported" speed may be the standard one, and a faster profile (XMP, EXPO) is the maker's and the person's
+/// call. Needs both readings; a blank is never treated as 0.
+fn ram_below_rated(f: &Facts) -> Option<Finding> {
+    let (cfg, rated) = ("ram.configured_mts", "ram.rated_mts");
+    let (c, r) = (f.number(cfg)?, f.number(rated)?);
+    if !(c > 0 && r > 0 && c * 10 <= r * 9 && f.fresh(cfg, FRESH) && f.fresh(rated, FRESH)) {
+        return None;
+    }
+    finding("ram.speed-below-rated", vec![cfg.to_string(), rated.to_string()])
+}
+
 /// Resource-Exhaustion-Detector event 2004: "Windows successfully diagnosed a low virtual memory condition" (Microsoft
 /// Learn, Event ID 2004 - Resource Exhaustion Detector). One in 30 days is information; three or more is worth a look.
 /// It never says which program used the memory and never says the page file is the cause: it points at the page-file
