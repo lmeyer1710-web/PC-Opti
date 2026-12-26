@@ -2,6 +2,7 @@
 // returns realistic mock data; the Tauri build will route the same calls to Rust
 // commands (registry, services, power plans, NVAPI) later.
 
+import { sampleHistory, type TweakChange } from "@/lib/tweakHistory"
 import { sampleSelfCheck, type SelfCheckRow } from "@/lib/selfCheck"
 import type { NetStatus, NetSummary } from "@/lib/netLog"
 import { sampleFastStartup, samplePageFile, sampleRestoreCheck, sampleVram, type FastStartupView, type PageFileView, type RestoreCheckView, type VramView } from "@/lib/pcFacts"
@@ -12,13 +13,15 @@ import { sampleReset, sampleScans, sampleSinceFine, sampleTimeline, type ResetTw
 import { getAutoFixLevel, sampleReport, setAutoFixLevel, stepNames, type AutoFixLevel, type IgnoredFinding, type ReappearedFinding, type ScanFinding, type ScanOptions, type ScanReport, type Scenario } from "@/lib/scan"
 import { sampleBackups, sampleUpgrades, type GameUpgrade, type UpgradeBackup } from "@/lib/upgrades"
 import { scenarioParam } from "@/lib/nav"
+import type { AlertsView } from "@/lib/alerts"
 import type { SupportCard } from "@/lib/support"
 import { sampleStartup, type StartupItem, type StartupList } from "@/lib/startup"
 import { sampleDriveLatency, sampleDriveStatus, type DriveLatencyStatus, type DriveLatencyView } from "@/lib/driveLatency"
 import { SPEED_LABEL, sampleSpeed, type SavedSpeed, type SpeedProgress } from "@/lib/pcSpeed"
 import type { PendingRestart } from "@/lib/restart"
-import { getTempUnit, saveRefreshMs, savedRefreshMs, setTempUnit } from "./units"
-import { sampleGameSaves, sampleSaveStatus, sampleTools, type GameSaves, type GameTool, type SaveBackup, type SaveListStatus } from "@/lib/gameExtras"
+import { sampleDiskReport, sampleGameSaves, sampleSaveStatus, sampleTools, type DiskReport, type GameSaves, type GameTool, type SaveBackup, type SaveListStatus } from "@/lib/gameExtras"
+import { setMotionSetting } from "@/lib/motion"
+import { getTempUnit, resetDisplayDefaults, saveRefreshMs, savedRefreshMs, setTempUnit } from "./units"
 
 export { toAppError } from "@/lib/appError"
 export type { AppError, ErrorCode } from "@/lib/appError"
@@ -71,6 +74,8 @@ export interface Telemetry {
   gpuLoad: number | null
   gpuClock: number | null
   ramUsedGb: number | null
+  /** What the graphics card is drawing, from the card itself. Not the whole PC, and not the processor. */
+  gpuPowerW?: number | null
 }
 
 /** What Lathe itself uses: its own process plus the web view processes it started. */
@@ -521,7 +526,7 @@ const health: HealthFinding[] = [
   { id: "chipset", area: "CPU", check: "AMD chipset driver", severity: "ok", detail: "7.06.02.123 installed.", fix: "" },
   { id: "pbo", area: "CPU", check: "Curve Optimizer", severity: "info", detail: "A small negative offset usually runs 5-8 °C cooler at the same speed.", fix: "BIOS > PBO > Curve Optimizer > All cores > Negative 15, then test stability.", fixKind: "bios" },
   { id: "hdd", area: "Storage", check: "Game library drive", severity: "warn", detail: "Your Steam library is on a hard drive. Expect long loads and stutter.", fix: "Move your most-played games to the NVMe drive C:.", fixKind: "manual" },
-  { id: "vbs", area: "Windows", check: "Memory Integrity", severity: "info", detail: "Memory Integrity (core isolation) is on. It blocks malicious drivers; in tests it cost games about 5% FPS on average, more in some titles.", fix: "Your call: Windows Security > Device security > Core isolation details > Memory integrity off, then restart. Benchmark before and after.", fixKind: "manual" },
+  { id: "vbs", area: "Windows", check: "Memory Integrity", severity: "info", detail: "Memory Integrity (core isolation) is on. It stops malicious or faulty drivers from loading, which is a security protection. It can cost some game speed. One March 2023 test by Tom's Hardware, on one system, saw about 5% lower at 1080p, about 2% at 4K ultra and about 10% on average in Microsoft Flight Simulator, with little change in many games. Your PC may differ.", fix: "Lathe leaves this alone. It trades some speed for protection, and the numbers are one test, not a promise for your PC." },
   { id: "space", area: "Storage", check: "Free space C:", severity: "ok", detail: "412 GB free (41%).", fix: "" },
   { id: "startup", area: "Windows", check: "Startup programs", severity: "warn", detail: "14 programs start with Windows; 6 don't need to.", fix: "Disable the 6 that don't need to run at sign-in.", fixKind: "auto",
     changes: [
@@ -588,7 +593,7 @@ export function onActivity(cb: (a: Activity | null) => void): () => void {
 
 // ---------------------------------------------------------------- telemetry
 
-let last = { t: Date.now(), cpuTemp: 62, cpuLoad: 38, cpuClock: 4950, gpuTemp: 58, gpuLoad: 71, gpuClock: 1905, ramUsedGb: 14.2 }
+let last = { t: Date.now(), cpuTemp: 62, cpuLoad: 38, cpuClock: 4950, gpuTemp: 58, gpuLoad: 71, gpuClock: 1905, ramUsedGb: 14.2, gpuPowerW: 210 }
 const walk = (v: number, step: number, lo: number, hi: number) => clamp(v + (Math.random() - 0.5) * step, lo, hi)
 
 function nextSample(): Telemetry & { [K in keyof Telemetry]: number } {
@@ -603,6 +608,7 @@ function nextSample(): Telemetry & { [K in keyof Telemetry]: number } {
     cpuClock: Math.round(clamp(4400 + cpuLoad * 6 + (Math.random() - 0.5) * 80, 3800, 5050)),
     gpuClock: Math.round(clamp(1650 + gpuLoad * 2.8 + (Math.random() - 0.5) * 40, 1400, 1980)),
     ramUsedGb: clamp(last.ramUsedGb + (Math.random() - 0.5) * 0.2, 11, 18),
+    gpuPowerW: Math.round(clamp(60 + gpuLoad * 2.3 + (Math.random() - 0.5) * 10, 40, 320)),
   }
   return last
 }
@@ -632,6 +638,22 @@ export function subscribeTelemetry(cb: (s: Telemetry) => void, intervalMs = sett
 }
 
 // ---------------------------------------------------------------- calls
+
+const NOW_S = Math.floor(Date.now() / 1000)
+let alertsState: AlertsView = {
+  alerts: [
+    { key: "sample-dump", source: "scan", title: "Crash recording is turned off", text: "The next crash would leave no evidence.", severity: "warn", firstSeen: NOW_S - 86_400 },
+    { key: "sample-wifi", source: "scan", title: "Wi-Fi dropped 14 times this week", text: "Most drops were within a minute of each other.", severity: "problem", firstSeen: NOW_S - 3 * 86_400 },
+  ],
+  history: [{ alert: { key: "sample-old", source: "scan", title: "Page file is very small", text: "", severity: "warn", firstSeen: NOW_S - 9 * 86_400 }, how: "cleared", at: NOW_S - 5 * 86_400 }],
+  count: 2,
+}
+const alertsAfter = (key: string, how: "dismissed", at: number): AlertsView => {
+  const gone = alertsState.alerts.find((a) => a.key === key)
+  const alerts = alertsState.alerts.filter((a) => a.key !== key)
+  return { alerts, history: gone ? [{ alert: gone, how, at }, ...alertsState.history] : alertsState.history, count: alerts.length }
+}
+export type ConflictAction = "fans" | "gameFiles"
 
 export const api = {
   async getSystemInfo(): Promise<SystemInfo> {
@@ -949,6 +971,8 @@ export const api = {
     await wait(400)
   },
 
+  /** The change log grouped by action. The browser shows a labelled sample. */
+  async getTweakHistory(): Promise<TweakChange[]> { return isTauri() ? call<TweakChange[]>("get_tweak_history") : sampleHistory.map((c) => ({ ...c, values: c.values.map((v) => ({ ...v })) })) },
   async getLog(): Promise<LogEntry[]> {
     if (isTauri()) return call<LogEntry[]>("get_log")
     return log.map((l) => ({ ...l })) },
@@ -1046,6 +1070,17 @@ export const api = {
     return "your Downloads folder"
   },
   // "What changed since it was fine?" The browser shows labelled samples; the desktop app only shows what the scan history holds.
+  // Alerts: kept only from real scan findings. The browser shows labelled samples.
+  async getAlerts(): Promise<AlertsView> { return isTauri() ? call<AlertsView>("get_alerts") : structuredClone(alertsState) },
+  async dismissAlert(key: string): Promise<AlertsView> {
+    if (isTauri()) return call<AlertsView>("dismiss_alert", { key })
+    alertsState = alertsAfter(key, "dismissed", Math.floor(Date.now() / 1000)); return structuredClone(alertsState)
+  },
+  async snoozeAlert(key: string, hours: number): Promise<AlertsView> {
+    if (isTauri()) return call<AlertsView>("snooze_alert", { key, hours })
+    const alerts = alertsState.alerts.filter((a) => a.key !== key)
+    alertsState = { ...alertsState, alerts, count: alerts.length }; return structuredClone(alertsState)
+  },
   async getTimeline(): Promise<TimelineEvent[]> { return isTauri() ? call<TimelineEvent[]>("get_timeline") : sampleTimeline.map((e) => ({ ...e })) },
   async getSinceFine(): Promise<SinceFine | null> {
     if (isTauri()) return call<SinceFine | null>("get_since_fine")
@@ -1139,6 +1174,11 @@ export const api = {
     return isTauri() ? call<ProblemDay[]>("scan_crash_timeline") : []
   },
 
+  /** The warning to show before Lathe touches fans or game files because another program controls the same thing, or null. Read-only. Null in the browser: there is no PC to ask. */
+  async getConflictWarning(action: ConflictAction): Promise<string | null> {
+    if (isTauri()) return call<string | null>("get_conflict_warning", { action })
+    return null
+  },
   /** Whether Windows is waiting for a restart, and why. Read-only. `null` in the browser: there is no PC to ask. */
   async getPendingRestart(): Promise<PendingRestart | null> {
     if (isTauri()) return call<PendingRestart>("get_pending_restart")
@@ -1157,6 +1197,8 @@ export const api = {
   // Save backup. The save-location list is downloaded only when the user clicks; the browser shows labelled samples.
   async getSaveStatus(): Promise<SaveListStatus> { return isTauri() ? call<SaveListStatus>("saves_status") : { ...sampleSaveStatus } },
   async downloadSaveList(): Promise<SaveListStatus> { return isTauri() ? call<SaveListStatus>("saves_download") : { ...sampleSaveStatus } },
+  /** Each game's size and what kind of drive it is on. Read-only. Browser preview shows one labelled sample game. */
+  async getDiskReport(): Promise<DiskReport> { return isTauri() ? call<DiskReport>("get_disk_report") : structuredClone(sampleDiskReport) },
   async getGameSaves(gameId: string): Promise<GameSaves> { return isTauri() ? call<GameSaves>("saves_for_game", { id: gameId }) : structuredClone(savesState) },
   async backupSaves(gameId: string): Promise<SaveBackup> {
     if (isTauri()) { const b = await call<SaveBackup>("saves_backup", { id: gameId }); emit("Saves backed up"); return b }
@@ -1181,6 +1223,16 @@ export const api = {
     if (!/^[A-Za-z]:\\.+\.exe$/i.test(path.trim())) throw new Error("Use the full path to a program, like C:\\Tools\\tool.exe.")
     const t: GameTool = { id: `t${Date.now()}`, gameId, name: name.trim(), path: path.trim(), args }
     toolState = [...toolState, t]
+    return t
+  },
+  async updateGameTool(id: string, name: string, path: string, args: string): Promise<GameTool> {
+    if (isTauri()) return call<GameTool>("update_game_tool", { id, name, path, args })
+    if (!/^[A-Za-z]:\\.+\.exe$/i.test(path.trim())) throw new Error("Use the full path to a program, like C:\\Tools\\tool.exe.")
+    const old = toolState.find((t) => t.id === id)
+    if (!old) throw new Error("That tool is not on the list.")
+    const t: GameTool = { ...old, name: name.trim(), path: path.trim(), args }
+    delete t.missing
+    toolState = toolState.map((x) => (x.id === id ? t : x))
     return t
   },
   async removeGameTool(id: string): Promise<void> { if (isTauri()) { await call("remove_game_tool", { id }); return } toolState = toolState.filter((t) => t.id !== id) },
@@ -1274,6 +1326,9 @@ export const api = {
   async getFastStartup(): Promise<FastStartupView> { return isTauri() ? call<FastStartupView>("get_fast_startup") : { ...sampleFastStartup } },
   async getPageFile(): Promise<PageFileView> { return isTauri() ? call<PageFileView>("get_page_file") : { ...samplePageFile } },
   async getVram(): Promise<VramView> { return isTauri() ? call<VramView>("get_vram") : { ...sampleVram } },
+  /** The cleaned note Lathe left if it crashed last time, or null. Desktop only; nothing is sent anywhere. */
+  async crashNotePending(): Promise<string | null> { return isTauri() ? call<string | null>("crash_note_pending") : null },
+  async crashNoteDismiss(): Promise<void> { if (isTauri()) await call<void>("crash_note_dismiss") },
   async getRestoreCheck(): Promise<RestoreCheckView> { return isTauri() ? call<RestoreCheckView>("get_restore_check") : { ...sampleRestoreCheck } },
   async getSelfCost(): Promise<SelfCost> {
     if (isTauri()) return call<SelfCost>("get_self_cost")
@@ -1285,6 +1340,18 @@ export const api = {
       const [w, u, a, r] = await Promise.all([call<{ enabled: boolean }>("watcher_status"), call<UpdateStatus>("update_status"), call<{ on: boolean }>("get_start_with_windows"), call<{ restorePointFirst: boolean }>("get_app_settings")])
       settings = { ...settings, gameWatcher: w.enabled, autoUpdate: u.autoInstall, startWithWindows: a.on, restorePointFirst: r.restorePointFirst }
     }
+    return { ...settings }
+  },
+  /**
+   * Puts Lathe's own choices back to their defaults: the restore-point box, temperature unit, sensor refresh and
+   * animations. It never touches Windows, the startup entry, the game watcher or automatic updates.
+   */
+  async resetLatheSettings(): Promise<Settings> {
+    if (isTauri()) await call("reset_app_settings")
+    resetDisplayDefaults()
+    setMotionSetting(true)
+    settings = { ...settings, restorePointFirst: true, refreshMs: savedRefreshMs(), tempUnit: getTempUnit() }
+    if (isTauri()) emit("Lathe's own settings reset to their defaults", "restore")
     return { ...settings }
   },
   async saveSettings(s: Settings): Promise<void> {

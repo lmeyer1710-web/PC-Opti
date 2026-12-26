@@ -1,0 +1,64 @@
+name: Soak
+
+# A long memory check, started by hand (Actions, Soak, Run workflow). It installs the freshly built app, switches the
+# tray icon on, leaves the app on its Overview screen and watches its memory for the chosen number of minutes.
+# It does not run on pushes or pull requests: it ties up a Windows runner for the whole time.
+on:
+  workflow_dispatch:
+    inputs:
+      minutes:
+        description: 'How long to watch, in minutes (at least 15)'
+        default: '30'
+
+permissions:
+  contents: read
+
+jobs:
+  soak:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
+      - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: src-tauri -> target
+          save-if: false
+      - run: npm ci
+      - name: Build installers
+        run: npx tauri build
+      - name: Install, switch the tray on, and watch memory
+        shell: pwsh
+        env:
+          SOAK_CSV: ${{ runner.temp }}\soak.csv
+        run: |
+          $minutes = [int]'${{ inputs.minutes }}'
+          if ($minutes -lt 15) { throw "Soak needs at least 15 minutes" }
+          $setup = Get-ChildItem src-tauri/target/release/bundle/nsis/*-setup.exe | Select-Object -First 1
+          if (-not $setup) { throw "No setup .exe was built" }
+          Start-Process $setup.FullName -ArgumentList "/S" -Wait
+          $app = Get-ChildItem "$env:LOCALAPPDATA\Lathe", "$env:LOCALAPPDATA\PC-Opti", "$env:ProgramFiles\PC-Opti" -Filter *.exe -ErrorAction SilentlyContinue |
+            Where-Object { $_.Name -notmatch 'uninstall' } | Select-Object -First 1
+          if (-not $app) { throw "Installed app .exe not found" }
+          # The tray is off by default; the soak runs with it on, as a person who turned it on would. The app's data
+          # (tray.json, the journal) is under %APPDATA%\PC-Opti; the program itself is installed under %LOCALAPPDATA%\Lathe.
+          $data = Join-Path $env:APPDATA 'PC-Opti'
+          New-Item -ItemType Directory -Force $data | Out-Null
+          Set-Content -LiteralPath (Join-Path $data 'tray.json') -Value '{"enabled":true}'
+          $p = Start-Process $app.FullName -PassThru
+          Start-Sleep -Seconds 20
+          if ($p.HasExited) { throw "App exited early with code $($p.ExitCode)" }
+          & "$env:GITHUB_WORKSPACE\scripts\soak.ps1" -RootPid $p.Id -Minutes $minutes
+          Stop-Process -Id $p.Id -Force
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: soak-readings
+          path: ${{ runner.temp }}\soak.csv
+          if-no-files-found: ignore

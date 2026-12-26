@@ -1,3 +1,4 @@
+import { CrashNoteNotice } from "@/components/CrashNoteNotice"
 import { lazy, Suspense, useEffect, useState } from "react"
 import { Anchor, AppShell, Badge, Divider, Group, NavLink, Stack, Text, Tooltip } from "@mantine/core"
 import { notifications } from "@mantine/notifications"
@@ -121,6 +122,7 @@ export function App() {
         </AppShell.Section>
       </AppShell.Navbar>
       <AppShell.Main>
+        <CrashNoteNotice />
         <Reveal key={screen}><ErrorBoundary what={current.label}><Suspense fallback={null}><Screen /></Suspense></ErrorBoundary></Reveal>
       </AppShell.Main>
     </AppShell>

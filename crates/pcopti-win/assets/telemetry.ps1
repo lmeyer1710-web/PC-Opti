@@ -29,15 +29,18 @@ while (Get-Process -Id $Parent) {
   $o = [ordered]@{
     cpuLoad = $(if ($null -ne $cpu) { [math]::Min(100, [math]::Round($cpu, 1)) } else { $null })
     cpuClock = $(if ($perf -and $maxMhz) { [math]::Round($maxMhz * $perf / 100) } else { $null })
-    gpuLoad = $gpu; gpuTemp = $null; gpuClock = $null; cpuTemp = $null; gpuThrottle = $null
+    gpuLoad = $gpu; gpuTemp = $null; gpuClock = $null; cpuTemp = $null; gpuThrottle = $null; gpuPowerW = $null
     ramUsedGb = $(if ($null -ne $avail) { [math]::Round(($totalMb - $avail) / 1024, 1) } else { $null })
   }
   if ($hasSmi) {
-    $q = & $smi --query-gpu=temperature.gpu,clocks.gr,utilization.gpu --format=csv,noheader,nounits 2>$null | Select-Object -First 1
+    $q = & $smi --query-gpu=temperature.gpu,clocks.gr,utilization.gpu,power.draw --format=csv,noheader,nounits 2>$null | Select-Object -First 1
     if ($q) {
       $p = $q -split ',' | ForEach-Object { $_.Trim() }
       $o.gpuTemp = [double]$p[0]; $o.gpuClock = [double]$p[1]
       if ($null -eq $o.gpuLoad) { $o.gpuLoad = [double]$p[2] }
+      # A card that does not report power prints [N/A] or nothing: that stays null, never 0.
+      $w = 0.0
+      if ($p.Count -gt 3 -and [double]::TryParse($p[3], [Globalization.NumberStyles]::Float, [Globalization.CultureInfo]::InvariantCulture, [ref]$w) -and $w -ge 0) { $o.gpuPowerW = [math]::Round($w, 1) }
     }
     foreach ($field in $reasonFields) {
       $r = & $smi "--query-gpu=$field" --format=csv,noheader,nounits 2>$null | Select-Object -First 1

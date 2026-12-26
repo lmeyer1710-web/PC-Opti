@@ -102,6 +102,15 @@ jobs:
           npx vite --port 1420 &
           npx wait-on http://localhost:1420 --timeout 60000
           npm run check:style
+          npm run screenshot:set
+      - name: Keep the screenshot set for testers
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: screenshot-set
+          path: screenshot-set/
+          if-no-files-found: ignore
+          retention-days: 14
 
   windows-backend:
     needs: changes
@@ -137,7 +146,7 @@ jobs:
       - name: PowerShell scripts parse
         shell: powershell
         run: |
-          foreach ($f in 'crates\pcopti-win\assets\fans.ps1', 'crates\pcopti-win\assets\telemetry.ps1', 'crates\pcopti-win\assets\collect.ps1', 'scripts\idle-cost.ps1') {
+          foreach ($f in 'crates\pcopti-win\assets\fans.ps1', 'crates\pcopti-win\assets\telemetry.ps1', 'crates\pcopti-win\assets\collect.ps1', 'scripts\idle-cost.ps1', 'scripts\soak.ps1') {
             $errs = $null
             [void][System.Management.Automation.Language.Parser]::ParseFile("$PWD\$f", [ref]$null, [ref]$errs)
             if ($errs) { $errs | ForEach-Object { Write-Error "$f $($_.Extent.StartLineNumber): $($_.Message)" }; exit 1 }
