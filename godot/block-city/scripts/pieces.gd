@@ -9,6 +9,8 @@ signal piece_freed(index: int)
 
 ## How much of a material's span (Structure.MATERIALS) a piece may reach out from what holds it up before it falls.
 const SPAN_K := 1.0
+## How much of a support's reach a piece standing squarely on it takes back (metres).
+const STACK_RELIEF := 0.8
 ## A knock harder than a material's safe_impact (m/s) times this frees the piece it hits.
 const IMPACT_K := 1.35
 ## The most pieces knocks may free in one physics step (keeps a big collapse from stalling one frame).
@@ -47,6 +49,8 @@ const AWAKE_BUDGET := 2200
 ## How often the structural check may run while things are falling (seconds).
 const SUPPORT_EVERY := 0.1
 var debug_support := false
+var dbg_parent := PackedInt32Array()
+var dbg_best := PackedFloat64Array()
 
 ## Clusters: a run of pieces that loses its support together (a stretch of floor, a section of wall) falls as one
 ## body, the way a real slab comes down in one piece, instead of as a shower of separate bricks. If it is still
@@ -54,6 +58,7 @@ var debug_support := false
 ## tearing), and lets go once it has bent too far. When it hits something hard enough, it breaks into its pieces.
 ## Fewer bodies while things fall, and a collapse that reads as heavy.
 const CLUSTER_MIN := 6
+const CELL := 4.0
 const SHATTER_SPEED := 2.2
 const HINGE_BREAK := 0.26          # radians (about 15 degrees) a hinged section bends before it tears away
 const HINGE_MAX_TIME := 3.0
@@ -310,11 +315,20 @@ func _fall(failed: PackedInt32Array) -> void:
 				destroy(a, Vector3(0, -1, 0))
 			else:
 				solid.append(a)
-		if solid.size() >= CLUSTER_MIN:
-			_make_cluster(solid)
-		else:
-			for a in solid:
-				free_piece(a, Vector3(0, -0.3, 0))
+		# A big run is cut into sections about a storey high and a few metres across, so a falling building comes
+		# down floor by floor and wall by wall instead of as one rigid block.
+		var cells := {}
+		for a in solid:
+			var c := Vector3i((pieces[a].pos / Vector3(CELL, 3.6, CELL)).floor())
+			if not cells.has(c):
+				cells[c] = PackedInt32Array()
+			cells[c].append(a)
+		for part in cells.values():
+			if part.size() >= CLUSTER_MIN:
+				_make_cluster(part)
+			else:
+				for a in part:
+					free_piece(a, Vector3(0, -0.3, 0))
 
 
 var _last_check_ms := 0.0
@@ -386,7 +400,16 @@ func _support_pass(first: int, count: int, mask: PackedByteArray) -> PackedInt32
 			if done[j] or not mask[j]:
 				continue
 			var b := pieces[j]
-			var c2 := 0.0 if _on_top(a, b) else cost + Vector2(a.pos.x - b.pos.x, a.pos.z - b.pos.z).length()
+			# Nothing is held up by what rests on top of it: a floor can't hang from the wall standing on it.
+			if b.pos.y + b.size.y / 2 <= a.pos.y - a.size.y / 2 + 0.03:
+				continue
+			# A column or bearing wall has to land on something that is itself held up squarely (another column,
+			# a wall, a beam on columns, the ground), as in a real building: not on a floor that is only hanging.
+			if b.bearing and _on_top(a, b) and cost > 99.0:
+				continue
+			# Standing on something takes back only part of how far the support has reached out: a wall on a
+			# well-held floor is fine, but weight can't zig-zag sideways for free, wall to lintel to wall to lintel.
+			var c2 := maxf(cost - STACK_RELIEF, 0.0) if _on_top(a, b) else cost + Vector2(a.pos.x - b.pos.x, a.pos.z - b.pos.z).length()
 			if not _on_top(a, b):
 				var span: float = Structure.MATERIALS[b.mat].span * SPAN_K
 				if b.bearing:
@@ -397,6 +420,9 @@ func _support_pass(first: int, count: int, mask: PackedByteArray) -> PackedInt32
 				best[j] = c2
 				parent[j] = i
 				_push(heap, [c2, j])
+	if debug_support:
+		dbg_parent = parent
+		dbg_best = best
 	var failed := PackedInt32Array()
 	for i in range(first, last):
 		if mask[i] and not done[i]:
