@@ -181,6 +181,9 @@ export interface LogEntry {
   reverted: boolean
 }
 
+/** One thing the first scan reads. `admin` is "some" (part needs administrator rights) or "unverified" (not yet tested on a real PC). */
+export interface FirstScanItem { area: string; reads: string; admin: "some" | "unverified"; collectors: string[] }
+
 export interface FanCurvePoint { tempC: number; duty: number }
 export interface FanPlanFan {
   fan: string
@@ -279,6 +282,9 @@ let speedState: SavedSpeed[] = structuredClone(sampleSpeed)
 let speedAbort = false
 let toolState: GameTool[] = structuredClone(sampleTools)
 let savesState: GameSaves = structuredClone(sampleGameSaves)
+let alertsSample: AlertsView = structuredClone(sampleAlerts)
+const alertsState = (): AlertsView => structuredClone(alertsSample)
+const dropAlert = (key: string): AlertsView => { const alerts = alertsSample.alerts.filter((a) => a.key !== key); return { ...alertsSample, alerts, count: alerts.length } }
 
 async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
   const { invoke } = await import("@tauri-apps/api/core")
@@ -1044,6 +1050,20 @@ export const api = {
     return SAMPLE_SUPPORT_REPORT
   },
 
+  /** Lathe's own log lines at this level or above, newest first. The browser has no log, so it shows nothing. */
+  async appLog(minLevel: LogLevel, hours: number | null): Promise<LogLine[]> {
+    return isTauri() ? call<LogLine[]>("get_app_log", { minLevel, hours }) : []
+  },
+
+  /** The same lines as cleaned text, oldest first, for copying. */
+  async copyAppLog(minLevel: LogLevel, hours: number | null): Promise<string> {
+    return isTauri() ? call<string>("copy_app_log", { minLevel, hours }) : ""
+  },
+
+  async openLogFolder(): Promise<void> {
+    if (isTauri()) await call<void>("open_log_folder")
+  },
+
   /** Saves the report text as a file and returns where it went. The desktop app writes it to Downloads; the browser downloads it. */
   async saveSupportReport(text: string): Promise<string> {
     if (isTauri()) return call<string>("save_support_report", { text })
@@ -1097,7 +1117,7 @@ export const api = {
     const g = upgradeState.find((x) => x.gameId === gameId)
     const f = g?.files.find((x) => x.file === file)
     if (!g || !f?.offer) return
-    backupState = [{ id: `b${Date.now()}`, gameName: g.name, file, time: new Date().toISOString(), backedUpVersion: f.version, canRestore: true, note: null }, ...backupState]
+    backupState = [{ id: `b${Date.now()}`, gameId: g.gameId, reverted: false, state: "inPlace", gameName: g.name, file, time: new Date().toISOString(), backedUpVersion: f.version, canRestore: true, note: null }, ...backupState.filter((b) => !(b.gameId === g.gameId && b.file === file))]
     f.version = f.offer.newVersion
     f.sha256 = f.offer.newSha256
     f.offer = null
@@ -1150,6 +1170,12 @@ export const api = {
     return sampleCrashes.map((c) => ({ ...c }))
   },
 
+  // Windows Settings pages Lathe can open (open-only). The UI sends an id; the address lives in the app.
+  async getSettingsShortcuts(): Promise<SettingsShortcut[]> { return isTauri() ? call<SettingsShortcut[]>("get_settings_shortcuts") : sampleShortcuts.map((s) => ({ ...s })) },
+  async openSettingsPage(id: string): Promise<void> {
+    if (isTauri()) { await call("open_settings_page", { id }); return }
+    throw new Error("Windows Settings opens only in the desktop app.")
+  },
   /** Whether Microsoft still supports this PC's version of Windows, from the last scan. `null` in the browser or when there is nothing to say. */
   async getWindowsSupport(): Promise<SupportCard | null> {
     if (isTauri()) return call<SupportCard | null>("scan_windows_support")
@@ -1414,6 +1440,10 @@ export async function getMonitors(): Promise<MonitorEntry[]> {
   }
   return [{ width: 2560, height: 1440, currentHz: 60, view, note: null }]
 }
+
+export type LogLevel = "info" | "warn" | "error"
+/** One line of Lathe's own log. `at` is unix seconds. */
+export type LogLine = { at: number; level: LogLevel; text: string }
 
 export interface WakeReport { raw: { command: string; text: string }[]; guesses: string[]; notes: string[] }
 

@@ -275,6 +275,7 @@ def check():
         got = {r for r, on in {
             "crash.bugcheck": recs("crash.bugcheck") or [1 for _, x in k41 if x.get("BugcheckCode", "0") != "0"], "crash.power-loss": len(loss) >= 2, "crash.freeze": len(froze) >= 2,
             "disk.health": any((k.startswith("disk.health#") and v["value"] in ("Warning", "Unhealthy")) or (k.startswith("disk.media_errors#") and (v["value"] or 0) > 0) or (k.startswith("disk.wear#") and (v["value"] or 0) >= 90) or (k.startswith("disk.latency_max_ms#") and (v["value"] or 0) > 10000) for k, v in F.items()),
+            "ram.speed-below-rated": (val("ram.configured_mts") or 0) > 0 and (val("ram.rated_mts") or 0) > 0 and val("ram.configured_mts") * 10 <= val("ram.rated_mts") * 9,
             "battery.worn": (val("battery.design_capacity") or 0) > 0 and 0 < (val("battery.full_capacity") or 0) <= val("battery.design_capacity") and val("battery.full_capacity") * 10 < val("battery.design_capacity") * 7,
             "crash.no-evidence": val("crash.config.dump_type") == 0, "hw.whea-fatal": any(recs(f"hw.whea#{n}") for n in (18, 20, 46)),
             "hw.whea-corrected": len([a for n in (17, 19, 47) for a, _ in recs(f"hw.whea#{n}", 7) if not timedelta(0) <= (NOW - a) - boot <= H / 60]) >= 3,

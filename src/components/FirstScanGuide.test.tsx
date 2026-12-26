@@ -23,4 +23,15 @@ describe("FirstScanGuide", () => {
     render(<FirstScanGuide onStart={vi.fn()} onOptions={vi.fn()} />)
     expect(document.body.textContent).not.toMatch(/fps|faster|boost|%/i)
   })
+  it("lists what the app says it reads and names what needs admin, without promising the rest", () => {
+    const plan = [
+      { area: "Drives", reads: "Each drive's own health report and wear counters.", admin: "some" as const, collectors: ["storage"] },
+      { area: "Wi-Fi", reads: "The adapter, its driver and drops.", admin: "unverified" as const, collectors: ["wifi.events"] },
+    ]
+    render(<FirstScanGuide onStart={vi.fn()} onOptions={vi.fn()} plan={plan} />)
+    expect(screen.getByText(/Each drive's own health report/)).toBeTruthy()
+    expect(screen.getByText(/Drives can only be read in full as an administrator/)).toBeTruthy()
+    expect(screen.getByText(/cannot promise that anything else is readable/)).toBeTruthy()
+    expect(document.body.textContent).not.toMatch(/fps|faster|boost|%/i)
+  })
 })

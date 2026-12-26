@@ -10,5 +10,6 @@ type Story = StoryObj<typeof GameUpgradeSection>
 export const WithOffer: Story = {}
 export const OnlineGame: Story = { args: { upgrade: sampleUpgrades[2] } }
 export const NothingFound: Story = { args: { upgrade: undefined } }
-export const WithBackups: Story = { args: { backups: sampleBackups } }
+export const WithBackups: Story = { args: { backups: sampleBackups.slice(0, 2) } }
+export const Reverted: Story = { args: { backups: sampleBackups.slice(2), onReapply: fn() } }
 export const Sample: Story = { args: { sample: true } }

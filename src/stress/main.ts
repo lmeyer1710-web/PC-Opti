@@ -1,31 +1,33 @@
 // Block City: a tiny third-person voxel city that doubles as Lathe's graphics stress test. You can walk about, get into
 // cars and drive, while the load level keeps the graphics card busy. Nothing here touches the network or the disk.
 import {
-  DataTexture, DirectionalLight, Fog, Group, HemisphereLight, LinearFilter,
+  DataTexture, DirectionalLight, NoToneMapping, Fog, Group, HemisphereLight, LinearFilter,
   PCFSoftShadowMap, PerspectiveCamera, RGBAFormat, Scene, SRGBColorSpace, WebGLRenderer,
 } from "three"
 import { generateCity, KIND, SIZE } from "./city"
 import { buildScenery } from "./scenery"
 import { buildLights } from "./lights"
 import { createDemo, type Demo } from "./demo"
+import { makeSurfaces } from "./surfaces"
 import { PassRecorder, type RunResult } from "./passes"
 import { stopReason } from "./safety"
 import { createEffects } from "./post"
+import { RENDER_PRESETS, type RenderPreset } from "./upscale"
 import { skyAt } from "./sky"
 import { CAR_KINDS, carModel, personModel } from "./art"
-import { LoadController, MAX_LEVEL, settingsFor } from "./load"
+import { LoadController, settingsFor } from "./load"
 import { World } from "./player"
 import { stressStore } from "./state"
 import { Pedestrians } from "./peds"
 import { Traffic } from "./traffic"
 
-const $ = (id: string) => document.getElementById(id) as HTMLElement
-const canvas = $("c") as HTMLCanvasElement
+// The HUD (hud.tsx, Mantine) draws everything over the canvas from stressStore; this file only publishes to it and
+// registers what its buttons do. The cross-hair is the one piece of page kept in stress.html, as part of the game's view.
+const canvas = document.getElementById("c") as HTMLCanvasElement
+const cross = document.getElementById("cross")
 
 function fail(msg: string) {
-  $("loading").style.display = "none"
-  const e = $("err"); e.style.display = "flex"; e.textContent = msg
-  $("hud").style.display = "none"; $("bar").style.display = "none"
+  stressStore.patch({ error: msg, loading: false })
 }
 
 let renderer: WebGLRenderer
@@ -74,7 +76,9 @@ skyTexture.colorSpace = SRGBColorSpace
 skyTexture.magFilter = LinearFilter
 scene.background = skyTexture
 
-const scenery = buildScenery(scene, city, 1)
+// The painted surfaces are shared by the city and the demolition block.
+const surfaces = makeSurfaces(renderer)
+const scenery = buildScenery(scene, city, 1, surfaces)
 const lights = buildLights(scene)
 const effects = createEffects(renderer, scene, camera)
 
@@ -139,11 +143,7 @@ addEventListener("pointerup", () => { drag = false })
 addEventListener("pointermove", (e) => { if (drag) { yaw += e.movementX * 0.006; pitchHeight = Math.min(16, Math.max(3, pitchHeight + e.movementY * 0.05)) } })
 
 function setLevel(l: number) { load.set(l); applySettings() }
-function setAuto(a: boolean) { load.auto = a; $("auto").setAttribute("aria-pressed", String(a)) }
-stressStore.controls = { setLevel, setAuto }
-$("down").addEventListener("click", () => { setAuto(false); setLevel(load.level - 1) })
-$("up").addEventListener("click", () => { setAuto(false); setLevel(load.level + 1) })
-$("auto").addEventListener("click", () => setAuto(!load.auto))
+function setAuto(a: boolean) { load.auto = a }
 
 let applied = -1
 function applySettings() {
@@ -172,34 +172,13 @@ if ((window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__
   setInterval(poll, 2000)
 }
 
-const tempText = () => {
-  if (!(window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__) return ""
-  const f = (v: number | null) => (v === null ? "not available" : `${Math.round(v)} °C`)
-  return ` · CPU ${f(temps.cpu)} · GPU ${f(temps.gpu)}`
-}
 // Two games in one window: the city, and demolition, where a yard of wooden buildings is there to be blown up.
 let mode: "city" | "demo" = params.get("mode") === "demolition" ? "demo" : "city"
 let demo: Demo | null = null
-const demoButtons: HTMLButtonElement[] = []
-let debrisBtn!: HTMLButtonElement
-const bar = $("bar")
-for (const [label, act] of [["Detonate (B)", () => demo?.detonate()], ["Debris", () => { const d = demo?.cycleDebris(); if (d) debrisBtn.textContent = "Debris: " + d }], ["Reset (R)", () => demo?.reset(load.level)], ["Switch game (Tab)", () => setMode(mode === "city" ? "demo" : "city")]] as const) {
-  const b = document.createElement("button")
-  b.textContent = label
-  b.addEventListener("click", act)
-  bar.prepend(b)
-  if (label === "Debris") { b.textContent = "Debris: auto"; debrisBtn = b }
-  demoButtons.push(b)
-}
 function setMode(m: "city" | "demo") {
   mode = m
-  if (m === "demo" && !demo) { demo = createDemo(renderer, canvas); load.auto = false; $("auto").setAttribute("aria-pressed", "false"); const sc = params.get("script"); if (sc) setTimeout(() => demo?.script(sc), 1500) }
-  $("help").textContent = m === "demo"
-    ? "Click to capture the mouse · look with the mouse, WASD to walk, Shift to run, Space to jump · click to put a charge where the cross-hair points (up to 8) · B sets them all off · R reset · Z undo · V orbit view · Esc frees the mouse · Tab for the city"
-    : "WASD move or drive · F get in or out of a car · Q/E or drag to turn the camera · [ ] load level · M auto load · Tab for demolition"
-  $("cross").style.display = m === "demo" ? "" : "none"
-  demoButtons.slice(0, 3).forEach((b) => { b.style.display = m === "demo" ? "" : "none" })
-  runBtn.style.display = m === "demo" ? "none" : ""
+  if (m === "demo" && !demo) { demo = createDemo(renderer, canvas, surfaces); load.auto = false; const sc = params.get("script"); if (sc) setTimeout(() => demo?.script(sc), 1500) }
+  if (cross) cross.style.display = m === "demo" ? "" : "none"
 }
 // A repeatable run: one warm-up thrown away, then three equal passes from the same camera at a fixed load level. It stops by itself
 // if the graphics card says it is slowing itself down for heat or power, and there is always a Stop button.
@@ -207,20 +186,16 @@ const WARMUP_S = 10, PASS_S = 30, PASSES = 3
 let run: PassRecorder | null = null
 let runNote = ""
 let previousCam: string | null = null
-const runBtn = document.createElement("button")
-runBtn.textContent = "Repeatable run"
-bar.prepend(runBtn)
-function endRun(note: string) { runNote = note; run = null; preset = previousCam; runBtn.textContent = "Repeatable run" }
-runBtn.addEventListener("click", () => {
+function endRun(note: string) { runNote = note; run = null; preset = previousCam }
+function toggleRun() {
   if (run) { run.cancel(); endRun("Run stopped."); return }
   if (mode !== "city") return
   previousCam = preset
   preset = "aerial"
   setAuto(false)
   run = new PassRecorder({ warmupSec: WARMUP_S, passSec: PASS_S, passes: PASSES })
-  runBtn.textContent = "Stop run"
   runNote = ""
-})
+}
 const runText = (r: RunResult) => `Run done: ${r.passes.map((p) => `${p.avgMs.toFixed(1)} ms`).join(", ")} per pass at level ${load.level}. Spread ${r.spreadPct.toFixed(1)}% of the mean. This is a load test, not a score: compare it only with your own earlier runs, at the same level.`
 function runStep(ms: number) {
   if (!run) return runNote
@@ -232,16 +207,37 @@ function runStep(ms: number) {
   const blind = temps.throttle === null ? " This PC can't report whether the card is throttling, so watch the temperature and press Stop if it gets hot." : ""
   return `Run ${Math.round(run.progress * 100)}%, ${where}. Keep this window open and visible.${blind}`
 }
-addEventListener("keydown", (e) => { if (e.key === "Tab") { e.preventDefault(); setMode(mode === "city" ? "demo" : "city") } })
+const switchGame = () => setMode(mode === "city" ? "demo" : "city")
+addEventListener("keydown", (e) => { if (e.key === "Tab") { e.preventDefault(); switchGame() } })
 setMode(mode)
 
-const stats = $("stats")
+// What the HUD's buttons do. The keys above do the same things.
+stressStore.controls = {
+  setLevel, setAuto, switchGame, toggleRun,
+  detonate: () => demo?.detonate(),
+  reset: () => demo?.reset(load.level),
+  cycleDebris: () => { demo?.cycleDebris() },
+  setRenderPreset: (p) => { if (p in RENDER_PRESETS) demo?.setRenderPreset(p as RenderPreset) },
+  setThreads: (t) => demo?.setThreads(t === "auto" || t === "main" ? t : Math.max(1, Number(t) || 1), load.level),
+  stop: () => { run?.cancel(); window.close() },
+}
+
 let last = performance.now(), shown = 0
 
-let shownOnce = false
+let shownOnce = false, loaded = false
+/** Everything the HUD shows, every frame, in both games. The store tells the HUD only when something changed. */
+function publish(runInfo: string) {
+  stressStore.publish({
+    level: load.level, auto: load.auto, frameMs: shown, mode: world.mode, cars: traffic.cars.length, pedestrians: peds.people.length,
+    cpuTemp: temps.cpu, gpuTemp: temps.gpu, game: mode === "demo" ? "demolition" : "city", loading: !loaded, error: null,
+    runNote: runInfo, running: run !== null, demo: mode === "demo" && demo ? demo.info() : null,
+  })
+  ;(window as unknown as { __stress: unknown }).__stress = stressStore.get()
+}
+
 function frame(now: number) {
   const ms = now - last; last = now
-  if (!shownOnce) { shownOnce = true; requestAnimationFrame(() => { $("loading").style.display = "none" }) }
+  if (!shownOnce) { shownOnce = true; requestAnimationFrame(() => { loaded = true; stressStore.patch({ loading: false }) }) }
   const dt = Math.min(0.05, ms / 1000)
   if (ms > 0 && ms < 1000) load.record(ms)
   const runInfo = ms > 0 && ms < 1000 ? runStep(ms) : runNote
@@ -250,7 +246,7 @@ function frame(now: number) {
   if (mode === "demo" && demo) {
     demo.frame(dt, load.level)
     shown = load.frameMs || shown
-    stats.textContent = `${shown ? Math.round(1000 / shown) + " fps · " + shown.toFixed(0) + " ms · " : ""}load level ${load.level} of ${MAX_LEVEL}${load.auto ? " (auto)" : ""} · ${demo.status()}${tempText()}`
+    publish(runInfo)
     requestAnimationFrame(frame)
     return
   }
@@ -304,12 +300,11 @@ function frame(now: number) {
   sun.position.set(px + sky.sunDir[0] * 90, Math.max(8, sky.sunDir[1] * 90), py + sky.sunDir[2] * 90); sun.target.position.set(px, 0, py)
 
   const s = settingsFor(load.level)
+  renderer.toneMapping = NoToneMapping
   for (let i = 0; i < s.passes; i++) effects.render()
 
   if (load.frameMs) shown = load.frameMs
-  if (shown) stats.textContent = `${Math.round(1000 / shown)} fps · ${shown.toFixed(0)} ms · load level ${load.level} of ${MAX_LEVEL}${load.auto ? " (auto)" : ""} · ${world.mode === "drive" ? "driving" : "on foot"}${tempText()}${runInfo ? " · " + runInfo : ""}`
-  stressStore.publish({ level: load.level, auto: load.auto, frameMs: shown, mode: world.mode, cars: traffic.cars.length, pedestrians: peds.people.length, cpuTemp: temps.cpu, gpuTemp: temps.gpu })
-  ;(window as unknown as { __stress: unknown }).__stress = stressStore.get()
+  publish(runInfo)
   requestAnimationFrame(frame)
 }
 requestAnimationFrame(frame)
