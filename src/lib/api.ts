@@ -282,6 +282,9 @@ let speedState: SavedSpeed[] = structuredClone(sampleSpeed)
 let speedAbort = false
 let toolState: GameTool[] = structuredClone(sampleTools)
 let savesState: GameSaves = structuredClone(sampleGameSaves)
+let alertsSample: AlertsView = structuredClone(sampleAlerts)
+const alertsState = (): AlertsView => structuredClone(alertsSample)
+const dropAlert = (key: string): AlertsView => { const alerts = alertsSample.alerts.filter((a) => a.key !== key); return { ...alertsSample, alerts, count: alerts.length } }
 
 async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
   const { invoke } = await import("@tauri-apps/api/core")
