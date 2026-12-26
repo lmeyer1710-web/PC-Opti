@@ -187,8 +187,8 @@ func _process(dt: float) -> void:
 	if dust_haze <= 0.0005:
 		return
 	dust_haze *= exp(-dt / 45.0)
-	env.fog_density = (HAZE_FOG_BEYOND if beyond else HAZE_FOG) * (1.0 + 1.6 * dust_haze)
-	env.volumetric_fog_density = HAZE_VOLUME * (1.0 + 2.5 * dust_haze)
+	env.fog_density = (HAZE_FOG_BEYOND if beyond else HAZE_FOG) * (1.0 + 0.9 * dust_haze)
+	env.volumetric_fog_density = HAZE_VOLUME * (1.0 + 1.2 * dust_haze)
 	# Dust in the air takes the edge off the sun.
 	sun.light_energy = 1.45 * (1.0 - 0.12 * dust_haze)
 

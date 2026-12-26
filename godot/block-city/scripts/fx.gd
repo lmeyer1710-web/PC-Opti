@@ -229,7 +229,7 @@ func _jitter(size: Vector3) -> Vector3:
 func burst(pos: Vector3, size: Vector3, mat: String, vel: Vector3, debris := 1.0) -> void:
 	var volume := size.x * size.y * size.z * debris
 	if mat != "glass":
-		world.dust_haze = minf(world.dust_haze + volume * 0.0015, 1.0)
+		world.dust_haze = minf(world.dust_haze + volume * 0.0006, 1.0)
 	if mat == "glass":
 		var n := clampi(int(size.x * size.y * size.z * 0 + (size.x + size.z) * size.y * 14), 6, 60)
 		for k in n:
@@ -383,4 +383,4 @@ func _process(dt: float) -> void:
 		var drift := push * (1.0 - exp(-t * 0.6)) / 0.6 + WIND * t
 		fv.position = c[4] + drift + Vector3(0, s * 0.3 + t * 0.15, 0)
 		var fm: FogMaterial = c[1]
-		fm.density = 0.7 * clampf(t * 4.0, 0.0, 1.0) * exp(-maxf(t - 6.0, 0.0) * 0.12)
+		fm.density = 0.6 * clampf(t * 4.0, 0.0, 1.0) * exp(-maxf(t - 5.0, 0.0) * 0.16)
