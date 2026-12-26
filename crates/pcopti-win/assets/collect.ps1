@@ -292,10 +292,11 @@ $Collectors['system'] = {
 
   try {
     $n = 0
-    foreach ($g in @(Get-CimInstance Win32_VideoController -Property Name, DriverVersion)) {
+    foreach ($g in @(Get-CimInstance Win32_VideoController -Property Name, DriverVersion, DriverDate)) {
       $n++
       Add-Value "sys.gpu.name#gpu-$n" $g.Name 'cim:Win32_VideoController'
       Add-Value "sys.gpu.driver_version#gpu-$n" $g.DriverVersion 'cim:Win32_VideoController'
+      if ($g.DriverDate -is [datetime]) { Add-Value "sys.gpu.driver_date#gpu-$n" (Format-Utc $g.DriverDate) 'cim:Win32_VideoController' }
     }
   } catch { Add-Fact 'sys.gpu.name' $null (Get-FailState $_) 'cim:Win32_VideoController' 'send' }
 
