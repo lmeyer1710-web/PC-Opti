@@ -94,6 +94,7 @@ func build() -> void:
 	pieces.landed.connect(func(pos, mass, speed): fx.landing(pos, mass, speed))
 	fragments.pw = pieces
 	fx.pw = pieces
+	fx.reset_hydrants()
 	for b in fx.burning:
 		if b[2] != null:
 			b[2].queue_free()

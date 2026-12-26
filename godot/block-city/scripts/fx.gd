@@ -21,6 +21,11 @@ var height: GPUParticlesCollisionHeightField3D
 var pw: PieceWorld
 var burning: Array = []          # [piece, seconds left, OmniLight3D or null]
 const MAX_BURNING := 10
+## Fire hydrants on the square, beside three of the poles. A blast close by, or rubble landing on one, breaks it off and
+## the water main under it sprays for half a minute.
+const HYDRANTS: Array[Vector3] = [Vector3(-10.5, 0, -5), Vector3(5.5, 0, -6), Vector3(-10.5, 0, 18)]
+var hydrants: Array = []         # [position, mesh, seconds left spraying (-1 intact, 0 done)]
+var water: GPUParticles3D
 const BURN_LIGHTS := 3
 var busy := 0.0                  # seconds left in which the rubble may still be changing shape
 
@@ -59,6 +64,7 @@ func setup(w: World) -> void:
 		n3.depth = 48
 		n3.noise = noise
 		noise_pool.append(n3)
+	_make_hydrants()
 	var col := GPUParticlesCollisionBox3D.new()
 	col.size = Vector3(600, 10, 600)
 	col.position = Vector3(0, -5, 0)
@@ -287,6 +293,7 @@ func landing(pos: Vector3, mass: float, speed: float) -> void:
 		var a := rng.randf() * TAU
 		_emit(dust, ground, Vector3(cos(a), rng.randf_range(0.05, 0.4), sin(a)) * rng.randf_range(3.0, 6.0) * sqrt(strength), base)
 	world.dust_haze = minf(world.dust_haze + 0.004 * strength, 1.0)
+	hit_hydrants(pos, 1.5 + strength * 0.5)
 	if volumes and strength > 2.0:
 		var a := rng.randf() * TAU
 		_cloud(ground, int(strength), Vector3(cos(a), 0.0, sin(a)) * 1.5 * sqrt(strength))
@@ -342,6 +349,78 @@ func _burn(dt: float) -> void:
 			l.light_energy = (1.2 + rng.randf() * 0.8) * dying
 
 
+func _make_hydrants() -> void:
+	var body := CylinderMesh.new()
+	body.top_radius = 0.13
+	body.bottom_radius = 0.16
+	body.height = 0.75
+	body.radial_segments = 12
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color(0.62, 0.08, 0.05)
+	mat.roughness = 0.55
+	mat.metallic = 0.3
+	body.material = mat
+	for at in HYDRANTS:
+		var m := MeshInstance3D.new()
+		m.mesh = body
+		m.position = at + Vector3(0, 0.375, 0)
+		add_child(m)
+		hydrants.append([at, m, -1.0])
+	var pm := ParticleProcessMaterial.new()
+	pm.gravity = Vector3(0, -9.8, 0)
+	pm.collision_mode = ParticleProcessMaterial.COLLISION_RIGID
+	pm.collision_bounce = 0.15
+	pm.collision_friction = 0.3
+	pm.scale_min = 0.5
+	pm.scale_max = 1.2
+	pm.scale_curve = _curve([Vector2(0, 0.6), Vector2(1, 1.8)])
+	var g := Gradient.new()
+	g.set_color(0, Color(0.85, 0.9, 0.95, 0.55))
+	g.set_color(1, Color(0.85, 0.9, 0.95, 0.0))
+	var gt := GradientTexture1D.new()
+	gt.gradient = g
+	pm.color_ramp = gt
+	var q := QuadMesh.new()
+	q.size = Vector2(0.35, 0.35)
+	var qm := StandardMaterial3D.new()
+	qm.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	qm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	qm.vertex_color_use_as_albedo = true
+	qm.albedo_texture = _soft_dot()
+	qm.roughness = 0.1
+	qm.metallic_specular = 0.9
+	q.material = qm
+	water = _system(2400, 1.6, pm, q)
+
+
+## Puts the hydrants back (the block built again).
+func reset_hydrants() -> void:
+	for h in hydrants:
+		h[2] = -1.0
+		h[1].visible = true
+
+
+## Breaks any hydrant within `reach` of a point: it goes and the water main sprays.
+func hit_hydrants(at: Vector3, reach: float) -> void:
+	for h in hydrants:
+		if h[2] < 0.0 and Vector2(h[0].x - at.x, h[0].z - at.z).length() < reach and at.y < 6.0:
+			h[2] = 30.0
+			h[1].visible = false
+			impact(h[0], "concrete", 2.0)
+
+
+func _spray(dt: float) -> void:
+	for h in hydrants:
+		if h[2] <= 0.0:
+			continue
+		h[2] -= dt
+		var strength := clampf(h[2] / 6.0, 0.15, 1.0)
+		for k in int(24 * strength):
+			var v := Vector3(rng.randf_range(-0.8, 0.8), rng.randf_range(8.0, 12.0) * strength, rng.randf_range(-0.8, 0.8))
+			water.emit_particle(Transform3D(Basis(), h[0] + Vector3(0, 0.3, 0)), v, Color.WHITE, Color(),
+				GPUParticles3D.EMIT_FLAG_POSITION | GPUParticles3D.EMIT_FLAG_VELOCITY)
+
+
 ## A piece cracking under too much load: a little dust and grit falling from underneath it.
 func crack(pos: Vector3, mat: String) -> void:
 	var base: Color = DUST_COLORS.get(mat, Color(0.7, 0.68, 0.64))
@@ -357,6 +436,7 @@ func charges(list: Array) -> void:
 	var groups: Array = []   # [centre, count]
 	for at in list:
 		_fireball(at)
+		hit_hydrants(at, 5.0)
 		var joined := false
 		for g in groups:
 			if (g[0] / g[1]).distance_to(at) < GROUP_RADIUS:
@@ -432,6 +512,7 @@ func _cloud(at: Vector3, count := 1, push := Vector3.ZERO) -> void:
 
 
 func _process(dt: float) -> void:
+	_spray(dt)
 	if not burning.is_empty():
 		_burn(dt)
 	# While things are breaking the height field is drawn again every frame (one small depth view from above); once
