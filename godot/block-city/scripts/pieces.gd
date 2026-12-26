@@ -676,12 +676,15 @@ func _fall(failed: PackedInt32Array) -> void:
 			if not cells.has(c):
 				cells[c] = PackedInt32Array()
 			cells[c].append(a)
-		for part in cells.values():
+		var made := {}
+		for cell in cells:
+			var part: PackedInt32Array = cells[cell]
 			if part.size() >= CLUSTER_MIN:
-				_make_cluster(part)
+				made[cell] = _make_cluster(part)
 			else:
 				for a in part:
 					free_piece(a, Vector3(0, -0.3, 0))
+		_link_sections(made)
 
 
 var _last_check_ms := 0.0
@@ -749,6 +752,7 @@ func _physics_process(_dt: float) -> void:
 		if st.transform.origin.y < -20:
 			destroy(i)
 	_step_clusters(_dt)
+	_step_links()
 	support_wait -= _dt
 	_tick_pending(_dt)
 	_poll_support()
@@ -899,6 +903,7 @@ func _rest_clump(k: int) -> void:
 		PhysicsServer3D.body_set_state(b, PhysicsServer3D.BODY_STATE_TRANSFORM, pt)
 		PhysicsServer3D.body_set_space(b, space)
 		_harden(i)
+	_unlink(k)
 	rid_to_cluster.erase(c.body)
 	PhysicsServer3D.free_rid(c.body)
 	c.body = RID()
@@ -1068,7 +1073,79 @@ func _drawn_pos(i: int) -> Vector3:
 	return pieces[i].pos - Vector3(0, sag.get(i, 0.0), 0)
 
 
-func _make_cluster(members: PackedInt32Array) -> void:
+## Sections of the same floor that come down together stay joined along their shared edge by a hinge that bends a
+## little, so a floor folds and buckles as it falls instead of breaking into separate stiff plates. A joint tears
+## when it has bent too far, and goes when either section breaks up.
+const FOLD_LIMIT := 0.5            # radians each joint can fold
+const FOLD_BREAK := 0.42           # radians of bend at which it tears
+var links: Array = []              # [joint, cluster a, cluster b]
+
+func _link_sections(made: Dictionary) -> void:
+	for cell in made:
+		for step in [Vector3i(1, 0, 0), Vector3i(0, 0, 1)]:
+			var other: Vector3i = cell + step
+			if not made.has(other):
+				continue
+			var ka: int = made[cell]
+			var kb: int = made[other]
+			var a: Dictionary = clusters[ka]
+			var b: Dictionary = clusters[kb]
+			if not a.body.is_valid() or not b.body.is_valid():
+				continue
+			var ta: Transform3D = PhysicsServer3D.body_get_state(a.body, PhysicsServer3D.BODY_STATE_TRANSFORM)
+			var tb: Transform3D = PhysicsServer3D.body_get_state(b.body, PhysicsServer3D.BODY_STATE_TRANSFORM)
+			# The shared edge: on the cell boundary between them, at the height of the two sections.
+			var pivot := (ta.origin + tb.origin) * 0.5
+			if step.x == 1:
+				pivot.x = (cell.x + 1) * CELL
+			else:
+				pivot.z = (cell.z + 1) * CELL
+			var axis := Vector3.BACK if step.x == 1 else Vector3.RIGHT
+			var frame := Basis(axis.cross(Vector3.UP), Vector3.UP, axis).orthonormalized()
+			var j := PhysicsServer3D.joint_create()
+			PhysicsServer3D.joint_make_hinge(j, a.body, Transform3D(frame, ta.affine_inverse() * pivot), b.body, Transform3D(frame, tb.affine_inverse() * pivot))
+			PhysicsServer3D.hinge_joint_set_flag(j, PhysicsServer3D.HINGE_JOINT_FLAG_USE_LIMIT, true)
+			PhysicsServer3D.hinge_joint_set_param(j, PhysicsServer3D.HINGE_JOINT_LIMIT_LOWER, -FOLD_LIMIT)
+			PhysicsServer3D.hinge_joint_set_param(j, PhysicsServer3D.HINGE_JOINT_LIMIT_UPPER, FOLD_LIMIT)
+			PhysicsServer3D.joint_disable_collisions_between_bodies(j, true)
+			links.append([j, ka, kb])
+
+
+## Frees the folding joints of a section before its body goes.
+func _unlink(k: int) -> void:
+	if links.is_empty():
+		return
+	var keep: Array = []
+	for l in links:
+		if l[1] == k or l[2] == k:
+			PhysicsServer3D.free_rid(l[0])
+		else:
+			keep.append(l)
+	links = keep
+
+
+func _step_links() -> void:
+	if links.is_empty():
+		return
+	var keep: Array = []
+	for l in links:
+		var a: Dictionary = clusters[l[1]]
+		var b: Dictionary = clusters[l[2]]
+		if not a.body.is_valid() or not b.body.is_valid():
+			PhysicsServer3D.free_rid(l[0])
+			continue
+		var qa: Quaternion = (PhysicsServer3D.body_get_state(a.body, PhysicsServer3D.BODY_STATE_TRANSFORM) as Transform3D).basis.get_rotation_quaternion()
+		var qb: Quaternion = (PhysicsServer3D.body_get_state(b.body, PhysicsServer3D.BODY_STATE_TRANSFORM) as Transform3D).basis.get_rotation_quaternion()
+		if (qa.inverse() * qb).get_angle() > FOLD_BREAK:
+			PhysicsServer3D.free_rid(l[0])
+			var at: Vector3 = (PhysicsServer3D.body_get_state(a.body, PhysicsServer3D.BODY_STATE_TRANSFORM) as Transform3D).origin
+			hinge_torn.emit(at)
+			continue
+		keep.append(l)
+	links = keep
+
+
+func _make_cluster(members: PackedInt32Array) -> int:
 	var total := 0.0
 	var com := Vector3.ZERO
 	for i in members:
@@ -1120,6 +1197,7 @@ func _make_cluster(members: PackedInt32Array) -> void:
 	clusters.append({"body": body, "members": members, "offsets": offsets, "joint": joint, "age": 0.0, "last_speed": 0.0, "calm": 0.0, "mass": total})
 	stats.freed += members.size()
 	support_dirty = true
+	return k
 
 
 var rid_to_cluster := {}
@@ -1208,6 +1286,7 @@ func _shatter(k: int) -> void:
 		moving[i] = 0
 		free_piece(i, v + w.cross(pt.origin - t.origin), w)
 		stats.freed -= 1
+	_unlink(k)
 	rid_to_cluster.erase(c.body)
 	PhysicsServer3D.free_rid(c.body)
 	c.body = RID()
@@ -1316,6 +1395,9 @@ func _exit_tree() -> void:
 		WorkerThreadPool.wait_for_task_completion(_task)
 	for i in twins.keys():
 		_unyield(i)
+	for l in links:
+		PhysicsServer3D.free_rid(l[0])
+	links.clear()
 	for c in clusters:
 		if c.joint.is_valid():
 			PhysicsServer3D.free_rid(c.joint)
