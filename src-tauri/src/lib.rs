@@ -4,6 +4,7 @@
 
 mod crash_note;
 mod alerts;
+mod app_log;
 mod drivelat;
 mod bench;
 mod game_tools;
@@ -1046,6 +1047,9 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            app_log::get_app_log,
+            app_log::copy_app_log,
+            app_log::open_log_folder,
             bench::bench_run, bench::bench_list, bench::bench_abort,
             saves::saves_status, saves::saves_download, saves::saves_for_game, saves::saves_backup, saves::saves_restore,
             scan::scan_self_test,

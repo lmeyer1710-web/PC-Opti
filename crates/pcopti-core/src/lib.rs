@@ -11,6 +11,7 @@ pub mod bench;
 pub mod game_readiness;
 pub mod drivelat;
 pub mod app_error;
+pub mod applog;
 pub mod availability;
 pub mod conflicts;
 pub mod driver_view;
