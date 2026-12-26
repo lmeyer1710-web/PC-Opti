@@ -25,6 +25,8 @@ describe("load level", () => {
     expect(settingsFor(12).bloom).toBe(true)
     for (let l = 2; l <= MAX_LEVEL; l++) {
       expect(Number(settingsFor(l).occlusion)).toBeGreaterThanOrEqual(Number(settingsFor(l - 1).occlusion))
+      expect(Number(settingsFor(l).reflections)).toBeGreaterThanOrEqual(Number(settingsFor(l - 1).reflections))
+      expect(Number(settingsFor(l).sharpReflections)).toBeLessThanOrEqual(Number(settingsFor(l).reflections))
       expect(Number(settingsFor(l).bloom)).toBeGreaterThanOrEqual(Number(settingsFor(l - 1).bloom))
     }
   })

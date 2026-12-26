@@ -4,12 +4,14 @@
 
 mod crash_note;
 mod alerts;
+mod app_log;
 mod drivelat;
 mod bench;
 mod game_tools;
 mod history;
 mod monitors;
 mod netlog;
+mod readiness;
 mod saves;
 mod tray;
 mod scan;
@@ -1046,6 +1048,9 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            app_log::get_app_log,
+            app_log::copy_app_log,
+            app_log::open_log_folder,
             bench::bench_run, bench::bench_list, bench::bench_abort,
             saves::saves_status, saves::saves_download, saves::saves_for_game, saves::saves_backup, saves::saves_restore,
             scan::scan_self_test,
@@ -1056,7 +1061,7 @@ pub fn run() {
             backup_make, backup_preview, backup_restore,
             get_manual_games, manual_game_candidates, add_manual_game, remove_manual_game,
             get_settings_shortcuts, open_settings_page,
-            alerts::get_alerts, alerts::dismiss_alert, alerts::snooze_alert,
+            alerts::get_alerts, readiness::get_game_readiness, alerts::dismiss_alert, alerts::snooze_alert,
             get_data_sizes, preview_trim, trim_old_data,
             get_gpu_preferences,
             tray::get_tray_enabled, tray::set_tray_enabled, tray::set_tray_status,

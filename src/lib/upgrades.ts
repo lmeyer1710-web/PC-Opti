@@ -21,8 +21,14 @@ export interface UpscalerFile {
 
 export interface GameUpgrade { gameId: string; name: string; online: boolean; running: boolean; files: UpscalerFile[] }
 
+export type SwapState = "inPlace" | "backToOriginal" | "replacedByGame" | "unknown"
+
 export interface UpgradeBackup {
   id: string
+  gameId: string
+  /** True when Steam's file check, a repair or a game update undid the swap. The screen then offers to apply it again. */
+  reverted: boolean
+  state: SwapState
   gameName: string
   file: string
   time: string
@@ -30,6 +36,14 @@ export interface UpgradeBackup {
   canRestore: boolean
   /** Why it cannot be restored, for example "The game updated this file since". */
   note: string | null
+}
+
+/** Why a swap is gone, in plain words. */
+export const revertedText: Record<SwapState, string> = {
+  inPlace: "",
+  backToOriginal: "The original file is back, probably from a file check or repair.",
+  replacedByGame: "The game replaced it with its own file, probably in an update.",
+  unknown: "",
 }
 
 export const kindName: Record<UpscalerKind, string> = {
@@ -57,6 +71,7 @@ export const sampleUpgrades: GameUpgrade[] = [
   { gameId: "fortnite", name: "Fortnite", online: true, running: false, files: [{ kind: "dlss", file: "nvngx_dlss.dll", version: "3.1.13", sha256: h("e"), refusal: null, offer: null }] },
 ]
 export const sampleBackups: UpgradeBackup[] = [
-  { id: "b1", gameName: "Hades II", file: "nvngx_dlss.dll", time: "2026-12-19T20:15:00Z", backedUpVersion: "3.5.0", canRestore: true, note: null },
-  { id: "b2", gameName: "Alan Wake 2", file: "nvngx_dlss.dll", time: "2026-12-17T18:02:00Z", backedUpVersion: "3.1.13", canRestore: false, note: "The game updated this file since, so Lathe leaves it alone." },
+  { id: "b1", gameId: "hades2", reverted: false, state: "inPlace", gameName: "Hades II", file: "nvngx_dlss.dll", time: "2026-12-19T20:15:00Z", backedUpVersion: "3.5.0", canRestore: true, note: null },
+  { id: "b2", gameId: "aw2", reverted: false, state: "unknown", gameName: "Alan Wake 2", file: "nvngx_dlss.dll", time: "2026-12-17T18:02:00Z", backedUpVersion: "3.1.13", canRestore: false, note: "The game updated this file since, so Lathe leaves it alone." },
+  { id: "b3", gameId: "cp2077", reverted: true, state: "backToOriginal", gameName: "Cyberpunk 2077", file: "nvngx_dlss.dll", time: "2026-12-18T19:30:00Z", backedUpVersion: "3.5.10", canRestore: true, note: null },
 ]
