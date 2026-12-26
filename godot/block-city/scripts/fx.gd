@@ -15,6 +15,9 @@ var clouds: Array = []         # [FogVolume, FogMaterial, age, grow]
 var volumes := false
 var rng := RandomNumberGenerator.new()
 var noise_pool: Array[NoiseTexture3D] = []
+var height: GPUParticlesCollisionHeightField3D
+var busy := 0.0                  # seconds left in which the rubble may still be changing shape
+var _height_wait := 0.0
 
 ## Charges set off together within this distance (m) share one flash and one dust cloud: a hundred charges round a
 ## building read as one blast, and a hundred lights and fog volumes made in the same frame would stall it.
@@ -55,6 +58,14 @@ func setup(w: World) -> void:
 	col.size = Vector3(600, 10, 600)
 	col.position = Vector3(0, -5, 0)
 	add_child(col)
+	# The shape of the rubble from above, for the dust and chips to land on: drawn again about once a second while
+	# things are breaking, never while the block stands still.
+	height = GPUParticlesCollisionHeightField3D.new()
+	height.size = Vector3(150, 50, 150)
+	height.position = Vector3(0, 24, 0)
+	height.resolution = GPUParticlesCollisionHeightField3D.RESOLUTION_512
+	height.update_mode = GPUParticlesCollisionHeightField3D.UPDATE_MODE_WHEN_MOVED
+	add_child(height)
 
 
 func _system(amount: int, life: float, pm: ParticleProcessMaterial, mesh: Mesh) -> GPUParticles3D:
@@ -91,6 +102,10 @@ func _dust_process() -> ParticleProcessMaterial:
 	pm.gravity = Vector3(0, 0.18, 0)
 	pm.damping_min = 1.6
 	pm.damping_max = 2.6
+	# Dust rolls over the rubble and along the street instead of sinking into them (the height field below).
+	pm.collision_mode = ParticleProcessMaterial.COLLISION_RIGID
+	pm.collision_friction = 0.6
+	pm.collision_bounce = 0.0
 	pm.scale_min = 0.8
 	pm.scale_max = 1.4
 	pm.scale_curve = _curve([Vector2(0, 0.25), Vector2(0.25, 0.8), Vector2(1, 1.9)])
@@ -228,6 +243,7 @@ func _jitter(size: Vector3) -> Vector3:
 ## A piece blown to bits or shattered.
 func burst(pos: Vector3, size: Vector3, mat: String, vel: Vector3, debris := 1.0) -> void:
 	var volume := size.x * size.y * size.z * debris
+	busy = 12.0
 	if mat != "glass":
 		world.dust_haze = minf(world.dust_haze + volume * 0.0006, 1.0)
 	if mat == "glass":
@@ -361,6 +377,13 @@ func _cloud(at: Vector3, count := 1, push := Vector3.ZERO) -> void:
 
 
 func _process(dt: float) -> void:
+	if busy > 0.0:
+		busy -= dt
+		_height_wait -= dt
+		if _height_wait <= 0.0:
+			_height_wait = 1.0
+			# Moving it a hair makes Godot draw the height field again.
+			height.position.x = 0.001 if height.position.x == 0.0 else 0.0
 	for f in flashes.duplicate():
 		f[1] += dt
 		var l: OmniLight3D = f[0]
