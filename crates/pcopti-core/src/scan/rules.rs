@@ -71,10 +71,12 @@ pub fn evaluate_touching(file: &FactFile, now: Time) -> (Report, Vec<String>) {
         boot_slower,
         battery_worn,
         self_tweak_suspect,
+        low_virtual_memory,
         display_refresh_below_max,
         update_repeated_failure,
         disk_system_low,
         defender_game_exclusions,
+        documents_in_onedrive,
     ] {
         if let Some(x) = rule(&f) {
             findings.push(x);
@@ -382,6 +384,23 @@ fn disk_health(f: &Facts) -> Option<Finding> {
     if ev.is_empty() { None } else { finding("disk.health", ev) }
 }
 
+/// Resource-Exhaustion-Detector event 2004: "Windows successfully diagnosed a low virtual memory condition" (Microsoft
+/// Learn, Event ID 2004 - Resource Exhaustion Detector). One in 30 days is information; three or more is worth a look.
+/// It never says which program used the memory and never says the page file is the cause: it points at the page-file
+/// setting only as a place to check.
+fn low_virtual_memory(f: &Facts) -> Option<Finding> {
+    let recs = f.records("mem.low_virtual", 30);
+    if recs.is_empty() {
+        return None;
+    }
+    let rule = if recs.len() >= 3 { "memory.low-virtual-repeated" } else { "memory.low-virtual" };
+    let mut ev = refs("mem.low_virtual", &recs);
+    if f.value("crash.config.page_files").is_some() {
+        ev.push("crash.config.page_files".into());
+    }
+    finding(rule, ev)
+}
+
 /// Whole hertz, from thousandths of a hertz: 143 981 and 144 000 are both "144 Hz" to a person.
 fn whole_hz(millihz: i64) -> i64 {
     (millihz + 500) / 1000
@@ -434,6 +453,14 @@ fn disk_system_low(f: &Facts) -> Option<Finding> {
 fn defender_game_exclusions(f: &Facts) -> Option<Finding> {
     let n = f.value("defender.exclusions")?.get("game_folders")?.as_array().map_or(0, |a| a.len());
     if n > 0 { finding("defender.game-exclusions", vec!["defender.exclusions".into()]) } else { None }
+}
+
+/// The Documents folder is inside OneDrive (Known Folder Move). Many games keep saves under Documents, and a synced
+/// folder can hold a save back while it uploads or make a second copy when two PCs disagree. This says where the
+/// folder is, never that a save is at risk, and it is unverified on a real PC. Only yes or no is read: the path has the
+/// user name in it and is not kept.
+fn documents_in_onedrive(f: &Facts) -> Option<Finding> {
+    if f.flag("sys.documents_in_onedrive") == Some(true) { finding("saves.documents-onedrive", vec!["sys.documents_in_onedrive".into()]) } else { None }
 }
 
 /// A laptop battery that now holds under 70% of the charge it was designed for. Both readings must be sane:

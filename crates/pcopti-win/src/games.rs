@@ -57,6 +57,13 @@ fn fixed_drives() -> Vec<PathBuf> {
 /// Every .exe within `depth` folders of `dir`, as (path relative to dir, size). Shallow
 /// folders are read first, so a huge Content folder can't use up the budget before the
 /// game's own Binaries folder is reached.
+/// The .exe files in a folder the person chose (two levels deep, largest first), as paths relative to it.
+pub fn exes_in_folder(dir: &str) -> Vec<String> {
+    let mut v = exes_in(Path::new(dir), 2);
+    v.sort_by(|a, b| b.1.cmp(&a.1));
+    v.into_iter().map(|(rel, _)| rel).collect()
+}
+
 pub(crate) fn exes_in(dir: &Path, depth: usize) -> Vec<(String, u64)> {
     let mut out = Vec::new();
     let mut budget = 30_000usize;

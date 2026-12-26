@@ -1,4 +1,4 @@
-import { fireEvent, screen } from "@testing-library/react"
+import { fireEvent, screen, waitFor } from "@testing-library/react"
 import { describe, expect, it, vi } from "vitest"
 import { api } from "@/lib/api"
 import { render } from "@/test/render"
@@ -45,5 +45,27 @@ describe("Home", () => {
     expect(await screen.findByText("Recent changes")).toBeTruthy()
     expect(screen.getAllByText("18 Dec, 02:10").length).toBe(3)
     expect(screen.getByText("All changes and restore points")).toBeTruthy()
+  })
+  it("shows alerts, labelled as samples in the browser, and dismisses one", async () => {
+    render(<Overview />)
+    expect(await screen.findByText("Crash recording is turned off")).toBeTruthy()
+    expect(screen.getByText("Sample data, not from this PC")).toBeTruthy()
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss: Crash recording is turned off" }))
+    await waitFor(() => expect(screen.queryByText("Crash recording is turned off")).toBeNull())
+    expect(screen.getByText("Wi-Fi dropped 14 times this week")).toBeTruthy()
+  })
+  it("tells you when Windows put back a setting Lathe changed, and offers no silent fix", async () => {
+    vi.spyOn(api, "getResetTweaks").mockResolvedValue([{ tweakId: "hags", setAt: "2026-12-19T02:10:00Z", now: "Off", wanted: "On", afterWindowsChange: "Windows update KB1" }])
+    render(<Overview />)
+    expect(await screen.findByText("A setting Lathe changed was put back")).toBeTruthy()
+    expect(screen.getByRole("button", { name: "Review and reapply" })).toBeTruthy()
+    vi.restoreAllMocks()
+  })
+  it("shows no banner when every setting still holds", async () => {
+    vi.spyOn(api, "getResetTweaks").mockResolvedValue([])
+    render(<Overview />)
+    await screen.findByText("Needs a look")
+    expect(screen.queryByText(/put back/)).toBeNull()
+    vi.restoreAllMocks()
   })
 })

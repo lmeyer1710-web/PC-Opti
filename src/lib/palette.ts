@@ -19,15 +19,15 @@ export interface PaletteItem {
 }
 
 export const SCREENS: { id: ScreenId; label: string; hint: string; keywords: string[] }[] = [
-  { id: "overview", label: "Home", hint: "Status and what needs you", keywords: ["overview", "dashboard", "status", "alerts"] },
+  { id: "overview", label: "Overview", hint: "Home", keywords: ["home", "dashboard", "status"] },
   { id: "health", label: "Health check", hint: "Scan this PC", keywords: ["scan", "problems", "findings"] },
-  { id: "optimizations", label: "Optimizations", hint: "Settings Lathe can change", keywords: ["optimize", "tweaks", "settings"] },
+  { id: "optimizations", label: "Optimize", hint: "Settings Lathe can change", keywords: ["tweaks", "settings"] },
   { id: "benchmarks", label: "Benchmarks", hint: "Measure this PC", keywords: ["test", "speed", "capture"] },
+  { id: "profiles", label: "Profiles", hint: "Per-game settings", keywords: ["game profile"] },
+  { id: "upgrades", label: "Game upgrades", hint: "Upscaler files in your games", keywords: ["dlss", "fsr", "xess", "swap"] },
   { id: "fans", label: "Fans", hint: "Fan control and test load", keywords: ["temperature", "cooling", "stress"] },
   { id: "radar", label: "Wi-Fi radar", hint: "Movement near the PC", keywords: ["wifi", "signal"] },
-  { id: "sonar", label: "Desk sonar", hint: "Presence by sound", keywords: ["sound", "microphone"] },
-  { id: "profiles", label: "Games", hint: "Your games, saves and upgrades", keywords: ["profile", "dlss", "fsr", "xess", "swap", "upgrades", "saves"] },
-  { id: "restore", label: "Restore & log", hint: "What changed, and undo", keywords: ["undo", "history", "journal"] },
+  { id: "restore", label: "Restore and log", hint: "What changed, and undo", keywords: ["undo", "history", "journal"] },
   { id: "settings", label: "Settings", hint: "Lathe's own settings", keywords: ["preferences", "updates", "key"] },
 ]
 

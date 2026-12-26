@@ -5,9 +5,12 @@ on:
   # "push", once as "pull_request"), which doubled the load on the runners.
   push:
     branches: [main, 'release/**']
-    paths-ignore: &docs ['**.md', 'docs/**', 'packaging/**', 'LICENSE', 'screenshots/**']
+    # Docs, packaging, screenshots and the licence need no CI, EXCEPT the two docs that tests read (docs/events.md and
+    # docs/fact-format.md: a change to them must run the tests). Later patterns win, so the last two put them back.
+    # scripts/check-ci-ignored.mjs fails when anything built or tested reads another skipped file.
+    paths: &docs ['**', '!**.md', '!docs/**', '!packaging/**', '!screenshots/**', '!LICENSE', 'docs/events.md', 'docs/fact-format.md']
   pull_request:
-    paths-ignore: *docs
+    paths: *docs
 
 permissions:
   contents: read
@@ -47,7 +50,9 @@ jobs:
           ui=false; rust=false
           while IFS= read -r f; do
             [ -z "$f" ] && continue
-            # Same list as paths-ignore above: only these are known to affect no job. A .txt file is NOT here
+            # Two docs are read by the Rust tests (see the paths list above), so they run the Rust job.
+            if echo "$f" | grep -qE '^docs/(events|fact-format)\.md$'; then rust=true; continue; fi
+            # Same list as the paths filter above: only these are known to affect no job. A .txt file is NOT here
             # (the app reads system_prompt.txt), so it runs everything.
             if echo "$f" | grep -qE '\.md$|^(docs/|packaging/|screenshots/|LICENSE)'; then continue; fi
             if echo "$f" | grep -qE '^scripts/.*\.ps1$|^(crates/|src-tauri/|Cargo\.|rust-toolchain)'; then rust=true; continue; fi
@@ -55,6 +60,23 @@ jobs:
             ui=true; rust=true
           done <<< "$files"
           echo "ui=$ui" >> "$GITHUB_OUTPUT"; echo "rust=$rust" >> "$GITHUB_OUTPUT"
+
+  release-notes:
+    # Tiny: fails if the release notes in release.yml and the version files drift apart.
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - run: node scripts/check-release-notes.mjs
+
+  rule-tables:
+    # Seconds, no build: a scan rule must be in the severity, evidence, advice and report-text tables. Shows a
+    # merge-order race (one PR adds a rule while another changes the tables) on the pull request, not on main.
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - run: node scripts/check-rule-tables.mjs
 
   ui:
     needs: changes
@@ -71,6 +93,8 @@ jobs:
         run: npm run build
       - name: Bundle size budget
         run: node scripts/check-bundle.mjs
+      - name: Docs-only rule stays safe
+        run: node scripts/check-ci-ignored.mjs
       - name: Component tests
         run: npm test
       - name: Style rules (computed styles in Chrome)
@@ -126,7 +150,11 @@ jobs:
           $out = & "$PWD\crates\pcopti-win\assets\fans.ps1" -Action LibCheck -DataDir $dir 2>&1 | Out-String
           Write-Host $out
           if ($out -notmatch 'OK:') { Write-Error 'LibreHardwareMonitor did not load'; exit 1 }
+      # A pull request that is ready for review gets the real installer build in the Windows installer workflow,
+      # which compiles this same crate (and more), so this check runs for drafts and for pushes, where that build
+      # is not guaranteed to have run. It cost about 65 s a run (npm ci, the web build, cargo check).
       - name: Tauri app compiles
+        if: github.event_name != 'pull_request' || github.event.pull_request.draft == true
         run: |
           npm ci
           npm run build

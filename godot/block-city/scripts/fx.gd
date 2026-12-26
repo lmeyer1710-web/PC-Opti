@@ -1,0 +1,549 @@
+class_name Fx
+extends Node3D
+## What a demolition throws about, all drawn and moved on the graphics card: dust that billows out and hangs in the
+## haze lit by the sun, chips of brick and concrete that bounce on the ground, glass that bursts into glittering
+## shards, and the flash of each charge. With the settings beyond the web version on, each blast also leaves a real
+## volume of dust in the volumetric fog, so it glows where the sun shines through it and darkens what is behind.
+
+var world: World
+var dust: GPUParticles3D
+var chips: GPUParticles3D
+var shards: GPUParticles3D
+var fire: GPUParticles3D
+var flashes: Array = []        # [OmniLight3D, age]
+var clouds: Array = []         # [FogVolume, FogMaterial, age, grow]
+var volumes := false
+var rng := RandomNumberGenerator.new()
+var noise_pool: Array[NoiseTexture3D] = []
+var height: GPUParticlesCollisionHeightField3D
+## Wood set alight by a blast: small flames and dark smoke rising from it for a while (following it if it moves), a
+## few with a flickering warm light, and it is left charred. Capped, since every flame is drawn and lit.
+var pw: PieceWorld
+var burning: Array = []          # [piece, seconds left, OmniLight3D or null]
+const MAX_BURNING := 10
+## Fire hydrants on the square, beside three of the poles. A blast close by, or rubble landing on one, breaks it off and
+## the water main under it sprays for half a minute.
+const HYDRANTS: Array[Vector3] = [Vector3(-10.5, 0, -5), Vector3(5.5, 0, -6), Vector3(-10.5, 0, 18)]
+var hydrants: Array = []         # [position, mesh, seconds left spraying (-1 intact, 0 done)]
+var water: GPUParticles3D
+const BURN_LIGHTS := 3
+var busy := 0.0                  # seconds left in which the rubble may still be changing shape
+
+## Charges set off together within this distance (m) share one flash and one dust cloud: a hundred charges round a
+## building read as one blast, and a hundred lights and fog volumes made in the same frame would stall it.
+const GROUP_RADIUS := 9.0
+## Lights that cast shadows are the dearest thing a flash can add (each one draws the scene six times), so only the
+## biggest few groups get them.
+const SHADOWED_FLASHES := 3
+const MAX_FLASHES := 16
+const MAX_CLOUDS := 20
+const CLOUD_LIFE := 45.0
+
+const DUST_COLORS := {
+	"brick": Color(0.72, 0.55, 0.45), "concrete": Color(0.78, 0.75, 0.7), "stone": Color(0.82, 0.77, 0.68),
+	"wood": Color(0.6, 0.5, 0.4), "steel": Color(0.5, 0.5, 0.5), "glass": Color(0.85, 0.88, 0.9),
+}
+
+
+func setup(w: World) -> void:
+	world = w
+	rng.seed = 7
+	dust = _system(1600, 12.0, _dust_process(), _dust_mesh())
+	chips = _system(4000, 7.0, _chip_process(), _chip_mesh())
+	shards = _system(3000, 6.0, _shard_process(), _shard_mesh())
+	fire = _system(400, 0.9, _fire_process(), _fire_mesh())
+	# The dust clouds' texture is made a few times when the game starts and shared, never in the middle of a blast.
+	for k in 4:
+		var noise := FastNoiseLite.new()
+		noise.frequency = 0.08
+		noise.fractal_octaves = 4
+		noise.seed = 101 + k * 17
+		var n3 := NoiseTexture3D.new()
+		n3.width = 48
+		n3.height = 48
+		n3.depth = 48
+		n3.noise = noise
+		noise_pool.append(n3)
+	_make_hydrants()
+	var col := GPUParticlesCollisionBox3D.new()
+	col.size = Vector3(600, 10, 600)
+	col.position = Vector3(0, -5, 0)
+	add_child(col)
+	# The shape of the rubble from above, for the dust and chips to land on: drawn again every frame while things
+	# are breaking, never while the block stands still.
+	height = GPUParticlesCollisionHeightField3D.new()
+	height.size = Vector3(150, 50, 150)
+	height.position = Vector3(0, 24, 0)
+	height.resolution = GPUParticlesCollisionHeightField3D.RESOLUTION_512
+	height.update_mode = GPUParticlesCollisionHeightField3D.UPDATE_MODE_WHEN_MOVED
+	add_child(height)
+
+
+func _system(amount: int, life: float, pm: ParticleProcessMaterial, mesh: Mesh) -> GPUParticles3D:
+	var p := GPUParticles3D.new()
+	p.amount = amount
+	p.lifetime = life
+	p.emitting = false   # every particle comes from emit_particle(); amount_ratio must stay 1 for those to show
+	p.explosiveness = 0.0
+	p.amount_ratio = 1.0
+	p.process_material = pm
+	p.draw_pass_1 = mesh
+	p.visibility_aabb = AABB(Vector3(-200, -10, -200), Vector3(400, 120, 400))
+	p.fixed_fps = 0
+	p.interpolate = true
+	p.local_coords = false
+	# Emit nothing by itself: every particle comes from emit_particle() at the place something broke.
+	pm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_POINT
+	p.amount_ratio = 1.0
+	add_child(p)
+	return p
+
+
+func _curve(points: Array) -> CurveTexture:
+	var c := Curve.new()
+	for pt in points:
+		c.add_point(pt)
+	var t := CurveTexture.new()
+	t.curve = c
+	return t
+
+
+func _dust_process() -> ParticleProcessMaterial:
+	var pm := ParticleProcessMaterial.new()
+	pm.gravity = Vector3(0, 0.18, 0)
+	pm.damping_min = 1.6
+	pm.damping_max = 2.6
+	# Dust rolls over the rubble and along the street instead of sinking into them (the height field below).
+	pm.collision_mode = ParticleProcessMaterial.COLLISION_RIGID
+	pm.collision_friction = 0.6
+	pm.collision_bounce = 0.0
+	pm.scale_min = 0.8
+	pm.scale_max = 1.4
+	pm.scale_curve = _curve([Vector2(0, 0.25), Vector2(0.25, 0.8), Vector2(1, 1.9)])
+	var g := Gradient.new()
+	g.set_color(0, Color(1, 1, 1, 0.0))
+	g.add_point(0.04, Color(1, 1, 1, 0.75))
+	g.add_point(0.45, Color(1, 1, 1, 0.45))
+	g.set_color(g.get_point_count() - 1, Color(1, 1, 1, 0.0))
+	var gt := GradientTexture1D.new()
+	gt.gradient = g
+	pm.color_ramp = gt
+	pm.angle_min = 0
+	pm.angle_max = 360
+	pm.angular_velocity_min = -12
+	pm.angular_velocity_max = 12
+	pm.turbulence_enabled = true
+	pm.turbulence_noise_strength = 0.6
+	pm.turbulence_noise_scale = 6.0
+	pm.turbulence_influence_min = 0.05
+	pm.turbulence_influence_max = 0.15
+	return pm
+
+
+func _dust_mesh() -> Mesh:
+	var q := QuadMesh.new()
+	q.size = Vector2(3.2, 3.2)
+	var m := ShaderMaterial.new()
+	m.shader = load("res://shaders/dust.gdshader")
+	q.material = m
+	return q
+
+
+func _chip_process() -> ParticleProcessMaterial:
+	var pm := ParticleProcessMaterial.new()
+	pm.gravity = Vector3(0, -9.8, 0)
+	pm.scale_min = 0.4
+	pm.scale_max = 1.6
+	pm.angular_velocity_min = -540
+	pm.angular_velocity_max = 540
+	pm.particle_flag_rotate_y = true
+	pm.collision_mode = ParticleProcessMaterial.COLLISION_RIGID
+	pm.collision_friction = 0.7
+	pm.collision_bounce = 0.25
+	pm.collision_use_scale = true
+	return pm
+
+
+func _chip_mesh() -> Mesh:
+	var b := BoxMesh.new()
+	b.size = Vector3(0.16, 0.1, 0.13)
+	var m := StandardMaterial3D.new()
+	m.vertex_color_use_as_albedo = true
+	m.roughness = 0.92
+	b.material = m
+	return b
+
+
+func _shard_process() -> ParticleProcessMaterial:
+	var pm := _chip_process()
+	pm.scale_min = 0.5
+	pm.scale_max = 1.8
+	pm.collision_bounce = 0.35
+	pm.angular_velocity_min = -900
+	pm.angular_velocity_max = 900
+	return pm
+
+
+func _shard_mesh() -> Mesh:
+	var b := BoxMesh.new()
+	b.size = Vector3(0.14, 0.11, 0.012)
+	var m := StandardMaterial3D.new()
+	m.albedo_color = Color(0.62, 0.72, 0.76, 0.55)
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.metallic = 0.5
+	m.roughness = 0.03
+	m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	b.material = m
+	return b
+
+
+func _fire_process() -> ParticleProcessMaterial:
+	var pm := ParticleProcessMaterial.new()
+	pm.gravity = Vector3(0, 3.0, 0)
+	pm.damping_min = 3.0
+	pm.damping_max = 5.0
+	pm.scale_curve = _curve([Vector2(0, 0.4), Vector2(0.3, 1.0), Vector2(1, 1.4)])
+	var g := Gradient.new()
+	g.set_color(0, Color(1, 0.95, 0.8, 1))
+	g.add_point(0.25, Color(1, 0.55, 0.2, 0.9))
+	g.set_color(g.get_point_count() - 1, Color(0.2, 0.15, 0.1, 0.0))
+	var gt := GradientTexture1D.new()
+	gt.gradient = g
+	pm.color_ramp = gt
+	return pm
+
+
+func _fire_mesh() -> Mesh:
+	var q := QuadMesh.new()
+	q.size = Vector2(2.6, 2.6)
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	m.vertex_color_use_as_albedo = true
+	m.albedo_texture = _soft_dot()
+	m.albedo_color = Color(1.6, 1.15, 0.75)
+	q.material = m
+	return q
+
+
+func _soft_dot() -> GradientTexture2D:
+	var g := Gradient.new()
+	g.set_color(0, Color(1, 1, 1, 1))
+	g.set_color(1, Color(1, 1, 1, 0))
+	var t := GradientTexture2D.new()
+	t.gradient = g
+	t.fill = GradientTexture2D.FILL_RADIAL
+	t.fill_from = Vector2(0.5, 0.5)
+	t.fill_to = Vector2(1.0, 0.5)
+	t.width = 64
+	t.height = 64
+	return t
+
+
+func _emit(p: GPUParticles3D, at: Vector3, vel: Vector3, color: Color) -> void:
+	var b := Basis(Vector3(rng.randf(), rng.randf(), rng.randf()).normalized(), rng.randf() * TAU)
+	p.emit_particle(Transform3D(b, at), vel, color, Color(), GPUParticles3D.EMIT_FLAG_POSITION | GPUParticles3D.EMIT_FLAG_ROTATION_SCALE | GPUParticles3D.EMIT_FLAG_VELOCITY | GPUParticles3D.EMIT_FLAG_COLOR)
+
+
+func _jitter(size: Vector3) -> Vector3:
+	return Vector3(rng.randf_range(-0.5, 0.5) * size.x, rng.randf_range(-0.5, 0.5) * size.y, rng.randf_range(-0.5, 0.5) * size.z)
+
+
+## A piece blown to bits or shattered.
+func burst(pos: Vector3, size: Vector3, mat: String, vel: Vector3, debris := 1.0) -> void:
+	var volume := size.x * size.y * size.z * debris
+	busy = 12.0
+	if mat != "glass":
+		world.dust_haze = minf(world.dust_haze + volume * 0.0006, 1.0)
+	if mat == "glass":
+		var n := clampi(int(size.x * size.y * size.z * 0 + (size.x + size.z) * size.y * 14), 6, 60)
+		for k in n:
+			var v := vel + Vector3(rng.randf_range(-2, 2), rng.randf_range(-0.5, 3), rng.randf_range(-2, 2))
+			_emit(shards, pos + _jitter(size), v, Color.WHITE)
+		return
+	var base: Color = DUST_COLORS.get(mat, Color(0.7, 0.68, 0.64))
+	var n := clampi(int(volume * 60), 4, 40)
+	for k in n:
+		var v := vel * rng.randf_range(0.3, 1.0) + Vector3(rng.randf_range(-3, 3), rng.randf_range(0, 5), rng.randf_range(-3, 3))
+		var shade := rng.randf_range(0.75, 1.05)
+		_emit(chips, pos + _jitter(size), v, Color(base.r * shade * 0.9, base.g * shade * 0.85, base.b * shade * 0.8))
+	var d := clampi(int(volume * 8), 2, 10)
+	for k in d:
+		var v := vel * 0.25 + Vector3(rng.randf_range(-2, 2), rng.randf_range(0.3, 2.5), rng.randf_range(-2, 2))
+		_emit(dust, pos + _jitter(size), v, base)
+
+
+## Dust kicked up where falling rubble lands.
+func impact(pos: Vector3, mat: String, strength: float) -> void:
+	var base: Color = DUST_COLORS.get(mat, Color(0.7, 0.68, 0.64))
+	for k in clampi(int(strength * 2), 1, 6):
+		var a := rng.randf() * TAU
+		_emit(dust, pos + Vector3(0, 0.3, 0), Vector3(cos(a), 0.25, sin(a)) * rng.randf_range(1.5, 4.0) * minf(strength, 3.0), base)
+
+
+## A falling section landing hard: a ring of dust rolling out along the ground and, for a big one, a cloud that
+## billows up and is pushed out across the street by the falling mass.
+func landing(pos: Vector3, mass: float, speed: float) -> void:
+	var strength := clampf(mass * speed / 40.0, 0.5, 6.0)
+	var base := Color(0.78, 0.74, 0.68)
+	var ground := Vector3(pos.x, maxf(pos.y - 1.0, 0.3), pos.z)
+	for k in int(8 + strength * 4):
+		var a := rng.randf() * TAU
+		_emit(dust, ground, Vector3(cos(a), rng.randf_range(0.05, 0.4), sin(a)) * rng.randf_range(3.0, 6.0) * sqrt(strength), base)
+	world.dust_haze = minf(world.dust_haze + 0.004 * strength, 1.0)
+	hit_hydrants(pos, 1.5 + strength * 0.5)
+	if volumes and strength > 2.0:
+		var a := rng.randf() * TAU
+		_cloud(ground, int(strength), Vector3(cos(a), 0.0, sin(a)) * 1.5 * sqrt(strength))
+
+
+func ignite(i: int) -> void:
+	if burning.size() >= MAX_BURNING:
+		return
+	for b in burning:
+		if b[0] == i:
+			return
+	var light: OmniLight3D = null
+	var lit := 0
+	for b in burning:
+		if b[2] != null:
+			lit += 1
+	if lit < BURN_LIGHTS:
+		light = OmniLight3D.new()
+		light.light_color = Color(1.0, 0.55, 0.22)
+		light.omni_range = 6.0
+		light.light_energy = 0.0
+		light.shadow_enabled = false
+		add_child(light)
+	burning.append([i, rng.randf_range(6.0, 14.0), light])
+
+
+func _burn(dt: float) -> void:
+	for b in burning.duplicate():
+		var i: int = b[0]
+		b[1] -= dt
+		if b[1] <= 0.0 or not pw or not is_instance_valid(pw) or not pw.alive[i]:
+			if b[2] != null:
+				b[2].queue_free()
+			if pw and is_instance_valid(pw) and pw.alive[i]:
+				pw.scorch(i)
+			burning.erase(b)
+			continue
+		var at := pw.transform_of(i).origin
+		var size: Vector3 = pw.pieces[i].size
+		var top := at + Vector3(0, size.y * 0.5, 0)
+		var dying := clampf(b[1] / 3.0, 0.0, 1.0)
+		if rng.randf() < 0.5 * dying:
+			var sc := rng.randf_range(0.18, 0.38) * dying
+			var basis := Basis(Vector3.BACK, rng.randf() * TAU).scaled(Vector3.ONE * sc)
+			fire.emit_particle(Transform3D(basis, top + _jitter(size) * Vector3(1, 0, 1)), Vector3(0, rng.randf_range(0.4, 1.2), 0), Color.WHITE, Color(),
+				GPUParticles3D.EMIT_FLAG_POSITION | GPUParticles3D.EMIT_FLAG_ROTATION_SCALE | GPUParticles3D.EMIT_FLAG_VELOCITY)
+		if rng.randf() < 0.12:
+			var g := rng.randf_range(0.12, 0.22)
+			_emit(dust, top + Vector3(0, 0.4, 0), Vector3(rng.randf_range(-0.2, 0.2), rng.randf_range(0.6, 1.4), rng.randf_range(-0.2, 0.2)), Color(g, g * 0.95, g * 0.9))
+		if b[2] != null:
+			var l: OmniLight3D = b[2]
+			l.position = top + Vector3(0, 0.3, 0)
+			l.light_energy = (1.2 + rng.randf() * 0.8) * dying
+
+
+func _make_hydrants() -> void:
+	var body := CylinderMesh.new()
+	body.top_radius = 0.13
+	body.bottom_radius = 0.16
+	body.height = 0.75
+	body.radial_segments = 12
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color(0.62, 0.08, 0.05)
+	mat.roughness = 0.55
+	mat.metallic = 0.3
+	body.material = mat
+	for at in HYDRANTS:
+		var m := MeshInstance3D.new()
+		m.mesh = body
+		m.position = at + Vector3(0, 0.375, 0)
+		add_child(m)
+		hydrants.append([at, m, -1.0])
+	var pm := ParticleProcessMaterial.new()
+	pm.gravity = Vector3(0, -9.8, 0)
+	pm.collision_mode = ParticleProcessMaterial.COLLISION_RIGID
+	pm.collision_bounce = 0.15
+	pm.collision_friction = 0.3
+	pm.scale_min = 0.5
+	pm.scale_max = 1.2
+	pm.scale_curve = _curve([Vector2(0, 0.6), Vector2(1, 1.8)])
+	var g := Gradient.new()
+	g.set_color(0, Color(0.85, 0.9, 0.95, 0.55))
+	g.set_color(1, Color(0.85, 0.9, 0.95, 0.0))
+	var gt := GradientTexture1D.new()
+	gt.gradient = g
+	pm.color_ramp = gt
+	var q := QuadMesh.new()
+	q.size = Vector2(0.35, 0.35)
+	var qm := StandardMaterial3D.new()
+	qm.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	qm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	qm.vertex_color_use_as_albedo = true
+	qm.albedo_texture = _soft_dot()
+	qm.roughness = 0.1
+	qm.metallic_specular = 0.9
+	q.material = qm
+	water = _system(2400, 1.6, pm, q)
+
+
+## Puts the hydrants back (the block built again).
+func reset_hydrants() -> void:
+	for h in hydrants:
+		h[2] = -1.0
+		h[1].visible = true
+
+
+## Breaks any hydrant within `reach` of a point: it goes and the water main sprays.
+func hit_hydrants(at: Vector3, reach: float) -> void:
+	for h in hydrants:
+		if h[2] < 0.0 and Vector2(h[0].x - at.x, h[0].z - at.z).length() < reach and at.y < 6.0:
+			h[2] = 30.0
+			h[1].visible = false
+			impact(h[0], "concrete", 2.0)
+
+
+func _spray(dt: float) -> void:
+	for h in hydrants:
+		if h[2] <= 0.0:
+			continue
+		h[2] -= dt
+		var strength := clampf(h[2] / 6.0, 0.15, 1.0)
+		for k in int(24 * strength):
+			var v := Vector3(rng.randf_range(-0.8, 0.8), rng.randf_range(8.0, 12.0) * strength, rng.randf_range(-0.8, 0.8))
+			water.emit_particle(Transform3D(Basis(), h[0] + Vector3(0, 0.3, 0)), v, Color.WHITE, Color(),
+				GPUParticles3D.EMIT_FLAG_POSITION | GPUParticles3D.EMIT_FLAG_VELOCITY)
+
+
+## A piece cracking under too much load: a little dust and grit falling from underneath it.
+func crack(pos: Vector3, mat: String) -> void:
+	var base: Color = DUST_COLORS.get(mat, Color(0.7, 0.68, 0.64))
+	for k in 3:
+		_emit(dust, pos + Vector3(rng.randf_range(-0.6, 0.6), 0, rng.randf_range(-0.6, 0.6)), Vector3(rng.randf_range(-0.3, 0.3), -0.4, rng.randf_range(-0.3, 0.3)), base)
+	for k in 4:
+		_emit(chips, pos + Vector3(rng.randf_range(-0.5, 0.5), 0, rng.randf_range(-0.5, 0.5)), Vector3(rng.randf_range(-0.5, 0.5), -1.0, rng.randf_range(-0.5, 0.5)), base * 0.85)
+
+
+## Charges going off together: each one throws its own fireball and ring of dust, and every group of charges close
+## together gets one flash that lights the street and one billowing cloud.
+func charges(list: Array) -> void:
+	var groups: Array = []   # [centre, count]
+	for at in list:
+		_fireball(at)
+		hit_hydrants(at, 5.0)
+		var joined := false
+		for g in groups:
+			if (g[0] / g[1]).distance_to(at) < GROUP_RADIUS:
+				g[0] += at
+				g[1] += 1
+				joined = true
+				break
+		if not joined:
+			groups.append([at, 1])
+	groups.sort_custom(func(a, b): return a[1] > b[1])
+	world.dust_haze = minf(world.dust_haze + 0.01 * list.size(), 1.0)
+	for k in groups.size():
+		var centre: Vector3 = groups[k][0] / groups[k][1]
+		_flash(centre, groups[k][1], k < SHADOWED_FLASHES)
+		if volumes:
+			_cloud(centre, groups[k][1])
+
+
+## A single charge going off.
+func charge(at: Vector3) -> void:
+	charges([at])
+
+
+func _flash(at: Vector3, count: int, shadow: bool) -> void:
+	while flashes.size() >= MAX_FLASHES:
+		var old: Array = flashes.pop_front()
+		old[0].queue_free()
+	var l := OmniLight3D.new()
+	l.light_color = Color(1.0, 0.7, 0.4)
+	l.light_energy = 16.0 * sqrt(float(count))
+	l.omni_range = 24.0 + 4.0 * sqrt(float(count - 1))
+	l.omni_attenuation = 1.4
+	l.shadow_enabled = shadow
+	l.light_volumetric_fog_energy = 4.0
+	l.position = at + Vector3(0, 1.0, 0)
+	add_child(l)
+	flashes.append([l, 0.0, l.light_energy])
+
+
+func _fireball(at: Vector3) -> void:
+	for k in 6:
+		var v := Vector3(rng.randf_range(-1, 1), rng.randf_range(0.2, 1.2), rng.randf_range(-1, 1)).normalized() * rng.randf_range(2, 6)
+		_emit(fire, at, v, Color.WHITE)
+	for k in 26:
+		var a := float(k) / 26.0 * TAU + rng.randf() * 0.2
+		_emit(dust, at + Vector3(0, 0.4, 0), Vector3(cos(a), rng.randf_range(0.1, 0.6), sin(a)) * rng.randf_range(5, 11), Color(0.78, 0.72, 0.64))
+	for k in 10:
+		_emit(dust, at + Vector3(0, 1, 0), Vector3(rng.randf_range(-2, 2), rng.randf_range(3, 8), rng.randf_range(-2, 2)), Color(0.75, 0.7, 0.62))
+
+
+## Dust drifts on a light breeze along the street.
+const WIND := Vector3(0.45, 0.0, 0.2)
+
+func _cloud(at: Vector3, count := 1, push := Vector3.ZERO) -> void:
+	while clouds.size() >= MAX_CLOUDS:
+		var old: Array = clouds.pop_front()
+		old[0].queue_free()
+	var fv := FogVolume.new()
+	fv.shape = RenderingServer.FOG_VOLUME_SHAPE_ELLIPSOID
+	fv.size = Vector3.ONE
+	fv.position = at + Vector3(0, 1.0, 0)
+	var fm := FogMaterial.new()
+	fm.density = 0.0
+	fm.albedo = Color(0.82, 0.76, 0.66)
+	fm.height_falloff = 0.08
+	fm.edge_fade = 0.7
+	fm.density_texture = noise_pool[rng.randi() % noise_pool.size()]
+	fv.material = fm
+	add_child(fv)
+	# A bigger group throws up a bigger cloud.
+	var grow := rng.randf_range(10.0, 14.0) * (1.0 + 0.35 * log(float(count)))
+	clouds.append([fv, fm, 0.0, grow, at, push])
+
+
+func _process(dt: float) -> void:
+	_spray(dt)
+	if not burning.is_empty():
+		_burn(dt)
+	# While things are breaking the height field is drawn again every frame (one small depth view from above); once
+	# the rubble has been still for a while it keeps the last one. (Nudging it doesn't redraw it: Godot only does
+	# that when it moves by more than a texel.)
+	if busy > 0.0:
+		busy -= dt
+		if height.update_mode != GPUParticlesCollisionHeightField3D.UPDATE_MODE_ALWAYS:
+			height.update_mode = GPUParticlesCollisionHeightField3D.UPDATE_MODE_ALWAYS
+	elif height.update_mode != GPUParticlesCollisionHeightField3D.UPDATE_MODE_WHEN_MOVED:
+		height.update_mode = GPUParticlesCollisionHeightField3D.UPDATE_MODE_WHEN_MOVED
+	for f in flashes.duplicate():
+		f[1] += dt
+		var l: OmniLight3D = f[0]
+		l.light_energy = f[2] * exp(-f[1] * 9.0)
+		if f[1] > 0.8:
+			l.queue_free()
+			flashes.erase(f)
+	for c in clouds.duplicate():
+		c[2] += dt
+		if c[2] > CLOUD_LIFE:
+			c[0].queue_free()
+			clouds.erase(c)
+			continue
+		var t: float = c[2]
+		var s := lerpf(2.0, c[3], 1.0 - exp(-t * 0.7))
+		var fv: FogVolume = c[0]
+		fv.size = Vector3(s * 1.4, s * 0.75, s * 1.4)
+		# Pushed out at first by whatever threw it up, then carried on the breeze.
+		var push: Vector3 = c[5]
+		var drift := push * (1.0 - exp(-t * 0.6)) / 0.6 + WIND * t
+		fv.position = c[4] + drift + Vector3(0, s * 0.3 + t * 0.15, 0)
+		var fm: FogMaterial = c[1]
+		fm.density = 0.6 * clampf(t * 4.0, 0.0, 1.0) * exp(-maxf(t - 5.0, 0.0) * 0.16)

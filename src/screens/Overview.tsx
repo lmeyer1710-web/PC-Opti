@@ -1,14 +1,19 @@
+import { toUnit, unitLabel, useTempUnit } from "@/lib/units"
 import { notifications } from "@mantine/notifications"
 import { useEffect, useState } from "react"
 import { Anchor, Button, Collapse, DataList, Group, Stack, Text, Title } from "@mantine/core"
 import { useDisclosure } from "@mantine/hooks"
+import { AlertsList } from "@/components/AlertsList"
 import { GamesStrip } from "@/components/GamesStrip"
 import { Metric } from "@/components/Metric"
+import { ReapplyBanner } from "@/components/ReapplyBanner"
 import { NeedsLook } from "@/components/NeedsLook"
 import { Reveal } from "@/components/Reveal"
 import { PageHeader } from "@/components/PageHeader"
 import { TrendChart } from "@/components/TrendChart"
-import { api, type Game, type HealthFinding, type LogEntry, type SystemInfo, type SystemScore, type UpdateStatus } from "@/lib/api"
+import { api, isTauri, type Game, type HealthFinding, type LogEntry, type SystemInfo, type SystemScore, type UpdateStatus } from "@/lib/api"
+import type { AlertsView } from "@/lib/alerts"
+import type { ResetTweak } from "@/lib/history"
 import { homeStatus, needsLook, recentGames } from "@/lib/home"
 import { kindLabel, shortTarget } from "@/components/ChangeList"
 import { when } from "@/lib/format"
@@ -17,6 +22,7 @@ import { useTelemetry } from "@/lib/useTelemetry"
 
 export function Overview() {
   const history = useTelemetry()
+  const unit = useTempUnit()
   const [sys, setSys] = useState<SystemInfo | null>(null)
   const [score, setScore] = useState<SystemScore | null>(null)
   const [recent, setRecent] = useState<LogEntry[]>([])
@@ -24,6 +30,9 @@ export function Overview() {
   const [healthFailed, setHealthFailed] = useState(false)
   const [update, setUpdate] = useState<UpdateStatus | null>(null)
   const [games, setGames] = useState<Game[]>([])
+  const [alerts, setAlerts] = useState<AlertsView | null>(null)
+  const [reset, setReset] = useState<ResetTweak[]>([])
+  const [tweakNames, setTweakNames] = useState<Record<string, string>>({})
   const [busy, setBusy] = useState(false)
   const [breakdown, { toggle: toggleBreakdown }] = useDisclosure(false)
   const [sensors, { toggle: toggleSensors }] = useDisclosure(false)
@@ -34,8 +43,11 @@ export function Overview() {
     api.getSystemInfo().then(setSys).catch(fail)
     api.getScore().then(setScore).catch(() => undefined)
     api.getHealth().then(setFindings).catch(() => setHealthFailed(true))
+    api.getAlerts().then((v) => setAlerts(v && Array.isArray(v.alerts) && Array.isArray(v.history) ? v : null)).catch(() => undefined)
     api.getUpdateStatus().then(setUpdate).catch(() => undefined)
     api.getGames().then((g) => setGames(recentGames(g))).catch(() => undefined)
+    api.getResetTweaks().then(setReset).catch(() => undefined)
+    api.getTweaks().then((t) => setTweakNames(Object.fromEntries(t.map((x) => [x.id, x.name])))).catch(() => undefined)
     api.getLog().then((l) => setRecent(l.filter((e) => !e.reverted).slice(0, 3))).catch(() => undefined)
   }, [])
 
@@ -82,6 +94,8 @@ export function Overview() {
         </Collapse>
       </Stack></Reveal>
 
+      <ReapplyBanner items={reset} names={tweakNames} onReview={() => go("restore")} />
+
       {(findings || healthFailed) && (
         <Reveal index={2}><Stack gap="sm">
           <Title order={2}>Needs a look</Title>
@@ -89,11 +103,22 @@ export function Overview() {
         </Stack></Reveal>
       )}
 
+      {alerts && (
+        <Reveal index={3}>
+          <AlertsList
+            view={alerts}
+            sample={!isTauri()}
+            onDismiss={(key) => api.dismissAlert(key).then(setAlerts).catch((e) => notifications.show({ color: "red", title: "Could not dismiss that alert", message: String(e) }))}
+            onSnooze={(key, hours) => api.snoozeAlert(key, hours).then(setAlerts).catch((e) => notifications.show({ color: "red", title: "Could not snooze that alert", message: String(e) }))}
+          />
+        </Reveal>
+      )}
+
       <Reveal index={4}><Stack gap="md">
         <Title order={2}>Right now</Title>
         <Group gap={56}>
-          <Metric value={now.cpuTemp} decimals={0} unit="°C" label="CPU temperature" />
-          <Metric value={now.gpuTemp} decimals={0} unit="°C" label="GPU temperature" />
+          <Metric value={now.cpuTemp == null ? null : toUnit(now.cpuTemp, unit)} decimals={0} unit={unitLabel(unit)} label="CPU temperature" />
+          <Metric value={now.gpuTemp == null ? null : toUnit(now.gpuTemp, unit)} decimals={0} unit={unitLabel(unit)} label="GPU temperature" />
           <Metric value={now.cpuLoad} decimals={0} unit="%" label="CPU load" />
           <Metric value={now.gpuLoad} decimals={0} unit="%" label="GPU load" />
         </Group>
@@ -101,10 +126,10 @@ export function Overview() {
         {graph && (
           <TrendChart
             label="CPU and GPU temperature over the last minute"
-            data={history.map((h, i) => ({ i, CPU: r1(h.cpuTemp), GPU: r1(h.gpuTemp) }))}
+            data={history.map((h, i) => ({ i, CPU: r1(h.cpuTemp == null ? null : toUnit(h.cpuTemp, unit)), GPU: r1(h.gpuTemp == null ? null : toUnit(h.gpuTemp, unit)) }))}
             series={[{ name: "CPU", color: "lathe.5" }, { name: "GPU", color: "dark.2", strokeDasharray: "4 4" }]}
             unit="°"
-            yDomain={[30, 90]}
+            yDomain={[toUnit(30, unit), toUnit(90, unit)]}
           />
         )}
         <Anchor size="sm" component="button" onClick={toggleSensors} w="fit-content">{sensors ? "Hide sensors" : "Clocks, memory and driver versions"}</Anchor>

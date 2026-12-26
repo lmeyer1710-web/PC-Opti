@@ -2,6 +2,7 @@
 // returns realistic mock data; the Tauri build will route the same calls to Rust
 // commands (registry, services, power plans, NVAPI) later.
 
+import { sampleSelfCheck, type SelfCheckRow } from "@/lib/selfCheck"
 import type { NetStatus, NetSummary } from "@/lib/netLog"
 import { sampleFastStartup, samplePageFile, sampleRestoreCheck, sampleVram, type FastStartupView, type PageFileView, type RestoreCheckView, type VramView } from "@/lib/pcFacts"
 import { sampleComparison, type Comparison } from "@/lib/scanCompare"
@@ -11,10 +12,14 @@ import { sampleReset, sampleScans, sampleSinceFine, sampleTimeline, type ResetTw
 import { getAutoFixLevel, sampleReport, setAutoFixLevel, stepNames, type AutoFixLevel, type IgnoredFinding, type ReappearedFinding, type ScanFinding, type ScanOptions, type ScanReport, type Scenario } from "@/lib/scan"
 import { sampleBackups, sampleUpgrades, type GameUpgrade, type UpgradeBackup } from "@/lib/upgrades"
 import { scenarioParam } from "@/lib/nav"
+import type { AlertsView } from "@/lib/alerts"
+import type { SupportCard } from "@/lib/support"
 import { sampleStartup, type StartupItem, type StartupList } from "@/lib/startup"
 import { sampleDriveLatency, sampleDriveStatus, type DriveLatencyStatus, type DriveLatencyView } from "@/lib/driveLatency"
 import { SPEED_LABEL, sampleSpeed, type SavedSpeed, type SpeedProgress } from "@/lib/pcSpeed"
 import type { PendingRestart } from "@/lib/restart"
+import { setMotionSetting } from "@/lib/motion"
+import { getTempUnit, resetDisplayDefaults, saveRefreshMs, savedRefreshMs, setTempUnit } from "./units"
 import { sampleGameSaves, sampleSaveStatus, sampleTools, type GameSaves, type GameTool, type SaveBackup, type SaveListStatus } from "@/lib/gameExtras"
 
 export { toAppError } from "@/lib/appError"
@@ -505,7 +510,7 @@ const leftAlone: string[] = []
 const logChange = (kind: Change["kind"], target: string, from: string, to: string) =>
   log.unshift({ id: `l${Date.now()}${Math.random()}`, time: stamp(new Date()), area: kind, target, from, to, reverted: false })
 
-let settings: Settings = { startWithWindows: false, restorePointFirst: true, refreshMs: 1000, tempUnit: "C", gameWatcher: true, autoUpdate: false }
+let settings: Settings = { startWithWindows: false, restorePointFirst: true, refreshMs: savedRefreshMs(), tempUnit: getTempUnit(), gameWatcher: true, autoUpdate: false }
 /** Browser preview only: the real key lives in Windows Credential Manager and never reaches the UI. */
 let mockKeySaved = false
 
@@ -518,7 +523,7 @@ const health: HealthFinding[] = [
   { id: "chipset", area: "CPU", check: "AMD chipset driver", severity: "ok", detail: "7.06.02.123 installed.", fix: "" },
   { id: "pbo", area: "CPU", check: "Curve Optimizer", severity: "info", detail: "A small negative offset usually runs 5-8 °C cooler at the same speed.", fix: "BIOS > PBO > Curve Optimizer > All cores > Negative 15, then test stability.", fixKind: "bios" },
   { id: "hdd", area: "Storage", check: "Game library drive", severity: "warn", detail: "Your Steam library is on a hard drive. Expect long loads and stutter.", fix: "Move your most-played games to the NVMe drive C:.", fixKind: "manual" },
-  { id: "vbs", area: "Windows", check: "Memory Integrity", severity: "info", detail: "Memory Integrity (core isolation) is on. It blocks malicious drivers; in tests it cost games about 5% FPS on average, more in some titles.", fix: "Your call: Windows Security > Device security > Core isolation details > Memory integrity off, then restart. Benchmark before and after.", fixKind: "manual" },
+  { id: "vbs", area: "Windows", check: "Memory Integrity", severity: "info", detail: "Memory Integrity (core isolation) is on. It stops malicious or faulty drivers from loading, which is a security protection. It can cost some game speed. One March 2023 test by Tom's Hardware, on one system, saw about 5% lower at 1080p, about 2% at 4K ultra and about 10% on average in Microsoft Flight Simulator, with little change in many games. Your PC may differ.", fix: "Lathe leaves this alone. It trades some speed for protection, and the numbers are one test, not a promise for your PC." },
   { id: "space", area: "Storage", check: "Free space C:", severity: "ok", detail: "412 GB free (41%).", fix: "" },
   { id: "startup", area: "Windows", check: "Startup programs", severity: "warn", detail: "14 programs start with Windows; 6 don't need to.", fix: "Disable the 6 that don't need to run at sign-in.", fixKind: "auto",
     changes: [
@@ -629,6 +634,22 @@ export function subscribeTelemetry(cb: (s: Telemetry) => void, intervalMs = sett
 }
 
 // ---------------------------------------------------------------- calls
+
+const NOW_S = Math.floor(Date.now() / 1000)
+let alertsState: AlertsView = {
+  alerts: [
+    { key: "sample-dump", source: "scan", title: "Crash recording is turned off", text: "The next crash would leave no evidence.", severity: "warn", firstSeen: NOW_S - 86_400 },
+    { key: "sample-wifi", source: "scan", title: "Wi-Fi dropped 14 times this week", text: "Most drops were within a minute of each other.", severity: "problem", firstSeen: NOW_S - 3 * 86_400 },
+  ],
+  history: [{ alert: { key: "sample-old", source: "scan", title: "Page file is very small", text: "", severity: "warn", firstSeen: NOW_S - 9 * 86_400 }, how: "cleared", at: NOW_S - 5 * 86_400 }],
+  count: 2,
+}
+const alertsAfter = (key: string, how: "dismissed", at: number): AlertsView => {
+  const gone = alertsState.alerts.find((a) => a.key === key)
+  const alerts = alertsState.alerts.filter((a) => a.key !== key)
+  return { alerts, history: gone ? [{ alert: gone, how, at }, ...alertsState.history] : alertsState.history, count: alerts.length }
+}
+export type ConflictAction = "fans" | "gameFiles"
 
 export const api = {
   async getSystemInfo(): Promise<SystemInfo> {
@@ -949,6 +970,21 @@ export const api = {
   async getLog(): Promise<LogEntry[]> {
     if (isTauri()) return call<LogEntry[]>("get_log")
     return log.map((l) => ({ ...l })) },
+  /** Runs every collector step once and says what each could read. Reads only. Desktop app only: the browser has no PC to read. */
+  async scanSelfTest(): Promise<import("@/components/CollectorCheck").SelfTest> {
+    if (!isTauri()) throw new Error("The check reads this PC, so it only runs in the desktop app.")
+    return call("scan_self_test")
+  },
+  /** The fuller scan report as text, `md` (Markdown) or `html`, without names or addresses. Desktop app only; it is built from the last scan. */
+  async scanReportText(format: "md" | "html"): Promise<string> {
+    if (!isTauri()) throw new Error("The report is built by the desktop app, from a real scan.")
+    return call<string>("scan_report_text", { format })
+  },
+  /** Saves that report into Downloads and returns where. Nothing is uploaded. */
+  async scanReportSave(format: "md" | "html"): Promise<string> {
+    if (!isTauri()) throw new Error("The report is saved by the desktop app.")
+    return call<string>("scan_report_save", { format })
+  },
   /** Programs that start with Windows. The browser shows labelled samples. */
   async getStartupItems(): Promise<StartupList> { return isTauri() ? call<StartupList>("get_startup_items") : structuredClone(startupState) },
   /** Switches one startup entry on or off without deleting it. Returns false when it was already in that state. */
@@ -1014,6 +1050,17 @@ export const api = {
     return "your Downloads folder"
   },
   // "What changed since it was fine?" The browser shows labelled samples; the desktop app only shows what the scan history holds.
+  // Alerts: kept only from real scan findings. The browser shows labelled samples.
+  async getAlerts(): Promise<AlertsView> { return isTauri() ? call<AlertsView>("get_alerts") : structuredClone(alertsState) },
+  async dismissAlert(key: string): Promise<AlertsView> {
+    if (isTauri()) return call<AlertsView>("dismiss_alert", { key })
+    alertsState = alertsAfter(key, "dismissed", Math.floor(Date.now() / 1000)); return structuredClone(alertsState)
+  },
+  async snoozeAlert(key: string, hours: number): Promise<AlertsView> {
+    if (isTauri()) return call<AlertsView>("snooze_alert", { key, hours })
+    const alerts = alertsState.alerts.filter((a) => a.key !== key)
+    alertsState = { ...alertsState, alerts, count: alerts.length }; return structuredClone(alertsState)
+  },
   async getTimeline(): Promise<TimelineEvent[]> { return isTauri() ? call<TimelineEvent[]>("get_timeline") : sampleTimeline.map((e) => ({ ...e })) },
   async getSinceFine(): Promise<SinceFine | null> {
     if (isTauri()) return call<SinceFine | null>("get_since_fine")
@@ -1097,11 +1144,21 @@ export const api = {
     return sampleCrashes.map((c) => ({ ...c }))
   },
 
+  /** Whether Microsoft still supports this PC's version of Windows, from the last scan. `null` in the browser or when there is nothing to say. */
+  async getWindowsSupport(): Promise<SupportCard | null> {
+    if (isTauri()) return call<SupportCard | null>("scan_windows_support")
+    return null
+  },
   /** Crashes and hangs per program per day for the last scan. Desktop only: the browser has no scan, so it is empty. */
   async getCrashTimeline(): Promise<ProblemDay[]> {
     return isTauri() ? call<ProblemDay[]>("scan_crash_timeline") : []
   },
 
+  /** The warning to show before Lathe touches fans or game files because another program controls the same thing, or null. Read-only. Null in the browser: there is no PC to ask. */
+  async getConflictWarning(action: ConflictAction): Promise<string | null> {
+    if (isTauri()) return call<string | null>("get_conflict_warning", { action })
+    return null
+  },
   /** Whether Windows is waiting for a restart, and why. Read-only. `null` in the browser: there is no PC to ask. */
   async getPendingRestart(): Promise<PendingRestart | null> {
     if (isTauri()) return call<PendingRestart>("get_pending_restart")
@@ -1144,6 +1201,16 @@ export const api = {
     if (!/^[A-Za-z]:\\.+\.exe$/i.test(path.trim())) throw new Error("Use the full path to a program, like C:\\Tools\\tool.exe.")
     const t: GameTool = { id: `t${Date.now()}`, gameId, name: name.trim(), path: path.trim(), args }
     toolState = [...toolState, t]
+    return t
+  },
+  async updateGameTool(id: string, name: string, path: string, args: string): Promise<GameTool> {
+    if (isTauri()) return call<GameTool>("update_game_tool", { id, name, path, args })
+    if (!/^[A-Za-z]:\\.+\.exe$/i.test(path.trim())) throw new Error("Use the full path to a program, like C:\\Tools\\tool.exe.")
+    const old = toolState.find((t) => t.id === id)
+    if (!old) throw new Error("That tool is not on the list.")
+    const t: GameTool = { ...old, name: name.trim(), path: path.trim(), args }
+    delete t.missing
+    toolState = toolState.map((x) => (x.id === id ? t : x))
     return t
   },
   async removeGameTool(id: string): Promise<void> { if (isTauri()) { await call("remove_game_tool", { id }); return } toolState = toolState.filter((t) => t.id !== id) },
@@ -1229,6 +1296,10 @@ export const api = {
     emit("Claude API key removed")
   },
 
+  async getSelfCheck(): Promise<SelfCheckRow[]> {
+    if (isTauri()) return call<SelfCheckRow[]>("get_self_check")
+    return sampleSelfCheck.map((r) => ({ ...r }))
+  },
   // Read-only facts. A build without one of these commands makes the call fail, and the card is then left out.
   async getFastStartup(): Promise<FastStartupView> { return isTauri() ? call<FastStartupView>("get_fast_startup") : { ...sampleFastStartup } },
   async getPageFile(): Promise<PageFileView> { return isTauri() ? call<PageFileView>("get_page_file") : { ...samplePageFile } },
@@ -1246,13 +1317,29 @@ export const api = {
     }
     return { ...settings }
   },
+  /**
+   * Puts Lathe's own choices back to their defaults: the restore-point box, temperature unit, sensor refresh and
+   * animations. It never touches Windows, the startup entry, the game watcher or automatic updates.
+   */
+  async resetLatheSettings(): Promise<Settings> {
+    if (isTauri()) await call("reset_app_settings")
+    resetDisplayDefaults()
+    setMotionSetting(true)
+    settings = { ...settings, restorePointFirst: true, refreshMs: savedRefreshMs(), tempUnit: getTempUnit() }
+    if (isTauri()) emit("Lathe's own settings reset to their defaults", "restore")
+    return { ...settings }
+  },
   async saveSettings(s: Settings): Promise<void> {
     if (isTauri() && s.gameWatcher !== settings.gameWatcher) await call("watcher_set_enabled", { enabled: s.gameWatcher })
     if (isTauri() && s.autoUpdate !== settings.autoUpdate) await call("update_set_auto", { enabled: s.autoUpdate })
+    setTempUnit(s.tempUnit)
+    const refreshChanged = s.refreshMs !== settings.refreshMs
+    saveRefreshMs(s.refreshMs)
     if (isTauri() && s.restorePointFirst !== settings.restorePointFirst) await call("set_restore_point_first", { enabled: s.restorePointFirst })
     // Starting with Windows is one Run entry for this user, written only when switched on and undoable from the change log.
     if (isTauri() && s.startWithWindows !== settings.startWithWindows) emit(await call<string>("set_start_with_windows", { enabled: s.startWithWindows }), "restore")
     settings = { ...s }
+    if (refreshChanged) window.dispatchEvent(new Event("pcopti:refresh-changed"))
     await wait(150)
     emit("Settings saved")
   },
@@ -1315,4 +1402,21 @@ export async function getMonitors(): Promise<MonitorEntry[]> {
     hints: ["Running at 60 Hz, but the monitor lists up to 144 Hz at this size.", "This monitor lists 144 Hz at 2560x1440. If Windows doesn't offer it, look at the cable, dock or KVM, or the graphics driver."],
   }
   return [{ width: 2560, height: 1440, currentHz: 60, view, note: null }]
+}
+
+export interface WakeReport { raw: { command: string; text: string }[]; guesses: string[]; notes: string[] }
+
+/** What woke the PC and what could wake it, from powercfg. `ask` lets Windows show its administrator prompt; without it the desktop app only says it needs one. */
+export async function getWakeReport(ask: boolean): Promise<WakeReport> {
+  if (isTauri()) return call<WakeReport>("get_wake_report", { ask })
+  return {
+    raw: [
+      { command: "powercfg /lastwake", text: "Wake History Count - 1\nWake History [0]\n  Wake Source Count - 1\n  Wake Source [0]\n    Type: Device\n    Instance Path: PCI\\VEN_10EC&DEV_8168\n    Friendly Name: Realtek PCIe GbE Family Controller" },
+      { command: "powercfg /devicequery wake_armed", text: "Realtek PCIe GbE Family Controller\nHID-compliant mouse" },
+      { command: "powercfg /waketimers", text: "There are no active wake timers in the system." },
+      { command: "powercfg /requests", text: "DISPLAY:\nNone." },
+    ],
+    guesses: ["Possibly: the last wake came from the network adapter (Realtek PCIe GbE Family Controller). A network message can wake it when \"Wake on LAN\" is on: turn that off for the adapter in Device Manager, Power Management, if you don't use it."],
+    notes: ["Read in English only: powercfg prints in the language of the PC, so on another language the guesses may be empty. The raw answers are still shown."],
+  }
 }

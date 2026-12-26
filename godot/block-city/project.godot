@@ -1,0 +1,39 @@
+; Block City, the Godot 4 version of Lathe's demolition stress test.
+config_version=5
+
+[application]
+config/name="Block City"
+config/description="Lathe's demolition stress test: a city block late on a hazy afternoon, made of pieces you can blow up."
+run/main_scene="res://main.tscn"
+config/features=PackedStringArray("4.5", "Forward Plus")
+
+[display]
+window/size/viewport_width=1280
+window/size/viewport_height=720
+window/vsync/vsync_mode=1
+
+[input_devices]
+pointing/emulate_touch_from_mouse=false
+
+[physics]
+; Jolt is Godot's built-in multithreaded physics engine (it spreads each step over the CPU's cores by itself).
+3d/physics_engine="Jolt Physics"
+common/physics_ticks_per_second=60
+common/max_physics_steps_per_frame=4
+jolt_physics_3d/simulation/allow_sleep=true
+
+[rendering]
+renderer/rendering_method="forward_plus"
+anti_aliasing/quality/use_taa=true
+anti_aliasing/quality/msaa_3d=0
+lights_and_shadows/directional_shadow/size=8192
+lights_and_shadows/directional_shadow/soft_shadow_filter_quality=3
+lights_and_shadows/positional_shadow/soft_shadow_filter_quality=3
+textures/default_filters/anisotropic_filtering_level=4
+environment/ssao/quality=3
+environment/ssil/quality=2
+environment/screen_space_reflection/roughness_quality=2
+environment/volumetric_fog/volume_size=160
+environment/volumetric_fog/volume_depth=96
+environment/sdfgi/probe_ray_count=3
+environment/sdfgi/frames_to_converge=2

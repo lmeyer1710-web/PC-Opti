@@ -78,6 +78,24 @@ impl Drop for Guard {
     }
 }
 
+fn timings_path() -> std::path::PathBuf {
+    crate::journal_path().with_file_name("scan-timings.json")
+}
+
+/// Keeps the step timings of the latest scan, redacted, so the About page can show them without scanning again.
+/// A write failure is ignored: timings are a convenience.
+fn record_timings(t: &scan::SelfTest) {
+    let doc = serde_json::json!({"at": pcopti_core::scan::fmt_time(now_secs()), "selfTest": t});
+    // The shared atomic writer (temp file, flush, rename), so a crash never leaves half a file.
+    let _ = pcopti_core::atomic::write(&timings_path(), serde_json::to_string(&doc).unwrap_or_default().as_bytes());
+}
+
+/// The step timings of the latest scan (`{at, selfTest}`), or nothing if no scan has run yet.
+#[tauri::command]
+pub fn scan_timings() -> Option<serde_json::Value> {
+    serde_json::from_str(&std::fs::read_to_string(timings_path()).ok()?).ok()
+}
+
 /// What the person can do about a finding: a few plain steps with Microsoft pages, or "No known safe fix.". Written by
 /// hand; nothing here comes from the AI and nothing is a command.
 #[tauri::command]
@@ -97,7 +115,9 @@ pub async fn scan_self_test() -> Result<scan::SelfTest, String> {
     let collected = crate::blocking(pcopti_win::collector::collect).await?;
     let file: FactFile = serde_json::from_str(&collected.facts_json).map_err(|e| format!("The scan result could not be read: {e}"))?;
     let private: Vec<String> = ["USERNAME", "COMPUTERNAME", "USERDOMAIN"].iter().filter_map(|k| std::env::var(k).ok()).collect();
-    Ok(scan::self_test(&file, &private))
+    let t = scan::self_test(&file, &private);
+    record_timings(&t);
+    Ok(t)
 }
 
 #[tauri::command]
@@ -109,6 +129,8 @@ pub async fn scan_collect(options: Options) -> Result<Collect, String> {
     let collected = crate::blocking(pcopti_win::collector::collect).await?;
     let file: FactFile = serde_json::from_str(&collected.facts_json).map_err(|e| format!("The scan result could not be read: {e}"))?;
     let now = now_secs();
+    let private: Vec<String> = ["USERNAME", "COMPUTERNAME", "USERDOMAIN"].iter().filter_map(|k| std::env::var(k).ok()).collect();
+    record_timings(&scan::self_test(&file, &private));
     // One readable line per check that could not be read, in Lathe's own log. A write failure is ignored.
     let _ = pcopti_win::failure_log::write(&crate::journal_path().with_file_name("lathe.log"), &pcopti_core::failure_log::lines(&file));
     let report = scan::evaluate(&file, now);
@@ -165,12 +187,63 @@ pub fn get_error_digest() -> Result<scan::ErrorDigest, String> {
     Ok(scan::error_digest(&scan::Facts::new(&s.file, s.now)))
 }
 
+/// The parts of this PC by model name, from the last scan. Names only: no serial numbers, MAC or IP addresses.
+#[tauri::command]
+pub fn get_device_inventory() -> Result<scan::DeviceInventory, String> {
+    let s = SESSION.lock().map_err(|_| "The last scan could not be read.".to_string())?;
+    let s = s.as_ref().ok_or_else(|| "Run a scan first.".to_string())?;
+    Ok(scan::device_inventory(&scan::Facts::new(&s.file, s.now)))
+}
+
 /// How long each recent Windows start took, from the last scan. Numbers only; never a verdict.
 #[tauri::command]
 pub fn get_boot_history() -> Result<scan::BootHistory, String> {
     let s = SESSION.lock().map_err(|_| "The last scan could not be read.".to_string())?;
     let s = s.as_ref().ok_or_else(|| "Run a scan first.".to_string())?;
     Ok(scan::boot_history(&scan::Facts::new(&s.file, s.now)))
+}
+
+fn known_dir() -> std::path::PathBuf {
+    crate::journal_path().with_file_name("known-issues")
+}
+
+/// The list to use: a downloaded one if it verifies and is not older than the shipped one, else the shipped one.
+fn known_list() -> Result<scan::known_download::Chosen, String> {
+    let cached = pcopti_win::known_list::load_cached(&known_dir());
+    scan::known_download::choose(cached.as_ref().map(|(l, s)| (l.as_slice(), s.as_slice()))).map_err(|e| format!("The known-issue list could not be read: {e}"))
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct KnownListStatus {
+    /// "shipped" or "downloaded".
+    source: &'static str,
+    checked_on: String,
+    /// Why a downloaded list is not in use, in plain words.
+    note: Option<&'static str>,
+}
+
+/// Which list is in use and why. Local only.
+#[tauri::command]
+pub fn scan_known_status() -> Result<KnownListStatus, String> {
+    let c = known_list()?;
+    Ok(KnownListStatus { source: if c.from == scan::known_download::From::Downloaded { "downloaded" } else { "shipped" }, checked_on: c.list.checked_on, note: c.note })
+}
+
+/// Downloads a newer list. Only the person's click should call this. Returns the status after.
+#[tauri::command]
+pub async fn scan_known_update() -> Result<KnownListStatus, String> {
+    crate::blocking(|| pcopti_win::known_list::refresh(&known_dir()).map(|_| ())).await?;
+    scan_known_status()
+}
+
+/// Problems that others have reported for setups like this one, from the list shipped with Lathe. Local only.
+#[tauri::command]
+pub fn get_known_issues() -> Result<scan::KnownReport, String> {
+    let list = known_list()?.list;
+    let s = SESSION.lock().map_err(|_| "The last scan could not be read.".to_string())?;
+    let s = s.as_ref().ok_or_else(|| "Run a scan first.".to_string())?;
+    Ok(scan::known_report(&list, &scan::Facts::new(&s.file, s.now)))
 }
 
 #[tauri::command]
@@ -291,6 +364,7 @@ pub fn scan_get_level() -> &'static str {
 pub fn scan_set_level(level: String) -> Result<(), String> {
     let l = Level::parse(&level).ok_or("Not one of the choices.")?;
     let path = settings_path();
+    pcopti_core::data_backup::guard(&path)?;
     pcopti_core::schema::save(&path, &serde_json::json!({ "level": l.name() }), "scan setting", false)
 }
 
