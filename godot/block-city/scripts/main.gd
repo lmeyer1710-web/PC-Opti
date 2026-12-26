@@ -13,6 +13,7 @@ const MAX_CHARGES := 8
 var world: World
 var pieces: PieceWorld
 var fx: Fx
+var fragments: Fragments
 var cables: Cables
 var cam: Camera3D
 var grade: ColorRect
@@ -42,6 +43,9 @@ func _ready() -> void:
 	fx = Fx.new()
 	add_child(fx)
 	fx.setup(world)
+	fragments = Fragments.new()
+	add_child(fragments)
+	fragments.setup(world)
 	build()
 	cam = Camera3D.new()
 	cam.fov = 55
@@ -70,7 +74,9 @@ func build() -> void:
 	add_child(pieces)
 	pieces.build(world, Buildings.layout(detail))
 	pieces.threaded = capture_dir == ""
-	pieces.piece_destroyed.connect(func(_i, pos, size, mat, vel): fx.burst(pos, size, mat, vel))
+	pieces.piece_destroyed.connect(func(_i, pos, size, mat, vel, debris):
+		fx.burst(pos, size, mat, vel, debris)
+		fragments.smash(pos, size, mat, vel, debris))
 	pieces.hinge_torn.connect(func(pos): fx.impact(pos, "concrete", 3.0))
 	cables = Cables.new()
 	add_child(cables)
@@ -153,6 +159,7 @@ func detonate() -> void:
 		c[1].queue_free()
 	for c in charges:
 		pieces.blast(c[0])
+		fragments.blast(c[0])
 	charges.clear()
 	detonated_at = frame
 

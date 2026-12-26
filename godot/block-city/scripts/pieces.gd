@@ -4,13 +4,16 @@ extends Node3D
 ## (static bodies) until something frees them: a charge, losing what held them up, or a hard knock from falling rubble.
 ## Then they become rigid bodies and Jolt moves them; the drawing follows.
 
-signal piece_destroyed(index: int, pos: Vector3, size: Vector3, mat: String, vel: Vector3)
+signal piece_destroyed(index: int, pos: Vector3, size: Vector3, mat: String, vel: Vector3, debris: float)
 signal piece_freed(index: int)
 
 ## A knock harder than a material's safe_impact (m/s) times this frees the piece it hits.
 const IMPACT_K := 1.35
 ## The most pieces knocks may free in one physics step (keeps a big collapse from stalling one frame).
 const MAX_KNOCKS_PER_STEP := 40
+## A brittle piece landing faster than this (m/s) breaks into jagged chunks.
+const SMASH_SPEED := 11.0
+const MAX_SMASH_PER_STEP := 8
 
 var world: World
 var pieces: Array[Structure.Piece] = []
@@ -214,7 +217,8 @@ func free_piece(i: int, vel := Vector3.ZERO, spin := Vector3.ZERO) -> void:
 
 
 ## Takes a piece out altogether (blown to bits or shattered): its body goes and the effects take over.
-func destroy(i: int, vel := Vector3.ZERO) -> void:
+## `debris` scales the chunks and dust it leaves (a clean cut leaves little, a shattered column a lot).
+func destroy(i: int, vel := Vector3.ZERO, debris := 1.0) -> void:
 	if not alive[i]:
 		return
 	if cluster_of[i] >= 0:
@@ -233,7 +237,7 @@ func destroy(i: int, vel := Vector3.ZERO) -> void:
 	stats.destroyed += 1
 	support_dirty = true
 	dirty[owner_of[i]] = true
-	piece_destroyed.emit(i, t.origin, pieces[i].size, pieces[i].mat, vel)
+	piece_destroyed.emit(i, t.origin, pieces[i].size, pieces[i].mat, vel, debris)
 
 
 ## A charge going off at `at`. Pieces right next to it are destroyed, pieces near it are thrown, and glass further out
@@ -377,6 +381,7 @@ func _still(i: int) -> bool:
 func _physics_process(_dt: float) -> void:
 	# Hard knocks from moving rubble free (or, for glass, shatter) the still pieces they hit.
 	var knocked := 0
+	var smashed := 0
 	for i in moving_list:
 		if not alive[i]:
 			continue
@@ -387,6 +392,11 @@ func _physics_process(_dt: float) -> void:
 		var v := st.linear_velocity
 		var speed := v.length()
 		if speed < 1.0:
+			continue
+		# Brittle pieces that land very hard break into chunks.
+		if speed > SMASH_SPEED and st.get_contact_count() > 0 and pieces[i].mat in ["brick", "concrete", "stone"] and smashed < MAX_SMASH_PER_STEP:
+			destroy(i, v * 0.4)
+			smashed += 1
 			continue
 		for c in st.get_contact_count():
 			var other: RID = st.get_contact_collider(c)

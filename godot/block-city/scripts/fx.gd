@@ -203,8 +203,8 @@ func _jitter(size: Vector3) -> Vector3:
 
 
 ## A piece blown to bits or shattered.
-func burst(pos: Vector3, size: Vector3, mat: String, vel: Vector3) -> void:
-	var volume := size.x * size.y * size.z
+func burst(pos: Vector3, size: Vector3, mat: String, vel: Vector3, debris := 1.0) -> void:
+	var volume := size.x * size.y * size.z * debris
 	if mat == "glass":
 		var n := clampi(int(size.x * size.y * size.z * 0 + (size.x + size.z) * size.y * 14), 6, 60)
 		for k in n:
