@@ -273,15 +273,31 @@ func blast(at: Vector3, power := 1.0, kind := "standard") -> void:
 				_shatter(k)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = int(at.x * 1000 + at.z * 7)
+	# Nearest first, so what stands right by the charge is broken before it decides what shelters the pieces behind.
+	var near: Array = []
 	for i in _near(at, 7.0 * power * 1.6):
 		if not alive[i]:
 			continue
 		var p := pieces[i]
 		var c := transform_of(i).origin
 		var q := (at - c).abs() - p.size / 2
-		var d := Vector3(maxf(q.x, 0), maxf(q.y, 0), maxf(q.z, 0)).length()
+		near.append([Vector3(maxf(q.x, 0), maxf(q.y, 0), maxf(q.z, 0)).length(), i, c])
+	near.sort_custom(func(a, b): return a[0] < b[0])
+	var space_state := get_world_3d().direct_space_state if is_inside_tree() else null
+	var rays := 0
+	for e in near:
+		var d: float = e[0]
+		var i: int = e[1]
+		var c: Vector3 = e[2]
+		if not alive[i]:
+			continue
+		var p := pieces[i]
 		var reach: float = Structure.MATERIALS[p.mat].reach * power * Charges.reach_for(kind, p.mat)
 		var dir := (c - at).normalized()
+		if d > 0.35 * reach and d < 4.0 * reach and p.mat != "glass" and rays < SHELTER_RAYS_EACH:
+			rays += 1
+			if _sheltered(space_state, at, i, c):
+				reach *= SHELTER
 		if d < 0.55 * reach:
 			destroy(i, dir * 16.0 * (1.0 - d / (0.55 * reach) * 0.5))
 		elif d < 2.4 * reach:
@@ -289,7 +305,7 @@ func blast(at: Vector3, power := 1.0, kind := "standard") -> void:
 			var push := (dir + Vector3(0, 0.35, 0)).normalized() * (3.0 + 11.0 * k) * throw / sqrt(maxf(p.mass, 0.3))
 			_hurt(i, 0.5 + 0.5 * k)
 			free_piece(i, push, Vector3(rng.randf_range(-1, 1), rng.randf_range(-1, 1), rng.randf_range(-1, 1)) * 4.0 * k)
-		elif p.mat == "glass" and d < 7.0 * power:
+		elif p.mat == "glass" and d < 7.0 * reach / Structure.MATERIALS.glass.reach:
 			destroy(i, dir * (8.0 * (1.0 - d / (7.0 * power)) + 1.0))
 		elif d < 4.0 * reach and p.mat != "glass":
 			# Further out the blast doesn't move a piece but cracks it, and it keeps only part of its strength.
@@ -297,6 +313,33 @@ func blast(at: Vector3, power := 1.0, kind := "standard") -> void:
 	# The structural check runs on the next physics step, once for all the charges set off together.
 	support_dirty = true
 	support_wait = 0.0
+
+
+## A piece behind a solid piece (as seen from the charge) is sheltered by it: the blast reaches it only this far.
+const SHELTER := 0.45
+## Shelter is found with one ray from the charge to the piece. A hundred charges at once could ask for thousands, so
+## there is a budget per physics step; past it, pieces count as open.
+const SHELTER_RAYS := 900
+const SHELTER_RAYS_EACH := 48      # the nearest pieces to a charge are the ones that matter
+var _rays_step := -1
+var _rays_left := 0
+
+func _sheltered(state: PhysicsDirectSpaceState3D, from: Vector3, i: int, to: Vector3) -> bool:
+	if state == null:
+		return false
+	var step := Engine.get_physics_frames()
+	if step != _rays_step:
+		_rays_step = step
+		_rays_left = SHELTER_RAYS
+	if _rays_left <= 0:
+		return false
+	_rays_left -= 1
+	var hit := state.intersect_ray(PhysicsRayQueryParameters3D.create(from, to))
+	if hit.is_empty() or hit.rid == bodies[i]:
+		return false
+	var j: int = rid_to_piece.get(hit.rid, -1)
+	# Glass doesn't shelter what is behind it, and a piece moving through the blast hardly does.
+	return j >= 0 and alive[j] and pieces[j].mat != "glass" and not moving[j]
 
 
 ## Where every piece is, in 4 m cells, so a blast only looks at the pieces round it instead of all of them. Made again
