@@ -19,9 +19,9 @@ import { sampleStartup, type StartupItem, type StartupList } from "@/lib/startup
 import { sampleDriveLatency, sampleDriveStatus, type DriveLatencyStatus, type DriveLatencyView } from "@/lib/driveLatency"
 import { SPEED_LABEL, sampleSpeed, type SavedSpeed, type SpeedProgress } from "@/lib/pcSpeed"
 import type { PendingRestart } from "@/lib/restart"
+import { sampleDiskReport, sampleGameSaves, sampleSaveStatus, sampleTools, type DiskReport, type GameSaves, type GameTool, type SaveBackup, type SaveListStatus } from "@/lib/gameExtras"
 import { setMotionSetting } from "@/lib/motion"
 import { getTempUnit, resetDisplayDefaults, saveRefreshMs, savedRefreshMs, setTempUnit } from "./units"
-import { sampleGameSaves, sampleSaveStatus, sampleTools, type GameSaves, type GameTool, type SaveBackup, type SaveListStatus } from "@/lib/gameExtras"
 
 export { toAppError } from "@/lib/appError"
 export type { AppError, ErrorCode } from "@/lib/appError"
@@ -1180,6 +1180,8 @@ export const api = {
   // Save backup. The save-location list is downloaded only when the user clicks; the browser shows labelled samples.
   async getSaveStatus(): Promise<SaveListStatus> { return isTauri() ? call<SaveListStatus>("saves_status") : { ...sampleSaveStatus } },
   async downloadSaveList(): Promise<SaveListStatus> { return isTauri() ? call<SaveListStatus>("saves_download") : { ...sampleSaveStatus } },
+  /** Each game's size and what kind of drive it is on. Read-only. Browser preview shows one labelled sample game. */
+  async getDiskReport(): Promise<DiskReport> { return isTauri() ? call<DiskReport>("get_disk_report") : structuredClone(sampleDiskReport) },
   async getGameSaves(gameId: string): Promise<GameSaves> { return isTauri() ? call<GameSaves>("saves_for_game", { id: gameId }) : structuredClone(savesState) },
   async backupSaves(gameId: string): Promise<SaveBackup> {
     if (isTauri()) { const b = await call<SaveBackup>("saves_backup", { id: gameId }); emit("Saves backed up"); return b }
