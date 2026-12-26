@@ -69,6 +69,7 @@ func build() -> void:
 	pieces = PieceWorld.new()
 	add_child(pieces)
 	pieces.build(world, Buildings.layout(detail))
+	pieces.threaded = capture_dir == ""
 	pieces.piece_destroyed.connect(func(_i, pos, size, mat, vel): fx.burst(pos, size, mat, vel))
 	pieces.hinge_torn.connect(func(pos): fx.impact(pos, "concrete", 3.0))
 	cables = Cables.new()

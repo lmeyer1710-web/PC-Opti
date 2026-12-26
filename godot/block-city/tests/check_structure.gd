@@ -21,7 +21,7 @@ func _process(_d: float) -> bool:
 	var mask := pw._still_mask()
 	var failed := PackedInt32Array()
 	for k in pw.ranges.size():
-		failed.append_array(pw._support_pass(pw.ranges[k][0], pw.ranges[k][1], mask))
+		failed.append_array(pw.solver._support_pass(pw.ranges[k][0], pw.ranges[k][1], mask))
 	print("intact block: ", failed.size(), " pieces would fall")
 	var H: Vector2 = Buildings.SITES.hotel
 	var cols := pw.ground_columns("hotel", func(p): return p.pos.z > H.y + 3, 5)
