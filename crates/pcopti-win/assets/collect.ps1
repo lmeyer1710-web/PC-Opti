@@ -302,6 +302,26 @@ $Collectors['system'] = {
   try { Add-Fact 'sys.has_battery' ([bool](@(Get-CimInstance Win32_Battery -Property Availability).Count -gt 0)) 'ok' 'cim:Win32_Battery' 'send' }
   catch { Add-Fact 'sys.has_battery' $null (Get-FailState $_) 'cim:Win32_Battery' 'send' }
 
+  # Anti-cheat readiness. Secure Boot is read from the registry (no admin needed); a PC in legacy BIOS mode has no
+  # such value, which is "not set", not "off". The TPM query may be denied without admin rights.
+  Add-RegNumber 'sys.secure_boot' 'SYSTEM\CurrentControlSet\Control\SecureBoot\State' 'UEFISecureBootEnabled'
+  try {
+    $t = @(Get-CimInstance -Namespace 'root/cimv2/Security/MicrosoftTpm' -ClassName Win32_Tpm -Property SpecVersion) | Select-Object -First 1
+    if ($null -ne $t) {
+      Add-Fact 'sys.tpm.present' $true 'ok' 'cim:Win32_Tpm' 'send'
+      Add-Value 'sys.tpm.version' ([string]$t.SpecVersion -split ',' | Select-Object -First 1) 'cim:Win32_Tpm'
+    } else {
+      # An empty answer may only mean the query was not allowed to see the TPM. "No TPM" is said only when a
+      # second source that any user can read agrees: no TPM device in the device list. The device is matched by its
+      # hardware id (not its display name, which is translated), and when Windows is not in English and nothing
+      # matched, the answer stays "unconfirmed" rather than a false "no TPM".
+      $dev = @(Get-CimInstance Win32_PnPEntity -Filter "DeviceID LIKE 'ACPI\\MSFT0101%' OR DeviceID LIKE 'ACPI\\IFX0%' OR DeviceID LIKE 'ACPI\\NTC0%' OR DeviceID LIKE 'ACPI\\STM0%' OR DeviceID LIKE 'ACPI\\INT340%' OR DeviceID LIKE 'ACPI\\MSFT0200%' OR Name LIKE '%Trusted Platform Module%'" -Property Name)
+      $english = $false
+      try { $english = ((Get-UICulture).TwoLetterISOLanguageName -eq 'en') } catch { }
+      if ($dev.Count -eq 0 -and $english) { Add-Fact 'sys.tpm.present' $false 'ok' 'cim:Win32_Tpm+Win32_PnPEntity' 'send' }
+      else { Add-Fact 'sys.tpm.present' $null 'not_set' 'cim:Win32_Tpm' 'send' $null 'unconfirmed' }
+    }
+  } catch { Add-Fact 'sys.tpm.present' $null (Get-FailState $_) 'cim:Win32_Tpm' 'send' }
   try {
     $sd = $env:SystemDrive; if (-not $sd) { $sd = 'C:' }
     $v = Get-CimInstance Win32_LogicalDisk -Filter "DeviceID='$sd'" -Property FreeSpace
