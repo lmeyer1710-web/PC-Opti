@@ -31,7 +31,13 @@ var awake_list: Array = []        # the entries of live still moving (checked on
 var spawned_step := 0
 var spawned_this_step := 0
 var rng := RandomNumberGenerator.new()
-var stats := {"spawned": 0, "awake": 0}
+var stats := {"spawned": 0, "awake": 0, "hits": 0}
+## The block's pieces, for chunks flying into them (set by main.gd whenever the block is built).
+var pw: PieceWorld
+## A chunk faster than this (m/s) reports what it hits: flying debris cracks and knocks loose what it strikes and
+## breaks windows across the street. Slower than HIT_STOP it stops reporting (it can't hurt anything any more).
+const HIT_SPEED := 5.0
+const HIT_STOP := 3.0
 
 
 func setup(w: World) -> void:
@@ -147,6 +153,7 @@ func smash(pos: Vector3, size: Vector3, mat: String, vel: Vector3, debris := 1.0
 		PhysicsServer3D.body_set_param(b, PhysicsServer3D.BODY_PARAM_BOUNCE, 0.0)
 		PhysicsServer3D.body_set_param(b, PhysicsServer3D.BODY_PARAM_ANGULAR_DAMP, 0.4)
 		PhysicsServer3D.body_set_enable_continuous_collision_detection(b, s < 0.3)
+		PhysicsServer3D.body_set_max_contacts_reported(b, 2)
 		PhysicsServer3D.body_set_space(b, space)
 		var basis := Basis(Vector3(rng.randf(), rng.randf(), rng.randf()).normalized(), rng.randf() * TAU)
 		PhysicsServer3D.body_set_state(b, PhysicsServer3D.BODY_STATE_TRANSFORM, Transform3D(basis, at))
@@ -156,7 +163,7 @@ func smash(pos: Vector3, size: Vector3, mat: String, vel: Vector3, debris := 1.0
 		var shade := rng.randf_range(0.8, 1.0)
 		mm.set_instance_color(slot, Color(shade, shade, shade))
 		mm.set_instance_custom_data(slot, Color(at.x, at.y, at.z, 0.0))
-		var f := {"body": b, "key": key, "slot": slot, "scale": s, "stretch": stretch, "calm": 0.0, "still": false, "age": 0.0, "drawn": false}
+		var f := {"body": b, "key": key, "slot": slot, "scale": s, "stretch": stretch, "hitting": true, "mass": clampf(s * s * s * 2.0, 0.25, 4.0), "calm": 0.0, "still": false, "age": 0.0, "drawn": false}
 		live.append(f)
 		awake_list.append(f)
 		stats.spawned += 1
@@ -192,7 +199,18 @@ func _physics_process(dt: float) -> void:
 		var st := PhysicsServer3D.body_get_direct_state(f.body)
 		if st == null:
 			continue
-		if st.sleeping or st.linear_velocity.length() + st.angular_velocity.length() * 0.2 < SETTLE_SPEED:
+		var speed := st.linear_velocity.length()
+		if f.hitting:
+			if speed < HIT_STOP:
+				f.hitting = false
+				PhysicsServer3D.body_set_max_contacts_reported(f.body, 0)
+			elif speed > HIT_SPEED and pw and is_instance_valid(pw):
+				for c in st.get_contact_count():
+					var j: int = pw.rid_to_piece.get(st.get_contact_collider(c), -1)
+					if j >= 0:
+						pw.debris_hit(j, st.linear_velocity, f.mass)
+						stats.hits += 1
+		if st.sleeping or speed + st.angular_velocity.length() * 0.2 < SETTLE_SPEED:
 			f.calm += step
 		else:
 			f.calm = 0.0

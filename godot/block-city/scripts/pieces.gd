@@ -1058,6 +1058,22 @@ func _wake(i: int) -> void:
 	PhysicsServer3D.body_set_state(b, PhysicsServer3D.BODY_STATE_SLEEPING, false)
 
 
+## A chunk of flying debris hitting a piece: glass breaks, anything else is cracked, and knocked loose if the hit is
+## hard enough for its material (as a falling piece would knock it).
+func debris_hit(j: int, vel: Vector3, mass: float) -> void:
+	if not alive[j] or moving[j]:
+		return
+	var q := pieces[j]
+	var speed := vel.length()
+	if q.mat == "glass":
+		destroy(j, vel * 0.3)
+		return
+	var heft := clampf(mass / maxf(q.mass, 0.05), 0.0, 2.0)
+	_hurt(j, 0.04 * speed * heft)
+	if speed * sqrt(heft) > Structure.MATERIALS[q.mat].safe_impact * IMPACT_K * 1.4:
+		free_piece(j, vel * 0.2)
+
+
 ## Adds damage to a piece (blasts, hard knocks) and shows it.
 func _hurt(i: int, amount: float) -> void:
 	if amount <= 0.0:

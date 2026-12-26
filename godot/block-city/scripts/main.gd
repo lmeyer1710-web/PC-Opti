@@ -92,6 +92,7 @@ func build() -> void:
 	# A piece pushed past its limit cracks and sheds a little dust before it gives.
 	pieces.straining.connect(func(pos, mat): fx.crack(pos, mat))
 	pieces.landed.connect(func(pos, mass, speed): fx.landing(pos, mass, speed))
+	fragments.pw = pieces
 	cables = Cables.new()
 	add_child(cables)
 	cables.build(pieces)
@@ -281,8 +282,8 @@ func _bench_report(t: float) -> void:
 	var sorted := bench_log.map(func(e): return e[1])
 	sorted.sort()
 	var p95: float = sorted[int(sorted.size() * 0.95)]
-	print("bench: peak %.1f ms at %.2f s, 95th percentile %.1f ms, frames over 20/33/50 ms: %d/%d/%d, everything still after %.1f s of game time, freed %d, destroyed %d, chunks %d" % [
-		worst[1], worst[0], p95, over[20], over[33], over[50], t, pieces.stats.freed, pieces.stats.destroyed, fragments.stats.spawned])
+	print("bench: peak %.1f ms at %.2f s, 95th percentile %.1f ms, frames over 20/33/50 ms: %d/%d/%d, everything still after %.1f s of game time, freed %d, destroyed %d, chunks %d, debris hits %d" % [
+		worst[1], worst[0], p95, over[20], over[33], over[50], t, pieces.stats.freed, pieces.stats.destroyed, fragments.stats.spawned, fragments.stats.hits])
 	var f := FileAccess.open("user://bench.csv", FileAccess.WRITE)
 	f.store_line("t,frame_ms,physics_ms,awake_pieces,awake_chunks")
 	for e in bench_log:
