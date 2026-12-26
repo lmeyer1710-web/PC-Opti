@@ -3,12 +3,12 @@ extends Node3D
 ## pieces that Jolt physics can knock down.
 ##
 ## Controls: hold the right mouse button and use WASD (Q/E down/up, Shift faster) to fly; left click puts a charge where
-## the cross-hair points (up to 8); B sets them all off; R builds the block again; G turns the settings beyond the web
-## version (bounced light and volumetric dust) on and off; F1 hides the help.
+## the cross-hair points (Ctrl+click takes one away); Tab opens the charge panel (kind, group, each group's delay and
+## how far apart its charges go off); B fires; R builds the block again; G turns the settings beyond the web version
+## (bounced light and volumetric dust) on and off; F1 hides the help.
 ##
 ## Screenshots without a window: godot --path godot/block-city -- --capture <folder> [--shot hotel] [--classic]
 
-const MAX_CHARGES := 8
 
 var world: World
 var pieces: PieceWorld
@@ -18,7 +18,9 @@ var cables: Cables
 var cam: Camera3D
 var grade: ColorRect
 var help: Label
-var charges: Array = []      # [position, marker]
+var rig: Charges             # the charges placed in the sandbox, their groups and timing
+var panel: ChargePanel
+var bench_charges: Array = []
 var detail := 1
 var beyond := true
 var yaw := 0.0
@@ -53,6 +55,8 @@ func _ready() -> void:
 	fragments = Fragments.new()
 	add_child(fragments)
 	fragments.setup(world)
+	rig = Charges.new()
+	add_child(rig)
 	build()
 	cam = Camera3D.new()
 	cam.fov = 55
@@ -67,6 +71,7 @@ func _ready() -> void:
 		Engine.max_fps = 0
 		schedule = {40: "before", 40 + 36: "blast-06s", 40 + 72: "collapse-12s", 40 + 150: "collapse-25s", 40 + 300: "settled-5s"}
 		help.visible = false
+		panel.visible = false
 
 
 func build() -> void:
@@ -74,9 +79,8 @@ func build() -> void:
 		pieces.queue_free()
 	if cables:
 		cables.queue_free()
-	for c in charges:
-		c[1].queue_free()
-	charges.clear()
+	if rig:
+		rig.clear()
 	pieces = PieceWorld.new()
 	add_child(pieces)
 	pieces.build(world, Buildings.layout(detail))
@@ -129,8 +133,12 @@ func _make_overlay() -> void:
 	help = Label.new()
 	help.position = Vector2(16, 12)
 	help.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.8))
-	help.text = "Right mouse + WASD fly · click: charge · B: blast · R: rebuild · G: beyond-web settings · F1: hide"
+	help.text = "Right mouse + WASD fly · click: charge · Tab: charge panel · B: fire · R: rebuild · G: beyond-web settings · F1: hide"
 	layer.add_child(help)
+	panel = ChargePanel.new()
+	layer.add_child(panel)
+	panel.setup(rig)
+	panel.visible = false
 
 
 ## The scripted hotel demolition: charges at the foot of the front and middle columns.
@@ -146,31 +154,21 @@ func script_hotel() -> void:
 
 
 func add_charge(at: Vector3) -> void:
-	if charges.size() >= MAX_CHARGES:
-		return
-	var m := MeshInstance3D.new()
-	var b := BoxMesh.new()
-	b.size = Vector3(0.35, 0.25, 0.2)
-	var mat := StandardMaterial3D.new()
-	mat.albedo_color = Color(0.75, 0.12, 0.08)
-	mat.emission_enabled = true
-	mat.emission = Color(1, 0.15, 0.1)
-	mat.emission_energy_multiplier = 1.5
-	b.material = mat
-	m.mesh = b
-	m.position = at
-	add_child(m)
-	charges.append([at, m])
+	rig.add(at)
 
 
 func detonate() -> void:
-	fx.charges(charges.map(func(c): return c[0]))
-	for c in charges:
-		c[1].queue_free()
-	for c in charges:
-		pieces.blast(c[0])
-		fragments.blast(c[0])
-	charges.clear()
+	rig.fire()
+
+
+## Sets off the charges whose time has come, all at once (one structural check and one set of effects for the batch).
+func _set_off(due: Array) -> void:
+	if due.is_empty():
+		return
+	for c in due:
+		pieces.blast(c.at, 1.0, c.kind)
+		fragments.blast(c.at, Charges.reach_for(c.kind, "concrete"))
+	fx.charges(due.map(func(c): return c.at))
 	detonated_at = frame
 
 
@@ -184,17 +182,23 @@ func _unhandled_input(e: InputEvent) -> void:
 		var to := from + cam.project_ray_normal(e.position) * 300
 		var hit := get_world_3d().direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(from, to))
 		if hit:
-			add_charge(hit.position + hit.normal * 0.15)
+			if e.ctrl_pressed:
+				rig.remove_near(hit.position)
+			else:
+				add_charge(hit.position + hit.normal * 0.15)
 	elif e is InputEventKey and e.pressed and not e.echo:
 		match e.keycode:
 			KEY_B: detonate()
 			KEY_R: build()
 			KEY_G: set_beyond(not beyond)
 			KEY_F1: help.visible = not help.visible
+			KEY_TAB: panel.visible = not panel.visible
 
 
 func _process(dt: float) -> void:
 	frame += 1
+	if rig:
+		_set_off(rig.step(1.0 / 60.0 if capture_dir != "" else dt))
 	if capture_dir != "":
 		_capture_step()
 		return
@@ -231,18 +235,18 @@ func _bench_step() -> void:
 		for s in pieces.structures:
 			for i in pieces.ground_columns(s.name, func(_p): return true, 100000):
 				var p: Structure.Piece = pieces.pieces[i]
-				charges.append([Vector3(p.pos.x, p.pos.y, p.pos.z + p.size.z / 2 + 0.3), null])
+				bench_charges.append([Vector3(p.pos.x, p.pos.y, p.pos.z + p.size.z / 2 + 0.3), null])
 				n += 1
 		print("bench: ", n, " charges, ", pieces.pieces.size(), " pieces, ", OS.get_processor_count(), " cores")
 	if frame == 22:
 		bench_t0 = now
 		bench_last = now
 		bench_phys0 = Engine.get_physics_frames()
-		for c in charges:
+		for c in bench_charges:
 			pieces.blast(c[0])
 			fragments.blast(c[0])
-		fx.charges(charges.map(func(c): return c[0]))
-		charges.clear()
+		fx.charges(bench_charges.map(func(c): return c[0]))
+		bench_charges.clear()
 		detonated_at = frame
 		return
 	if frame < 23:

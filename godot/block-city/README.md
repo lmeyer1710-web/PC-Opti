@@ -17,8 +17,20 @@ of pieces that Jolt physics can knock down. It replaces the web version in `src/
 
 Open the folder in Godot 4.5.1 and press F5, or `godot --path godot/block-city`.
 
-Right mouse + WASD flies (Q/E down and up, Shift faster), a left click puts a charge where you click (up to 8), B sets
-them off, R builds the block again, G switches the extra graphics on and off.
+Right mouse + WASD flies (Q/E down and up, Shift faster), a left click puts a charge where you click (Ctrl+click takes
+one away), B fires, R builds the block again, G switches the extra graphics on and off.
+
+Tab opens the charge panel: pick the kind of charge a click places and the group it goes in (six groups, each its own
+colour). Each group has a delay (how long after Fire it goes off) and a spacing (how far apart its charges go off, in
+the order you placed them), so a building can come down in stages. The kinds are game pieces: Standard; Cutter, small
+and best against steel and concrete; Breaker, best against brick and stone walls; and Shove, which reaches wider and
+throws more than it breaks.
+
+## Timing the whole block
+
+`godot --headless --path godot/block-city -- --bench` sets a charge at the foot of every bearing piece on the ground
+(152 of them), fires them all at once, and times every frame until everything is still: it prints the worst frame,
+the 95th percentile and how long it took, and writes every frame to `bench.csv` in Godot's user folder.
 
 ## Screenshots without a graphics card
 

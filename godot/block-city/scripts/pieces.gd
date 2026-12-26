@@ -263,7 +263,8 @@ func destroy(i: int, vel := Vector3.ZERO, debris := 1.0) -> void:
 
 ## A charge going off at `at`. Pieces right next to it are destroyed, pieces near it are thrown, and glass further out
 ## shatters. Then whatever lost its support falls.
-func blast(at: Vector3, power := 1.0) -> void:
+func blast(at: Vector3, power := 1.0, kind := "standard") -> void:
+	var throw: float = Charges.KINDS.get(kind, Charges.KINDS.standard).throw
 	for k in active.duplicate():
 		var c: Dictionary = clusters[k]
 		if c.body.is_valid():
@@ -272,20 +273,20 @@ func blast(at: Vector3, power := 1.0) -> void:
 				_shatter(k)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = int(at.x * 1000 + at.z * 7)
-	for i in _near(at, 7.0 * power):
+	for i in _near(at, 7.0 * power * 1.6):
 		if not alive[i]:
 			continue
 		var p := pieces[i]
 		var c := transform_of(i).origin
 		var q := (at - c).abs() - p.size / 2
 		var d := Vector3(maxf(q.x, 0), maxf(q.y, 0), maxf(q.z, 0)).length()
-		var reach: float = Structure.MATERIALS[p.mat].reach * power
+		var reach: float = Structure.MATERIALS[p.mat].reach * power * Charges.reach_for(kind, p.mat)
 		var dir := (c - at).normalized()
 		if d < 0.55 * reach:
 			destroy(i, dir * 16.0 * (1.0 - d / (0.55 * reach) * 0.5))
 		elif d < 2.4 * reach:
 			var k := 1.0 - d / (2.4 * reach)
-			var push := (dir + Vector3(0, 0.35, 0)).normalized() * (3.0 + 11.0 * k) / sqrt(maxf(p.mass, 0.3))
+			var push := (dir + Vector3(0, 0.35, 0)).normalized() * (3.0 + 11.0 * k) * throw / sqrt(maxf(p.mass, 0.3))
 			_hurt(i, 0.5 + 0.5 * k)
 			free_piece(i, push, Vector3(rng.randf_range(-1, 1), rng.randf_range(-1, 1), rng.randf_range(-1, 1)) * 4.0 * k)
 		elif p.mat == "glass" and d < 7.0 * power:
