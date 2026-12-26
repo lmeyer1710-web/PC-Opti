@@ -13,6 +13,9 @@ export interface LoadSettings {
   /** Ambient occlusion and bloom, from the middle of the scale upwards. */
   occlusion: boolean
   bloom: boolean
+  /** Screen-space reflections on glass and wet ground (demolition block only), traced at half size, then at full size. */
+  reflections: boolean
+  sharpReflections: boolean
   /** How many splinters and sparks a blast may keep alive at once. Oldest are reused first. */
   debris: number
 }
@@ -31,6 +34,8 @@ export function settingsFor(level: number): LoadSettings {
     passes: 1 + Math.floor(Math.max(0, l - 10) / 2),
     occlusion: l >= 8,
     bloom: l >= 12,
+    reflections: l >= 10,
+    sharpReflections: l >= 20,
     debris: debrisCap("auto", l),
   }
 }
