@@ -35,6 +35,10 @@ Each finding has a plain title, how sure Lathe is, and an evidence list you can 
 
 Treat the findings as leads. Compare a count you're surprised by with Windows itself (Event Viewer > System; Kernel-Power 41 and BugCheck 1001 are the crash records) before you act on it.
 
+## How serious is it?
+
+Each finding is High, Worth a look or Information, from a written table. See [How Lathe decides how serious a finding is](severity.md).
+
 ## How Lathe decided
 
 Each finding can show how it was decided: the **rule** that fired, what **set it off**, and each fact it rested on, with where and when it was read. It also shows the **evidence** (on main, not in a release yet): Documented (Microsoft or the maker says what this means), Measured (this PC recorded it, so it is only as strong as the rule's wording) or Anecdote (it rests on reports from people or a weak source, so it is information only).

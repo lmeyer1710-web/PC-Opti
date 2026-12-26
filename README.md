@@ -58,7 +58,9 @@ Lathe is moving from a list of tweaks to a place you run your PC from. What that
 | **Game upgrades:** newer DLSS, FSR and XeSS files, verified, backed up and reversible | In 0.9 |
 | **Timeline:** what changed since the PC was fine | In 0.9 |
 | **Special projects:** WiFi radar, Desk sonar, Block City load test and more | Radar, Desk sonar and the Block City load test are in 0.9; others planned. [Details](docs/guide/special-projects.md) |
-| **Startup manager, support report, save backup, tool launcher** | Planned |
+| **Startup manager:** switch a startup program off or on, with undo | On the Optimizations screen (0.9.6) |
+| **Support report:** a redacted report you can preview and save | Preview dialog in Health check (0.9.3) |
+| **Save backup and tool launcher:** back up a game's saves, and launch tools you add per game | In each game's page (0.9.3) |
 
 What stays fixed as it grows: nothing changes without showing you first, everything has an undo, nothing leaves the PC without your say-so. [What Lathe never does](docs/guide/what-lathe-never-does.md).
 

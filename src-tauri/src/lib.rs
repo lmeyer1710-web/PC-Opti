@@ -2,6 +2,7 @@
 // change journal and revert; tested everywhere) and pcopti-win (the real registry, PowerShell
 // queries, restore points and health checks). This file only exposes them to the UI.
 
+mod crash_note;
 mod alerts;
 mod drivelat;
 mod bench;
@@ -1031,6 +1032,7 @@ async fn radar_sensitivity(level: u8) -> Result<(), String> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    crash_note::install();
     tauri::Builder::default()
         .setup(|app| {
             // The updater reads its saved state first, before anything else writes to the data folder.
@@ -1048,7 +1050,7 @@ pub fn run() {
             bench::bench_run, bench::bench_list, bench::bench_abort,
             saves::saves_status, saves::saves_download, saves::saves_for_game, saves::saves_backup, saves::saves_restore,
             scan::scan_self_test,
-            scan::get_pending_restart, scan::scan_advice, scan::scan_crash_timeline, scan::get_device_inventory, scan::scan_timings, scan::scan_support_report, scan::scan_report_text, scan::scan_report_save, scan::save_support_report, scan::scan_crash_groups,
+            scan::get_pending_restart, scan::scan_advice, scan::scan_crash_timeline, scan::get_device_inventory, scan::scan_timings, scan::get_startup_entries, scan::scan_support_report, scan::scan_report_text, scan::scan_report_save, scan::save_support_report, scan::scan_crash_groups,
             get_unlogged_tweak, reset_tweak_to_default,
             history::get_timeline, history::data_export_text, history::data_export_save, history::get_whats_new, history::get_since_fine, history::get_reset_tweaks, history::get_history_snapshots, history::compare_scans, history::mark_fine, history::clear_fine,
             app_version,
@@ -1118,6 +1120,8 @@ pub fn run() {
             get_power_plan,
             get_page_file,
             get_vram,
+            crash_note::crash_note_pending,
+            crash_note::crash_note_dismiss,
             get_upgrade_backups,
             apply_upgrade,
             get_running_tools,

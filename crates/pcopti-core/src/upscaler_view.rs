@@ -187,7 +187,7 @@ mod tests {
         }
     }
     fn known() -> Vec<KnownFile> {
-        vec![KnownFile { kind: Kind::DlssSuperResolution, version: Version::parse("310.2.1.0").unwrap(), sha256: NEW.into() }]
+        vec![KnownFile { kind: Kind::DlssSuperResolution, version: Version::parse("310.2.1.0").unwrap(), sha256: NEW.into(), source: "https://github.com/NVIDIA/DLSS".into(), added: "2026-12-22".into() }]
     }
     fn none() -> HashSet<String> {
         HashSet::new()
