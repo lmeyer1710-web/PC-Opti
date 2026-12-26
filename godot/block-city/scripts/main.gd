@@ -95,6 +95,7 @@ func build() -> void:
 	cables = Cables.new()
 	add_child(cables)
 	cables.build(pieces)
+	cables.power_lost.connect(func(k): pieces.go_dark(k))
 
 
 func set_beyond(on: bool) -> void:
@@ -166,7 +167,7 @@ func _set_off(due: Array) -> void:
 	if due.is_empty():
 		return
 	for c in due:
-		pieces.blast(c.at, 1.0, c.kind)
+		pieces.queue_blast(c.at, 1.0, c.kind)
 		fragments.blast(c.at, Charges.reach_for(c.kind, "concrete"))
 	fx.charges(due.map(func(c): return c.at))
 	detonated_at = frame
@@ -243,7 +244,7 @@ func _bench_step() -> void:
 		bench_last = now
 		bench_phys0 = Engine.get_physics_frames()
 		for c in bench_charges:
-			pieces.blast(c[0])
+			pieces.queue_blast(c[0])
 			fragments.blast(c[0])
 		fx.charges(bench_charges.map(func(c): return c[0]))
 		bench_charges.clear()

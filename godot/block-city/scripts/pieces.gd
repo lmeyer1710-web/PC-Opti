@@ -274,6 +274,29 @@ func destroy(i: int, vel := Vector3.ZERO, debris := 1.0) -> void:
 
 ## A charge going off at `at`. Pieces right next to it are destroyed, pieces near it are thrown, and glass further out
 ## shatters. Then whatever lost its support falls.
+## Charges set off together are worked through a few per physics step (BLASTS_PER_STEP), so a hundred at once costs a
+## few short frames instead of one long one. 24 a frame clears 152 charges in about a tenth of a second.
+const BLASTS_PER_STEP := 24
+var blast_queue: Array = []
+
+func queue_blast(at: Vector3, power := 1.0, kind := "standard") -> void:
+	blast_queue.append([at, power, kind])
+
+
+var _blast_frame := -1
+
+func _run_blasts() -> void:
+	# At most one batch a drawn frame (a slow frame runs several physics steps, and they shouldn't all take a batch).
+	if Engine.get_process_frames() == _blast_frame:
+		return
+	_blast_frame = Engine.get_process_frames()
+	var n := mini(blast_queue.size(), BLASTS_PER_STEP)
+	for k in n:
+		var b: Array = blast_queue[k]
+		blast(b[0], b[1], b[2])
+	blast_queue = blast_queue.slice(n)
+
+
 func blast(at: Vector3, power := 1.0, kind := "standard") -> void:
 	var throw: float = Charges.KINDS.get(kind, Charges.KINDS.standard).throw
 	for k in active.duplicate():
@@ -285,23 +308,25 @@ func blast(at: Vector3, power := 1.0, kind := "standard") -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = int(at.x * 1000 + at.z * 7)
 	# Nearest first, so what stands right by the charge is broken before it decides what shelters the pieces behind.
-	var near: Array = []
-	for i in _near(at, 7.0 * power * 1.6):
+	# (Sorted as whole numbers, distance in millimetres above the piece's index: far quicker than sorting pairs.)
+	var keys := PackedInt64Array()
+	for i in _near(at, _blast_radius(kind) * power):
 		if not alive[i]:
 			continue
 		var p := pieces[i]
 		var c := transform_of(i).origin
 		var q := (at - c).abs() - p.size / 2
-		near.append([Vector3(maxf(q.x, 0), maxf(q.y, 0), maxf(q.z, 0)).length(), i, c])
-	near.sort_custom(func(a, b): return a[0] < b[0])
+		var dist := Vector3(maxf(q.x, 0), maxf(q.y, 0), maxf(q.z, 0)).length()
+		keys.append((int(dist * 1000.0) << 20) | i)
+	keys.sort()
 	var space_state := get_world_3d().direct_space_state if is_inside_tree() else null
 	var rays := 0
-	for e in near:
-		var d: float = e[0]
-		var i: int = e[1]
-		var c: Vector3 = e[2]
+	for key in keys:
+		var i: int = key & 0xFFFFF
+		var d: float = (key >> 20) / 1000.0
 		if not alive[i]:
 			continue
+		var c := transform_of(i).origin
 		var p := pieces[i]
 		var reach: float = Structure.MATERIALS[p.mat].reach * power * Charges.reach_for(kind, p.mat)
 		var dir := (c - at).normalized()
@@ -324,6 +349,15 @@ func blast(at: Vector3, power := 1.0, kind := "standard") -> void:
 	# The structural check runs on the next physics step, once for all the charges set off together.
 	support_dirty = true
 	support_wait = 0.0
+
+
+## How far a kind of charge can reach anything at all: glass shattering, or damage to the material it works best on.
+func _blast_radius(kind: String) -> float:
+	var r := 7.0 * Charges.reach_for(kind, "glass")
+	for m in Structure.MATERIALS:
+		if m != "glass":
+			r = maxf(r, 4.0 * Structure.MATERIALS[m].reach * Charges.reach_for(kind, m))
+	return r
 
 
 ## A piece behind a solid piece (as seen from the charge) is sheltered by it: the blast reaches it only this far.
@@ -412,7 +446,7 @@ func check_support_async() -> void:
 	var mask := _still_mask()
 	var sv := solver
 	_task_which = which
-	_task = WorkerThreadPool.add_task(sv.run.bind(which, mask, damage.duplicate()), true, "structural check")
+	_task = WorkerThreadPool.add_task(sv.run.bind(which, mask, damage.duplicate(), impact_load.duplicate()), true, "structural check")
 
 
 func _poll_support() -> void:
@@ -436,6 +470,7 @@ func check_support() -> void:
 	if which.is_empty():
 		return
 	solver.damage = damage.duplicate()
+	solver.impact = impact_load.duplicate()
 	_fall(solver.failures(which, _still_mask()))
 	_last_check_ms = solver.last_ms
 	_take_strain(which)
@@ -465,6 +500,8 @@ const OVER_DELAY_MAX := 2.0
 const SAG_FROM := 0.55
 const SAG_MAX := 0.16
 var pending := {}                  # piece -> seconds left before it gives
+var impact_load := {}              # piece -> extra tonnes landing on it now (fades over about half a second)
+const IMPACT_LOAD := 0.3
 var sag_target := {}               # piece -> how far down it should be drawn (m)
 var sag := {}                      # piece -> how far down it is drawn now
 var sag_xform := {}                # piece -> where it is drawn now, so it lets go from there
@@ -537,6 +574,12 @@ func _take_strain(which: Array) -> void:
 
 
 func _tick_pending(dt: float) -> void:
+	if not impact_load.is_empty():
+		var fade := exp(-dt / 0.4)
+		for j in impact_load.keys():
+			impact_load[j] *= fade
+			if impact_load[j] < 0.05:
+				impact_load.erase(j)
 	if pending.is_empty():
 		return
 	var due := PackedInt32Array()
@@ -652,6 +695,8 @@ func _still(i: int) -> bool:
 
 
 func _physics_process(_dt: float) -> void:
+	if not blast_queue.is_empty():
+		_run_blasts()
 	# Hard knocks from moving rubble free (or, for glass, shatter) the still pieces they hit.
 	var knocked := 0
 	var smashed := 0
@@ -1108,6 +1153,13 @@ func _step_clusters(dt: float) -> void:
 					var heft := clampf(c.mass / maxf(q.mass, 0.05), 0.0, 4.0)
 					if c.last_speed * sqrt(heft) > Structure.MATERIALS[q.mat].safe_impact * IMPACT_K:
 						free_piece(j, st.linear_velocity * 0.3)
+					elif c.last_speed > 1.0:
+						# A falling section landing on a floor loads it with far more than its weight at rest: if
+						# the floor can't take it, it goes too, and the collapse runs on down storey by storey.
+						var extra: float = c.mass * minf(c.last_speed, 8.0) * IMPACT_LOAD / maxi(st.get_contact_count(), 1)
+						impact_load[j] = maxf(impact_load.get(j, 0.0), extra)
+						dirty[owner_of[j]] = true
+						support_dirty = true
 			hit = true
 		if hit and c.last_speed > SHATTER_SPEED and not c.joint.is_valid():
 			landed.emit(st.transform.origin, c.mass, c.last_speed)
@@ -1171,6 +1223,8 @@ func _process(dt: float) -> void:
 			var mm: MultiMesh = slot_mm[i]
 			mm.set_instance_transform(slot_i[i], Transform3D(pt.basis.scaled_local(pieces[i].size), pt.origin))
 	_draw_sag(dt)
+	if not _darkening.is_empty():
+		_step_dark(dt)
 	for e in shrinking.duplicate():
 		e[1] += dt
 		var k: float = 1.0 - clampf(e[1] / 0.25, 0.0, 1.0)
@@ -1189,6 +1243,30 @@ func _process(dt: float) -> void:
 			continue
 		var t: Transform3D = PhysicsServer3D.body_get_state(b, PhysicsServer3D.BODY_STATE_TRANSFORM)
 		_draw_piece(i, t)
+
+
+## A building that has lost its power: its lit windows flicker and go dark over a second or two.
+var _darkening: Array = []         # [piece, seconds until it goes dark, glow]
+
+func go_dark(k: int) -> void:
+	var first: int = ranges[k][0]
+	for i in range(first, first + ranges[k][1]):
+		if pieces[i].mat == "glass" and alive[i] and lit(pieces[i].id):
+			_darkening.append([i, randf_range(0.1, 1.6), 0.0])
+
+
+func _step_dark(dt: float) -> void:
+	for e in _darkening.duplicate():
+		e[1] -= dt
+		var i: int = e[0]
+		var p := pieces[i]
+		var mm: MultiMesh = slot_mm[i]
+		var glow := 0.0
+		if e[1] > 0.0 and randf() < 0.3:
+			glow = randf_range(0.2, 1.0)     # flickering as it fails
+		mm.set_instance_custom_data(slot_i[i], Color(p.pos.x, p.pos.y, p.pos.z, glow))
+		if e[1] <= 0.0:
+			_darkening.erase(e)
 
 
 ## Bearing pieces at the foot of a building, for scripted demolitions (the web version's script()).

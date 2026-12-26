@@ -88,8 +88,13 @@ var damage := PackedFloat32Array()
 const DAMAGE_WEAKENS := 0.7
 
 ## For a worker thread: runs the check and keeps the answer in result.
-func run(which: Array, mask: PackedByteArray, dmg := PackedFloat32Array()) -> void:
+## Extra weight (tonnes) landing on pieces right now: a falling floor hitting the one below loads it far more than
+## its weight at rest would.
+var impact := {}
+
+func run(which: Array, mask: PackedByteArray, dmg := PackedFloat32Array(), hits := {}) -> void:
 	damage = dmg
+	impact = hits
 	result = failures(which, mask)
 
 
@@ -227,6 +232,9 @@ func _support_pass(first: int, count: int, mask: PackedByteArray) -> PackedInt32
 	for k in seq.size():
 		var i: int = seq[k]
 		load[i] += mass[i]
+		if impact.has(i):
+			load[i] += impact[i]
+			carried[i] += impact[i]
 		if grounded[i]:
 			continue   # standing on the ground: the ground takes it
 		var bp := pos[i]

@@ -64,6 +64,7 @@ class Cable:
 	var rope: Rope = null
 	var slot := 0           ## its first instance in the multimesh (each cable owns SEG of them)
 	var stale := false      ## an end was moving last frame: draw it once more after it comes to rest
+	var building := -1      ## the structure it feeds (a service drop) or runs through (conduit), or -1
 
 
 var pw: PieceWorld
@@ -82,6 +83,12 @@ var acc := 0.0
 var rng := RandomNumberGenerator.new()
 ## How many cables have ripped since the block was built.
 var ripped := 0
+## Buildings still on the grid: fed by an intact service drop from a pole whose transformer still stands. Broken
+## wiring in a live building keeps arcing in the rubble; when its drop rips or the transformer goes, the building goes
+## dark (its lit windows flicker out) and the sparks stop.
+var live := {}              # structure index -> true while it has power
+var _live_check := 0.0
+signal power_lost(building: int)
 
 
 ## Strings the cables for a newly built block.
@@ -114,7 +121,10 @@ func build(world: PieceWorld) -> void:
 		for along in [-0.95, 0.0, 0.95]:
 			_add(arm.call(sp[0], along), arm.call(sp[1], along), 1.03, 0.022, "span")
 	for d in DROPS:
-		_add(arm.call(d.pole, 0.5), _tie(all, d.at), 1.06, 0.03, "drop")
+		var end: End = _tie(all, d.at)
+		var drop := _add(arm.call(d.pole, 0.5), end, 1.06, 0.03, "drop")
+		if drop:
+			drop.building = pw.owner_of[end.i]
 	# Conduit along each floor of the big buildings: from the top of each column to the next one along.
 	for s in pw.structures:
 		if s.label == "" or s.name == "church":
@@ -137,8 +147,10 @@ func build(world: PieceWorld) -> void:
 				if absf(p.pos.z - q.pos.z) > 0.6 or q.pos.x - p.pos.x < 2 or q.pos.x - p.pos.x > 8:
 					continue
 				var y := p.pos.y + p.size.y / 2 - 0.25
-				_add(End.new(pw.index_of_id[p.id], Vector3(p.size.x / 2, y - p.pos.y, 0)),
+				var cd := _add(End.new(pw.index_of_id[p.id], Vector3(p.size.x / 2, y - p.pos.y, 0)),
 					End.new(pw.index_of_id[q.id], Vector3(-q.size.x / 2, y - q.pos.y, 0)), 1.015, 0.035, "conduit")
+				if cd:
+					cd.building = pw.structures.find(s)
 				n += 1
 	if Buildings.TRANSFORMER_POLE < poles.size():
 		for p in poles[Buildings.TRANSFORMER_POLE].pieces:
@@ -151,6 +163,7 @@ func build(world: PieceWorld) -> void:
 	for c in cables:
 		_draw_intact(c)
 	mm.buffer = buf
+	_update_power()
 
 
 ## The piece nearest a point, from a list, and the point relative to it (or null when none is within reach).
@@ -168,12 +181,12 @@ func _tie(list: Array[Structure.Piece], at: Vector3) -> End:
 	return End.new(pw.index_of_id[best.id], at - best.pos)
 
 
-func _add(a: End, b: End, slack: float, thick: float, kind: String) -> void:
+func _add(a: End, b: End, slack: float, thick: float, kind: String) -> Cable:
 	if a == null or b == null:
-		return
+		return null
 	var len := (pw.pieces[a.i].pos + a.off).distance_to(pw.pieces[b.i].pos + b.off)
 	if len < 0.5:
-		return
+		return null
 	var c := Cable.new()
 	c.a = a
 	c.b = b
@@ -182,6 +195,7 @@ func _add(a: End, b: End, slack: float, thick: float, kind: String) -> void:
 	c.kind = kind
 	c.slot = cables.size() * SEG
 	cables.append(c)
+	return c
 
 
 ## How many cables of a kind are strung (for tests).
@@ -399,6 +413,10 @@ func _process(dt: float) -> void:
 	if changed:
 		mm.buffer = buf
 	_watch_transformer()
+	_live_check -= dt
+	if _live_check <= 0.0:
+		_live_check = 0.25
+		_update_power()
 	for f in lights:
 		if f[1] > 0.5:
 			continue
@@ -408,6 +426,18 @@ func _process(dt: float) -> void:
 		if f[1] > 0.5:
 			l.light_energy = 0.0
 			l.visible = false
+
+
+func _update_power() -> void:
+	var now := {}
+	if not transformer_gone:
+		for c in cables:
+			if c.kind == "drop" and not c.broken and c.building >= 0 and pw.alive[c.a.i]:
+				now[c.building] = true
+	for k in live:
+		if not now.has(k):
+			power_lost.emit(k)
+	live = now
 
 
 ## A transformer knocked off its pole, or blown apart, goes up in a big flash and smokes.
@@ -477,11 +507,23 @@ func _swing(c: Cable, steps: int, dt: float) -> bool:
 	if r.asleep and r.pinned and not _at_rest(r.pinned.i):
 		r.asleep = false
 		r.still = 0
-	if clock < r.until:
+	# Live: wiring inside a building still on the grid, or a downed line still hanging from a pole (its loose end
+	# lies in the street, live, until the transformer goes).
+	var powered: bool = (c.kind == "conduit" and live.has(c.building)) or (c.kind != "conduit" and not transformer_gone
+		and r.pinned != null and pw.alive[r.pinned.i] and pw.structures[pw.owner_of[r.pinned.i]].name == "pole")
+	if clock < r.until or powered:
 		r.crackle -= dt
 		if r.crackle <= 0:
-			r.crackle = 0.15 + rng.randf() * 0.8
-			arc(r.p[ROPE - 1], 6 + rng.randi() % 10)
+			if powered and clock >= r.until:
+				# Live wiring lying in the rubble: a burst of sparks every so often, now and then a blue-white flash.
+				r.crackle = 0.4 + rng.randf() * 2.2
+				var tip := r.p[ROPE - 1]
+				arc(tip, 8 + rng.randi() % 18)
+				if rng.randf() < 0.25:
+					flash(tip, Color(0.66, 0.8, 1.0), 3.0 + rng.randf() * 3.0, 7.0)
+			else:
+				r.crackle = 0.15 + rng.randf() * 0.8
+				arc(r.p[ROPE - 1], 6 + rng.randi() % 10)
 	if r.asleep:
 		return false
 	var seg := c.rest / (ROPE - 1)
