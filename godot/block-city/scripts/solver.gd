@@ -36,6 +36,15 @@ var dbg_parent := PackedInt32Array()
 var dbg_best := PackedFloat64Array()
 var last_ms := 0.0
 var result := PackedInt32Array()
+## How hard each piece is working, from the last run: the larger of the weight on it against its crushing strength and
+## the bending at its worst sideways joint against what that joint holds. 0 idle, 1 at its limit. Floors draw their
+## sag from it, and overloaded pieces wait a moment before they give.
+var util := PackedFloat32Array()
+## Overloaded pieces from the last run (piece -> how far over, util), kept standing for now: they give after a delay.
+var over := {}
+## With delays on, overloaded pieces are reported in `over` instead of failing at once; only pieces with no way left
+## to the ground fail straight away (and whatever then loses its way down with them).
+var delayed := false
 
 ## How strong each material is, in game units tuned so the buildings stand with room to spare and fail the way real
 ## ones do. crush: tonnes per square metre of cross-section a piece carries straight down. bend: how hard a sideways
@@ -67,15 +76,27 @@ func _init(p: Array[Structure.Piece], r: Array) -> void:
 		nb_start[i] = nb.size()
 		nb.append_array(q.neighbours)
 	nb_start[n] = nb.size()
+	util.resize(n)
 	for m in MAT_NAMES:
 		span_of.append(Structure.MATERIALS[m].span * SPAN_K)
 		bend_of.append(STRENGTH[m].bend)
 		crush_of.append(STRENGTH[m].crush)
 
 
+## Damage per piece (0 to 1) for the next run: a damaged piece keeps only part of its strength.
+var damage := PackedFloat32Array()
+const DAMAGE_WEAKENS := 0.7
+
 ## For a worker thread: runs the check and keeps the answer in result.
-func run(which: Array, mask: PackedByteArray) -> void:
+func run(which: Array, mask: PackedByteArray, dmg := PackedFloat32Array()) -> void:
+	damage = dmg
 	result = failures(which, mask)
+
+
+func _strength(i: int) -> float:
+	if damage.size() <= i:
+		return 1.0
+	return 1.0 - DAMAGE_WEAKENS * damage[i]
 
 
 ## Runs the check over the given buildings until nothing more fails (a collapse spreading), on a copy of which
@@ -83,10 +104,17 @@ func run(which: Array, mask: PackedByteArray) -> void:
 func failures(which: Array, mask: PackedByteArray) -> PackedInt32Array:
 	var t0 := Time.get_ticks_usec()
 	var all := PackedInt32Array()
+	over.clear()
+	for k in which:
+		for i in range(ranges[k][0], ranges[k][0] + ranges[k][1]):
+			util[i] = 0.0
 	for pass_n in 6:
 		var failed := PackedInt32Array()
+		_over_now.clear()
 		for k in which:
 			failed.append_array(_support_pass(ranges[k][0], ranges[k][1], mask))
+		for i in _over_now:
+			over[i] = maxf(over.get(i, 0.0), _over_now[i])
 		if failed.is_empty():
 			break
 		for i in failed:
@@ -95,6 +123,19 @@ func failures(which: Array, mask: PackedByteArray) -> PackedInt32Array:
 				all.append(i)
 	last_ms = (Time.get_ticks_usec() - t0) / 1000.0
 	return all
+
+
+var _over_now := {}
+
+## Records how hard piece i works; past 1 it is overloaded: failed now, or (with delays) noted in _over_now.
+func _strain(i: int, ratio: float, failed: PackedInt32Array) -> void:
+	util[i] = maxf(util[i], ratio)
+	if ratio <= 1.0:
+		return
+	if delayed:
+		_over_now[i] = maxf(_over_now.get(i, 0.0), ratio)
+	elif not failed.has(i):
+		failed.append(i)
 
 
 func _support_pass(first: int, count: int, mask: PackedByteArray) -> PackedInt32Array:
@@ -224,7 +265,7 @@ func _support_pass(first: int, count: int, mask: PackedByteArray) -> PackedInt32
 		var only_square := square_total > 0.0
 		if only_square:
 			total = square_total
-		var bent := false
+		var worst := 0.0
 		for u in holders:
 			if only_square and u[2] != 0:
 				continue
@@ -242,23 +283,23 @@ func _support_pass(first: int, count: int, mask: PackedByteArray) -> PackedInt32
 			if u[2] == 1:
 				# Off-centre: how far its centre sits beyond the edge of what it rests on, bending its own section.
 				lever = Vector2(maxf(absf(bp.x - ap.x) - asz.x / 2, 0.0), maxf(absf(bp.z - ap.z) - asz.z / 2, 0.0)).length() * 2.0
-				hold = bend_of[mat[i]] * minf(bsz.x, bsz.z) * bsz.y * bsz.y / 6.0 * 3.0
+				hold = bend_of[mat[i]] * minf(bsz.x, bsz.z) * bsz.y * bsz.y / 6.0 * 3.0 * _strength(i)
 			else:
 				lever = Vector2(ap.x - bp.x, ap.z - bp.z).length()
-				hold = bend_of[mat[i]] * _section(j, i)
-			if part * lever * 0.5 > hold:
-				bent = true
-				if debug_support: print("bend ", MAT_NAMES[mat[j]], "-", MAT_NAMES[mat[i]], " kind ", u[2], " part ", part, " lever ", lever, " hold ", hold, " at ", bp)
-		if bent:
-			failed.append(i)
+				hold = bend_of[mat[i]] * _section(j, i) * _strength(i)
+			var ratio := part * lever * 0.5 / maxf(hold, 1e-6)
+			if ratio > worst:
+				worst = ratio
+			if ratio > 1.0 and debug_support:
+				print("bend ", MAT_NAMES[mat[j]], "-", MAT_NAMES[mat[i]], " kind ", u[2], " part ", part, " lever ", lever, " hold ", hold, " at ", bp)
+		_strain(i, worst, failed)
 	# 3. Crushing: everything standing on a piece against its own cross-section.
 	for i in order:
 		if mat[i] == GLASS or carried[i] <= 0.0:
 			continue
-		var crush := crush_of[mat[i]] * size[i].x * size[i].z
-		if carried[i] > crush:
-			failed.append(i)
-			if debug_support: print("crush ", MAT_NAMES[mat[i]], " load ", carried[i], " cap ", crush, " at ", pos[i])
+		var crush := crush_of[mat[i]] * size[i].x * size[i].z * _strength(i)
+		_strain(i, carried[i] / crush, failed)
+		if carried[i] > crush and debug_support: print("crush ", MAT_NAMES[mat[i]], " load ", carried[i], " cap ", crush, " at ", pos[i])
 	return failed
 
 

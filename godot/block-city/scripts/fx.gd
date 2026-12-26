@@ -254,6 +254,15 @@ func impact(pos: Vector3, mat: String, strength: float) -> void:
 		_emit(dust, pos + Vector3(0, 0.3, 0), Vector3(cos(a), 0.25, sin(a)) * rng.randf_range(1.5, 4.0) * minf(strength, 3.0), base)
 
 
+## A piece cracking under too much load: a little dust and grit falling from underneath it.
+func crack(pos: Vector3, mat: String) -> void:
+	var base: Color = DUST_COLORS.get(mat, Color(0.7, 0.68, 0.64))
+	for k in 3:
+		_emit(dust, pos + Vector3(rng.randf_range(-0.6, 0.6), 0, rng.randf_range(-0.6, 0.6)), Vector3(rng.randf_range(-0.3, 0.3), -0.4, rng.randf_range(-0.3, 0.3)), base)
+	for k in 4:
+		_emit(chips, pos + Vector3(rng.randf_range(-0.5, 0.5), 0, rng.randf_range(-0.5, 0.5)), Vector3(rng.randf_range(-0.5, 0.5), -1.0, rng.randf_range(-0.5, 0.5)), base * 0.85)
+
+
 ## Charges going off together: each one throws its own fireball and ring of dust, and every group of charges close
 ## together gets one flash that lights the street and one billowing cloud.
 func charges(list: Array) -> void:

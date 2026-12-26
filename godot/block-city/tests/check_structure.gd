@@ -30,6 +30,10 @@ func _process(_d: float) -> bool:
 		var p: Structure.Piece = pw.pieces[i]
 		pw.blast(Vector3(p.pos.x, p.pos.y, p.pos.z + p.size.z / 2 + 0.3))
 	pw.check_support()
+	var at_once: int = pw.stats.freed
+	var waiting: int = pw.pending.size()
+	pw.flush_pending()
+	print("hotel after cutting 8 columns: ", at_once, " fall at once, ", waiting, " overloaded pieces hold a moment first")
 	print("hotel after cutting 8 columns: ", pw.stats.freed, " pieces falling, ", pw.stats.destroyed, " destroyed")
 	var ok: bool = failed.is_empty() and pw.stats.freed > 500
 	if not ok:

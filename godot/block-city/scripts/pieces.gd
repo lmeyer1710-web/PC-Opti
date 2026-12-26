@@ -23,6 +23,9 @@ var alive: PackedByteArray
 var moving: PackedByteArray        # 1 while a piece is a rigid body
 var hardened: PackedByteArray      # 1 once fallen rubble has settled and turned back into a still body
 var calm: PackedFloat32Array       # seconds a moving piece has been nearly still
+var damage: PackedFloat32Array     # 0 to 1: what a piece has taken (blasts near it, hard knocks); weakens it for good
+var drawn_damage: PackedFloat32Array   # what its surface shows: its damage, or how hard it is working, whichever is more
+var base_color: PackedColorArray
 var reporting: PackedByteArray     # 1 while Jolt collects contacts for a piece (only while it moves fast enough to matter)
 var moving_list: PackedInt32Array = PackedInt32Array()
 var slot_mm: Array = []            # piece -> MultiMesh
@@ -93,6 +96,9 @@ func build(w: World, list: Array[Structure]) -> void:
 	hardened.fill(0)
 	calm.resize(n)
 	reporting.resize(n)
+	damage.resize(n)
+	drawn_damage.resize(n)
+	base_color.resize(n)
 	cluster_of.resize(n)
 	cluster_of.fill(-1)
 	slot_i.resize(n)
@@ -101,6 +107,15 @@ func build(w: World, list: Array[Structure]) -> void:
 	_make_meshes()
 	_make_bodies()
 	solver = StructureSolver.new(pieces, ranges)
+	solver.delayed = true
+	_prepare_sag()
+	# The floors' sag as built (a floor carrying a lot already bends a little), drawn from the start.
+	for k in structures.size():
+		dirty[k] = true
+	check_support()
+	pending.clear()
+	for i in sag_target:
+		sag[i] = sag_target[i]
 
 
 static func lit(id: int) -> bool:
@@ -143,6 +158,7 @@ func _make_meshes() -> void:
 			else:
 				var j := jitter(p.id)
 				c = Color(j, j, j)
+			base_color[i] = c
 			mm.set_instance_color(k, c)
 			mm.set_instance_custom_data(k, Color(p.pos.x, p.pos.y, p.pos.z, glow))
 		var mi := MultiMeshInstance3D.new()
@@ -201,6 +217,8 @@ func free_piece(i: int, vel := Vector3.ZERO, spin := Vector3.ZERO) -> void:
 	moving[i] = 1
 	moving_list.append(i)
 	var b := bodies[i]
+	if sag_xform.has(i):
+		PhysicsServer3D.body_set_state(b, PhysicsServer3D.BODY_STATE_TRANSFORM, sag_xform[i])
 	PhysicsServer3D.body_set_mode(b, PhysicsServer3D.BODY_MODE_RIGID)
 	# Mass ratios past about 40 to 1 between touching bodies make stacks jitter, so masses are kept within that.
 	PhysicsServer3D.body_set_param(b, PhysicsServer3D.BODY_PARAM_MASS, clampf(p.mass, 0.25, 10.0))
@@ -268,9 +286,13 @@ func blast(at: Vector3, power := 1.0) -> void:
 		elif d < 2.4 * reach:
 			var k := 1.0 - d / (2.4 * reach)
 			var push := (dir + Vector3(0, 0.35, 0)).normalized() * (3.0 + 11.0 * k) / sqrt(maxf(p.mass, 0.3))
+			_hurt(i, 0.5 + 0.5 * k)
 			free_piece(i, push, Vector3(rng.randf_range(-1, 1), rng.randf_range(-1, 1), rng.randf_range(-1, 1)) * 4.0 * k)
 		elif p.mat == "glass" and d < 7.0 * power:
 			destroy(i, dir * (8.0 * (1.0 - d / (7.0 * power)) + 1.0))
+		elif d < 4.0 * reach and p.mat != "glass":
+			# Further out the blast doesn't move a piece but cracks it, and it keeps only part of its strength.
+			_hurt(i, 0.55 * (1.0 - (d - 2.4 * reach) / (1.6 * reach)))
 	# The structural check runs on the next physics step, once for all the charges set off together.
 	support_dirty = true
 	support_wait = 0.0
@@ -334,7 +356,8 @@ func check_support_async() -> void:
 		return
 	var mask := _still_mask()
 	var sv := solver
-	_task = WorkerThreadPool.add_task(sv.run.bind(which, mask), true, "structural check")
+	_task_which = which
+	_task = WorkerThreadPool.add_task(sv.run.bind(which, mask, damage.duplicate()), true, "structural check")
 
 
 func _poll_support() -> void:
@@ -348,6 +371,7 @@ func _poll_support() -> void:
 		if _still(i):
 			still.append(i)
 	_fall(still)
+	_take_strain(_task_which)
 
 
 func check_support() -> void:
@@ -356,8 +380,164 @@ func check_support() -> void:
 	dirty.clear()
 	if which.is_empty():
 		return
+	solver.damage = damage.duplicate()
 	_fall(solver.failures(which, _still_mask()))
 	_last_check_ms = solver.last_ms
+	_take_strain(which)
+
+
+## For tests and tools: lets every overloaded piece give now instead of after its delay, until nothing more fails.
+func flush_pending() -> void:
+	for round in 20:
+		if pending.is_empty() and dirty.is_empty():
+			return
+		var now := PackedInt32Array()
+		for i in pending:
+			if _still(i):
+				now.append(i)
+		pending.clear()
+		_fall(now)
+		check_support()
+
+
+## Overloaded pieces: a moment before they give, and floors that sag under the strain.
+## A piece just over its limit holds for up to OVER_DELAY_MAX seconds; one far over goes almost at once. So a collapse
+## spreads storey by storey as the load moves onto what is left, instead of everything letting go in one step.
+const OVER_DELAY := 0.25
+const OVER_DELAY_MAX := 2.0
+## Floors draw a sag as they near their limit: none below SAG_FROM of their strength, SAG_MAX metres at the limit, and
+## whatever stands on a sagging floor goes down with it. Drawing only: the bodies stay put, so it costs no physics.
+const SAG_FROM := 0.55
+const SAG_MAX := 0.16
+var pending := {}                  # piece -> seconds left before it gives
+var sag_target := {}               # piece -> how far down it should be drawn (m)
+var sag := {}                      # piece -> how far down it is drawn now
+var sag_xform := {}                # piece -> where it is drawn now, so it lets go from there
+var below: Array = []              # piece -> PackedInt32Array of the pieces it stands squarely on
+var by_height: Array = []          # structure -> its pieces sorted by the height of their underside
+var _task_which: Array = []
+signal straining(pos: Vector3, mat: String)
+
+
+func _prepare_sag() -> void:
+	below.resize(pieces.size())
+	for i in pieces.size():
+		var p := pieces[i]
+		var list := PackedInt32Array()
+		for j in p.neighbours:
+			var q := pieces[j]
+			if absf((q.pos.y + q.size.y / 2) - (p.pos.y - p.size.y / 2)) < 0.04 \
+					and absf(p.pos.x - q.pos.x) <= q.size.x / 2 + 0.25 and absf(p.pos.z - q.pos.z) <= q.size.z / 2 + 0.25:
+				list.append(j)
+		below[i] = list
+	for r in ranges:
+		var idx: Array = range(r[0], r[0] + r[1])
+		idx.sort_custom(func(a, b): return pieces[a].pos.y - pieces[a].size.y / 2 < pieces[b].pos.y - pieces[b].size.y / 2)
+		by_height.append(PackedInt32Array(idx))
+
+
+static func _flat(p: Structure.Piece) -> bool:
+	return p.size.y <= 0.6 and minf(p.size.x, p.size.z) >= 0.8 and p.mat != "glass"
+
+
+## Reads the strain the structural check found for the buildings it looked at: overloaded pieces get their delay (or
+## are let off it, when the load on them has gone), and the floors' sag is worked out again.
+func _take_strain(which: Array) -> void:
+	var looked := {}
+	for k in which:
+		looked[k] = true
+	for i in pending.keys():
+		if looked.has(owner_of[i]) and not solver.over.has(i):
+			pending.erase(i)
+	for i in solver.over:
+		if not _still(i):
+			continue
+		var t := clampf(OVER_DELAY / maxf(solver.over[i] - 1.0, 0.01), 0.05, OVER_DELAY_MAX)
+		if not pending.has(i):
+			straining.emit(pieces[i].pos - Vector3(0, pieces[i].size.y / 2, 0), pieces[i].mat)
+		pending[i] = minf(pending.get(i, INF), t)
+	for k in which:
+		for i in by_height[k]:
+			if solver.util[i] > 0.5 or drawn_damage[i] > 0.0:
+				_show_damage(i)
+			if not _still(i):
+				sag_target.erase(i)
+				continue
+			var own := 0.0
+			if _flat(pieces[i]):
+				own = SAG_MAX * smoothstep(SAG_FROM, 1.0, solver.util[i])
+			var from_below := 0.0
+			var nb := 0
+			for j in below[i]:
+				if _still(j):
+					from_below += sag_target.get(j, 0.0)
+					nb += 1
+			var d := own + (from_below / nb if nb > 0 else 0.0)
+			if d > 0.002:
+				sag_target[i] = d
+				if not sag.has(i):
+					sag[i] = 0.0
+			else:
+				sag_target.erase(i)
+
+
+func _tick_pending(dt: float) -> void:
+	if pending.is_empty():
+		return
+	var due := PackedInt32Array()
+	for i in pending.keys():
+		if not _still(i):
+			pending.erase(i)
+			continue
+		pending[i] -= dt
+		if pending[i] <= 0.0:
+			due.append(i)
+			pending.erase(i)
+	if not due.is_empty():
+		_fall(due)
+		support_dirty = true
+
+
+## Eases every sagging piece towards its sag and draws it there, tilted with the floor around it.
+func _draw_sag(dt: float) -> void:
+	if sag.is_empty():
+		return
+	for i in sag.keys():
+		if not _still(i):
+			sag.erase(i)
+			sag_xform.erase(i)
+			continue
+		var want: float = sag_target.get(i, 0.0)
+		var now: float = sag[i]
+		now = move_toward(now, want, dt * 0.12)
+		if now <= 0.0005 and want == 0.0:
+			sag.erase(i)
+			sag_xform.erase(i)
+			var mm0: MultiMesh = slot_mm[i]
+			mm0.set_instance_transform(slot_i[i], Transform3D(Basis.from_scale(pieces[i].size), pieces[i].pos))
+			continue
+		sag[i] = now
+		var p := pieces[i]
+		var basis := Basis()
+		if _flat(p):
+			# Tilt with the floor: the slope of the sag between this piece and its neighbours at the same level.
+			var g := Vector2.ZERO
+			var w := 0.0
+			for j in p.neighbours:
+				var q := pieces[j]
+				if absf(q.pos.y - p.pos.y) > 0.05:
+					continue
+				var d := Vector2(q.pos.x - p.pos.x, q.pos.z - p.pos.z)
+				g += d * (sag.get(j, 0.0) - now)
+				w += d.length_squared()
+			if w > 0.0:
+				g /= w
+				var nrm := Vector3(g.x, 1.0, g.y).normalized()
+				basis = Basis(Quaternion(Vector3.UP, nrm))
+		var t := Transform3D(basis, p.pos - Vector3(0, now, 0))
+		sag_xform[i] = t
+		var mm: MultiMesh = slot_mm[i]
+		mm.set_instance_transform(slot_i[i], Transform3D(basis.scaled_local(p.size), t.origin))
 
 
 ## Lets go of the pieces the structural check found unsupported: connected runs of them fall as clusters, odd
@@ -466,6 +646,7 @@ func _physics_process(_dt: float) -> void:
 			destroy(i)
 	_step_clusters(_dt)
 	support_wait -= _dt
+	_tick_pending(_dt)
 	_poll_support()
 	if support_dirty and support_wait <= 0.0 and _task < 0:
 		if threaded:
@@ -656,19 +837,48 @@ func _wake(i: int) -> void:
 	PhysicsServer3D.body_set_state(b, PhysicsServer3D.BODY_STATE_SLEEPING, false)
 
 
+## Adds damage to a piece (blasts, hard knocks) and shows it.
+func _hurt(i: int, amount: float) -> void:
+	if amount <= 0.0 or pieces[i].mat == "glass":
+		return
+	damage[i] = minf(damage[i] + amount, 1.0)
+	dirty[owner_of[i]] = true
+	support_dirty = true
+	_show_damage(i)
+
+
+## Draws a piece's cracks: its damage, or how close to its limit it is working, whichever is more.
+func _show_damage(i: int) -> void:
+	if pieces[i].mat == "glass":
+		return
+	var strain := smoothstep(0.5, 1.0, solver.util[i]) * 0.85 if _still(i) else 0.0
+	var d := maxf(damage[i], strain)
+	if absf(d - drawn_damage[i]) < 0.02:
+		return
+	drawn_damage[i] = d
+	var c := base_color[i]
+	c.a = 1.0 - d
+	(slot_mm[i] as MultiMesh).set_instance_color(slot_i[i], c)
+
+
+## Where a still piece is drawn: lower than built while its floor sags.
+func _drawn_pos(i: int) -> Vector3:
+	return pieces[i].pos - Vector3(0, sag.get(i, 0.0), 0)
+
+
 func _make_cluster(members: PackedInt32Array) -> void:
 	var total := 0.0
 	var com := Vector3.ZERO
 	for i in members:
 		total += pieces[i].mass
-		com += pieces[i].pos * pieces[i].mass
+		com += _drawn_pos(i) * pieces[i].mass
 	com /= maxf(total, 1e-6)
 	var body := PhysicsServer3D.body_create()
 	PhysicsServer3D.body_set_mode(body, PhysicsServer3D.BODY_MODE_RIGID)
 	var offsets: Array = []
 	var k := clusters.size()
 	for i in members:
-		var off := Transform3D(Basis(), pieces[i].pos - com)
+		var off := Transform3D(Basis(), _drawn_pos(i) - com)
 		PhysicsServer3D.body_add_shape(body, _shape_for(pieces[i].size), off)
 		offsets.append(off)
 		PhysicsServer3D.body_set_space(bodies[i], RID())
@@ -803,6 +1013,7 @@ func _process(dt: float) -> void:
 			var pt: Transform3D = t * c.offsets[n]
 			var mm: MultiMesh = slot_mm[i]
 			mm.set_instance_transform(slot_i[i], Transform3D(pt.basis.scaled_local(pieces[i].size), pt.origin))
+	_draw_sag(dt)
 	for e in shrinking.duplicate():
 		e[1] += dt
 		var k: float = 1.0 - clampf(e[1] / 0.25, 0.0, 1.0)

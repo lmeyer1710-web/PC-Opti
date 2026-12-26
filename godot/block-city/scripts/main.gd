@@ -85,6 +85,8 @@ func build() -> void:
 		fx.burst(pos, size, mat, vel, debris)
 		fragments.smash(pos, size, mat, vel, debris))
 	pieces.hinge_torn.connect(func(pos): fx.impact(pos, "concrete", 3.0))
+	# A piece pushed past its limit cracks and sheds a little dust before it gives.
+	pieces.straining.connect(func(pos, mat): fx.crack(pos, mat))
 	cables = Cables.new()
 	add_child(cables)
 	cables.build(pieces)
