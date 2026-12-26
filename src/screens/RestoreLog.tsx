@@ -9,15 +9,19 @@ import { kindLabel, shortTarget } from "@/components/ChangeList"
 import { PageHeader } from "@/components/PageHeader"
 import { ChangeTimeline } from "@/components/ChangeTimeline"
 import { FineMarker } from "@/components/FineMarker"
+import { TweakHistory } from "@/components/TweakHistory"
 import { ResetList } from "@/components/ResetList"
+import { ScanCompare } from "@/components/ScanCompare"
 import { api, isTauri, type LogEntry, type RestorePoint, type Tweak } from "@/lib/api"
 import type { ResetTweak, ScanPoint, SinceFine, TimelineEvent } from "@/lib/history"
+import { tweakLabel, type TweakChange } from "@/lib/tweakHistory"
 
 const PAGE = 100
 
 export function RestoreLog() {
   const [points, setPoints] = useState<RestorePoint[]>([])
   const [log, setLog] = useState<LogEntry[]>([])
+  const [history, setHistory] = useState<TweakChange[]>([])
   const [busy, setBusy] = useState(false)
   const [tweaks, setTweaks] = useState<Tweak[]>([])
   const [restoring, setRestoring] = useState<RestorePoint | null>(null)
@@ -34,6 +38,7 @@ export function RestoreLog() {
     try { setTweaks(await api.getTweaks()) } catch { /* names are a nicety: raw settings still show */ }
     // The timeline reads the scan history. If that is not there yet, its tab shows its empty states.
     try { setTimeline(await api.getTimeline()); setSince(await api.getSinceFine()); setReset(await api.getResetTweaks()); setScans(await api.getHistorySnapshots()) } catch { /* empty states */ }
+    try { setHistory(await api.getTweakHistory()) } catch { /* the Changes tab still lists every change */ }
     try { setLog(await api.getLog()) } catch (e) { notifications.show({ color: "red", title: "Couldn't read the change log", message: String(e) }) }
   }
   useEffect(() => { load() }, [])
@@ -57,6 +62,7 @@ export function RestoreLog() {
       <Tabs defaultValue="log">
         <Tabs.List mb="md">
           <Tabs.Tab value="log">Changes</Tabs.Tab>
+          <Tabs.Tab value="history">History</Tabs.Tab>
           <Tabs.Tab value="timeline">Timeline</Tabs.Tab>
           <Tabs.Tab value="points">Restore points</Tabs.Tab>
         </Tabs.List>
@@ -95,10 +101,26 @@ export function RestoreLog() {
           )}
         </Tabs.Panel>
 
+        <Tabs.Panel value="history">
+          <Stack gap="md">
+            {!isTauri() && <Badge color="orange" variant="light" w="fit-content">Sample data, not from this PC</Badge>}
+            <TweakHistory
+              changes={history}
+              name={(id) => tweakNames[id] ?? tweakLabel(id)}
+              onUndo={async (ids) => {
+                // Each value goes back through the normal undo, one record at a time; a failure stops the rest and says so.
+                try { for (const id of ids) await api.revert(id) } catch (e) { notifications.show({ color: "red", title: "Couldn't put that back", message: String(e) }) }
+                await load()
+              }}
+            />
+          </Stack>
+        </Tabs.Panel>
+
         <Tabs.Panel value="timeline">
           <Stack gap="xl">
             {!isTauri() && <Badge color="orange" variant="light" w="fit-content">Sample data, not from this PC</Badge>}
             <FineMarker scans={scans} since={since} names={tweakNames} onMark={mark} onClear={clear} />
+            <ScanCompare scans={scans} />
             <ResetList items={reset} names={tweakNames} onReapply={(id) => setReapplying(tweaks.find((t) => t.id === id) ?? null)} />
             <Stack gap="sm">
               <Title order={2}>Everything that changed</Title>

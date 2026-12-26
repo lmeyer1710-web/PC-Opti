@@ -1,8 +1,12 @@
+import { SelfCheck } from "@/components/SelfCheck"
+import { setTempUnit, type TempUnit } from "@/lib/units"
 import { useEffect, useRef, useState } from "react"
 import { Button, Divider, Group, List, Modal, NativeSelect, NumberInput, PasswordInput, SegmentedControl, Stack, Switch, Text, Title } from "@mantine/core"
+import { CollectorCheck } from "@/components/CollectorCheck"
+import { DataExportDialog } from "@/components/DataExportDialog"
 import { PageHeader } from "@/components/PageHeader"
 import { SettingRow } from "@/components/SettingRow"
-import { api, type SelfCost, type Settings, type UpdateStatus } from "@/lib/api"
+import { api, isTauri, type SelfCost, type Settings, type UpdateStatus } from "@/lib/api"
 import { getMotionSetting, setMotionSetting } from "@/lib/motion"
 import { notifications } from "@mantine/notifications"
 import { LEVEL_HINT, type AutoFixLevel } from "@/lib/scan"
@@ -12,6 +16,10 @@ export function SettingsScreen() {
   const [s, setS] = useState<Settings | null>(null)
   const timer = useRef<number | undefined>(undefined)
   const [u, setU] = useState<UpdateStatus | null>(null)
+  const [exportOpen, setExportOpen] = useState(false)
+  const [resetOpen, setResetOpen] = useState(false)
+  const [resetting, setResetting] = useState(false)
+  const [resetError, setResetError] = useState<string | null>(null)
   const [checking, setChecking] = useState(false)
   const [motionOn, setMotionOn] = useState(getMotionSetting)
   const [level, setLevel] = useState<AutoFixLevel | null>(null)
@@ -39,6 +47,18 @@ export function SettingsScreen() {
   const removeKey = async () => {
     setKeyError(null)
     try { await api.clearClaudeKey(); setKeySaved(false) } catch (e) { setKeyError(String(e)) }
+  }
+  const resetAll = async () => {
+    setResetting(true)
+    setResetError(null)
+    try {
+      window.clearTimeout(timer.current)
+      setS(await api.resetLatheSettings())
+      setMotionOn(true)
+      setResetOpen(false)
+      notifications.show({ message: "Lathe's settings are back to their defaults." })
+    } catch (e) { setResetError(e instanceof Error ? e.message : String(e)) }
+    setResetting(false)
   }
   const check = async (install: boolean) => {
     setChecking(true)
@@ -68,7 +88,7 @@ export function SettingsScreen() {
             </Group>
           ) : (
             <Group gap="sm" wrap="nowrap">
-              <PasswordInput id="key" w={240} placeholder="sk-ant-…" value={keyDraft} onChange={(e) => setKeyDraft(e.currentTarget.value)} />
+              <PasswordInput id="key" w={240} placeholder="sk-ant-…" visibilityToggleButtonProps={{ tabIndex: 0, "aria-label": "Show or hide the key" }} value={keyDraft} onChange={(e) => setKeyDraft(e.currentTarget.value)} />
               <Button variant="default" disabled={!keyDraft.trim() || keySaved === null} onClick={saveKey}>Save</Button>
             </Group>
           )}
@@ -110,7 +130,7 @@ export function SettingsScreen() {
       <Stack gap="xs">
         <Title order={2}>This PC</Title>
         <Stack gap={0}>
-        <SettingRow label="Start with Windows" labelFor="startup">
+        <SettingRow label="Start with Windows" hint="Off by default. Adds one startup entry for you only; it is in the change log and in Task Manager too" labelFor="startup">
           <Switch id="startup" checked={s.startWithWindows} onChange={(e) => up({ startWithWindows: e.currentTarget.checked })} />
         </SettingRow>
         <Divider />
@@ -122,8 +142,8 @@ export function SettingsScreen() {
           <Switch id="motion" checked={motionOn} onChange={(e) => { setMotionOn(e.currentTarget.checked); setMotionSetting(e.currentTarget.checked) }} />
         </SettingRow>
         <Divider />
-        <SettingRow label="Temperature unit">
-          <SegmentedControl size="xs" aria-label="Temperature unit" value={s.tempUnit} onChange={(v) => up({ tempUnit: v as Settings["tempUnit"] })} data={[{ value: "C", label: "°C" }, { value: "F", label: "°F" }]} />
+        <SettingRow label="Temperature unit" hint="Applies to Overview. The fan screen stays in °C, because its targets are set in °C.">
+          <SegmentedControl size="xs" aria-label="Temperature unit" value={s.tempUnit} onChange={(v) => { setTempUnit(v as TempUnit); up({ tempUnit: v as Settings["tempUnit"] }) }} data={[{ value: "C", label: "°C" }, { value: "F", label: "°F" }]} />
         </SettingRow>
         <Divider />
         <SettingRow label="Sensor refresh" labelFor="refresh">
@@ -137,11 +157,40 @@ export function SettingsScreen() {
             </Text>
           )}
         </SettingRow>
+        <Divider />
+        <SettingRow label="What Lathe can read" hint="Runs each scan step once and lists what it could and could not read on this PC. Nothing is changed, sent or saved.">
+          <CollectorCheck run={api.scanSelfTest} />
+        </SettingRow>
+        {isTauri() && (
+          <>
+            <Divider />
+            <SettingRow label="Your data" hint="Your scan history and the last scan's findings as a file you can keep. You read it first; nothing is sent.">
+              <Button variant="default" size="xs" onClick={() => setExportOpen(true)}>Export your data</Button>
+            </SettingRow>
+          </>
+        )}
+        <Divider />
+        <SettingRow label="Reset Lathe's settings" hint="Puts the restore-point box, temperature unit, sensor refresh and animations back to how they came. Nothing in Windows changes, and Start with Windows, the game watcher and updates stay as they are.">
+          <Button variant="default" size="xs" onClick={() => { setResetError(null); setResetOpen(true) }}>Reset to defaults</Button>
+        </SettingRow>
         </Stack>
       </Stack>
+      <Modal opened={resetOpen} onClose={() => setResetOpen(false)} title={<Text fw={600}>Reset Lathe's settings?</Text>}>
+        <Stack gap="sm">
+          <Text size="sm">These go back to their defaults: create a restore point first (on), temperature unit (°C), sensor refresh (1000 ms) and animations (on).</Text>
+          <Text size="sm" c="dimmed">Nothing in Windows is changed. Your tweaks, profiles, history and the other switches on this page are kept.</Text>
+          {resetError && <Text size="sm" c="red" role="alert">Couldn't reset: {resetError}</Text>}
+          <Group justify="flex-end">
+            <Button variant="subtle" color="gray" onClick={() => setResetOpen(false)}>Cancel</Button>
+            <Button onClick={resetAll} loading={resetting}>Reset settings</Button>
+          </Group>
+        </Stack>
+      </Modal>
+      <SelfCheck />
       <Modal opened={!!left} onClose={() => setLeft(null)} title={<Text fw={600}>Settings Lathe leaves alone</Text>}>
         {left?.length ? <List size="sm" spacing="xs">{left.map((l) => <List.Item key={l.id}>{l.title}</List.Item>)}</List> : <Text size="sm" c="dimmed">Nothing yet. A fix you undo is added here, and Lathe will not apply it by itself again.</Text>}
       </Modal>
+      <DataExportDialog opened={exportOpen} onClose={() => setExportOpen(false)} getText={api.dataExportText} onSave={api.dataExportSave} />
     </Stack>
   )
 }

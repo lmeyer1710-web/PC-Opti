@@ -70,7 +70,14 @@ pub fn evaluate_touching(file: &FactFile, now: Time) -> (Report, Vec<String>) {
         disk_health,
         boot_slower,
         battery_worn,
+        game_anticheat,
         self_tweak_suspect,
+        low_virtual_memory,
+        display_refresh_below_max,
+        update_repeated_failure,
+        disk_system_low,
+        defender_game_exclusions,
+        documents_in_onedrive,
     ] {
         if let Some(x) = rule(&f) {
             findings.push(x);
@@ -364,6 +371,9 @@ fn disk_health(f: &Facts) -> Option<Finding> {
             f.number(id).is_some_and(|n| n > 0)
         } else if id.starts_with("disk.wear#") {
             f.number(id).is_some_and(|n| n >= 90)
+        } else if id.starts_with("disk.latency_max_ms#") {
+            // Microsoft's own note: a single request over 10 seconds is worth a look.
+            f.number(id).is_some_and(|n| n > 10_000)
         } else {
             false
         };
@@ -375,6 +385,85 @@ fn disk_health(f: &Facts) -> Option<Finding> {
     if ev.is_empty() { None } else { finding("disk.health", ev) }
 }
 
+/// Resource-Exhaustion-Detector event 2004: "Windows successfully diagnosed a low virtual memory condition" (Microsoft
+/// Learn, Event ID 2004 - Resource Exhaustion Detector). One in 30 days is information; three or more is worth a look.
+/// It never says which program used the memory and never says the page file is the cause: it points at the page-file
+/// setting only as a place to check.
+fn low_virtual_memory(f: &Facts) -> Option<Finding> {
+    let recs = f.records("mem.low_virtual", 30);
+    if recs.is_empty() {
+        return None;
+    }
+    let rule = if recs.len() >= 3 { "memory.low-virtual-repeated" } else { "memory.low-virtual" };
+    let mut ev = refs("mem.low_virtual", &recs);
+    if f.value("crash.config.page_files").is_some() {
+        ev.push("crash.config.page_files".into());
+    }
+    finding(rule, ev)
+}
+
+/// Whole hertz, from thousandths of a hertz: 143 981 and 144 000 are both "144 Hz" to a person.
+fn whole_hz(millihz: i64) -> i64 {
+    (millihz + 500) / 1000
+}
+
+/// A monitor runs at a lower refresh rate than the highest one Windows lists for it at the same size. Both numbers
+/// must have been read; a blank one is "not known", never a pass and never a finding. Each monitor is judged alone.
+fn display_refresh_below_max(f: &Facts) -> Option<Finding> {
+    let mut ev: Vec<String> = Vec::new();
+    let mut ids: Vec<&str> = f.ids().copied().filter(|id| id.starts_with("display.refresh_millihz#")).collect();
+    ids.sort();
+    for id in ids {
+        let which = &id["display.refresh_millihz#".len()..];
+        let max_id = format!("display.max_refresh_millihz#{which}");
+        if let (Some(cur), Some(max)) = (f.number(id), f.number(&max_id)) {
+            if cur > 0 && whole_hz(cur) < whole_hz(max) {
+                ev.push(id.to_string());
+                ev.push(max_id);
+            }
+        }
+    }
+    if ev.is_empty() { None } else { finding("display.refresh-below-max", ev) }
+}
+
+/// WindowsUpdateClient event 20, "Installation failure: Windows failed to install the following update with error",
+/// three or more times in 14 days (Microsoft Learn archive, "Event ID 20 - WUA Update Installation", Windows Server
+/// 2008 page dated 2010-02-02, the only Microsoft page found for the id; the event is still logged by current Windows,
+/// which that page does not say). Counts failed attempts, not different updates: one stuck update retried daily counts
+/// each time. It says updates failed to install, never why, and promises nothing about fixing it.
+/// Info level only, because the source is weak: raise it only after a real scan shows event 20 on a current PC.
+fn update_repeated_failure(f: &Facts) -> Option<Finding> {
+    if f.records("update.install_failed", 14).len() >= 3 { finding("update.repeated-failure", vec!["update.install_failed".into()]) } else { None }
+}
+
+/// Free space on the Windows drive, in whole GB, below what Microsoft says updates typically need: "feature updates
+/// require 6 GB - 11 GB or more of free space, while quality updates require 2 GB - 3 GB or more" (Microsoft Support,
+/// "Free up space for Windows updates", page read 2026-12-22). 11 GB is the top of the feature-update range. This says
+/// space is tight for updating, never that anything is broken or slow; a fact that could not be read does not fire.
+pub const SYSTEM_FREE_LOW_GB: i64 = 11;
+
+fn disk_system_low(f: &Facts) -> Option<Finding> {
+    if f.number("disk.system_free_gb").is_some_and(|gb| gb < SYSTEM_FREE_LOW_GB) { finding("disk.system-low", vec!["disk.system_free_gb".into()]) } else { None }
+}
+
+/// Windows Security is told not to scan one or more folders inside a game library (Steam, Epic, GOG, Xbox and similar).
+/// Many people add these on purpose to stop a game stuttering or a mod being removed. A folder that is not scanned is
+/// not looked at, so a harmful file put there would not be caught; this says only that the exclusion exists. It never
+/// asks anyone to remove it, and never says the exclusion is wrong. Windows shows the list only to an administrator:
+/// without admin the fact is denied and this stays silent and the report says it was not checked.
+fn defender_game_exclusions(f: &Facts) -> Option<Finding> {
+    let n = f.value("defender.exclusions")?.get("game_folders")?.as_array().map_or(0, |a| a.len());
+    if n > 0 { finding("defender.game-exclusions", vec!["defender.exclusions".into()]) } else { None }
+}
+
+/// The Documents folder is inside OneDrive (Known Folder Move). Many games keep saves under Documents, and a synced
+/// folder can hold a save back while it uploads or make a second copy when two PCs disagree. This says where the
+/// folder is, never that a save is at risk, and it is unverified on a real PC. Only yes or no is read: the path has the
+/// user name in it and is not kept.
+fn documents_in_onedrive(f: &Facts) -> Option<Finding> {
+    if f.flag("sys.documents_in_onedrive") == Some(true) { finding("saves.documents-onedrive", vec!["sys.documents_in_onedrive".into()]) } else { None }
+}
+
 /// A laptop battery that now holds under 70% of the charge it was designed for. Both readings must be sane:
 /// a zero, or a full charge above the design, is a failed read and says nothing. A battery's wear is normal
 /// ageing, so this is information and never a fault.
@@ -384,6 +473,23 @@ fn battery_worn(f: &Facts) -> Option<Finding> {
         return None;
     }
     if full * 10 < design * 7 { finding("battery.worn", vec!["battery.design_capacity".into(), "battery.full_capacity".into()]) } else { None }
+}
+
+/// Some online games refuse to start unless Secure Boot is on and a TPM 2.0 is present. Only a fact that was
+/// read as "off" or "absent" counts: Secure Boot "not set" is a PC in legacy BIOS mode, which is not the same
+/// as off, and a TPM query that was denied says nothing. This is explained, never changed: a wrong BIOS
+/// change can leave a PC unable to start.
+fn game_anticheat(f: &Facts) -> Option<Finding> {
+    let mut ev = Vec::new();
+    if f.number("sys.secure_boot") == Some(0) {
+        ev.push("sys.secure_boot".to_string());
+    }
+    if f.flag("sys.tpm.present") == Some(false) {
+        ev.push("sys.tpm.present".to_string());
+    } else if f.flag("sys.tpm.present") == Some(true) && f.text("sys.tpm.version").is_some_and(|v| !v.starts_with("2.")) {
+        ev.push("sys.tpm.version".to_string());
+    }
+    if ev.is_empty() { None } else { finding("game.anticheat", ev) }
 }
 
 

@@ -17,6 +17,22 @@ pub struct GameTool {
     pub args: String,
 }
 
+/// A tool as the screen shows it: the saved entry plus whether its program is still where the path says.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ToolView {
+    #[serde(flatten)]
+    pub tool: GameTool,
+    /// The file is not there any more (moved, uninstalled, or on a drive that is not connected). Starting it is refused.
+    pub missing: bool,
+}
+
+/// The tools of one game for the screen. `exists` answers whether a program file is present; it is a parameter so
+/// the rule is the same on every platform and can be tested without a disk.
+pub fn view(tools: Vec<GameTool>, exists: &dyn Fn(&str) -> bool) -> Vec<ToolView> {
+    tools.into_iter().map(|t| { let missing = !exists(&t.path); ToolView { tool: t, missing } }).collect()
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ToolStore {
     pub tools: Vec<GameTool>,
@@ -33,7 +49,10 @@ fn valid_path(p: &str) -> bool {
         && plain(p)
         && b.len() > 6
         && b[0].is_ascii_alphabetic()
+        && p.is_char_boundary(3)
         && &p[1..3] == ":\\"
+        // Only the drive colon: a later ':' would name an NTFS alternate data stream (C:\a.exe:evil.exe).
+        && !p[2..].contains([':', '<', '>', '"', '|', '?', '*'])
         && p.to_ascii_lowercase().ends_with(".exe")
         && !p.split(['\\', '/']).any(|part| part == ".." || part == ".")
         && !p.contains('/')
@@ -73,19 +92,37 @@ impl ToolStore {
         self.tools.iter().find(|t| t.id == id)
     }
 
-    pub fn add(&mut self, game_id: &str, name: &str, path: &str, args: &str) -> Result<GameTool, String> {
-        let name = name.trim();
+    /// The checks `add` and `edit` share, on the trimmed values.
+    fn check<'a>(name: &'a str, path: &'a str, args: &'a str) -> Result<(&'a str, &'a str, &'a str), String> {
+        let (name, path, args) = (name.trim(), path.trim(), args.trim());
         if name.is_empty() || name.chars().count() > 60 || !plain(name) {
             return Err("Give the tool a short name (up to 60 characters).".into());
         }
-        let path = path.trim();
         if !valid_path(path) {
             return Err("Pick the tool's .exe file by its full path on a drive (for example C:\\Tools\\tool.exe).".into());
         }
-        let args = args.trim();
         if args.chars().count() > 300 || !plain(args) {
             return Err("The arguments are too long or hold characters Lathe will not pass on.".into());
         }
+        Ok((name, path, args))
+    }
+
+    /// Changes a tool's name, program or arguments. Same rules as `add`; the id and the game stay.
+    pub fn edit(&mut self, id: &str, name: &str, path: &str, args: &str) -> Result<GameTool, String> {
+        let (name, path, args) = Self::check(name, path, args)?;
+        let game_id = self.get(id).ok_or("That tool is not on the list.")?.game_id.clone();
+        if self.tools.iter().any(|t| t.id != id && t.game_id == game_id && t.path.eq_ignore_ascii_case(path) && t.args == args) {
+            return Err("That tool is already on this game's list.".into());
+        }
+        let t = self.tools.iter_mut().find(|t| t.id == id).expect("checked above");
+        t.name = name.to_string();
+        t.path = path.to_string();
+        t.args = args.to_string();
+        Ok(t.clone())
+    }
+
+    pub fn add(&mut self, game_id: &str, name: &str, path: &str, args: &str) -> Result<GameTool, String> {
+        let (name, path, args) = Self::check(name, path, args)?;
         if self.for_game(game_id).len() >= MAX_PER_GAME {
             return Err("This game already has the most tools Lathe keeps. Remove one first.".into());
         }
@@ -138,7 +175,7 @@ mod tests {
     #[test]
     fn only_full_exe_paths_on_a_drive_are_accepted() {
         let mut s = ToolStore::default();
-        for bad in ["tool.exe", "\\\\server\\share\\t.exe", "C:\\tools\\t.bat", "C:\\tools\\..\\t.exe", "C:/tools/t.exe", "C:\\t.exe\u{0}", "C:\\tools\\t.exe.txt", "C:\\", "", "http://x/t.exe", ".\\t.exe", "C:t.exe"] {
+        for bad in ["tool.exe", "\\\\server\\share\\t.exe", "C:\\tools\\t.bat", "C:\\tools\\..\\t.exe", "C:/tools/t.exe", "C:\\t.exe\u{0}", "C:\\tools\\t.exe.txt", "C:\\", "", "C\u{20ac}:\\tools\\t.exe", "C:\\a.exe:evil.exe", "C:\\tools\\a?.exe", "http://x/t.exe", ".\\t.exe", "C:t.exe"] {
             assert!(add(&mut s, "g", "x", bad, "").is_err(), "{bad:?}");
         }
         assert!(s.tools.is_empty());
@@ -203,5 +240,45 @@ mod tests {
         }
         let back: ToolStore = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
         assert_eq!(back, s);
+    }
+
+    #[test]
+    fn edit_changes_the_entry_and_keeps_its_id_and_game() {
+        let mut s = ToolStore::default();
+        let t = s.add("g1", "Mod manager", "C:\\Tools\\a.exe", "").unwrap();
+        let e = s.edit(&t.id, " Vortex ", "D:\\Mods\\Vortex.exe", "--fast").unwrap();
+        assert_eq!((e.id.as_str(), e.game_id.as_str(), e.name.as_str(), e.path.as_str(), e.args.as_str()), (t.id.as_str(), "g1", "Vortex", "D:\\Mods\\Vortex.exe", "--fast"));
+        assert_eq!(s.for_game("g1").len(), 1);
+    }
+
+    #[test]
+    fn edit_applies_the_same_rules_as_add_and_changes_nothing_when_refused() {
+        let mut s = ToolStore::default();
+        let a = s.add("g1", "A", "C:\\Tools\\a.exe", "").unwrap();
+        let b = s.add("g1", "B", "C:\\Tools\\b.exe", "").unwrap();
+        for bad in ["..\\x.exe", "C:\\Tools\\a.exe:evil.exe", "\\\\server\\share\\x.exe", "C:\\Tools\\notes.txt", ""] {
+            assert!(s.edit(&a.id, "A", bad, "").is_err(), "{bad}");
+        }
+        assert!(s.edit(&a.id, "", "C:\\Tools\\a.exe", "").is_err());
+        assert!(s.edit(&a.id, "A", "C:\\Tools\\a.exe", &"x".repeat(301)).is_err());
+        // Another entry of the same game already has that program and arguments.
+        assert!(s.edit(&a.id, "A", "c:\\tools\\B.EXE", "").unwrap_err().contains("already"));
+        assert!(s.edit("tool-99", "A", "C:\\Tools\\a.exe", "").is_err());
+        assert_eq!(s.get(&a.id).unwrap().path, "C:\\Tools\\a.exe");
+        assert_eq!(s.get(&b.id).unwrap().path, "C:\\Tools\\b.exe");
+        // Saving an entry with its own path is not a duplicate of itself.
+        assert!(s.edit(&a.id, "Renamed", "C:\\Tools\\a.exe", "").is_ok());
+    }
+
+    #[test]
+    fn a_tool_whose_file_is_gone_is_marked_missing_and_still_listed() {
+        let mut s = ToolStore::default();
+        s.add("g1", "Here", "C:\\Tools\\here.exe", "").unwrap();
+        s.add("g1", "Gone", "C:\\Tools\\gone.exe", "").unwrap();
+        let v = view(s.for_game("g1").into_iter().cloned().collect(), &|p| p.ends_with("here.exe"));
+        assert_eq!(v.iter().map(|x| (x.tool.name.as_str(), x.missing)).collect::<Vec<_>>(), [("Here", false), ("Gone", true)]);
+        let json = serde_json::to_value(&v[1]).unwrap();
+        assert_eq!(json["missing"], true);
+        assert_eq!(json["name"], "Gone", "the entry's own fields stay at the top level");
     }
 }

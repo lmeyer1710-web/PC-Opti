@@ -44,7 +44,7 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 fn config() -> &'static Mutex<Config> {
     static CONFIG: OnceLock<Mutex<Config>> = OnceLock::new();
     CONFIG.get_or_init(|| {
-        let loaded = std::fs::read_to_string(config_path()).ok().and_then(|s| serde_json::from_str(&s).ok());
+        let loaded = std::fs::read_to_string(config_path()).ok().and_then(|s| pcopti_core::schema::parse(&s, "game watcher settings").ok());
         Mutex::new(loaded.unwrap_or(Config { enabled: true, games: Vec::new() }))
     })
 }
@@ -57,7 +57,7 @@ fn running() -> &'static Mutex<Vec<String>> {
 fn save_config(c: &Config) -> Result<(), String> {
     let path = config_path();
     pcopti_core::data_backup::guard(&path)?;
-    pcopti_core::atomic::write(&path, serde_json::to_string_pretty(c).map_err(|e| e.to_string())?.as_bytes())
+    pcopti_core::schema::save(&path, c, "game watcher settings", true)
 }
 
 // ---------------------------------------------------------------- commands

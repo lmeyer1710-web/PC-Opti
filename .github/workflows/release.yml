@@ -41,20 +41,17 @@ jobs:
           tagName: ${{ github.ref_type == 'tag' && github.ref_name || 'v__VERSION__' }}
           releaseName: Lathe v__VERSION__ (preview)
           releaseBody: |
-            **Lathe v0.9.2 (preview)**
+            **Lathe v0.9.7 (preview)**
 
-            The product is now called Lathe in its installer and install folder, and the scan explains itself better. Still a preview, and most of it has not run on a real PC yet.
+            The final release of this round: more screens for what Lathe already reads, a few new checks, and groundwork with no screen yet. Still a preview, and most of it has not run on a real PC.
 
-            - **Renamed to Lathe:** the installer and a fresh install use the Lathe name. An upgrade runs the old uninstaller in update mode, so it no longer removes the fan task. This is covered by tests but has not been tried on a real PC, so install by hand and check that your fan control still works.
-            - **Show your work (no screen yet, the data is in the scan):** every finding lists the rule that fired, what triggered it and the facts it read. A check counts as passed only if a rule actually looked at it.
-            - **Ignore a finding (no screen yet):** give a reason and an optional date to look again; ignored findings stay listed and come back if they get worse.
-            - **Compare two saved scans (no screen yet):** see what is new, what is gone and what changed. Each tweak in the list shows whether it is available on your Windows version.
-            - **Support report (no screen yet):** preview a redacted report and save it, and group app crashes.
-            - **Network quality log and save backup:** the groundwork for telling router problems from internet problems, and for copy-only game-save backups (no screen yet).
-            - **More careful with your data:** a second allowlist trims what is sent to the AI, the AI step says plainly when it cannot be reached, and tests check that Lathe only connects to addresses on a fixed list and that update requests carry only a generic client name and version.
-            - **Better scan rules:** corrected hardware error counting, and French, Japanese and Russian Windows test files.
+            - **On screen:** "Who woke my PC" (read-only, asks for administrator rights only when you press Check now); an About Lathe section, "What Lathe can read" and "Reset Lathe's settings" in Settings; a Windows support card under full scan results; a Home banner when Windows put back a setting Lathe changed; a notice on Fans and the Games hub when another program may control the same fans or a mod manager is running; edit a game tool, and see when its file is gone; the network quality log on the Wi-Fi screen can now record (off until you switch it on); a Temperature sound screen (off by default, volume capped); and one failing part of a screen no longer blanks the whole window.
+            - **New checks:** Windows low virtual memory events (information for one or two in 30 days, a warning for three or more); the Documents folder kept in OneDrive (information; saves there can be synced or restored from the cloud).
+            - **No screen yet:** a known-issue list matched in the scan data with source and expiry, with five AMD driver entries from AMD's own release notes worded as "reported"; a DNS change that is offered only if it is measurably faster, with a way back; adding a game by hand; a device list by model name (never serial numbers, MAC or IP addresses); backing up and restoring Lathe's own data; a report of how long each scan step took; and a signed known-issue list update. That last one is switched off: no signing key is built in, so only the list that ships with Lathe is used.
+            - **Block City:** traffic lights that cars obey, and a blast sets off charges within 5 metres. It is a test toy, not a benchmark.
+            - **Under the hood:** the release carries a latest.json with each installer's address, size and checksum (unsigned for now), and CI checks more and runs less twice.
 
-            Still a preview: the installer isn't code-signed, so Windows SmartScreen will say "Windows protected your PC" (click **More info**, then **Run anyway**). Benchmarks still can't record frame rates, and most tweaks are advice only. Automatic update install stays off by default. Check the log and use Undo or a restore point if anything looks wrong.
+            Still a preview: the installer isn't code-signed, so Windows SmartScreen will say "Windows protected your PC" (click **More info**, then **Run anyway**). Updates are not signature-checked yet either. Benchmarks still can't record frame rates, and most tweaks are advice only. Automatic update install stays off by default. Check the log and use Undo or a restore point if anything looks wrong.
           releaseDraft: false
           prerelease: true
       # Provenance: GitHub signs a statement that these exact files were built by this workflow from this commit.
@@ -76,3 +73,44 @@ jobs:
           $tag = "${{ github.ref_type == 'tag' && github.ref_name || '' }}"
           if (-not $tag) { $tag = gh release list --repo $env:GITHUB_REPOSITORY --limit 1 --json tagName --jq '.[0].tagName' }
           gh release upload $tag SHA256SUMS.txt --clobber --repo $env:GITHUB_REPOSITORY
+      # Signed updates: when the LATHE_SIGNING_KEY repository secret exists, sign each installer and attach <installer>.sig.
+      # Without the secret this step does nothing, so releases keep working until the key is set up (docs/signed-updates.md).
+      - name: Sign installers for the updater
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          LATHE_SIGNING_KEY: ${{ secrets.LATHE_SIGNING_KEY }}
+        run: |
+          if (-not $env:LATHE_SIGNING_KEY) { Write-Host 'LATHE_SIGNING_KEY not set: skipping update signatures.'; exit 0 }
+          $tag = "${{ github.ref_type == 'tag' && github.ref_name || '' }}"
+          if (-not $tag) { $tag = gh release list --repo $env:GITHUB_REPOSITORY --limit 1 --json tagName --jq '.[0].tagName' }
+          $files = Get-ChildItem src-tauri/target/release/bundle/nsis/*-setup.exe, src-tauri/target/release/bundle/msi/*.msi
+          foreach ($f in $files) {
+            $sig = "$($f.FullName).sig"
+            cargo run --release -p pcopti-core --example sign_update -- sign ignored-key-file $tag $f.FullName $sig
+            if ($LASTEXITCODE -ne 0) { throw "signing $($f.Name) failed" }
+            gh release upload $tag $sig --clobber --repo $env:GITHUB_REPOSITORY
+          }
+      # SBOM: every Rust crate and npm package that went into this build, as CycloneDX JSON next to the installers.
+      - name: Publish the software bill of materials
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = "${{ github.ref_type == 'tag' && github.ref_name || '' }}"
+          if (-not $tag) { $tag = gh release list --repo $env:GITHUB_REPOSITORY --limit 1 --json tagName --jq '.[0].tagName' }
+          ./scripts/make-sbom.ps1 -Version ($tag -replace '^v', '') -Out lathe-sbom.cdx.json
+          gh release upload $tag lathe-sbom.cdx.json --clobber --repo $env:GITHUB_REPOSITORY
+      # latest.json: version, address, size, SHA-256 and (once the signing key exists) signature of each installer.
+      # Nothing reads it yet; it is the groundwork for a manifest-based updater. Unsigned until LATHE_SIGNING_KEY is set.
+      - name: Publish latest.json
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = "${{ github.ref_type == 'tag' && github.ref_name || '' }}"
+          if (-not $tag) { $tag = gh release list --repo $env:GITHUB_REPOSITORY --limit 1 --json tagName --jq '.[0].tagName' }
+          $files = Get-ChildItem src-tauri/target/release/bundle/nsis/*-setup.exe, src-tauri/target/release/bundle/msi/*.msi | ForEach-Object { $_.FullName }
+          ./scripts/make-update-manifest.ps1 -Tag $tag -Repo $env:GITHUB_REPOSITORY -Installer $files -Out latest.json
+          Get-Content latest.json
+          gh release upload $tag latest.json --clobber --repo $env:GITHUB_REPOSITORY

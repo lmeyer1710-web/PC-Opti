@@ -78,6 +78,48 @@ impl Drop for Guard {
     }
 }
 
+fn timings_path() -> std::path::PathBuf {
+    crate::journal_path().with_file_name("scan-timings.json")
+}
+
+/// Keeps the step timings of the latest scan, redacted, so the About page can show them without scanning again.
+/// A write failure is ignored: timings are a convenience.
+fn record_timings(t: &scan::SelfTest) {
+    let doc = serde_json::json!({"at": pcopti_core::scan::fmt_time(now_secs()), "selfTest": t});
+    // The shared atomic writer (temp file, flush, rename), so a crash never leaves half a file.
+    let _ = pcopti_core::atomic::write(&timings_path(), serde_json::to_string(&doc).unwrap_or_default().as_bytes());
+}
+
+/// The step timings of the latest scan (`{at, selfTest}`), or nothing if no scan has run yet.
+#[tauri::command]
+pub fn scan_timings() -> Option<serde_json::Value> {
+    serde_json::from_str(&std::fs::read_to_string(timings_path()).ok()?).ok()
+}
+
+/// What the person can do about a finding: a few plain steps with Microsoft pages, or "No known safe fix.". Written by
+/// hand; nothing here comes from the AI and nothing is a command.
+#[tauri::command]
+pub fn scan_advice(rule: String) -> Option<scan::advice::AdviceView> {
+    scan::advice::advice_for(&rule)
+}
+
+/// Runs every collector step once and reports, for each, whether it worked, was not measured or failed, and how long it
+/// took. Nothing is judged, applied, sent or saved: it exists so the first run on a real PC shows in one place what the
+/// collector could and could not read. The text is redacted and safe to paste into a message.
+#[tauri::command]
+pub async fn scan_self_test() -> Result<scan::SelfTest, String> {
+    if RUNNING.swap(true, Ordering::SeqCst) {
+        return Err("A scan is already running.".into());
+    }
+    let _guard = Guard;
+    let collected = crate::blocking(pcopti_win::collector::collect).await?;
+    let file: FactFile = serde_json::from_str(&collected.facts_json).map_err(|e| format!("The scan result could not be read: {e}"))?;
+    let private: Vec<String> = ["USERNAME", "COMPUTERNAME", "USERDOMAIN"].iter().filter_map(|k| std::env::var(k).ok()).collect();
+    let t = scan::self_test(&file, &private);
+    record_timings(&t);
+    Ok(t)
+}
+
 #[tauri::command]
 pub async fn scan_collect(options: Options) -> Result<Collect, String> {
     if RUNNING.swap(true, Ordering::SeqCst) {
@@ -87,6 +129,8 @@ pub async fn scan_collect(options: Options) -> Result<Collect, String> {
     let collected = crate::blocking(pcopti_win::collector::collect).await?;
     let file: FactFile = serde_json::from_str(&collected.facts_json).map_err(|e| format!("The scan result could not be read: {e}"))?;
     let now = now_secs();
+    let private: Vec<String> = ["USERNAME", "COMPUTERNAME", "USERDOMAIN"].iter().filter_map(|k| std::env::var(k).ok()).collect();
+    record_timings(&scan::self_test(&file, &private));
     // One readable line per check that could not be read, in Lathe's own log. A write failure is ignored.
     let _ = pcopti_win::failure_log::write(&crate::journal_path().with_file_name("lathe.log"), &pcopti_core::failure_log::lines(&file));
     let report = scan::evaluate(&file, now);
@@ -122,10 +166,92 @@ pub async fn scan_collect(options: Options) -> Result<Collect, String> {
         }
     }
     // Recorded only now that the scan completed. A failure to save it just means the next scan counts as the first.
-    crate::history::remember_scan(&file, &report);
-    let _ = fixes::mark_scanned(&record_path());
+    // A scan that was stopped part-way is shown but never remembered: later scans must not be compared with it,
+    // and it must not raise or clear alerts either.
+    if !file.scan.partial {
+        crate::history::remember_scan(&file, &report);
+        if let Some(note) = crate::alerts::sync_from_scan(&view.findings, &report, &file) {
+            fix_notes.push(note);
+        }
+        let _ = fixes::mark_scanned(&record_path());
+    }
     *SESSION.lock().unwrap() = Some(Session { file, report, input, now });
     Ok(Collect { report: view, sent_text: sent, claude_status, ignored: applied.ignored, reappeared: applied.reappeared, fix_notes })
+}
+
+/// The Windows errors that keep coming back, from the last scan. Counts only; never a verdict or a fix.
+#[tauri::command]
+pub fn get_error_digest() -> Result<scan::ErrorDigest, String> {
+    let s = SESSION.lock().map_err(|_| "The last scan could not be read.".to_string())?;
+    let s = s.as_ref().ok_or_else(|| "Run a scan first.".to_string())?;
+    Ok(scan::error_digest(&scan::Facts::new(&s.file, s.now)))
+}
+
+/// The programs that start with Windows and who signed each file, from the last scan. Information only; no verdicts.
+#[tauri::command]
+pub fn get_startup_entries() -> Result<scan::StartupList, String> {
+    let s = SESSION.lock().map_err(|_| "The last scan could not be read.".to_string())?;
+    let s = s.as_ref().ok_or_else(|| "Run a scan first.".to_string())?;
+    Ok(scan::startup_entries(&scan::Facts::new(&s.file, s.now)))
+}
+
+/// The parts of this PC by model name, from the last scan. Names only: no serial numbers, MAC or IP addresses.
+#[tauri::command]
+pub fn get_device_inventory() -> Result<scan::DeviceInventory, String> {
+    let s = SESSION.lock().map_err(|_| "The last scan could not be read.".to_string())?;
+    let s = s.as_ref().ok_or_else(|| "Run a scan first.".to_string())?;
+    Ok(scan::device_inventory(&scan::Facts::new(&s.file, s.now)))
+}
+
+/// How long each recent Windows start took, from the last scan. Numbers only; never a verdict.
+#[tauri::command]
+pub fn get_boot_history() -> Result<scan::BootHistory, String> {
+    let s = SESSION.lock().map_err(|_| "The last scan could not be read.".to_string())?;
+    let s = s.as_ref().ok_or_else(|| "Run a scan first.".to_string())?;
+    Ok(scan::boot_history(&scan::Facts::new(&s.file, s.now)))
+}
+
+fn known_dir() -> std::path::PathBuf {
+    crate::journal_path().with_file_name("known-issues")
+}
+
+/// The list to use: a downloaded one if it verifies and is not older than the shipped one, else the shipped one.
+fn known_list() -> Result<scan::known_download::Chosen, String> {
+    let cached = pcopti_win::known_list::load_cached(&known_dir());
+    scan::known_download::choose(cached.as_ref().map(|(l, s)| (l.as_slice(), s.as_slice()))).map_err(|e| format!("The known-issue list could not be read: {e}"))
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct KnownListStatus {
+    /// "shipped" or "downloaded".
+    source: &'static str,
+    checked_on: String,
+    /// Why a downloaded list is not in use, in plain words.
+    note: Option<&'static str>,
+}
+
+/// Which list is in use and why. Local only.
+#[tauri::command]
+pub fn scan_known_status() -> Result<KnownListStatus, String> {
+    let c = known_list()?;
+    Ok(KnownListStatus { source: if c.from == scan::known_download::From::Downloaded { "downloaded" } else { "shipped" }, checked_on: c.list.checked_on, note: c.note })
+}
+
+/// Downloads a newer list. Only the person's click should call this. Returns the status after.
+#[tauri::command]
+pub async fn scan_known_update() -> Result<KnownListStatus, String> {
+    crate::blocking(|| pcopti_win::known_list::refresh(&known_dir()).map(|_| ())).await?;
+    scan_known_status()
+}
+
+/// Problems that others have reported for setups like this one, from the list shipped with Lathe. Local only.
+#[tauri::command]
+pub fn get_known_issues() -> Result<scan::KnownReport, String> {
+    let list = known_list()?.list;
+    let s = SESSION.lock().map_err(|_| "The last scan could not be read.".to_string())?;
+    let s = s.as_ref().ok_or_else(|| "Run a scan first.".to_string())?;
+    Ok(scan::known_report(&list, &scan::Facts::new(&s.file, s.now)))
 }
 
 #[tauri::command]
@@ -247,7 +373,7 @@ pub fn scan_set_level(level: String) -> Result<(), String> {
     let l = Level::parse(&level).ok_or("Not one of the choices.")?;
     let path = settings_path();
     pcopti_core::data_backup::guard(&path)?;
-    pcopti_core::atomic::write(&path, serde_json::json!({ "level": l.name() }).to_string().as_bytes())
+    pcopti_core::schema::save(&path, &serde_json::json!({ "level": l.name() }), "scan setting", false)
 }
 
 #[derive(Serialize)]
@@ -279,6 +405,10 @@ fn describe(o: &Outcome) -> String {
 /// journal-first writing and read-back all happen in `scan::apply::run`.
 fn apply_now(file: &FactFile, only: Option<&[String]>, automatic: bool) -> Result<ApplyDone, String> {
     let _guard = crate::WRITE_LOCK.lock().map_err(|_| "Another change is running".to_string())?;
+    // A scan that was stopped part-way proves too little to change anything on.
+    if file.scan.partial {
+        return Ok(ApplyDone { results: vec![], game_running: false });
+    }
     let report = scan::evaluate(file, now_secs());
     let fix_ids: Vec<String> = report
         .automatic_fixes
@@ -391,6 +521,13 @@ pub async fn scan_left_alone() -> Result<Vec<LeftAlone>, String> {
 }
 
 // ---------------------------------------------------------------- support report and crash groups
+
+/// The view of the last scan, if there is one. Used by the data export.
+pub(crate) fn last_view() -> Option<ScanReportView> {
+    let s = SESSION.lock().ok()?;
+    let s = s.as_ref()?;
+    Some(scan::view(&s.file, &s.report, s.input.as_ref(), s.now, String::new()))
+}
 
 /// Builds the redacted report from the last scan. Used for the preview and again, from scratch, when it is saved.
 fn build_support_report() -> Result<String, String> {
@@ -505,4 +642,116 @@ pub async fn scan_crash_groups() -> Result<Vec<CrashGroupView>, String> {
             driver_resets: g.near_gpu_reset,
         })
         .collect())
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProblemDayView {
+    day: String,
+    program: String,
+    is_game: bool,
+    crashes: usize,
+    hangs: usize,
+}
+
+/// Program crashes and hangs of the last 30 days from the last scan, counted per program per day, newest day first.
+/// Counts only: no module, no cause, no advice.
+#[tauri::command]
+pub async fn scan_crash_timeline() -> Result<Vec<ProblemDayView>, String> {
+    let (file, now) = {
+        let s = SESSION.lock().unwrap();
+        let s = s.as_ref().ok_or("There is no scan to explain. Run a scan first.")?;
+        (s.file.clone(), s.now)
+    };
+    let games: Vec<String> = crate::blocking(|| Ok(pcopti_win::games::scan().unwrap_or_default())).await?.into_iter().map(|g| g.exe).filter(|e| !e.is_empty()).collect();
+    let facts = scan::Facts::new(&file, now);
+    Ok(scan::app_problem_timeline(&facts, 30, &games)
+        .into_iter()
+        .map(|d| ProblemDayView { day: d.day, program: d.app, is_game: d.is_game, crashes: d.crashes, hangs: d.hangs })
+        .collect())
+}
+
+// ---------------------------------------------------------------- "This was wrong"
+
+fn feedback_path() -> std::path::PathBuf {
+    crate::journal_path().with_file_name("scan-feedback.json")
+}
+
+fn feedback_list() -> scan::Feedback {
+    scan::Feedback::parse(&std::fs::read_to_string(feedback_path()).unwrap_or_default())
+}
+
+fn save_feedback(f: &scan::Feedback) -> Result<(), String> {
+    pcopti_core::atomic::write(&feedback_path(), f.to_json().as_bytes())
+}
+
+fn feedback_private() -> Vec<String> {
+    ["USERNAME", "COMPUTERNAME", "USERDOMAIN"].iter().filter_map(|k| std::env::var(k).ok()).collect()
+}
+
+/// "This was wrong" for one finding of the last scan, with the person's reason. Stored on this PC only.
+#[tauri::command]
+pub fn scan_feedback_add(id: String, reason: String) -> Result<(), String> {
+    let finding = {
+        let s = SESSION.lock().unwrap();
+        let s = s.as_ref().ok_or("There is no scan to report on. Run a scan first.")?;
+        scan::view(&s.file, &s.report, s.input.as_ref(), s.now, String::new()).findings.into_iter().find(|f| f.id == id).ok_or("That finding is not in the last scan.")?
+    };
+    let mut list = feedback_list();
+    list.add(&finding, &reason, now_secs())?;
+    save_feedback(&list)
+}
+
+/// What was reported, oldest first, for a list with a Remove button on each line.
+#[tauri::command]
+pub fn scan_feedback_list() -> Vec<scan::FeedbackEntry> {
+    feedback_list().entries
+}
+
+#[tauri::command]
+pub fn scan_feedback_remove(index: usize) -> Result<bool, String> {
+    let mut list = feedback_list();
+    let was = list.remove(index);
+    if was {
+        save_feedback(&list)?;
+    }
+    Ok(was)
+}
+
+/// The export as redacted JSON text, for a preview before anything is written. Nothing is sent.
+#[tauri::command]
+pub fn scan_feedback_text() -> String {
+    feedback_list().export_json(env!("CARGO_PKG_VERSION"), &feedback_private())
+}
+
+/// Writes the export to the file the person picked. The path is checked, the text is rebuilt here, and an existing
+/// file is never replaced.
+#[tauri::command]
+pub fn scan_feedback_save(path: String) -> Result<String, String> {
+    use std::io::Write;
+    let sys: Vec<String> = ["WINDIR", "ProgramFiles", "ProgramFiles(x86)", "ProgramData"].iter().filter_map(|k| std::env::var(k).ok()).collect();
+    let sys_refs: Vec<&str> = sys.iter().map(String::as_str).collect();
+    pcopti_core::data_export::check_save_path(&path, "json", &sys_refs)?;
+    let mut f = std::fs::OpenOptions::new().write(true).create_new(true).open(&path).map_err(|e| {
+        if e.kind() == std::io::ErrorKind::AlreadyExists { "That file already exists. Pick a new name.".to_string() } else { format!("Could not save the file: {e}") }
+    })?;
+    f.write_all(scan_feedback_text().as_bytes()).map_err(|e| format!("Could not save the file: {e}"))?;
+    Ok(path)
+}
+
+/// Whether Microsoft still supports this PC's version of Windows, from the last scan's build and edition. `None` when
+/// there is nothing to say (no scan yet, or Windows 11, which is not covered). Read-only; the dates are data in the app
+/// with their source, check date and expiry, and nothing is fetched.
+#[tauri::command]
+pub fn scan_windows_support() -> Option<scan::win_support::SupportCard> {
+    let s = SESSION.lock().unwrap();
+    let s = s.as_ref()?;
+    scan::win_support::card_for_scan(&s.file, now_secs())
+}
+
+/// Whether Windows is waiting for a restart, and why. Read-only. The screens use it to say "restart first for a fair
+/// result" before a benchmark or before a change is applied.
+#[tauri::command]
+pub async fn get_pending_restart() -> Result<pcopti_core::scan::apply::PendingRestart, String> {
+    crate::blocking(|| Ok(pcopti_win::apply_probe::pending_restart())).await
 }

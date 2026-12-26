@@ -1,14 +1,18 @@
 // Block City: a tiny third-person voxel city that doubles as Lathe's graphics stress test. You can walk about, get into
 // cars and drive, while the load level keeps the graphics card busy. Nothing here touches the network or the disk.
 import {
-  DataTexture, DirectionalLight, Fog, Group, HemisphereLight, LinearFilter, Mesh, MeshLambertMaterial,
+  DataTexture, DirectionalLight, Fog, Group, HemisphereLight, LinearFilter,
   PCFSoftShadowMap, PerspectiveCamera, RGBAFormat, Scene, SRGBColorSpace, WebGLRenderer,
 } from "three"
 import { generateCity, KIND, SIZE } from "./city"
-import { buildScenery, cube as scenery_cube, textureFor } from "./scenery"
+import { buildScenery } from "./scenery"
+import { buildLights } from "./lights"
 import { createDemo, type Demo } from "./demo"
+import { PassRecorder, type RunResult } from "./passes"
+import { stopReason } from "./safety"
 import { createEffects } from "./post"
 import { skyAt } from "./sky"
+import { CAR_KINDS, carModel, personModel } from "./art"
 import { LoadController, MAX_LEVEL, settingsFor } from "./load"
 import { World } from "./player"
 import { stressStore } from "./state"
@@ -71,8 +75,8 @@ skyTexture.magFilter = LinearFilter
 scene.background = skyTexture
 
 const scenery = buildScenery(scene, city, 1)
+const lights = buildLights(scene)
 const effects = createEffects(renderer, scene, camera)
-const cube = scenery_cube
 
 /** A time of day from 0 to 1, from the address (?time=0.5) or starting at mid-morning. The day runs about four minutes. */
 const fixedTime = params.get("time")
@@ -95,44 +99,19 @@ function applySky(t: number) {
   return k
 }
 
-const paint = textureFor("carPaint", 1)
-function voxelCar(color: number) {
-  const g = new Group()
-  const part = (w: number, h: number, d: number, x: number, y: number, z: number, mat: MeshLambertMaterial) => {
-    const m = new Mesh(cube, mat)
-    m.scale.set(w, h, d); m.position.set(x, y, z); m.castShadow = true; g.add(m)
-  }
-  const body = new MeshLambertMaterial({ color, map: paint })
-  part(2.2, 0.7, 1.1, 0, 0.55, 0, body)
-  part(1.1, 0.55, 0.95, -0.15, 1.17, 0, new MeshLambertMaterial({ color: 0x9fc4d8, map: textureFor("glass", 1) }))
-  for (const sx of [-0.7, 0.7]) for (const sz of [-0.5, 0.5]) part(0.5, 0.5, 0.2, sx, 0.25, sz * 1.1, new MeshLambertMaterial({ color: 0x15171a }))
-  for (const sz of [-0.38, 0.38]) {
-    part(0.06, 0.16, 0.22, 1.1, 0.6, sz, new MeshLambertMaterial({ color: 0xfff3c4, emissive: 0xfff3c4, emissiveIntensity: 0.6 }))
-    part(0.06, 0.16, 0.22, -1.1, 0.6, sz, new MeshLambertMaterial({ color: 0xc0392b, emissive: 0xc0392b, emissiveIntensity: 0.5 }))
-  }
-  return g
-}
+// The models live in art.ts. A car's size is picked from its colour, so a car keeps its look.
+function voxelCar(color: number) { return carModel(CAR_KINDS[color % CAR_KINDS.length], color) }
 
 const JACKETS = [0xf2c94c, 0x6b7280, 0x4a5568, 0x7fae8a, 0xb06a6a, 0x6f8fb5]
-function voxelPerson(jacket = 0xf2c94c) {
-  const g = new Group()
-  const part = (w: number, h: number, d: number, x: number, y: number, col: number) => {
-    const m = new Mesh(cube, new MeshLambertMaterial({ color: col }))
-    m.scale.set(w, h, d); m.position.set(x, y, 0); m.castShadow = true; g.add(m)
-  }
-  part(0.5, 0.8, 0.35, 0, 0.4, 0x2d4a7a)
-  part(0.6, 0.8, 0.4, 0, 1.2, jacket)
-  part(0.45, 0.45, 0.45, 0, 1.85, 0xe6b894)
-  return g
-}
+function voxelPerson(jacket = 0xf2c94c, tone = 0, player = false) { return personModel(tone, { player, clothes: jacket }) }
 
 const carViews = new Map<number, Group>()
 const parkedViews: Group[] = []
 const driven = new Group()
 let drivenColor = -1
-const person = voxelPerson()
+const person = voxelPerson(0xf5c518, 0, true)
 scene.add(person, driven)
-const pedViews = peds.people.map((p) => { const v = voxelPerson(JACKETS[(p.tone + 1) % JACKETS.length]); scene.add(v); return v })
+const pedViews = peds.people.map((p) => { const v = voxelPerson(JACKETS[(p.tone + 1) % JACKETS.length], p.tone); scene.add(v); return v })
 
 function place(g: Group, x: number, y: number, angle: number) {
   g.position.set(x, 0, y)
@@ -140,7 +119,7 @@ function place(g: Group, x: number, y: number, angle: number) {
   g.rotation.y = -angle
 }
 
-const preset = params.get("cam")
+let preset = params.get("cam")
 let yaw = Math.PI / 2 + 0.4
 let pitchHeight = 11
 const keys = new Set<string>()
@@ -180,14 +159,14 @@ function applySettings() {
 addEventListener("resize", () => { applied = -1 })
 
 // Temperatures come from the same sensor reader the main window uses. In a browser there is none, so they stay empty.
-const temps: { cpu: number | null; gpu: number | null } = { cpu: null, gpu: null }
+const temps: { cpu: number | null; gpu: number | null; throttle: number | null } = { cpu: null, gpu: null, throttle: null }
 if ((window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__) {
   const poll = async () => {
     try {
       const { invoke } = await import("@tauri-apps/api/core")
-      const t = await invoke<{ cpuTemp: number | null; gpuTemp: number | null } | null>("get_telemetry")
-      temps.cpu = t?.cpuTemp ?? null; temps.gpu = t?.gpuTemp ?? null
-    } catch { temps.cpu = null; temps.gpu = null }
+      const t = await invoke<{ cpuTemp: number | null; gpuTemp: number | null; gpuThrottle?: number | null } | null>("get_telemetry")
+      temps.cpu = t?.cpuTemp ?? null; temps.gpu = t?.gpuTemp ?? null; temps.throttle = t?.gpuThrottle ?? null
+    } catch { temps.cpu = null; temps.gpu = null; temps.throttle = null }
   }
   void poll()
   setInterval(poll, 2000)
@@ -220,6 +199,38 @@ function setMode(m: "city" | "demo") {
     : "WASD move or drive · F get in or out of a car · Q/E or drag to turn the camera · [ ] load level · M auto load · Tab for demolition"
   $("cross").style.display = m === "demo" ? "" : "none"
   demoButtons.slice(0, 3).forEach((b) => { b.style.display = m === "demo" ? "" : "none" })
+  runBtn.style.display = m === "demo" ? "none" : ""
+}
+// A repeatable run: one warm-up thrown away, then three equal passes from the same camera at a fixed load level. It stops by itself
+// if the graphics card says it is slowing itself down for heat or power, and there is always a Stop button.
+const WARMUP_S = 10, PASS_S = 30, PASSES = 3
+let run: PassRecorder | null = null
+let runNote = ""
+let previousCam: string | null = null
+const runBtn = document.createElement("button")
+runBtn.textContent = "Repeatable run"
+bar.prepend(runBtn)
+function endRun(note: string) { runNote = note; run = null; preset = previousCam; runBtn.textContent = "Repeatable run" }
+runBtn.addEventListener("click", () => {
+  if (run) { run.cancel(); endRun("Run stopped."); return }
+  if (mode !== "city") return
+  previousCam = preset
+  preset = "aerial"
+  setAuto(false)
+  run = new PassRecorder({ warmupSec: WARMUP_S, passSec: PASS_S, passes: PASSES })
+  runBtn.textContent = "Stop run"
+  runNote = ""
+})
+const runText = (r: RunResult) => `Run done: ${r.passes.map((p) => `${p.avgMs.toFixed(1)} ms`).join(", ")} per pass at level ${load.level}. Spread ${r.spreadPct.toFixed(1)}% of the mean. This is a load test, not a score: compare it only with your own earlier runs, at the same level.`
+function runStep(ms: number) {
+  if (!run) return runNote
+  const why = stopReason({ throttle: temps.throttle, gpuTemp: temps.gpu, cpuTemp: temps.cpu })
+  if (why) { run.cancel(); endRun(`Stopped to protect the hardware: ${why}`); return runNote }
+  run.record(ms)
+  if (run.phase === "done") { const r = run.result!; endRun(runText(r)); return runNote }
+  const where = run.phase === "warmup" ? "warming up (not counted)" : "measuring"
+  const blind = temps.throttle === null ? " This PC can't report whether the card is throttling, so watch the temperature and press Stop if it gets hot." : ""
+  return `Run ${Math.round(run.progress * 100)}%, ${where}. Keep this window open and visible.${blind}`
 }
 addEventListener("keydown", (e) => { if (e.key === "Tab") { e.preventDefault(); setMode(mode === "city" ? "demo" : "city") } })
 setMode(mode)
@@ -233,6 +244,7 @@ function frame(now: number) {
   if (!shownOnce) { shownOnce = true; requestAnimationFrame(() => { $("loading").style.display = "none" }) }
   const dt = Math.min(0.05, ms / 1000)
   if (ms > 0 && ms < 1000) load.record(ms)
+  const runInfo = ms > 0 && ms < 1000 ? runStep(ms) : runNote
   if (applied !== load.level || canvas.width === 0) applySettings()
 
   if (mode === "demo" && demo) {
@@ -254,6 +266,7 @@ function frame(now: number) {
     world.walk(dt, lx * fwd - ly * side, ly * fwd + lx * side)
   } else world.drive(dt, fwd, side)
   traffic.step(dt, world.blockers())
+  lights.update(traffic.clock)
   peds.step(dt)
   peds.people.forEach((p, i) => place(pedViews[i], p.x, p.y, p.angle))
 
@@ -294,7 +307,7 @@ function frame(now: number) {
   for (let i = 0; i < s.passes; i++) effects.render()
 
   if (load.frameMs) shown = load.frameMs
-  if (shown) stats.textContent = `${Math.round(1000 / shown)} fps · ${shown.toFixed(0)} ms · load level ${load.level} of ${MAX_LEVEL}${load.auto ? " (auto)" : ""} · ${world.mode === "drive" ? "driving" : "on foot"}${tempText()}`
+  if (shown) stats.textContent = `${Math.round(1000 / shown)} fps · ${shown.toFixed(0)} ms · load level ${load.level} of ${MAX_LEVEL}${load.auto ? " (auto)" : ""} · ${world.mode === "drive" ? "driving" : "on foot"}${tempText()}${runInfo ? " · " + runInfo : ""}`
   stressStore.publish({ level: load.level, auto: load.auto, frameMs: shown, mode: world.mode, cars: traffic.cars.length, pedestrians: peds.people.length, cpuTemp: temps.cpu, gpuTemp: temps.gpu })
   ;(window as unknown as { __stress: unknown }).__stress = stressStore.get()
   requestAnimationFrame(frame)

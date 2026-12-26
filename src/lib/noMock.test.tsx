@@ -22,7 +22,7 @@ const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 describe("the desktop app never returns browser sample data", () => {
   it("for any argument-free api call", async () => {
     const { api } = await import("./api")
-    const calls = Object.entries(api).filter(([name, fn]) => typeof fn === "function" && fn.length === 0 && !/^(on|start|subscribe|close|fan(Setup|Remove|Apply|StopTest)|clear|mark|resume|check|open)/.test(name) && !DEFAULTS.has(name))
+    const calls = Object.entries(api).filter(([name, fn]) => typeof fn === "function" && fn.length === 0 && !/^(on|start|subscribe|close|fan(Setup|Remove|Apply|StopTest)|clear|reset|mark|resume|check|open)/.test(name) && !DEFAULTS.has(name))
     expect(calls.length).toBeGreaterThan(10)
     const leaks: string[] = []
     for (const [name, fn] of calls) {
@@ -43,7 +43,7 @@ describe("the desktop app never returns browser sample data", () => {
     const { api } = await import("./api")
     // Every read-like call with parameters must be listed here with arguments to try. A new getter that is
     // not listed fails this test, so nobody can add sample data behind an argument and slip past the guard.
-    const WITH_ARGS: Record<string, unknown[]> = { getGameIcon: ["sample-game"], getGameSaves: ["sample-game"], getGameTools: ["sample-game"] }
+    const WITH_ARGS: Record<string, unknown[]> = { getGameIcon: ["sample-game"], getDriveLatency: [24], getGameSaves: ["sample-game"], getGameTools: ["sample-game"], getUnloggedTweak: ["sample-tweak"], getConflictWarning: ["fans"] }
     const found = Object.entries(api).filter(([name, fn]) => typeof fn === "function" && fn.length > 0 && /^(get|list|view|read|load|find|history)/.test(name)).map(([name]) => name)
     expect(found.filter((n) => !(n in WITH_ARGS)), "add these to WITH_ARGS in noMock.test.tsx").toEqual([])
     const leaks: string[] = []

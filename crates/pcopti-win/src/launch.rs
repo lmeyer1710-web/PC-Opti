@@ -9,6 +9,12 @@ mod sys {
     extern "system" {
         pub fn ShellExecuteW(hwnd: isize, op: *const u16, file: *const u16, params: *const u16, dir: *const u16, show: i32) -> isize;
     }
+    #[link(name = "kernel32")]
+    extern "system" {
+        pub fn GetDriveTypeW(root: *const u16) -> u32;
+    }
+    /// DRIVE_REMOTE: a network drive.
+    pub const DRIVE_REMOTE: u32 = 4;
     pub fn wide(s: &str) -> Vec<u16> {
         s.encode_utf16().chain(std::iter::once(0)).collect()
     }
@@ -169,6 +175,27 @@ pub fn open_folder(game: &FoundGame) -> Result<(), String> {
     }
 }
 
+/// Opens one of the Windows Settings pages on the fixed list in `pcopti_core::settings_links`.
+/// Open-only: nothing on the page is changed. The id is looked up, never used as an address.
+pub fn open_settings_page(id: &str) -> Result<(), String> {
+    let page = pcopti_core::settings_links::page(id).ok_or("That is not a Windows page Lathe knows.")?;
+    #[cfg(not(windows))]
+    {
+        let _ = page;
+        Err(crate::NOT_WINDOWS.into())
+    }
+    #[cfg(windows)]
+    {
+        let f = sys::wide(page.uri);
+        let r = unsafe { sys::ShellExecuteW(0, sys::wide("open").as_ptr(), f.as_ptr(), std::ptr::null(), std::ptr::null(), 1) };
+        if r > 32 {
+            Ok(())
+        } else {
+            Err(format!("Windows could not open {} (code {r}). Open Settings and search for it.", page.title))
+        }
+    }
+}
+
 /// The game's icon as a "data:image/png;base64,..." URL, taken from its .exe.
 pub fn icon_data_url(game: &FoundGame) -> Result<String, String> {
     #[cfg(not(windows))]
@@ -194,6 +221,13 @@ pub fn icon_data_url(game: &FoundGame) -> Result<String, String> {
     }
 }
 
+/// The drive root ("C:\\") of a path that starts with a drive letter, else None (UNC and relative paths).
+#[cfg_attr(not(windows), allow(dead_code))]
+fn drive_root(path: &str) -> Option<String> {
+    let b = path.as_bytes();
+    (b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && (b[2] == b'\\' || b[2] == b'/')).then(|| format!("{}:\\", b[0] as char))
+}
+
 /// Starts a program the person added. The program and its arguments come from Lathe's own saved list, never
 /// from the screen. It is started as the person would start it: no injection, no change to the program.
 pub fn launch_tool(path: &str, args: &str) -> Result<(), String> {
@@ -208,9 +242,34 @@ pub fn launch_tool(path: &str, args: &str) -> Result<(), String> {
         if !p.is_file() {
             return Err("The tool is no longer at the place you added it from. Remove it and add it again.".into());
         }
+        // A program on a network drive can change under you. Only local drives are started from.
+        match drive_root(path) {
+            Some(root) if unsafe { sys::GetDriveTypeW(sys::wide(&root).as_ptr()) } != sys::DRIVE_REMOTE => {}
+            Some(_) => return Err("That tool is on a network drive. Copy it to this PC and add it again.".into()),
+            None => return Err("Lathe only starts tools from a drive letter on this PC.".into()),
+        }
         let dir = p.parent().map(|d| d.to_string_lossy().into_owned());
         let (f, a, d) = (sys::wide(path), sys::wide(args), dir.as_deref().map(sys::wide));
         let r = unsafe { sys::ShellExecuteW(0, sys::wide("open").as_ptr(), f.as_ptr(), if args.is_empty() { std::ptr::null() } else { a.as_ptr() }, d.as_ref().map_or(std::ptr::null(), |d| d.as_ptr()), 1) };
         if r > 32 { Ok(()) } else { Err(format!("Windows could not start the tool (code {r}).")) }
+    }
+}
+
+#[cfg(test)]
+mod drive_root_tests {
+    use super::drive_root;
+
+    #[test]
+    fn a_drive_letter_path_gives_its_root() {
+        assert_eq!(drive_root("D:\\Tools\\a.exe").as_deref(), Some("D:\\"));
+        assert_eq!(drive_root("z:/x/a.exe").as_deref(), Some("z:\\"));
+    }
+
+    #[test]
+    fn shares_and_relative_paths_have_no_root() {
+        assert_eq!(drive_root("\\\\server\\share\\a.exe"), None);
+        assert_eq!(drive_root("\\\\?\\C:\\a.exe"), None);
+        assert_eq!(drive_root("tools\\a.exe"), None);
+        assert_eq!(drive_root("C:a.exe"), None);
     }
 }

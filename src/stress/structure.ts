@@ -177,6 +177,12 @@ export function buildHouse(at: At, detail: number, idBase = 1000): Structure {
     }
     for (let f = 0; f < 5; f++) b.run("board", -L / 2, y0 + H, -W / 2 + f * (W / 5), L, T, W / 5, true)
   }
+  // A stepped gable: three boards along the house, each narrower than the one below, up to a ridge.
+  const roofY = 2 * (H + T)
+  for (let k = 0; k < 3; k++) {
+    const w = W * (0.9 - 0.3 * k)
+    b.run("board", -L / 2, roofY + k * 0.4, -w / 2, L, 0.4, w, true)
+  }
   return b.finish("house")
 }
 
@@ -258,4 +264,16 @@ export function buildCrane(at: At, detail: number, idBase = 4000): Structure {
   const cwMass = Math.max(0.5, -moment / cwX)
   b.box("block", cwX - 0.8, top + 0.9, -0.5, 1.6, 1.4, 1, cwMass / (1.6 * 1.4 * 1))
   return b.finish("crane")
+}
+
+/** Share of a building's original height that must still be up for it to count as standing. */
+export const STANDING_RATIO = 0.6
+
+/** Is a building still standing? `topOf` gives where a piece's top is now, or null if the piece was removed. A building stands while
+ *  its highest remaining piece is at least `STANDING_RATIO` of its original height. */
+export function standing(s: Structure, topOf: (id: number) => number | null): boolean {
+  const original = Math.max(...s.pieces.map((p) => p.y + p.sy / 2))
+  let now = -Infinity
+  for (const p of s.pieces) { const t = topOf(p.id); if (t !== null && t > now) now = t }
+  return now >= original * STANDING_RATIO
 }

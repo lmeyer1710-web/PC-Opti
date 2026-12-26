@@ -9,7 +9,7 @@ from datetime import datetime, timedelta
 ROOT = pathlib.Path(__file__).resolve().parent
 NOW = datetime(2026, 12, 22, 12, 0, 0)
 # Names the collector does not write yet; follow fact-format.md once they are added.
-PROVISIONAL = ("battery.", "disk.health", "disk.wear", "disk.media_errors", "boot.time", "gpu.config.tdr_", "boot.option", "driver.verifier.drivers", "disk.event", "journal.change", "wifi.adapter_reset", "hw.whea#20", "hw.whea#46")
+PROVISIONAL = ("sys.secure_boot", "sys.tpm.", "battery.", "disk.health", "disk.wear", "disk.media_errors", "disk.latency_max_ms", "boot.time", "gpu.config.tdr_", "boot.option", "driver.verifier.drivers", "display.max_refresh_millihz", "disk.event", "journal.change", "wifi.adapter_reset", "hw.whea#20", "hw.whea#46")
 STATES = {"ok", "not_set", "denied", "unsupported", "timeout", "error"}
 
 def ts(**ago): return (NOW - timedelta(**ago)).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -110,6 +110,14 @@ def main():
     rule("svc.disabled", [fact("svc.start#Dhcp", 4)], [fact("svc.start#Dhcp", 3)], ["svc.start#Dhcp"], "DHCP is disabled", "DHCP is on demand", auto=["svc.start#Dhcp"])
     rule("boot.nondefault", [fact("boot.option#testsigning", True)], [fact("boot.option#testsigning", False)], ["boot.option#testsigning"], "Test signing on", "Present but off")
     rule("driver.verifier-on", [fact("driver.verifier.drivers", ["example.sys"])], [], ["driver.verifier.drivers"], "Verifier watches a driver", "Not configured")
+    sb = lambda v: fact("sys.secure_boot", v, r"reg:HKLM\SYSTEM\CurrentControlSet\Control\SecureBoot\State\UEFISecureBootEnabled")
+    tpm = lambda p, v=None: [fact("sys.tpm.present", p, "cim:Win32_Tpm")] + ([fact("sys.tpm.version", v, "cim:Win32_Tpm")] if v else [])
+    rule("game.anticheat", [sb(0), *tpm(True, "2.0")], [sb(1), *tpm(True, "2.0")], ["sys.secure_boot"], "Secure Boot is off, TPM 2.0 present", "Secure Boot on and TPM 2.0 present")
+    scan("rules/game.anticheat/no-tpm", [sb(1), *tpm(False)], [("game.anticheat", ["sys.tpm.present"])], "Secure Boot on but no TPM")
+    scan("rules/game.anticheat/old-tpm", [sb(1), *tpm(True, "1.2")], [("game.anticheat", ["sys.tpm.version"])], "TPM is version 1.2")
+    scan("rules/game.anticheat/tpm-empty-unconfirmed", [sb(1), fact("sys.tpm.present", None, "cim:Win32_Tpm", state="not_set")], [], "The TPM query came back empty and no second source agrees: not said, not a finding")
+    scan("rules/game.anticheat/unread", [fact("sys.secure_boot", None, state="not_set"), fact("sys.tpm.present", None, state="denied")], [],
+         "Legacy BIOS (Secure Boot not set) and a TPM query denied: nothing is said either way")
     bat = lambda d, f: [fact("battery.design_capacity", d, "cim:BatteryStaticData"), fact("battery.full_capacity", f, "cim:BatteryFullChargedCapacity")]
     rule("battery.worn", bat(50000, 34000), bat(50000, 41000), ["battery.design_capacity", "battery.full_capacity"], "Holds 68% of its design capacity", "Holds 82%")
     scan("rules/battery.worn/bad-reading", bat(50000, 0), [], "A zero full charge is a failed read, not a dead battery")
@@ -118,7 +126,17 @@ def main():
     rule("disk.health", dh(1, "Warning"), dh(1, "Healthy"), ["disk.health#disk-1"], "The drive says Warning", "Healthy, 10% worn, no errors")
     scan("rules/disk.health/media-errors", dh(1, "Healthy", 10, 4), [("disk.health", ["disk.media_errors#disk-1"])], "Healthy status but 4 uncorrected errors")
     scan("rules/disk.health/worn", dh(1, "Healthy", 93) + dh(2, "Healthy"), [("disk.health", ["disk.wear#disk-1"])], "One of two drives 93% worn; the other is quiet")
+    lat = lambda n, ms, st="ok": fact(f"disk.latency_max_ms#disk-{n}", ms, "cim:MSFT_StorageReliabilityCounter", state=st)
+    scan("rules/disk.health/slow-request", dh(1, "Healthy") + [lat(1, 12000)], [("disk.health", ["disk.latency_max_ms#disk-1"])], "Healthy drive with one request that took 12 s: over Microsoft's 10 s note")
+    scan("rules/disk.health/blank-wear", [fact("disk.health#disk-1", "Healthy", "cim:MSFT_PhysicalDisk"), fact("disk.wear#disk-1", None, "cim:MSFT_StorageReliabilityCounter", state="not_set"), fact("disk.media_errors#disk-1", None, "cim:MSFT_StorageReliabilityCounter", state="not_set"), lat(1, None, "not_set")], [], "Wear, errors and latency blank on a Healthy drive: not reported, never read as 0")
+    scan("rules/disk.health/usb-disk", [fact("disk.health#disk-1", None, "cim:MSFT_PhysicalDisk", state="unsupported"), fact("disk.wear#disk-1", None, "cim:MSFT_StorageReliabilityCounter", state="not_set"), fact("disk.media_errors#disk-1", None, "cim:MSFT_StorageReliabilityCounter", state="not_set"), lat(1, None, "not_set")], [], "USB disk reports no health and no counters: nothing to say, nothing passed")
     scan("rules/disk.health/denied", [fact("disk.health#disk-1", None, state="denied"), fact("disk.wear#disk-1", None, state="denied")], [], "Reliability counters denied without admin: not checked, never passed")
+    dd = lambda n, cur, mx: [fact(f"display.refresh_millihz#display-{n}", cur, "win32:QueryDisplayConfig", state="ok" if cur else "not_set"), fact(f"display.max_refresh_millihz#display-{n}", mx, "win32:QueryDisplayConfig", state="ok" if mx else "not_set")]
+    pair = lambda n: [f"display.refresh_millihz#display-{n}", f"display.max_refresh_millihz#display-{n}"]
+    rule("display.refresh-below-max", dd(1, 59940, 144000), dd(1, 143981, 144000), pair(1), "59.94 Hz on a screen that lists 144 Hz", "143.981 Hz is 144 Hz: nothing to say")
+    scan("rules/display.refresh-below-max/one-of-two", dd(1, 144000, 144000) + dd(2, 60000, 165000), [("display.refresh-below-max", pair(2))], "Only the second monitor is below its highest rate")
+    scan("rules/display.refresh-below-max/max-unknown", dd(1, 60000, None), [], "The highest rate could not be read: not known, so no finding")
+    scan("rules/display.refresh-below-max/already-highest", dd(1, 60000, 60000), [], "A 60 Hz screen at its only rate")
     bt = lambda recs: group("boot.time", "Microsoft-Windows-Diagnostics-Performance", 100, [(d * 24, dict(BootTime=str(ms))) for d, ms in recs])
     rule("boot.slower", [bt([(1, 90000), (3, 95000), (5, 88000), (8, 40000), (12, 42000), (16, 39000), (20, 41000)])], [bt([(1, 56000), (3, 57000), (5, 55000), (8, 40000), (12, 41000), (16, 39000)])],
          ["boot.time"], "Newest three starts about 90 s after steady 40 s starts", "Newest three 56 s: 1.4 times slower and 16 s more, under both limits")
@@ -242,6 +260,12 @@ def check():
             if not inst: return False
             t = inst[0]; b = len([a for a, _ in dr if a > t]) / max((30 * 24 * H - t) / (24 * H), 1); c = [a for a, _ in dr if a <= t]
             return len(c) >= 5 and len(c) / (t / (24 * H)) >= 2 * b
+        def display_low():
+            for k, v in F.items():
+                if k.startswith("display.refresh_millihz#") and v["state"] == "ok" and v["value"]:
+                    m = F.get("display.max_refresh_millihz#" + k.split("#")[1])
+                    if m and m["state"] == "ok" and (v["value"] + 500) // 1000 < (m["value"] + 500) // 1000: return True
+            return False
         def slower(rs):
             t = [int(x["BootTime"]) for _, x in sorted(rs, key=lambda r: r[0]) if x.get("BootTime", "").isdigit() and int(x["BootTime"]) > 0]
             if len(t) < 6: return False
@@ -250,7 +274,7 @@ def check():
             return a * 2 >= b * 3 and a - b >= 20000
         got = {r for r, on in {
             "crash.bugcheck": recs("crash.bugcheck") or [1 for _, x in k41 if x.get("BugcheckCode", "0") != "0"], "crash.power-loss": len(loss) >= 2, "crash.freeze": len(froze) >= 2,
-            "disk.health": any((k.startswith("disk.health#") and v["value"] in ("Warning", "Unhealthy")) or (k.startswith("disk.media_errors#") and (v["value"] or 0) > 0) or (k.startswith("disk.wear#") and (v["value"] or 0) >= 90) for k, v in F.items()),
+            "disk.health": any((k.startswith("disk.health#") and v["value"] in ("Warning", "Unhealthy")) or (k.startswith("disk.media_errors#") and (v["value"] or 0) > 0) or (k.startswith("disk.wear#") and (v["value"] or 0) >= 90) or (k.startswith("disk.latency_max_ms#") and (v["value"] or 0) > 10000) for k, v in F.items()),
             "battery.worn": (val("battery.design_capacity") or 0) > 0 and 0 < (val("battery.full_capacity") or 0) <= val("battery.design_capacity") and val("battery.full_capacity") * 10 < val("battery.design_capacity") * 7,
             "crash.no-evidence": val("crash.config.dump_type") == 0, "hw.whea-fatal": any(recs(f"hw.whea#{n}") for n in (18, 20, 46)),
             "hw.whea-corrected": len([a for n in (17, 19, 47) for a, _ in recs(f"hw.whea#{n}", 7) if not timedelta(0) <= (NOW - a) - boot <= H / 60]) >= 3,
@@ -258,8 +282,9 @@ def check():
             "wifi.driver-drops": most([1 for _, x in dr if x["ReasonCode"] in ("229378", "229387", "229388", "229391")]) and bool(rose() or recs("wifi.adapter_reset")), "wifi.after-sleep": most(slept),
             "wifi.power-saving": val("wifi.adapter.power_off_allowed#adapter-1") == "Enabled" and most(slept), "wifi.new-driver": rose(),
             "svc.disabled": any(v["value"] == 4 for k, v in F.items() if k.startswith("svc.start#")), "boot.nondefault": val("boot.option#testsigning"),
-            "driver.verifier-on": val("driver.verifier.drivers"), "disk.errors": len(recs("disk.event#153", 7)) >= 3,
-            "boot.slower": slower(recs("boot.time")),
+            "driver.verifier-on": val("driver.verifier.drivers"),
+            "game.anticheat": val("sys.secure_boot") == 0 or val("sys.tpm.present") is False or (val("sys.tpm.present") is True and not str(val("sys.tpm.version")).startswith("2.")), "disk.errors": len(recs("disk.event#153", 7)) >= 3,
+            "boot.slower": slower(recs("boot.time")), "display.refresh-below-max": display_low(),
             "self.tweak-suspect": fails and any(timedelta(0) < j - max(fails) <= 72 * H for j, _ in recs("journal.change")),
         }.items() if on}
         want = {x["rule"] for x in e["findings"]}

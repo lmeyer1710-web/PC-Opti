@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { blast, buildCrane, buildTank, buildTower, buildBridge, buildHouse, components, type Structure } from "./structure"
+import { blast, buildCrane, buildTank, buildTower, buildBridge, buildHouse, components, standing, type Structure } from "./structure"
 
 const bounds = (s: Structure) => {
   let minY = Infinity, maxY = -Infinity
@@ -81,5 +81,48 @@ describe("blasts", () => {
     const hit = r.impulses.get(p.id)!
     expect(hit.x).toBeGreaterThan(0)
     expect(Math.hypot(hit.x, hit.y, hit.z)).toBeGreaterThan(2)
+  })
+})
+
+describe("the house roof", () => {
+  it("rises to a ridge above the top floor, narrowing as it goes", () => {
+    const s = buildHouse({ x: 0, z: 0 }, 1)
+    const floorTop = 2 * (2.8 + 0.35)
+    expect(bounds(s).maxY).toBeGreaterThan(floorTop + 0.9)
+    const roof = s.pieces.filter((p) => p.y - p.sy / 2 >= floorTop - 0.01)
+    expect(roof.length).toBeGreaterThanOrEqual(3)
+    const width = (y: number) => Math.max(...roof.filter((p) => Math.abs(p.y - y) < 0.01).map((p) => p.sz))
+    const rows = [...new Set(roof.map((p) => Math.round(p.y * 100) / 100))].sort((a, b) => a - b)
+    expect(width(rows[rows.length - 1])).toBeLessThan(width(rows[0]))
+  })
+})
+
+describe("standing", () => {
+  const tower = () => buildTower({ x: 0, z: 0 }, 1)
+  const tops = (s: Structure) => new Map(s.pieces.map((p) => [p.id, p.y + p.sy / 2]))
+
+  it("counts a building that has not moved as standing", () => {
+    const s = tower(), t = tops(s)
+    expect(standing(s, (id) => t.get(id) ?? null)).toBe(true)
+  })
+
+  it("counts a building as down once nothing is left above about half its height", () => {
+    const s = tower(), t = tops(s)
+    const top = Math.max(...t.values())
+    expect(standing(s, (id) => Math.min(t.get(id)!, top * 0.4))).toBe(false)
+  })
+
+  it("ignores pieces that were removed, and is down when none remain", () => {
+    const s = tower(), t = tops(s)
+    expect(standing(s, () => null)).toBe(false)
+    const top = Math.max(...t.values())
+    // Only the lowest pieces are left.
+    expect(standing(s, (id) => (t.get(id)! < top * 0.3 ? t.get(id)! : null))).toBe(false)
+  })
+
+  it("stays standing after losing a few low pieces if the top is still up", () => {
+    const s = tower(), t = tops(s)
+    const low = s.pieces.filter((p) => p.y < 1).slice(0, 2).map((p) => p.id)
+    expect(standing(s, (id) => (low.includes(id) ? null : t.get(id)!))).toBe(true)
   })
 })

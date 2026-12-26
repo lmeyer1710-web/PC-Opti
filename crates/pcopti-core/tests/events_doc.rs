@@ -23,7 +23,7 @@ fn every_event_fact_a_rule_reads_is_in_the_doc_with_a_source_word() {
     let d = doc();
     for id in [
         "crash.unclean_restart", "crash.bugcheck", "crash.dump_setup_failed", "hw.whea#17", "hw.whea#18", "hw.whea#19", "hw.whea#20", "hw.whea#46",
-        "hw.whea#47", "gpu.timeout", "disk.event#153", "wifi.disconnected", "wifi.adapter_reset", "wifi.driver_installed", "power.resume", "boot.time",
+        "hw.whea#47", "gpu.timeout", "disk.event#153", "update.install_failed", "mem.low_virtual", "wifi.disconnected", "wifi.adapter_reset", "wifi.driver_installed", "power.resume", "boot.time",
     ] {
         let row = d.lines().find(|l| l.starts_with(&format!("| `{id}`"))).unwrap_or_else(|| panic!("{id} is not in docs/events.md"));
         assert!(["Microsoft", "Manifest", "Event text", "Unsourced", "unsourced"].iter().any(|w| row.contains(w)), "{id}: no source stated");

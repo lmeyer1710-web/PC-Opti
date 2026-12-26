@@ -1,6 +1,6 @@
 # Full scan
 
-The full scan looks for what is behind crashes, Wi-Fi drops and wrong settings. **The scan itself only reads.** Reading changes no setting, service, driver, log or registry value. Since the next release (not in 0.8.5), it can also fix a short list of wrong settings afterwards. See "Automatic fixes" below; you choose how much it does by itself.
+The full scan looks for what is behind crashes, Wi-Fi drops and wrong settings. **The scan itself only reads.** Reading changes no setting, service, driver, log or registry value. Since 0.9.0 it can also fix a short list of wrong settings afterwards. See "Automatic fixes" below; you choose how much it does by itself.
 
 Open it from **Health check > Full scan**. (The quick check on the same screen is a shorter look at the usual suspects: refresh rate, Resizable BAR, drivers, RAM speed, game drive, startup load.)
 
@@ -35,7 +35,15 @@ Each finding has a plain title, how sure Lathe is, and an evidence list you can 
 
 Treat the findings as leads. Compare a count you're surprised by with Windows itself (Event Viewer > System; Kernel-Power 41 and BugCheck 1001 are the crash records) before you act on it.
 
-## Automatic fixes (next release, not in 0.8.5)
+## How serious is it?
+
+Each finding is High, Worth a look or Information, from a written table. See [How Lathe decides how serious a finding is](severity.md).
+
+## How Lathe decided
+
+Each finding can show how it was decided: the **rule** that fired, what **set it off**, and each fact it rested on, with where and when it was read. It also shows the **evidence** (on main, not in a release yet): Documented (Microsoft or the maker says what this means), Measured (this PC recorded it, so it is only as strong as the rule's wording) or Anecdote (it rests on reports from people or a weak source, so it is information only).
+
+## Automatic fixes (since 0.9.0)
 
 Only four fixes exist, each for a setting that has one documented right value:
 

@@ -117,6 +117,59 @@ fn old_undated_or_stale_probes_say_nothing() {
     assert_eq!(with(json!({})).findings.len(), 1);
 }
 
+// ---- anti-cheat readiness ----
+
+#[test]
+fn secure_boot_off_is_reported_for_anticheat() {
+    let f = file(json!([{"id":"sys.secure_boot","state":"ok","value":0}]));
+    let r = run(&f);
+    assert_eq!(rules(&r), ["game.anticheat"]);
+    assert_eq!(r.findings[0].evidence, ["sys.secure_boot"]);
+    assert!(r.automatic_fixes.is_empty(), "BIOS settings are never changed by the app");
+}
+
+#[test]
+fn secure_boot_on_and_a_tpm_2_is_quiet() {
+    let f = file(json!([
+        {"id":"sys.secure_boot","state":"ok","value":1},
+        {"id":"sys.tpm.present","state":"ok","value":true},
+        {"id":"sys.tpm.version","state":"ok","value":"2.0"}
+    ]));
+    assert!(run(&f).findings.is_empty());
+}
+
+#[test]
+fn a_missing_tpm_or_an_old_one_is_reported() {
+    let none = file(json!([{"id":"sys.tpm.present","state":"ok","value":false}]));
+    assert_eq!(run(&none).findings[0].evidence, ["sys.tpm.present"]);
+    let old = file(json!([{"id":"sys.tpm.present","state":"ok","value":true},{"id":"sys.tpm.version","state":"ok","value":"1.2"}]));
+    assert_eq!(run(&old).findings[0].evidence, ["sys.tpm.version"]);
+}
+
+#[test]
+fn unread_anticheat_facts_are_not_checked_not_passed() {
+    // No admin rights: the TPM query is denied. Secure Boot not set means a BIOS-mode PC; neither is "off".
+    let f = file(json!([
+        {"id":"sys.secure_boot","state":"not_set","value":null},
+        {"id":"sys.tpm.present","state":"denied","value":null}
+    ]));
+    let r = run(&f);
+    assert!(r.findings.is_empty());
+    assert!(r.not_checked.contains(&"sys.tpm.present".to_string()));
+}
+
+#[test]
+fn all_three_gaps_make_one_finding_with_all_evidence() {
+    let f = file(json!([
+        {"id":"sys.secure_boot","state":"ok","value":0},
+        {"id":"sys.tpm.present","state":"ok","value":true},
+        {"id":"sys.tpm.version","state":"ok","value":"1.2"}
+    ]));
+    let r = run(&f);
+    assert_eq!(r.findings.len(), 1);
+    assert_eq!(r.findings[0].evidence, ["sys.secure_boot", "sys.tpm.version"]);
+}
+
 fn throttle(id: &str, reasons: serde_json::Value) -> serde_json::Value {
     json!({"id":id,"state":"ok","value":reasons,"privacy":"send","readAt":NOW})
 }
@@ -254,6 +307,74 @@ fn media_errors_or_worn_out_drives_are_findings_with_their_own_evidence() {
     assert!(run(&file(json!(disk_facts(1, "Healthy", Some(89), Some(0))))).findings.is_empty());
 }
 
+fn latency_fact(n: u32, ms: Option<i64>) -> serde_json::Value {
+    match ms {
+        Some(x) => json!({"id":format!("disk.latency_max_ms#disk-{n}"),"state":"ok","value":x}),
+        None => json!({"id":format!("disk.latency_max_ms#disk-{n}"),"state":"not_set","value":null}),
+    }
+}
+
+#[test]
+fn a_single_request_over_ten_seconds_is_a_finding_and_ten_seconds_is_not() {
+    let mut facts = disk_facts(1, "Healthy", Some(10), Some(0));
+    facts.push(latency_fact(1, Some(10_001)));
+    let r = run(&file(json!(facts)));
+    assert_eq!(rules(&r), ["disk.health"]);
+    assert_eq!(r.findings[0].evidence, ["disk.latency_max_ms#disk-1"]);
+    let mut facts = disk_facts(1, "Healthy", Some(10), Some(0));
+    facts.push(latency_fact(1, Some(10_000)));
+    assert!(run(&file(json!(facts))).findings.is_empty());
+}
+
+#[test]
+fn blank_counters_on_a_usb_or_unreporting_drive_are_not_reported_never_zero() {
+    // Health unsupported, every counter blank: no finding, and nothing is read as a 0 that looks fine.
+    let mut facts = vec![json!({"id":"disk.health#disk-1","state":"unsupported","value":null})];
+    facts.extend(disk_facts(1, "Healthy", None, None).into_iter().skip(1));
+    facts.push(latency_fact(1, None));
+    facts.push(json!({"id":"disk.temp#disk-1","state":"not_set","value":null}));
+    let f = file(json!(facts));
+    assert!(run(&f).findings.is_empty());
+    let facts = Facts::new(&f, 0);
+    assert_eq!(facts.number("disk.temp#disk-1"), None);
+    assert_eq!(facts.number("disk.latency_max_ms#disk-1"), None);
+}
+
+#[test]
+fn corrected_errors_hours_and_temperature_alone_never_raise_a_finding() {
+    let mut facts = disk_facts(1, "Healthy", Some(10), Some(0));
+    facts.push(json!({"id":"disk.errors_corrected#disk-1","state":"ok","value":5000}));
+    facts.push(json!({"id":"disk.power_on_hours#disk-1","state":"ok","value":60000}));
+    facts.push(json!({"id":"disk.temp#disk-1","state":"ok","value":68}));
+    assert!(run(&file(json!(facts))).findings.is_empty());
+}
+
+fn update_failures(days_ago: &[i64]) -> serde_json::Value {
+    let recs: Vec<serde_json::Value> = days_ago.iter().map(|d| json!({"at": fmt_time(parse_time(NOW).unwrap() - d * 86_400), "data": {}})).collect();
+    json!({"id":"update.install_failed","state":"ok","value":{"records":recs}})
+}
+
+#[test]
+fn repeated_update_install_failures_are_a_finding_and_a_couple_are_not() {
+    assert!(run(&file(json!([update_failures(&[1, 5])]))).findings.is_empty());
+    assert!(run(&file(json!([update_failures(&[1, 5, 20])]))).findings.is_empty(), "the third is outside 14 days");
+    let r = run(&file(json!([update_failures(&[0, 5, 13])])));
+    assert_eq!(rules(&r), ["update.repeated-failure"]);
+    assert_eq!(r.findings[0].evidence, ["update.install_failed"]);
+}
+
+#[test]
+fn a_nearly_full_windows_drive_is_a_finding_and_an_unread_one_is_not() {
+    let free = |gb: i64| run(&file(json!([{"id":"disk.system_free_gb","state":"ok","value":gb}])));
+    let r = free(10);
+    assert_eq!(rules(&r), ["disk.system-low"]);
+    assert_eq!(r.findings[0].evidence, ["disk.system_free_gb"]);
+    assert!(free(11).findings.is_empty(), "11 GB is the top of Microsoft's range, so it is not below it");
+    assert!(free(250).findings.is_empty());
+    let unread = run(&file(json!([{"id":"disk.system_free_gb","state":"denied","value":null}])));
+    assert!(unread.findings.is_empty(), "an unreadable drive is not a low drive");
+}
+
 #[test]
 fn unknown_health_is_not_checked_not_fine() {
     let f = file(json!([{"id":"disk.health#disk-1","state":"denied","value":null}]));
@@ -271,6 +392,69 @@ fn an_unhealthy_drive_blocks_automatic_fixes() {
     assert!(run(&file(json!(facts))).automatic_fixes.is_empty());
 }
 
+// ---- screen refresh rate ----
+
+fn display_facts(n: u32, current: Option<i64>, highest: Option<i64>) -> Vec<serde_json::Value> {
+    let one = |id: String, v: Option<i64>| match v {
+        Some(x) => json!({"id":id,"state":"ok","value":x}),
+        None => json!({"id":id,"state":"not_set","value":null}),
+    };
+    vec![one(format!("display.refresh_millihz#display-{n}"), current), one(format!("display.max_refresh_millihz#display-{n}"), highest)]
+}
+
+#[test]
+fn a_screen_below_its_highest_listed_rate_is_one_info_finding_with_both_numbers_as_evidence() {
+    let r = run(&file(json!(display_facts(1, Some(59_940), Some(144_000)))));
+    assert_eq!(rules(&r), ["display.refresh-below-max"]);
+    assert_eq!(r.findings[0].evidence, ["display.refresh_millihz#display-1", "display.max_refresh_millihz#display-1"]);
+}
+
+#[test]
+fn a_rate_that_rounds_to_the_highest_is_quiet() {
+    for cur in [143_981, 144_000, 144_400] {
+        assert!(run(&file(json!(display_facts(1, Some(cur), Some(144_000))))).findings.is_empty(), "{cur}");
+    }
+    assert!(run(&file(json!(display_facts(1, Some(60_000), Some(60_000))))).findings.is_empty());
+}
+
+#[test]
+fn an_unknown_rate_is_neither_a_finding_nor_a_pass() {
+    for facts in [display_facts(1, None, Some(144_000)), display_facts(1, Some(60_000), None), display_facts(1, None, None)] {
+        let r = run(&file(json!(facts)));
+        assert!(r.findings.is_empty());
+    }
+    let denied = file(json!([{"id":"display.refresh_millihz#display-1","state":"error","value":null}, {"id":"display.max_refresh_millihz#display-1","state":"ok","value":144000}]));
+    let r = run(&denied);
+    assert!(r.findings.is_empty());
+    assert!(r.not_checked.contains(&"display.refresh_millihz#display-1".to_string()));
+}
+
+#[test]
+fn each_screen_is_judged_alone_and_only_the_low_one_is_cited() {
+    let mut facts = display_facts(1, Some(144_000), Some(144_000));
+    facts.extend(display_facts(2, Some(60_000), Some(165_000)));
+    let r = run(&file(json!(facts)));
+    assert_eq!(rules(&r), ["display.refresh-below-max"]);
+    assert_eq!(r.findings[0].evidence, ["display.refresh_millihz#display-2", "display.max_refresh_millihz#display-2"]);
+}
+
+#[test]
+fn the_finding_reads_in_whole_hertz_is_info_level_and_makes_no_frame_rate_claim() {
+    use crate::scan::view;
+    let f = file(json!(display_facts(1, Some(59_940), Some(144_000))));
+    let r = run(&f);
+    let v = serde_json::to_value(view(&f, &r, None, parse_time(NOW).unwrap(), String::new())).unwrap();
+    let x = &v["findings"][0];
+    assert_eq!(x["severity"], "info");
+    assert_eq!(x["handling"], "none", "Lathe never changes a display setting");
+    let ev: Vec<&str> = x["evidence"].as_array().unwrap().iter().map(|e| e.as_str().unwrap()).collect();
+    assert_eq!(ev, ["Screen refresh rate (display-1): 60 Hz", "Screen's highest listed refresh rate (display-1): 144 Hz"]);
+    let why = x["why"].as_str().unwrap().to_lowercase();
+    for needle in ["advanced display", "cable", "clean driver", "edid"] {
+        assert!(why.contains(needle), "the steps should mention {needle}");
+    }
+    assert!(!why.contains("fps") && !why.contains("smoother"), "no promise about frames");
+}
 // ---- battery wear ----
 
 fn battery(design: i64, full: i64) -> serde_json::Value {
@@ -307,3 +491,49 @@ fn an_unread_or_missing_battery_is_not_checked_not_fine() {
     assert!(run(&desktop).findings.is_empty());
 }
 
+
+fn low_vm(days_ago: &[i64]) -> serde_json::Value {
+    let recs: Vec<serde_json::Value> = days_ago.iter().map(|d| json!({"at": fmt_time(parse_time(NOW).unwrap() - d * 86_400), "data": {}})).collect();
+    json!({"id":"mem.low_virtual","state":"ok","value":{"records":recs}})
+}
+
+#[test]
+fn low_virtual_memory_is_info_once_and_a_warning_when_repeated() {
+    assert!(run(&file(json!([low_vm(&[]), ]))).findings.is_empty(), "none is nothing");
+    assert!(run(&file(json!([low_vm(&[40])]))).findings.is_empty(), "older than 30 days is nothing");
+    assert_eq!(rules(&run(&file(json!([low_vm(&[2, 10])])))), ["memory.low-virtual"]);
+    let r = run(&file(json!([low_vm(&[1, 5, 20])])));
+    assert_eq!(rules(&r), ["memory.low-virtual-repeated"]);
+    assert!(r.findings[0].evidence.iter().all(|e| e.starts_with("mem.low_virtual@")), "no page-file fact in the file, so none in the evidence");
+}
+
+#[test]
+fn documents_in_onedrive_is_info_only_when_the_fact_is_true() {
+    let doc = |v: serde_json::Value, state: &str| file(json!([{"id":"sys.documents_in_onedrive","state":state,"value":v}]));
+    assert_eq!(rules(&run(&doc(json!(true), "ok"))), ["saves.documents-onedrive"]);
+    assert!(run(&doc(json!(false), "ok")).findings.is_empty());
+    assert!(run(&doc(json!(null), "denied")).findings.is_empty(), "an unreadable value says nothing");
+}
+
+#[test]
+fn every_finding_shows_its_evidence_tier_in_how_lathe_decided() {
+    let r = run(&file(json!([{"id":"gpu.timeout","state":"ok","value":{"records":[
+        {"at":"2026-12-22T10:00:00Z","data":{}},{"at":"2026-12-22T09:00:00Z","data":{}},{"at":"2026-12-22T08:00:00Z","data":{}}]}}])));
+    assert_eq!(rules(&r), ["gpu.hang"]);
+    let f = file(json!([{"id":"gpu.timeout","state":"ok","value":{"records":[
+        {"at":"2026-12-22T10:00:00Z","data":{}},{"at":"2026-12-22T09:00:00Z","data":{}},{"at":"2026-12-22T08:00:00Z","data":{}}]}}]));
+    let view = crate::scan::view::view(&f, &r, None, parse_time(NOW).unwrap(), String::new());
+    assert_eq!(view.findings[0].work.evidence_tier, "measured");
+}
+
+#[test]
+fn game_folder_exclusions_show_only_when_listed_and_a_denied_read_says_nothing() {
+    let ex = |v: serde_json::Value, state: &str| file(json!([{"id":"defender.exclusions","state":state,"value":v}]));
+    let r = run(&ex(json!({"count": 2, "game_folders": ["steamapps\\common"]}), "ok"));
+    assert_eq!(rules(&r), ["defender.game-exclusions"]);
+    assert_eq!(r.findings[0].evidence, ["defender.exclusions"]);
+    assert!(run(&ex(json!({"count": 3, "game_folders": []}), "ok")).findings.is_empty(), "exclusions that are not game folders are not listed");
+    let denied = run(&ex(json!(null), "denied"));
+    assert!(denied.findings.is_empty(), "without admin it is not checked, not fine");
+    assert!(denied.not_checked.contains(&"defender.exclusions".to_string()), "and the report says so");
+}

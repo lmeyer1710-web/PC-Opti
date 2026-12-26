@@ -38,3 +38,19 @@ First-time setup: `... --example sign_update -- keygen <keyfile>` prints the pub
 ## Limits
 Not code signing: Windows SmartScreen still warns until the installer is Authenticode-signed (see the SignPath plan).
 Never exercised on a real PC: silent install after a signature check.
+
+## Decision: key as a GitHub repository secret (Louis, 2026-12-23)
+
+Louis chose to keep the installer signing key as a repository secret named `LATHE_SIGNING_KEY` (the 32-byte private key as 64 hex characters). The release workflow signs every installer with it and uploads `<installer>.sig`; without the secret that step is skipped.
+
+Setup, done by Louis once (it needs his GitHub account, so it cannot be done from the automation):
+
+1. On a machine he trusts: `cargo run -p pcopti-core --example sign_update -- keygen lathe-update.key`. Keep the file as a backup somewhere private, never in the repository.
+2. Add the file's contents as the repository secret `LATHE_SIGNING_KEY` (Settings, Secrets and variables, Actions).
+3. Send the printed public key to the release engineer, who puts it in `UPDATE_PUBLIC_KEYS` and then updates are verified.
+
+The key must be in place before the release whose installers should be updatable by signature, and `UPDATE_PUBLIC_KEYS` must only be filled in once that release has been signed (older releases have no `.sig` and would be refused).
+
+## latest.json (groundwork)
+
+Each release also carries `latest.json`: version, tag, and for each installer its address, size, SHA-256 and, once the signing key exists, the hex signature (`"signed": true`). Without the key it is unsigned (`"signed": false`, signature `null`). The app does not read it yet; it still uses the GitHub API and the `<installer>.sig` asset. The file adds no trust of its own: the SHA-256 and signature are verified exactly as before.

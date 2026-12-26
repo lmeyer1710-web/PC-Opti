@@ -12,9 +12,19 @@ describe("Restore & log", () => {
   it("opens the normal change dialog from Reapply instead of changing anything", async () => {
     render(<RestoreLog />)
     fireEvent.click(await screen.findByRole("tab", { name: "Timeline" }))
-    expect(await screen.findByText("Sample data, not from this PC")).toBeTruthy()
+    expect((await screen.findAllByText("Sample data, not from this PC")).length).toBeGreaterThan(0)
     fireEvent.click(await screen.findByRole("button", { name: "Reapply" }))
     expect(await screen.findByText("Reapply Hardware-accelerated GPU scheduling")).toBeTruthy()
     expect(screen.getByLabelText("Create restore point first")).toBeTruthy()
+  })
+})
+
+describe("Restore & log history tab", () => {
+  it("lists what Lathe changed by action, labelled as a sample in the browser", async () => {
+    render(<RestoreLog />)
+    fireEvent.click(await screen.findByRole("tab", { name: "History" }))
+    expect(await screen.findByText("What Lathe changed")).toBeTruthy()
+    expect((await screen.findAllByText("Sample data, not from this PC")).length).toBeGreaterThan(0)
+    expect(screen.getAllByText(/throttling/i).length).toBeGreaterThan(0)
   })
 })

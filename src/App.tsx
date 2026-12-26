@@ -1,8 +1,10 @@
+import { CrashNoteNotice } from "@/components/CrashNoteNotice"
 import { lazy, Suspense, useEffect, useState } from "react"
 import { Anchor, AppShell, Badge, Divider, Group, NavLink, Stack, Text, Tooltip } from "@mantine/core"
 import { notifications } from "@mantine/notifications"
 import { Fragment } from "react"
 import { api, isTauri, onActivity, startUpdateEvents, startWatcherEvents } from "@/lib/api"
+import { ErrorBoundary } from "@/components/ErrorBoundary"
 import { Reveal } from "@/components/Reveal"
 import { ChangelogModal } from "@/components/ChangelogModal"
 import { WelcomeDialog } from "@/components/WelcomeDialog"
@@ -16,7 +18,13 @@ const Profiles = lazy(() => import("@/screens/Profiles").then((m) => ({ default:
 const RestoreLog = lazy(() => import("@/screens/RestoreLog").then((m) => ({ default: m.RestoreLog })))
 const MouseTest = lazy(() => import("@/screens/MouseTest").then((m) => ({ default: m.MouseTest })))
 const SettingsScreen = lazy(() => import("@/screens/Settings").then((m) => ({ default: m.SettingsScreen })))
+const HelpScreen = lazy(() => import("@/screens/Help").then((m) => ({ default: m.HelpScreen })))
 const Sonar = lazy(() => import("@/screens/Sonar").then((m) => ({ default: m.Sonar })))
+const FramePacing = lazy(() => import("@/screens/FramePacing").then((m) => ({ default: m.FramePacing })))
+const TempSound = lazy(() => import("@/screens/TempSound").then((m) => ({ default: m.TempSound })))
+const Monitors = lazy(() => import("@/screens/Monitors").then((m) => ({ default: m.Monitors })))
+const WakeReport = lazy(() => import("@/screens/WakeReport").then((m) => ({ default: m.WakeReport })))
+const VramWatcher = lazy(() => import("@/screens/VramWatcher").then((m) => ({ default: m.VramWatcher })))
 const Radar = lazy(() => import("@/screens/Radar").then((m) => ({ default: m.Radar })))
 
 const screens: { id: ScreenId; label: string; el: React.ComponentType }[] = [
@@ -28,13 +36,19 @@ const screens: { id: ScreenId; label: string; el: React.ComponentType }[] = [
   { id: "radar", label: "Wi-Fi radar", el: Radar },
   { id: "sonar", label: "Desk sonar", el: Sonar },
   { id: "mouse", label: "Mouse test", el: MouseTest },
+  { id: "monitors", label: "Monitors", el: Monitors },
+  { id: "wake", label: "Who woke my PC", el: WakeReport },
+  { id: "pacing", label: "Frame pacing", el: FramePacing },
+  { id: "tempsound", label: "Temperature sound", el: TempSound },
+  { id: "vramwatch", label: "GPU memory watcher", el: VramWatcher },
   { id: "profiles", label: "Games", el: Profiles },
   { id: "restore", label: "Restore & log", el: RestoreLog },
   { id: "settings", label: "Settings", el: SettingsScreen },
+  { id: "help", label: "Help", el: HelpScreen },
 ]
 
 // Grouped by job: check, tune, measure, then the app itself.
-const groups: ScreenId[][] = [["overview", "profiles"], ["health", "radar", "sonar", "mouse", "benchmarks"], ["optimizations", "fans"], ["restore", "settings"]]
+const groups: ScreenId[][] = [["overview", "profiles"], ["health", "radar", "sonar", "mouse", "monitors", "pacing", "vramwatch", "tempsound", "wake", "benchmarks"], ["optimizations", "fans"], ["restore", "settings", "help"]]
 
 const fromHash = (): ScreenId => {
   const raw = window.location.hash.replace("#/", "").split("?")[0]
@@ -71,7 +85,8 @@ export function App() {
     return () => { window.removeEventListener("hashchange", onHash); off() }
   }, [])
 
-  const Screen = screens.find((s) => s.id === screen)!.el
+  const current = screens.find((s) => s.id === screen)!
+  const Screen = current.el
 
   return (
     <>
@@ -107,7 +122,8 @@ export function App() {
         </AppShell.Section>
       </AppShell.Navbar>
       <AppShell.Main>
-        <Reveal key={screen}><Suspense fallback={null}><Screen /></Suspense></Reveal>
+        <CrashNoteNotice />
+        <Reveal key={screen}><ErrorBoundary what={current.label}><Suspense fallback={null}><Screen /></Suspense></ErrorBoundary></Reveal>
       </AppShell.Main>
     </AppShell>
     </>
