@@ -956,6 +956,7 @@ func _step_clusters(dt: float) -> void:
 						free_piece(j, st.linear_velocity * 0.3)
 			hit = true
 		if hit and c.last_speed > SHATTER_SPEED and not c.joint.is_valid():
+			landed.emit(st.transform.origin, c.mass, c.last_speed)
 			_shatter(k)
 			continue
 		if speed < 0.2:
@@ -972,6 +973,8 @@ func _step_clusters(dt: float) -> void:
 
 
 signal hinge_torn(pos: Vector3)
+## A falling section hit the ground or the floor below hard (where, how heavy in tonnes, how fast in m/s).
+signal landed(pos: Vector3, mass: float, speed: float)
 
 ## Breaks a cluster into its pieces, each moving as the cluster was.
 func _shatter(k: int) -> void:

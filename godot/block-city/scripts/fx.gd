@@ -228,6 +228,8 @@ func _jitter(size: Vector3) -> Vector3:
 ## A piece blown to bits or shattered.
 func burst(pos: Vector3, size: Vector3, mat: String, vel: Vector3, debris := 1.0) -> void:
 	var volume := size.x * size.y * size.z * debris
+	if mat != "glass":
+		world.dust_haze = minf(world.dust_haze + volume * 0.0015, 1.0)
 	if mat == "glass":
 		var n := clampi(int(size.x * size.y * size.z * 0 + (size.x + size.z) * size.y * 14), 6, 60)
 		for k in n:
@@ -252,6 +254,21 @@ func impact(pos: Vector3, mat: String, strength: float) -> void:
 	for k in clampi(int(strength * 2), 1, 6):
 		var a := rng.randf() * TAU
 		_emit(dust, pos + Vector3(0, 0.3, 0), Vector3(cos(a), 0.25, sin(a)) * rng.randf_range(1.5, 4.0) * minf(strength, 3.0), base)
+
+
+## A falling section landing hard: a ring of dust rolling out along the ground and, for a big one, a cloud that
+## billows up and is pushed out across the street by the falling mass.
+func landing(pos: Vector3, mass: float, speed: float) -> void:
+	var strength := clampf(mass * speed / 40.0, 0.5, 6.0)
+	var base := Color(0.78, 0.74, 0.68)
+	var ground := Vector3(pos.x, maxf(pos.y - 1.0, 0.3), pos.z)
+	for k in int(8 + strength * 4):
+		var a := rng.randf() * TAU
+		_emit(dust, ground, Vector3(cos(a), rng.randf_range(0.05, 0.4), sin(a)) * rng.randf_range(3.0, 6.0) * sqrt(strength), base)
+	world.dust_haze = minf(world.dust_haze + 0.004 * strength, 1.0)
+	if volumes and strength > 2.0:
+		var a := rng.randf() * TAU
+		_cloud(ground, int(strength), Vector3(cos(a), 0.0, sin(a)) * 1.5 * sqrt(strength))
 
 
 ## A piece cracking under too much load: a little dust and grit falling from underneath it.
@@ -279,6 +296,7 @@ func charges(list: Array) -> void:
 		if not joined:
 			groups.append([at, 1])
 	groups.sort_custom(func(a, b): return a[1] > b[1])
+	world.dust_haze = minf(world.dust_haze + 0.01 * list.size(), 1.0)
 	for k in groups.size():
 		var centre: Vector3 = groups[k][0] / groups[k][1]
 		_flash(centre, groups[k][1], k < SHADOWED_FLASHES)
@@ -318,7 +336,10 @@ func _fireball(at: Vector3) -> void:
 		_emit(dust, at + Vector3(0, 1, 0), Vector3(rng.randf_range(-2, 2), rng.randf_range(3, 8), rng.randf_range(-2, 2)), Color(0.75, 0.7, 0.62))
 
 
-func _cloud(at: Vector3, count := 1) -> void:
+## Dust drifts on a light breeze along the street.
+const WIND := Vector3(0.45, 0.0, 0.2)
+
+func _cloud(at: Vector3, count := 1, push := Vector3.ZERO) -> void:
 	while clouds.size() >= MAX_CLOUDS:
 		var old: Array = clouds.pop_front()
 		old[0].queue_free()
@@ -336,7 +357,7 @@ func _cloud(at: Vector3, count := 1) -> void:
 	add_child(fv)
 	# A bigger group throws up a bigger cloud.
 	var grow := rng.randf_range(10.0, 14.0) * (1.0 + 0.35 * log(float(count)))
-	clouds.append([fv, fm, 0.0, grow, at])
+	clouds.append([fv, fm, 0.0, grow, at, push])
 
 
 func _process(dt: float) -> void:
@@ -357,6 +378,9 @@ func _process(dt: float) -> void:
 		var s := lerpf(2.0, c[3], 1.0 - exp(-t * 0.7))
 		var fv: FogVolume = c[0]
 		fv.size = Vector3(s * 1.4, s * 0.75, s * 1.4)
-		fv.position = c[4] + Vector3(0, s * 0.3 + t * 0.15, 0)
+		# Pushed out at first by whatever threw it up, then carried on the breeze.
+		var push: Vector3 = c[5]
+		var drift := push * (1.0 - exp(-t * 0.6)) / 0.6 + WIND * t
+		fv.position = c[4] + drift + Vector3(0, s * 0.3 + t * 0.15, 0)
 		var fm: FogMaterial = c[1]
 		fm.density = 0.7 * clampf(t * 4.0, 0.0, 1.0) * exp(-maxf(t - 6.0, 0.0) * 0.12)

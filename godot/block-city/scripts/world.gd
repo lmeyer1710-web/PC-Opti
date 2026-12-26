@@ -14,6 +14,13 @@ var surfaces := {}       # name -> {albedo, normal, rough, metres}
 var piece_shader: Shader
 var glass_shader: Shader
 var mats := {}           # material name -> ShaderMaterial for pieces and scenery
+## Dust a collapse leaves hanging over the block (0 clear, 1 thick): it thickens the haze and settles out over about a
+## minute. The effects add to it as things break and land.
+var dust_haze := 0.0
+var beyond := true
+const HAZE_FOG := 0.0062            # classic haze density
+const HAZE_FOG_BEYOND := 0.0042     # with volumetric fog doing part of the work
+const HAZE_VOLUME := 0.006
 
 
 func _ready() -> void:
@@ -150,6 +157,7 @@ func make_light_and_air() -> void:
 ## The settings that go beyond the web version: light that bounces round the whole block (SDFGI) and real volumes of
 ## lit haze, so the sun throws shafts through gaps and the dust of a collapse glows. Off matches the web version.
 func set_beyond(on: bool) -> void:
+	beyond = on
 	env.sdfgi_enabled = on
 	if on:
 		env.sdfgi_use_occlusion = true
@@ -163,7 +171,7 @@ func set_beyond(on: bool) -> void:
 		env.ambient_light_energy = 0.42
 		env.ssil_intensity = 0.8
 	env.volumetric_fog_enabled = on
-	env.volumetric_fog_density = 0.006
+	env.volumetric_fog_density = HAZE_VOLUME
 	env.volumetric_fog_albedo = HAZE.lightened(0.2)
 	env.volumetric_fog_anisotropy = 0.65
 	env.volumetric_fog_length = 120
@@ -172,8 +180,17 @@ func set_beyond(on: bool) -> void:
 	env.volumetric_fog_sky_affect = 0.0
 	env.volumetric_fog_temporal_reprojection_enabled = true
 	env.volumetric_fog_temporal_reprojection_amount = 0.88
-	if on:
-		env.fog_density = 0.0042
+	env.fog_density = HAZE_FOG_BEYOND if on else HAZE_FOG
+
+
+func _process(dt: float) -> void:
+	if dust_haze <= 0.0005:
+		return
+	dust_haze *= exp(-dt / 45.0)
+	env.fog_density = (HAZE_FOG_BEYOND if beyond else HAZE_FOG) * (1.0 + 1.6 * dust_haze)
+	env.volumetric_fog_density = HAZE_VOLUME * (1.0 + 2.5 * dust_haze)
+	# Dust in the air takes the edge off the sun.
+	sun.light_energy = 1.45 * (1.0 - 0.12 * dust_haze)
 
 
 # ------------------------------------------------------------------ the ground and what stands round the block
