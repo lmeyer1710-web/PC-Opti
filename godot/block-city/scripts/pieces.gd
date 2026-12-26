@@ -251,7 +251,7 @@ func blast(at: Vector3, power := 1.0) -> void:
 				_shatter(k)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = int(at.x * 1000 + at.z * 7)
-	for i in pieces.size():
+	for i in _near(at, 7.0 * power):
 		if not alive[i]:
 			continue
 		var p := pieces[i]
@@ -271,6 +271,41 @@ func blast(at: Vector3, power := 1.0) -> void:
 	# The structural check runs on the next physics step, once for all the charges set off together.
 	support_dirty = true
 	support_wait = 0.0
+
+
+## Where every piece is, in 4 m cells, so a blast only looks at the pieces round it instead of all of them. Made again
+## at most once a physics step, the first time a blast asks (a hundred charges set off together share one).
+const GRID := 4.0
+var _grid := {}
+var _grid_step := -1
+var _largest := 0.0
+
+func _near(at: Vector3, radius: float) -> PackedInt32Array:
+	var step := Engine.get_physics_frames()
+	if step != _grid_step:
+		_grid_step = step
+		_grid.clear()
+		for i in pieces.size():
+			if not alive[i]:
+				continue
+			var k := Vector3i((transform_of(i).origin / GRID).floor())
+			if not _grid.has(k):
+				_grid[k] = PackedInt32Array()
+			_grid[k].append(i)
+		if _largest == 0.0:
+			for p in pieces:
+				_largest = maxf(_largest, p.size.length() / 2)
+	var out := PackedInt32Array()
+	var r := radius + _largest
+	var lo := Vector3i(((at - Vector3.ONE * r) / GRID).floor())
+	var hi := Vector3i(((at + Vector3.ONE * r) / GRID).floor())
+	for x in range(lo.x, hi.x + 1):
+		for y in range(lo.y, hi.y + 1):
+			for z in range(lo.z, hi.z + 1):
+				var k := Vector3i(x, y, z)
+				if _grid.has(k):
+					out.append_array(_grid[k])
+	return out
 
 
 ## Works out what still stands. Weight flows down from every still piece to the ground: straight down through what
@@ -678,6 +713,18 @@ func _count(building: String) -> int:
 		if s.name == building:
 			return s.pieces.size()
 	return 0
+
+
+## Rigid bodies still awake (pieces and falling sections), for the frame timer.
+func awake_count() -> int:
+	var n := 0
+	for c in clusters:
+		if c.body.is_valid():
+			n += 1
+	for i in moving_list:
+		if alive[i] and moving[i] and not PhysicsServer3D.body_get_state(bodies[i], PhysicsServer3D.BODY_STATE_SLEEPING):
+			n += 1
+	return n
 
 
 func _exit_tree() -> void:

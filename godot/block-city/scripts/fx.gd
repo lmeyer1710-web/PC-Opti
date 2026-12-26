@@ -14,6 +14,17 @@ var flashes: Array = []        # [OmniLight3D, age]
 var clouds: Array = []         # [FogVolume, FogMaterial, age, grow]
 var volumes := false
 var rng := RandomNumberGenerator.new()
+var noise_pool: Array[NoiseTexture3D] = []
+
+## Charges set off together within this distance (m) share one flash and one dust cloud: a hundred charges round a
+## building read as one blast, and a hundred lights and fog volumes made in the same frame would stall it.
+const GROUP_RADIUS := 9.0
+## Lights that cast shadows are the dearest thing a flash can add (each one draws the scene six times), so only the
+## biggest few groups get them.
+const SHADOWED_FLASHES := 3
+const MAX_FLASHES := 16
+const MAX_CLOUDS := 20
+const CLOUD_LIFE := 45.0
 
 const DUST_COLORS := {
 	"brick": Color(0.72, 0.55, 0.45), "concrete": Color(0.78, 0.75, 0.7), "stone": Color(0.82, 0.77, 0.68),
@@ -28,6 +39,18 @@ func setup(w: World) -> void:
 	chips = _system(4000, 7.0, _chip_process(), _chip_mesh())
 	shards = _system(3000, 6.0, _shard_process(), _shard_mesh())
 	fire = _system(400, 0.9, _fire_process(), _fire_mesh())
+	# The dust clouds' texture is made a few times when the game starts and shared, never in the middle of a blast.
+	for k in 4:
+		var noise := FastNoiseLite.new()
+		noise.frequency = 0.08
+		noise.fractal_octaves = 4
+		noise.seed = 101 + k * 17
+		var n3 := NoiseTexture3D.new()
+		n3.width = 48
+		n3.height = 48
+		n3.depth = 48
+		n3.noise = noise
+		noise_pool.append(n3)
 	var col := GPUParticlesCollisionBox3D.new()
 	col.size = Vector3(600, 10, 600)
 	col.position = Vector3(0, -5, 0)
@@ -231,18 +254,51 @@ func impact(pos: Vector3, mat: String, strength: float) -> void:
 		_emit(dust, pos + Vector3(0, 0.3, 0), Vector3(cos(a), 0.25, sin(a)) * rng.randf_range(1.5, 4.0) * minf(strength, 3.0), base)
 
 
-## A charge going off: a flash that lights the street, a fireball, a ring of dust rolling out along the ground.
+## Charges going off together: each one throws its own fireball and ring of dust, and every group of charges close
+## together gets one flash that lights the street and one billowing cloud.
+func charges(list: Array) -> void:
+	var groups: Array = []   # [centre, count]
+	for at in list:
+		_fireball(at)
+		var joined := false
+		for g in groups:
+			if (g[0] / g[1]).distance_to(at) < GROUP_RADIUS:
+				g[0] += at
+				g[1] += 1
+				joined = true
+				break
+		if not joined:
+			groups.append([at, 1])
+	groups.sort_custom(func(a, b): return a[1] > b[1])
+	for k in groups.size():
+		var centre: Vector3 = groups[k][0] / groups[k][1]
+		_flash(centre, groups[k][1], k < SHADOWED_FLASHES)
+		if volumes:
+			_cloud(centre, groups[k][1])
+
+
+## A single charge going off.
 func charge(at: Vector3) -> void:
+	charges([at])
+
+
+func _flash(at: Vector3, count: int, shadow: bool) -> void:
+	while flashes.size() >= MAX_FLASHES:
+		var old: Array = flashes.pop_front()
+		old[0].queue_free()
 	var l := OmniLight3D.new()
 	l.light_color = Color(1.0, 0.7, 0.4)
-	l.light_energy = 16.0
-	l.omni_range = 24.0
+	l.light_energy = 16.0 * sqrt(float(count))
+	l.omni_range = 24.0 + 4.0 * sqrt(float(count - 1))
 	l.omni_attenuation = 1.4
-	l.shadow_enabled = true
+	l.shadow_enabled = shadow
 	l.light_volumetric_fog_energy = 4.0
-	l.position = at
+	l.position = at + Vector3(0, 1.0, 0)
 	add_child(l)
-	flashes.append([l, 0.0])
+	flashes.append([l, 0.0, l.light_energy])
+
+
+func _fireball(at: Vector3) -> void:
 	for k in 6:
 		var v := Vector3(rng.randf_range(-1, 1), rng.randf_range(0.2, 1.2), rng.randf_range(-1, 1)).normalized() * rng.randf_range(2, 6)
 		_emit(fire, at, v, Color.WHITE)
@@ -251,11 +307,12 @@ func charge(at: Vector3) -> void:
 		_emit(dust, at + Vector3(0, 0.4, 0), Vector3(cos(a), rng.randf_range(0.1, 0.6), sin(a)) * rng.randf_range(5, 11), Color(0.78, 0.72, 0.64))
 	for k in 10:
 		_emit(dust, at + Vector3(0, 1, 0), Vector3(rng.randf_range(-2, 2), rng.randf_range(3, 8), rng.randf_range(-2, 2)), Color(0.75, 0.7, 0.62))
-	if volumes:
-		_cloud(at)
 
 
-func _cloud(at: Vector3) -> void:
+func _cloud(at: Vector3, count := 1) -> void:
+	while clouds.size() >= MAX_CLOUDS:
+		var old: Array = clouds.pop_front()
+		old[0].queue_free()
 	var fv := FogVolume.new()
 	fv.shape = RenderingServer.FOG_VOLUME_SHAPE_ELLIPSOID
 	fv.size = Vector3.ONE
@@ -265,32 +322,28 @@ func _cloud(at: Vector3) -> void:
 	fm.albedo = Color(0.82, 0.76, 0.66)
 	fm.height_falloff = 0.08
 	fm.edge_fade = 0.7
-	var noise := FastNoiseLite.new()
-	noise.frequency = 0.08
-	noise.fractal_octaves = 4
-	noise.seed = rng.randi()
-	var n3 := NoiseTexture3D.new()
-	n3.width = 48
-	n3.height = 48
-	n3.depth = 48
-	n3.seamless = true
-	n3.noise = noise
-	fm.density_texture = n3
+	fm.density_texture = noise_pool[rng.randi() % noise_pool.size()]
 	fv.material = fm
 	add_child(fv)
-	clouds.append([fv, fm, 0.0, rng.randf_range(10.0, 14.0), at])
+	# A bigger group throws up a bigger cloud.
+	var grow := rng.randf_range(10.0, 14.0) * (1.0 + 0.35 * log(float(count)))
+	clouds.append([fv, fm, 0.0, grow, at])
 
 
 func _process(dt: float) -> void:
 	for f in flashes.duplicate():
 		f[1] += dt
 		var l: OmniLight3D = f[0]
-		l.light_energy = 16.0 * exp(-f[1] * 9.0)
+		l.light_energy = f[2] * exp(-f[1] * 9.0)
 		if f[1] > 0.8:
 			l.queue_free()
 			flashes.erase(f)
-	for c in clouds:
+	for c in clouds.duplicate():
 		c[2] += dt
+		if c[2] > CLOUD_LIFE:
+			c[0].queue_free()
+			clouds.erase(c)
+			continue
 		var t: float = c[2]
 		var s := lerpf(2.0, c[3], 1.0 - exp(-t * 0.7))
 		var fv: FogVolume = c[0]

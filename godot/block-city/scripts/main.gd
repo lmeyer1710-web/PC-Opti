@@ -28,6 +28,12 @@ var shot := "hotel"
 var frame := 0
 var detonated_at := -1
 var schedule := {}           # frame -> file name
+var bench := false           # --bench: the whole block brought down at once, timed, no window needed
+var bench_log: Array = []    # per frame: [seconds since the blast, frame ms, physics ms, awake pieces, awake chunks]
+var bench_last := 0
+var bench_t0 := 0
+var bench_phys0 := 0
+var bench_settled := -1.0
 
 
 func _ready() -> void:
@@ -38,6 +44,7 @@ func _ready() -> void:
 			"--shot": shot = args[i + 1]
 			"--classic": beyond = false
 			"--detail": detail = int(args[i + 1])
+			"--bench": bench = true
 	world = World.new()
 	add_child(world)
 	fx = Fx.new()
@@ -154,8 +161,8 @@ func add_charge(at: Vector3) -> void:
 
 
 func detonate() -> void:
+	fx.charges(charges.map(func(c): return c[0]))
 	for c in charges:
-		fx.charge(c[0])
 		c[1].queue_free()
 	for c in charges:
 		pieces.blast(c[0])
@@ -188,6 +195,9 @@ func _process(dt: float) -> void:
 	if capture_dir != "":
 		_capture_step()
 		return
+	if bench:
+		_bench_step()
+		return
 	if Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT):
 		var v := Vector3(
 			float(Input.is_key_pressed(KEY_D)) - float(Input.is_key_pressed(KEY_A)),
@@ -206,6 +216,66 @@ func _capture_step() -> void:
 		_save(schedule[frame])
 	if frame > schedule.keys().max() + 2:
 		get_tree().quit()
+
+
+## The whole-block test: a charge at the foot of every bearing piece on the ground in every building, all set off in
+## the same frame, then every frame timed until the last piece has settled (or 30 seconds have passed).
+func _bench_step() -> void:
+	var now := Time.get_ticks_usec()
+	if frame == 20:
+		Engine.max_fps = 60
+		var n := 0
+		for s in pieces.structures:
+			for i in pieces.ground_columns(s.name, func(_p): return true, 100000):
+				var p: Structure.Piece = pieces.pieces[i]
+				charges.append([Vector3(p.pos.x, p.pos.y, p.pos.z + p.size.z / 2 + 0.3), null])
+				n += 1
+		print("bench: ", n, " charges, ", pieces.pieces.size(), " pieces, ", OS.get_processor_count(), " cores")
+	if frame == 22:
+		bench_t0 = now
+		bench_last = now
+		bench_phys0 = Engine.get_physics_frames()
+		for c in charges:
+			pieces.blast(c[0])
+			fragments.blast(c[0])
+		fx.charges(charges.map(func(c): return c[0]))
+		charges.clear()
+		detonated_at = frame
+		return
+	if frame < 23:
+		return
+	var ms := (now - bench_last) / 1000.0
+	bench_last = now
+	var t := (now - bench_t0) / 1e6
+	var awake := pieces.awake_count()
+	var game_t := (Engine.get_physics_frames() - bench_phys0) / 60.0
+	if awake == 0 and fragments.stats.awake == 0 and bench_settled < 0:
+		bench_settled = game_t
+	bench_log.append([t, ms, Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS) * 1000.0, awake, fragments.stats.awake])
+	if bench_settled >= 0.0 or t > 40.0:
+		_bench_report(bench_settled if bench_settled >= 0.0 else game_t)
+		get_tree().quit()
+
+
+func _bench_report(t: float) -> void:
+	var worst := [0.0, 0.0]
+	var over := {20: 0, 33: 0, 50: 0}
+	for e in bench_log:
+		if e[1] > worst[1]:
+			worst = [e[0], e[1]]
+		for k in over:
+			if e[1] > k:
+				over[k] += 1
+	var sorted := bench_log.map(func(e): return e[1])
+	sorted.sort()
+	var p95: float = sorted[int(sorted.size() * 0.95)]
+	print("bench: peak %.1f ms at %.2f s, 95th percentile %.1f ms, frames over 20/33/50 ms: %d/%d/%d, everything still after %.1f s of game time, freed %d, destroyed %d, chunks %d" % [
+		worst[1], worst[0], p95, over[20], over[33], over[50], t, pieces.stats.freed, pieces.stats.destroyed, fragments.stats.spawned])
+	var f := FileAccess.open("user://bench.csv", FileAccess.WRITE)
+	f.store_line("t,frame_ms,physics_ms,awake_pieces,awake_chunks")
+	for e in bench_log:
+		f.store_line("%.3f,%.2f,%.2f,%d,%d" % e)
+	print("bench: frames in ", ProjectSettings.globalize_path("user://bench.csv"))
 
 
 func _save(name: String) -> void:
