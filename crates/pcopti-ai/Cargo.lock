@@ -817,7 +817,7 @@ checksum = "7e036b411754132fd6b74e94b74e9a13c5cf606fa93d1885c35860d3060820b1"
 
 [[package]]
 name = "pcopti-ai"
-version = "0.9.6"
+version = "0.9.7"
 dependencies = [
  "anthropic",
  "pcopti-core",
@@ -830,7 +830,7 @@ dependencies = [
 
 [[package]]
 name = "pcopti-core"
-version = "0.9.6"
+version = "0.9.7"
 dependencies = [
  "ed25519-dalek",
  "schemars",

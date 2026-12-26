@@ -1,0 +1,338 @@
+extends Node3D
+## Block City: Lathe's demolition stress test, in Godot 4. A city block late on a hazy afternoon, every building made of
+## pieces that Jolt physics can knock down.
+##
+## Controls: hold the right mouse button and use WASD (Q/E down/up, Shift faster) to fly; left click puts a charge where
+## the cross-hair points (Ctrl+click takes one away); Tab opens the charge panel (kind, group, each group's delay and
+## how far apart its charges go off); B fires; R builds the block again; G turns the settings beyond the web version
+## (bounced light and volumetric dust) on and off; F1 hides the help.
+##
+## Screenshots without a window: godot --path godot/block-city -- --capture <folder> [--shot hotel|street|close|orbit] [--classic]
+
+
+var world: World
+var pieces: PieceWorld
+var fx: Fx
+var fragments: Fragments
+var cables: Cables
+var cam: Camera3D
+var grade: ColorRect
+var help: Label
+var rig: Charges             # the charges placed in the sandbox, their groups and timing
+var panel: ChargePanel
+var bench_charges: Array = []
+var detail := 1
+var beyond := true
+var yaw := 0.0
+var pitch := 0.0
+var capture_dir := ""
+var shot := "hotel"
+var frame := 0
+var detonated_at := -1
+var schedule := {}           # frame -> file name
+var bench := false           # --bench: the whole block brought down at once, timed, no window needed
+var bench_log: Array = []    # per frame: [seconds since the blast, frame ms, physics ms, awake pieces, awake chunks]
+var bench_last := 0
+var bench_t0 := 0
+var bench_phys0 := 0
+var bench_settled := -1.0
+
+
+func _ready() -> void:
+	var args := OS.get_cmdline_user_args()
+	for i in args.size():
+		match args[i]:
+			"--capture": capture_dir = args[i + 1]
+			"--shot": shot = args[i + 1]
+			"--classic": beyond = false
+			"--detail": detail = int(args[i + 1])
+			"--bench": bench = true
+	world = World.new()
+	add_child(world)
+	fx = Fx.new()
+	add_child(fx)
+	fx.setup(world)
+	fragments = Fragments.new()
+	add_child(fragments)
+	fragments.setup(world)
+	rig = Charges.new()
+	add_child(rig)
+	build()
+	cam = Camera3D.new()
+	cam.fov = 55
+	cam.near = 0.3
+	cam.far = 900
+	add_child(cam)
+	_make_overlay()
+	set_beyond(beyond)
+	place_camera(shot)
+	if capture_dir != "":
+		DirAccess.make_dir_recursive_absolute(capture_dir)
+		Engine.max_fps = 0
+		schedule = {40: "before", 40 + 36: "blast-06s", 40 + 72: "collapse-12s", 40 + 150: "collapse-25s", 40 + 300: "settled-5s", 40 + 540: "settled-9s"}
+		help.visible = false
+		panel.visible = false
+
+
+func build() -> void:
+	if pieces:
+		pieces.queue_free()
+	if cables:
+		cables.queue_free()
+	if rig:
+		rig.clear()
+	pieces = PieceWorld.new()
+	add_child(pieces)
+	pieces.build(world, Buildings.layout(detail))
+	pieces.threaded = capture_dir == ""
+	pieces.piece_destroyed.connect(func(_i, pos, size, mat, vel, debris):
+		fx.burst(pos, size, mat, vel, debris)
+		fragments.smash(pos, size, mat, vel, debris))
+	pieces.hinge_torn.connect(func(pos): fx.impact(pos, "concrete", 3.0))
+	# A piece pushed past its limit cracks and sheds a little dust before it gives.
+	pieces.straining.connect(func(pos, mat): fx.crack(pos, mat))
+	pieces.landed.connect(func(pos, mass, speed): fx.landing(pos, mass, speed))
+	fragments.pw = pieces
+	fx.pw = pieces
+	fx.reset_hydrants()
+	for b in fx.burning:
+		if b[2] != null:
+			b[2].queue_free()
+	fx.burning.clear()
+	pieces.ignited.connect(func(i): fx.ignite(i))
+	cables = Cables.new()
+	add_child(cables)
+	cables.build(pieces)
+	cables.power_lost.connect(func(k): pieces.go_dark(k))
+	pieces.steel_hit.connect(func(pos, vel): cables.grind(pos, clampi(int(vel.length() * 2.0), 6, 24), vel))
+
+
+func set_beyond(on: bool) -> void:
+	beyond = on
+	world.set_beyond(on)
+	fx.volumes = on
+
+
+func place_camera(which: String) -> void:
+	var H: Vector2 = Buildings.SITES.hotel
+	var at := Vector3(H.x + 15, 13.0, H.y + 38)
+	var look := Vector3(H.x - 1, 9.0, H.y)
+	if which == "street":
+		at = Vector3(H.x + 10, 1.7, H.y + 23)
+		look = Vector3(H.x, 6, H.y)
+	elif which == "close":
+		# Near the foot of the hotel's front, for the cracks, the sparks and the dust at street level.
+		at = Vector3(H.x + 8, 2.2, H.y + 14)
+		look = Vector3(H.x + 1, 3.5, H.y + 4)
+	elif which == "tower":
+		# The glass tower from across the square, for its staged demolition.
+		var G: Vector2 = Buildings.SITES.glass
+		at = Vector3(G.x - 14, 20.0, G.y + 44)
+		look = Vector3(G.x, 13.0, G.y)
+	elif which == "orbit":
+		var yw := atan2(14.0, 30.0)
+		at = Vector3(H.x + sin(yw) * cos(0.3) * 48, 8 + sin(0.3) * 48, H.y + cos(yw) * cos(0.3) * 48)
+		look = Vector3(H.x, 8, H.y)
+	cam.position = at
+	cam.look_at(look)
+	yaw = cam.rotation.y
+	pitch = cam.rotation.x
+
+
+func _make_overlay() -> void:
+	var layer := CanvasLayer.new()
+	add_child(layer)
+	grade = ColorRect.new()
+	grade.set_anchors_preset(Control.PRESET_FULL_RECT)
+	grade.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var gm := ShaderMaterial.new()
+	gm.shader = load("res://shaders/grade.gdshader")
+	grade.material = gm
+	layer.add_child(grade)
+	help = Label.new()
+	help.position = Vector2(16, 12)
+	help.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.8))
+	help.text = "Right mouse + WASD fly · click: charge · Tab: charge panel · B: fire · R: rebuild · G: beyond-web settings · F1: hide"
+	layer.add_child(help)
+	panel = ChargePanel.new()
+	layer.add_child(panel)
+	panel.setup(rig)
+	panel.visible = false
+
+
+## The scripted hotel demolition: charges at the foot of the front and middle columns.
+func script_hotel() -> void:
+	var H: Vector2 = Buildings.SITES.hotel
+	# The five columns along the front and the three in the middle of the building, as a demolition crew would.
+	var cols := pieces.ground_columns("hotel", func(p): return p.pos.z > H.y + 3, 5)
+	cols += pieces.ground_columns("hotel", func(p): return absf(p.pos.z - H.y) < 1 and absf(p.pos.x - H.x) < 5, 3)
+	for i in cols:
+		var p: Structure.Piece = pieces.pieces[i]
+		var out := 1.0 if p.pos.z > H.y else -1.0
+		add_charge(Vector3(p.pos.x, p.pos.y, p.pos.z + out * (p.size.z / 2 + 0.3)))
+
+
+## The scripted glass tower demolition, in two groups: the four core columns first, the perimeter half a second
+## later, with cutting charges (the columns are steel).
+func script_tower() -> void:
+	var G: Vector2 = Buildings.SITES.glass
+	var name := pieces.structures[1].name
+	rig.kind = "cutter"
+	rig.group = 0
+	rig.delay[0] = 0.0
+	for i in pieces.ground_columns(name, func(p): return absf(p.pos.x - G.x) < 2.5 and absf(p.pos.z - G.y) < 2.5, 4):
+		var p: Structure.Piece = pieces.pieces[i]
+		rig.add(Vector3(p.pos.x, p.pos.y, p.pos.z + p.size.z / 2 + 0.15))
+	rig.group = 1
+	rig.delay[1] = 0.5
+	rig.stagger[1] = 0.04
+	for i in pieces.ground_columns(name, func(p): return absf(p.pos.x - G.x) > 4.5 or absf(p.pos.z - G.y) > 4.5, 12):
+		var p: Structure.Piece = pieces.pieces[i]
+		var out := Vector3(p.pos.x - G.x, 0, p.pos.z - G.y).normalized()
+		rig.add(Vector3(p.pos.x, p.pos.y, p.pos.z) + out * 0.35)
+	rig.kind = "standard"
+	rig.group = 0
+	print("tower: ", rig.count(0), " core charges, ", rig.count(1), " perimeter charges")
+
+
+func add_charge(at: Vector3) -> void:
+	rig.add(at)
+
+
+func detonate() -> void:
+	rig.fire()
+
+
+## Sets off the charges whose time has come, all at once (one structural check and one set of effects for the batch).
+func _set_off(due: Array) -> void:
+	if due.is_empty():
+		return
+	for c in due:
+		pieces.queue_blast(c.at, 1.0, c.kind)
+		fragments.blast(c.at, Charges.reach_for(c.kind, "concrete"))
+	fx.charges(due.map(func(c): return c.at))
+	detonated_at = frame
+
+
+func _unhandled_input(e: InputEvent) -> void:
+	if e is InputEventMouseMotion and Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT):
+		yaw -= e.relative.x * 0.003
+		pitch = clampf(pitch - e.relative.y * 0.003, -1.5, 1.5)
+		cam.rotation = Vector3(pitch, yaw, 0)
+	elif e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_LEFT:
+		var from := cam.project_ray_origin(e.position)
+		var to := from + cam.project_ray_normal(e.position) * 300
+		var hit := get_world_3d().direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(from, to))
+		if hit:
+			if e.ctrl_pressed:
+				rig.remove_near(hit.position)
+			else:
+				add_charge(hit.position + hit.normal * 0.15)
+	elif e is InputEventKey and e.pressed and not e.echo:
+		match e.keycode:
+			KEY_B: detonate()
+			KEY_R: build()
+			KEY_G: set_beyond(not beyond)
+			KEY_F1: help.visible = not help.visible
+			KEY_TAB: panel.visible = not panel.visible
+
+
+func _process(dt: float) -> void:
+	frame += 1
+	if rig:
+		_set_off(rig.step(1.0 / 60.0 if capture_dir != "" else dt))
+	if capture_dir != "":
+		_capture_step()
+		return
+	if bench:
+		_bench_step()
+		return
+	if Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT):
+		var v := Vector3(
+			float(Input.is_key_pressed(KEY_D)) - float(Input.is_key_pressed(KEY_A)),
+			float(Input.is_key_pressed(KEY_E)) - float(Input.is_key_pressed(KEY_Q)),
+			float(Input.is_key_pressed(KEY_S)) - float(Input.is_key_pressed(KEY_W)))
+		var speed := 30.0 if Input.is_key_pressed(KEY_SHIFT) else 9.0
+		cam.position += cam.global_basis * v * speed * dt
+
+
+func _capture_step() -> void:
+	if frame == 30:
+		if shot == "tower":
+			script_tower()
+		else:
+			script_hotel()
+	if frame == 40 + 2:
+		detonate()
+	if schedule.has(frame):
+		_save(schedule[frame])
+	if frame > schedule.keys().max() + 2:
+		get_tree().quit()
+
+
+## The whole-block test: a charge at the foot of every bearing piece on the ground in every building, all set off in
+## the same frame, then every frame timed until the last piece has settled (or 30 seconds have passed).
+func _bench_step() -> void:
+	var now := Time.get_ticks_usec()
+	if frame == 20:
+		Engine.max_fps = 60
+		var n := 0
+		for s in pieces.structures:
+			for i in pieces.ground_columns(s.name, func(_p): return true, 100000):
+				var p: Structure.Piece = pieces.pieces[i]
+				bench_charges.append([Vector3(p.pos.x, p.pos.y, p.pos.z + p.size.z / 2 + 0.3), null])
+				n += 1
+		print("bench: ", n, " charges, ", pieces.pieces.size(), " pieces, ", OS.get_processor_count(), " cores")
+	if frame == 22:
+		bench_t0 = now
+		bench_last = now
+		bench_phys0 = Engine.get_physics_frames()
+		for c in bench_charges:
+			pieces.queue_blast(c[0])
+			fragments.blast(c[0])
+		fx.charges(bench_charges.map(func(c): return c[0]))
+		bench_charges.clear()
+		detonated_at = frame
+		return
+	if frame < 23:
+		return
+	var ms := (now - bench_last) / 1000.0
+	bench_last = now
+	var t := (now - bench_t0) / 1e6
+	var awake := pieces.awake_count()
+	var game_t := (Engine.get_physics_frames() - bench_phys0) / 60.0
+	if awake == 0 and fragments.stats.awake == 0 and bench_settled < 0:
+		bench_settled = game_t
+	bench_log.append([t, ms, Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS) * 1000.0, awake, fragments.stats.awake])
+	if bench_settled >= 0.0 or t > 40.0:
+		_bench_report(bench_settled if bench_settled >= 0.0 else game_t)
+		get_tree().quit()
+
+
+func _bench_report(t: float) -> void:
+	var worst := [0.0, 0.0]
+	var over := {20: 0, 33: 0, 50: 0}
+	for e in bench_log:
+		if e[1] > worst[1]:
+			worst = [e[0], e[1]]
+		for k in over:
+			if e[1] > k:
+				over[k] += 1
+	var sorted := bench_log.map(func(e): return e[1])
+	sorted.sort()
+	var p95: float = sorted[int(sorted.size() * 0.95)]
+	print("bench: peak %.1f ms at %.2f s, 95th percentile %.1f ms, frames over 20/33/50 ms: %d/%d/%d, everything still after %.1f s of game time, freed %d, destroyed %d, chunks %d, debris hits %d" % [
+		worst[1], worst[0], p95, over[20], over[33], over[50], t, pieces.stats.freed, pieces.stats.destroyed, fragments.stats.spawned, fragments.stats.hits])
+	var f := FileAccess.open("user://bench.csv", FileAccess.WRITE)
+	f.store_line("t,frame_ms,physics_ms,awake_pieces,awake_chunks")
+	for e in bench_log:
+		f.store_line("%.3f,%.2f,%.2f,%d,%d" % e)
+	print("bench: frames in ", ProjectSettings.globalize_path("user://bench.csv"))
+
+
+func _save(name: String) -> void:
+	await RenderingServer.frame_post_draw
+	var img := get_viewport().get_texture().get_image()
+	var path := "%s/%s-%s%s.png" % [capture_dir, shot, name, "" if beyond else "-classic"]
+	img.save_png(path)
+	print("saved ", path, " frame ", frame, " freed ", pieces.stats.freed, " destroyed ", pieces.stats.destroyed)
