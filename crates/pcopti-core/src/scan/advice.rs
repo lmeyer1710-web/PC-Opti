@@ -69,7 +69,7 @@ pub const ADVICE: &[Advice] = &[
     Advice { rule: "disk.health", steps: &["Back up what matters first.", "Microsoft's chkdsk page describes how to check a drive for errors."], links: &[CHKDSK], lathe_own: false },
     Advice { rule: "boot.slower", steps: &["Microsoft describes how to see which apps start with Windows and turn some off."], links: &[STARTUP], lathe_own: false },
     Advice { rule: "battery.worn", steps: &[], links: &[], lathe_own: false },
-    Advice { rule: "gpu.driver-old", steps: &[], links: &[], lathe_own: false },
+    Advice { rule: "cpu.firmware-limited", steps: &[], links: &[], lathe_own: false },
     Advice { rule: "saves.documents-onedrive", steps: &[], links: &[], lathe_own: false },
     Advice { rule: "memory.low-virtual", steps: &[], links: &[], lathe_own: false },
     Advice { rule: "memory.low-virtual-repeated", steps: &[], links: &[], lathe_own: false },
