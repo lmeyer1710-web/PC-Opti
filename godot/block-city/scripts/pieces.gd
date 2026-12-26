@@ -710,10 +710,17 @@ func _physics_process(_dt: float) -> void:
 	# Half the moving pieces are looked at on even steps, the other half on odd ones: 30 looks a second still catches
 	# every hard hit, at half the cost.
 	var parity := Engine.get_physics_frames() & 1
-	for n in moving_list.size():
+	# Only pieces moving fast enough to matter are looked at (the quarter-second settle pass adds a piece to that list
+	# when it speeds up, and takes it off when it slows).
+	var fast_now := PackedInt32Array()
+	for i in fast_list:
+		if reporting[i] and alive[i] and moving[i]:
+			fast_now.append(i)
+	fast_list = fast_now
+	for n in fast_list.size():
 		if (n & 1) != parity:
 			continue
-		var i := moving_list[n]
+		var i := fast_list[n]
 		if not alive[i]:
 			continue
 		var b := bodies[i]
@@ -784,6 +791,8 @@ func _settle(dt: float) -> void:
 		var speed := v.length() + w.length() * 0.3
 		if reporting[i] and v.length() < REPORT_SPEED:
 			_report(i, false)
+		elif not reporting[i] and v.length() > REPORT_SPEED * 1.25:
+			_report(i, true)
 		if sleeping or speed < SETTLE_SPEED:
 			calm[i] += dt
 		else:
@@ -1009,7 +1018,11 @@ func _draw_piece(i: int, t: Transform3D) -> void:
 ## thread while a block came down.
 const REPORT_SPEED := 0.8
 
+var fast_list := PackedInt32Array()     # pieces Jolt collects contacts for (moving fast enough to knock things)
+
 func _report(i: int, on: bool) -> void:
+	if on and not reporting[i]:
+		fast_list.append(i)
 	reporting[i] = 1 if on else 0
 	PhysicsServer3D.body_set_max_contacts_reported(bodies[i], 4 if on else 0)
 
