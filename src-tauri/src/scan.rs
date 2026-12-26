@@ -187,10 +187,12 @@ pub fn get_error_digest() -> Result<scan::ErrorDigest, String> {
     Ok(scan::error_digest(&scan::Facts::new(&s.file, s.now)))
 }
 
-/// What the first scan reads, for the first-scan page. Static: it needs no scan.
+/// The programs that start with Windows and who signed each file, from the last scan. Information only; no verdicts.
 #[tauri::command]
-pub fn get_first_scan_plan() -> Vec<scan::PlanItem> {
-    scan::first_scan_plan().to_vec()
+pub fn get_startup_entries() -> Result<scan::StartupList, String> {
+    let s = SESSION.lock().map_err(|_| "The last scan could not be read.".to_string())?;
+    let s = s.as_ref().ok_or_else(|| "Run a scan first.".to_string())?;
+    Ok(scan::startup_entries(&scan::Facts::new(&s.file, s.now)))
 }
 
 /// The parts of this PC by model name, from the last scan. Names only: no serial numbers, MAC or IP addresses.

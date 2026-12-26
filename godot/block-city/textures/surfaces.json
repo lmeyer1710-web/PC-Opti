@@ -1,0 +1,14 @@
+{
+  "brick": 1,
+  "concrete": 2.4,
+  "stone": 1.6,
+  "wood": 1.2,
+  "steel": 1.5,
+  "glass": 2,
+  "asphalt": 4,
+  "pavers": 2.4,
+  "grass": 3,
+  "leaves": 1.5,
+  "bark": 1,
+  "facade": 24
+}

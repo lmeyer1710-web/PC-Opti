@@ -1,0 +1,63 @@
+name: Block City (Godot)
+
+# Builds the Godot version of the demolition stress test for Windows, and checks that its scripts load and the block
+# builds with the expected number of pieces. Only runs when the Godot project or this file changes.
+on:
+  push:
+    branches: [main]
+    paths: ['godot/**', '.github/workflows/block-city.yml']
+  pull_request:
+    paths: ['godot/**', '.github/workflows/block-city.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: block-city-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  GODOT_VERSION: 4.5.1
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Cache Godot and its export templates
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/godot
+            ~/.local/share/godot/export_templates
+          key: godot-${{ env.GODOT_VERSION }}
+      - name: Download Godot
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p ~/godot ~/.local/share/godot/export_templates/${GODOT_VERSION}.stable
+          cd ~/godot
+          curl -sSL -o g.zip https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}-stable/Godot_v${GODOT_VERSION}-stable_linux.x86_64.zip
+          unzip -q g.zip && rm g.zip && mv Godot_v*_linux.x86_64 godot
+          curl -sSL -o t.tpz https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}-stable/Godot_v${GODOT_VERSION}-stable_export_templates.tpz
+          unzip -q t.tpz && rm t.tpz
+          mv templates/windows_release_x86_64.exe templates/windows_debug_x86_64.exe templates/version.txt ~/.local/share/godot/export_templates/${GODOT_VERSION}.stable/
+          rm -rf templates
+      - name: Import
+        run: ~/godot/godot --headless --path godot/block-city --import
+      - name: Check the block builds
+        run: ~/godot/godot --headless --path godot/block-city --script res://tests/check_layout.gd
+      - name: Check the block stands, and falls when cut
+        run: ~/godot/godot --headless --path godot/block-city --script res://tests/check_structure.gd
+      - name: Check the charge plan goes off in order
+        run: ~/godot/godot --headless --path godot/block-city --script res://tests/check_charges.gd
+      - name: Export for Windows
+        run: |
+          mkdir -p godot/block-city/build
+          ~/godot/godot --headless --path godot/block-city --export-release "Windows Desktop" build/BlockCity.exe
+          ls -la godot/block-city/build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BlockCity-windows
+          path: godot/block-city/build/BlockCity.exe
+          retention-days: 14
