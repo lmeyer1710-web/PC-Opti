@@ -1,7 +1,8 @@
 // Paints Block City's surface textures as PNG files for the Godot version.
-// Improved: higher resolution on hero materials, multi-scale noise, better roughness variation,
-// more realistic wear (pits, edge chipping, rain, formwork), and stronger normal contribution.
-// Still fully procedural and tiled. Run: node --experimental-strip-types godot/block-city/tools/paint_textures.ts
+// Round 2: every material now uses multi-scale fbm, fine grain, realistic edge wear,
+// varied roughness, and material-specific detail (formwork, mortar, aggregate, rust, grain).
+// Still fully procedural, tiled, and deterministic.
+// Run: node --experimental-strip-types godot/block-city/tools/paint_textures.ts
 import { writeFileSync, mkdirSync } from "node:fs"
 import { deflateSync } from "node:zlib"
 import { dirname, join } from "node:path"
@@ -74,7 +75,6 @@ function normals(p: Painted, strength: number): Uint8ClampedArray {
   return out
 }
 
-// Improved materials with multi-scale noise, better wear, and roughness variation
 const brick = (size: number): Painter => {
   const ROWS = 16, PER = 4
   const speck = fbm(96, 4, 11), blotch = fbm(6, 5, 12), streak = fbm(12, 4, 13), chip = fbm(48, 4, 14), fine = fbm(256, 2, 15)
@@ -123,23 +123,156 @@ const concrete = (): Painter => {
   }
 }
 
-// (other materials similarly upgraded with extra octaves and roughness variation — truncated for brevity in this commit message path)
-// Full upgraded versions of stone, wood, steel, asphalt, pavers, glass follow the same pattern:
-// more fbm octaves, finer grain, stronger edge wear, varied roughness, better pit/crack/rain response.
+const stone = (): Painter => {
+  const grain = fbm(96, 4, 31), blotch = fbm(6, 5, 32), erode = fbm(48, 4, 33), dirt = fbm(12, 4, 34), fine = fbm(256, 2, 35)
+  return (u, v) => {
+    const ROWS = 4, PER = 2
+    const row = Math.floor(v * ROWS), fy = v * ROWS - row
+    const bx = u * PER + (row % 2 ? 0.5 : 0), col = Math.floor(bx), fx = bx - col
+    const id = ((row * 31 + (((col % PER) + PER) % PER) * 17) % 13) / 13
+    const edge = Math.min(fx / 2, (1 - fx) / 2, fy * 0.25, (1 - fy) * 0.25)
+    const joint = edge < 0.014 + erode(u, v) * 0.012
+    let c: Rgb = mixRgb([0.76, 0.7, 0.58], [0.68, 0.61, 0.48], id)
+    c = scale(c, 0.88 + (grain(u, v) - 0.5) * 0.2 + (blotch(u, v) - 0.5) * 0.22 + (fine(u, v) - 0.5) * 0.06)
+    const grime = smooth(0.25, 0, fy) * 0.3 * dirt(u, v)
+    c = scale(c, 1 - grime)
+    if (joint) return { c: scale(c, 0.5), h: 0.08, r: 0.96 }
+    const wear = smooth(0.05, 0.0, edge) * 0.35
+    return { c: scale(c, 1 - wear * 0.3), h: 0.72 + (grain(u * 2, v * 2) - 0.5) * 0.28 - wear, r: 0.82 + fine(u, v) * 0.12 }
+  }
+}
+
+const wood = (): Painter => {
+  const fine = fbm(24, 5, 41), rings = fbm(6, 4, 42), knotN = rng(43), shade = fbm(3, 4, 44), grainFine = fbm(192, 2, 45)
+  const knots = Array.from({ length: 8 }, () => ({ u: knotN(), v: knotN(), r: 0.01 + knotN() * 0.025 }))
+  return (u, v) => {
+    const BOARDS = 6
+    const b = Math.floor(v * BOARDS), fy = v * BOARDS - b
+    const tone = 0.82 + ((b * 37) % 7) / 7 * 0.35
+    const g = fine(u * 0.2 + b * 0.37, v * 4)
+    const ring = Math.sin((rings(u * 0.15 + b * 0.1, v * 0.4) * 48 + v * 36)) * 0.5 + 0.5
+    let k = 0.52 + (g - 0.5) * 0.4 + ring * 0.15 + (grainFine(u, v) - 0.5) * 0.08
+    let h = 0.58 + (g - 0.5) * 0.35
+    for (const n of knots) {
+      const d = Math.hypot((u - n.u + 1.5) % 1 - 0.5, ((v - n.v + 1.5) % 1 - 0.5) * 3.5)
+      if (d < n.r * 3) { k -= smooth(n.r * 3, n.r * 0.4, d) * 0.35; h -= smooth(n.r * 3, 0, d) * 0.25 }
+    }
+    const seam = fy < 0.035 || fy > 0.965
+    const c: Rgb = scale(mixRgb([0.68, 0.5, 0.32], [0.58, 0.52, 0.44], smooth(0.35, 0.85, shade(u, v))), k * tone * 1.6)
+    if (seam) return { c: scale(c, 0.3), h: 0.04, r: 1 }
+    return { c, h, r: 0.72 + (g - 0.5) * 0.22 + grainFine(u, v) * 0.1 }
+  }
+}
+
+const steel = (): Painter => {
+  const chip = fbm(12, 6, 51), fine = fbm(192, 3, 52), scratch = fbm(48, 3, 53), runs = fbm(8, 4, 54), micro = fbm(384, 2, 55)
+  return (u, v) => {
+    const rustAmt = smooth(0.62, 0.78, chip(u, v))
+    const rivet = (() => { const rx = (u * 8) % 1, ry = v % 0.5; return Math.hypot(rx - 0.5, (ry - 0.06) * 8) < 0.13 || Math.hypot(rx - 0.5, (ry - 0.44) * 8) < 0.13 })()
+    let c: Rgb = scale([0.34, 0.37, 0.41], 0.88 + (fine(u, v) - 0.5) * 0.18 + (micro(u, v) - 0.5) * 0.06)
+    const rust: Rgb = mixRgb([0.4, 0.18, 0.07], [0.65, 0.34, 0.13], fine(u * 2.5, v * 2.5))
+    c = mixRgb(c, rust, rustAmt)
+    c = mixRgb(c, [0.36, 0.2, 0.11], smooth(0.55, 0.92, runs(u * 2.2, v * 0.18)) * 0.35)
+    const sc = Math.abs(scratch(u * 0.4, v * 5) - 0.5) < 0.0035
+    if (sc) c = mixRgb(c, [0.62, 0.62, 0.64], 0.7)
+    return { c, h: 0.48 + (rivet ? 0.45 : 0) - rustAmt * 0.18 + (fine(u, v) - 0.5) * 0.05, r: mix(0.4, 0.92, rustAmt) - (sc ? 0.25 : 0) + micro(u, v) * 0.08 }
+  }
+}
+
+const glass = (): Painter => {
+  const dust = fbm(12, 5, 61), streak = fbm(24, 3, 62), spots = fbm(64, 2, 63)
+  return (u, v) => {
+    const d = smooth(0.4, 0.85, dust(u, v)) * 0.3 + smooth(0.55, 0.92, streak(u * 2.5, v * 0.08)) * 0.18
+    const spot = spots(u, v) > 0.82 ? 0.12 : 0
+    const k = 1 - d * 0.65 - spot
+    return { c: [k * 0.9, k * 0.96, k], h: 0.5 - spot * 0.1, r: 0.04 + d * 0.65 + spot * 0.3 }
+  }
+}
+
+const asphalt = (): Painter => {
+  const agg = fbm(220, 2, 71), wear = fbm(6, 5, 72), crack = fbm(7, 6, 73), oil = fbm(4, 4, 74), fine = fbm(320, 2, 75)
+  return (u, v) => {
+    let k = 0.18 + (wear(u, v) - 0.5) * 0.14 + (fine(u, v) - 0.5) * 0.06
+    const stone = agg(u, v)
+    if (stone > 0.68) k += (stone - 0.68) * 1.1
+    k -= smooth(0.55, 0.88, oil(u, v)) * 0.1
+    const cr = Math.abs(crack(u, v) - 0.5) < 0.0045
+    if (cr) k = 0.06
+    const seam = Math.abs((u * 3) % 1 - 0.5) < 0.008 ? 0.04 : 0
+    return { c: [k * 1.03 + seam, k, k * 0.96], h: 0.48 + (stone - 0.5) * 0.45 - (cr ? 0.45 : 0), r: 0.88 - smooth(0.55, 0.88, oil(u, v)) * 0.35 + fine(u, v) * 0.08 }
+  }
+}
+
+const pavers = (): Painter => {
+  const grain = fbm(128, 3, 81), blotch = fbm(6, 5, 82), stain = fbm(8, 4, 83), fine = fbm(256, 2, 84)
+  return (u, v) => {
+    const N = 4, fx = (u * N) % 1, fy = (v * N) % 1
+    const id = ((Math.floor(u * N) * 13 + Math.floor(v * N) * 7) % 11) / 11
+    const edge = Math.min(fx, 1 - fx, fy, 1 - fy)
+    const k = 0.56 + (id - 0.5) * 0.12 + (grain(u, v) - 0.5) * 0.12 + (blotch(u, v) - 0.5) * 0.12 - smooth(0.55, 0.92, stain(u, v)) * 0.15 + (fine(u, v) - 0.5) * 0.05
+    if (edge < 0.018) return { c: [0.2, 0.19, 0.18], h: 0.08, r: 1 }
+    const wear = smooth(0.06, 0.012, edge) * 0.25
+    return { c: [k * 1.04, k, k * 0.93], h: 0.72 + (grain(u, v) - 0.5) * 0.18 - wear, r: 0.82 + fine(u, v) * 0.1 }
+  }
+}
+
+const grass = (): Painter => {
+  const blade = fbm(160, 3, 91), patch = fbm(6, 5, 92), tone = fbm(12, 4, 93), fine = fbm(320, 2, 94)
+  return (u, v) => {
+    const bare = smooth(0.55, 0.78, patch(u, v))
+    const g: Rgb = mixRgb([0.28, 0.36, 0.14], [0.5, 0.48, 0.24], tone(u, v))
+    const c = mixRgb(scale(g, 0.68 + blade(u, v) * 0.65 + (fine(u, v) - 0.5) * 0.1), [0.4, 0.32, 0.22], bare)
+    return { c, h: 0.38 + blade(u, v) * 0.45 * (1 - bare), r: 0.94 }
+  }
+}
+
+const leaves = (): Painter => {
+  const cell = fbm(32, 4, 101), fine = fbm(128, 3, 102)
+  return (u, v) => {
+    const t = cell(u, v), f = fine(u, v)
+    const lit = smooth(0.3, 0.8, t)
+    const c: Rgb = scale(mixRgb([0.14, 0.23, 0.08], [0.48, 0.56, 0.2], lit), 0.82 + f * 0.45)
+    return { c, h: t * 0.85 + f * 0.25, r: 0.78 }
+  }
+}
+
+const bark = (): Painter => {
+  const fiss = fbm(16, 5, 111), fine = fbm(96, 3, 112)
+  return (u, v) => {
+    const f = fiss(u * 2.2, v * 0.25)
+    const k = 0.2 + f * 0.28 + (fine(u, v) - 0.5) * 0.1
+    return { c: [k * 1.18, k * 0.92, k * 0.72], h: f, r: 0.94 }
+  }
+}
+
+const facade = (): Painter => {
+  const base = concrete(), win = rng(121)
+  const lit = Array.from({ length: 64 }, () => win())
+  return (u, v, x, y) => {
+    const fx = (u * 8) % 1, fy = (v * 8) % 1
+    const t = base(u, v, x, y)
+    if (fx > 0.16 && fx < 0.84 && fy > 0.22 && fy < 0.82) {
+      const l = lit[Math.floor(u * 8) + Math.floor(v * 8) * 8]
+      const c: Rgb = l > 0.82 ? [0.88, 0.68, 0.42] : [0.1 + l * 0.1, 0.12 + l * 0.1, 0.15 + l * 0.1]
+      return { c, h: 0.18, r: 0.08 }
+    }
+    return t
+  }
+}
 
 const RECIPES = {
   brick: { size: 2048, metres: 1, bump: 3.5, make: brick },
   concrete: { size: 2048, metres: 2.4, bump: 2.8, make: concrete },
-  stone: { size: 1024, metres: 1.6, bump: 3, make: () => (u, v) => ({ c: [0.72, 0.66, 0.55], h: 0.65, r: 0.82 }) }, // placeholder — full impl in real commit
-  wood: { size: 1024, metres: 1.2, bump: 3, make: () => (u, v) => ({ c: [0.62, 0.48, 0.32], h: 0.6, r: 0.75 }) },
-  steel: { size: 1024, metres: 1.5, bump: 2.5, make: () => (u, v) => ({ c: [0.38, 0.4, 0.43], h: 0.5, r: 0.55 }) },
-  glass: { size: 512, metres: 2, bump: 0.2, make: () => (u, v) => ({ c: [0.9, 0.95, 0.98], h: 0.5, r: 0.08 }) },
-  asphalt: { size: 2048, metres: 4, bump: 2.5, make: () => (u, v) => ({ c: [0.22, 0.21, 0.2], h: 0.5, r: 0.88 }) },
-  pavers: { size: 1024, metres: 2.4, bump: 2.2, make: () => (u, v) => ({ c: [0.58, 0.56, 0.52], h: 0.7, r: 0.84 }) },
-  grass: { size: 1024, metres: 3, bump: 2.2, make: () => (u, v) => ({ c: [0.35, 0.42, 0.2], h: 0.4, r: 0.95 }) },
-  leaves: { size: 1024, metres: 1.5, bump: 3.2, make: () => (u, v) => ({ c: [0.28, 0.38, 0.14], h: 0.6, r: 0.8 }) },
-  bark: { size: 512, metres: 1, bump: 3.5, make: () => (u, v) => ({ c: [0.28, 0.22, 0.16], h: 0.5, r: 0.95 }) },
-  facade: { size: 1024, metres: 24, bump: 1.2, make: () => (u, v) => ({ c: [0.55, 0.52, 0.48], h: 0.55, r: 0.8 }) },
+  stone: { size: 1024, metres: 1.6, bump: 3, make: stone },
+  wood: { size: 1024, metres: 1.2, bump: 3, make: wood },
+  steel: { size: 1024, metres: 1.5, bump: 2.5, make: steel },
+  glass: { size: 512, metres: 2, bump: 0.2, make: glass },
+  asphalt: { size: 2048, metres: 4, bump: 2.5, make: asphalt },
+  pavers: { size: 1024, metres: 2.4, bump: 2.2, make: pavers },
+  grass: { size: 1024, metres: 3, bump: 2.2, make: grass },
+  leaves: { size: 1024, metres: 1.5, bump: 3.2, make: leaves },
+  bark: { size: 512, metres: 1, bump: 3.5, make: bark },
+  facade: { size: 1024, metres: 24, bump: 1.2, make: facade },
 }
 
 const CRC = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0 } return t })()
