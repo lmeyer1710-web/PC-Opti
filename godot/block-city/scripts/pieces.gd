@@ -341,8 +341,12 @@ func blast(at: Vector3, power := 1.0, kind := "standard") -> void:
 			var push := (dir + Vector3(0, 0.35, 0)).normalized() * (3.0 + 11.0 * k) * throw / sqrt(maxf(p.mass, 0.3))
 			_hurt(i, 0.5 + 0.5 * k)
 			free_piece(i, push, Vector3(rng.randf_range(-1, 1), rng.randf_range(-1, 1), rng.randf_range(-1, 1)) * 4.0 * k)
-		elif p.mat == "glass" and d < 7.0 * reach / Structure.MATERIALS.glass.reach:
+		elif p.mat == "glass" and d < 7.0 * reach / Structure.MATERIALS.glass.reach * (1.0 + 0.5 * damage[i]):
 			destroy(i, dir * (8.0 * (1.0 - d / (7.0 * power)) + 1.0))
+		elif p.mat == "glass" and d < 11.0 * reach / Structure.MATERIALS.glass.reach:
+			# Further out, glass cracks instead of bursting (and a cracked pane bursts more easily next time).
+			var g := 7.0 * reach / Structure.MATERIALS.glass.reach
+			_hurt(i, 0.7 * (1.0 - (d - g) / (4.0 * reach / Structure.MATERIALS.glass.reach)))
 		elif d < 4.0 * reach and p.mat != "glass":
 			# Further out the blast doesn't move a piece but cracks it, and it keeps only part of its strength.
 			_hurt(i, 0.55 * (1.0 - (d - 2.4 * reach) / (1.6 * reach)))
@@ -353,7 +357,7 @@ func blast(at: Vector3, power := 1.0, kind := "standard") -> void:
 
 ## How far a kind of charge can reach anything at all: glass shattering, or damage to the material it works best on.
 func _blast_radius(kind: String) -> float:
-	var r := 7.0 * Charges.reach_for(kind, "glass")
+	var r := 11.0 * Charges.reach_for(kind, "glass")
 	for m in Structure.MATERIALS:
 		if m != "glass":
 			r = maxf(r, 4.0 * Structure.MATERIALS[m].reach * Charges.reach_for(kind, m))
@@ -1038,18 +1042,17 @@ func _wake(i: int) -> void:
 
 ## Adds damage to a piece (blasts, hard knocks) and shows it.
 func _hurt(i: int, amount: float) -> void:
-	if amount <= 0.0 or pieces[i].mat == "glass":
+	if amount <= 0.0:
 		return
 	damage[i] = minf(damage[i] + amount, 1.0)
-	dirty[owner_of[i]] = true
-	support_dirty = true
+	if pieces[i].mat != "glass":
+		dirty[owner_of[i]] = true
+		support_dirty = true
 	_show_damage(i)
 
 
 ## Draws a piece's cracks: its damage, or how close to its limit it is working, whichever is more.
 func _show_damage(i: int) -> void:
-	if pieces[i].mat == "glass":
-		return
 	var strain := smoothstep(0.5, 1.0, solver.util[i]) * 0.85 if _still(i) else 0.0
 	var d := maxf(damage[i], strain)
 	if absf(d - drawn_damage[i]) < 0.02:
