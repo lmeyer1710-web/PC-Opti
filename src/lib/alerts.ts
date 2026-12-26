@@ -12,6 +12,16 @@ export interface AlertItem {
 export interface PastAlert { alert: AlertItem; how: "dismissed" | "cleared" | string; at: number }
 export interface AlertsView { alerts: AlertItem[]; history: PastAlert[]; count: number }
 
+const sampleNow = Math.floor(Date.now() / 1000)
+export const sampleAlerts: AlertsView = {
+  alerts: [
+    { key: "sample-dump", source: "scan", title: "Crash recording is turned off", text: "The next crash would leave no evidence.", severity: "warn", firstSeen: sampleNow - 86_400 },
+    { key: "sample-wifi", source: "scan", title: "Wi-Fi dropped 14 times this week", text: "Most drops were within a minute of each other.", severity: "problem", firstSeen: sampleNow - 3 * 86_400 },
+  ],
+  history: [{ alert: { key: "sample-old", source: "scan", title: "Page file is very small", text: "", severity: "warn", firstSeen: sampleNow - 9 * 86_400 }, how: "cleared", at: sampleNow - 5 * 86_400 }],
+  count: 2,
+}
+
 /** The snooze lengths the app accepts, in hours. */
 export const SNOOZES: { hours: 1 | 24 | 168; label: string }[] = [
   { hours: 1, label: "For 1 hour" },
