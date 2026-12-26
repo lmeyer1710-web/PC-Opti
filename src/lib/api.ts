@@ -74,6 +74,8 @@ export interface Telemetry {
   gpuLoad: number | null
   gpuClock: number | null
   ramUsedGb: number | null
+  /** What the graphics card is drawing, from the card itself. Not the whole PC, and not the processor. */
+  gpuPowerW?: number | null
 }
 
 /** What Lathe itself uses: its own process plus the web view processes it started. */
@@ -591,7 +593,7 @@ export function onActivity(cb: (a: Activity | null) => void): () => void {
 
 // ---------------------------------------------------------------- telemetry
 
-let last = { t: Date.now(), cpuTemp: 62, cpuLoad: 38, cpuClock: 4950, gpuTemp: 58, gpuLoad: 71, gpuClock: 1905, ramUsedGb: 14.2 }
+let last = { t: Date.now(), cpuTemp: 62, cpuLoad: 38, cpuClock: 4950, gpuTemp: 58, gpuLoad: 71, gpuClock: 1905, ramUsedGb: 14.2, gpuPowerW: 210 }
 const walk = (v: number, step: number, lo: number, hi: number) => clamp(v + (Math.random() - 0.5) * step, lo, hi)
 
 function nextSample(): Telemetry & { [K in keyof Telemetry]: number } {
@@ -606,6 +608,7 @@ function nextSample(): Telemetry & { [K in keyof Telemetry]: number } {
     cpuClock: Math.round(clamp(4400 + cpuLoad * 6 + (Math.random() - 0.5) * 80, 3800, 5050)),
     gpuClock: Math.round(clamp(1650 + gpuLoad * 2.8 + (Math.random() - 0.5) * 40, 1400, 1980)),
     ramUsedGb: clamp(last.ramUsedGb + (Math.random() - 0.5) * 0.2, 11, 18),
+    gpuPowerW: Math.round(clamp(60 + gpuLoad * 2.3 + (Math.random() - 0.5) * 10, 40, 320)),
   }
   return last
 }

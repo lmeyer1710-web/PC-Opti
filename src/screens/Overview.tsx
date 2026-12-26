@@ -6,6 +6,7 @@ import { useDisclosure } from "@mantine/hooks"
 import { AlertsList } from "@/components/AlertsList"
 import { GamesStrip } from "@/components/GamesStrip"
 import { Metric } from "@/components/Metric"
+import { PowerDraw } from "@/components/PowerDraw"
 import { ReapplyBanner } from "@/components/ReapplyBanner"
 import { NeedsLook } from "@/components/NeedsLook"
 import { Reveal } from "@/components/Reveal"
@@ -37,6 +38,7 @@ export function Overview() {
   const [breakdown, { toggle: toggleBreakdown }] = useDisclosure(false)
   const [sensors, { toggle: toggleSensors }] = useDisclosure(false)
   const [graph, { toggle: toggleGraph }] = useDisclosure(false)
+  const [power, { toggle: togglePower }] = useDisclosure(false)
 
   useEffect(() => {
     const fail = (e: unknown) => notifications.show({ color: "red", title: "Couldn't read your system", message: String(e) })
@@ -145,6 +147,8 @@ export function Overview() {
             yDomain={[toUnit(30, unit), toUnit(90, unit)]}
           />
         )}
+        <Anchor size="sm" component="button" onClick={togglePower} w="fit-content">{power ? "Hide power draw" : "Power draw (parts only)"}</Anchor>
+        {power && <PowerDraw samples={history} />}
         <Anchor size="sm" component="button" onClick={toggleSensors} w="fit-content">{sensors ? "Hide sensors" : "Clocks, memory and driver versions"}</Anchor>
         <Collapse expanded={sensors}>
           <DataList withDivider labelWidth={160} maw={420}>
