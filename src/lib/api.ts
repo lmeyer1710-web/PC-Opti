@@ -181,6 +181,9 @@ export interface LogEntry {
   reverted: boolean
 }
 
+/** One thing the first scan reads. `admin` is "some" (part needs administrator rights) or "unverified" (not yet tested on a real PC). */
+export interface FirstScanItem { area: string; reads: string; admin: "some" | "unverified"; collectors: string[] }
+
 export interface FanCurvePoint { tempC: number; duty: number }
 export interface FanPlanFan {
   fan: string
