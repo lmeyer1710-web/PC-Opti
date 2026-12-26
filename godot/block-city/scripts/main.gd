@@ -69,7 +69,7 @@ func _ready() -> void:
 	if capture_dir != "":
 		DirAccess.make_dir_recursive_absolute(capture_dir)
 		Engine.max_fps = 0
-		schedule = {40: "before", 40 + 36: "blast-06s", 40 + 72: "collapse-12s", 40 + 150: "collapse-25s", 40 + 300: "settled-5s"}
+		schedule = {40: "before", 40 + 36: "blast-06s", 40 + 72: "collapse-12s", 40 + 150: "collapse-25s", 40 + 300: "settled-5s", 40 + 540: "settled-9s"}
 		help.visible = false
 		panel.visible = false
 

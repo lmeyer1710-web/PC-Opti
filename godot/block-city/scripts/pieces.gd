@@ -493,8 +493,8 @@ func flush_pending() -> void:
 ## Overloaded pieces: a moment before they give, and floors that sag under the strain.
 ## A piece just over its limit holds for up to OVER_DELAY_MAX seconds; one far over goes almost at once. So a collapse
 ## spreads storey by storey as the load moves onto what is left, instead of everything letting go in one step.
-const OVER_DELAY := 0.25
-const OVER_DELAY_MAX := 2.0
+const OVER_DELAY := 0.18
+const OVER_DELAY_MAX := 1.5
 ## Floors draw a sag as they near their limit: none below SAG_FROM of their strength, SAG_MAX metres at the limit, and
 ## whatever stands on a sagging floor goes down with it. Drawing only: the bodies stay put, so it costs no physics.
 const SAG_FROM := 0.55
