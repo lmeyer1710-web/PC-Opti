@@ -70,12 +70,14 @@ pub fn evaluate_touching(file: &FactFile, now: Time) -> (Report, Vec<String>) {
         disk_health,
         boot_slower,
         battery_worn,
+        game_anticheat,
         self_tweak_suspect,
         low_virtual_memory,
         display_refresh_below_max,
         update_repeated_failure,
         disk_system_low,
         defender_game_exclusions,
+        documents_in_onedrive,
     ] {
         if let Some(x) = rule(&f) {
             findings.push(x);
@@ -454,6 +456,14 @@ fn defender_game_exclusions(f: &Facts) -> Option<Finding> {
     if n > 0 { finding("defender.game-exclusions", vec!["defender.exclusions".into()]) } else { None }
 }
 
+/// The Documents folder is inside OneDrive (Known Folder Move). Many games keep saves under Documents, and a synced
+/// folder can hold a save back while it uploads or make a second copy when two PCs disagree. This says where the
+/// folder is, never that a save is at risk, and it is unverified on a real PC. Only yes or no is read: the path has the
+/// user name in it and is not kept.
+fn documents_in_onedrive(f: &Facts) -> Option<Finding> {
+    if f.flag("sys.documents_in_onedrive") == Some(true) { finding("saves.documents-onedrive", vec!["sys.documents_in_onedrive".into()]) } else { None }
+}
+
 /// A laptop battery that now holds under 70% of the charge it was designed for. Both readings must be sane:
 /// a zero, or a full charge above the design, is a failed read and says nothing. A battery's wear is normal
 /// ageing, so this is information and never a fault.
@@ -463,6 +473,23 @@ fn battery_worn(f: &Facts) -> Option<Finding> {
         return None;
     }
     if full * 10 < design * 7 { finding("battery.worn", vec!["battery.design_capacity".into(), "battery.full_capacity".into()]) } else { None }
+}
+
+/// Some online games refuse to start unless Secure Boot is on and a TPM 2.0 is present. Only a fact that was
+/// read as "off" or "absent" counts: Secure Boot "not set" is a PC in legacy BIOS mode, which is not the same
+/// as off, and a TPM query that was denied says nothing. This is explained, never changed: a wrong BIOS
+/// change can leave a PC unable to start.
+fn game_anticheat(f: &Facts) -> Option<Finding> {
+    let mut ev = Vec::new();
+    if f.number("sys.secure_boot") == Some(0) {
+        ev.push("sys.secure_boot".to_string());
+    }
+    if f.flag("sys.tpm.present") == Some(false) {
+        ev.push("sys.tpm.present".to_string());
+    } else if f.flag("sys.tpm.present") == Some(true) && f.text("sys.tpm.version").is_some_and(|v| !v.starts_with("2.")) {
+        ev.push("sys.tpm.version".to_string());
+    }
+    if ev.is_empty() { None } else { finding("game.anticheat", ev) }
 }
 
 
