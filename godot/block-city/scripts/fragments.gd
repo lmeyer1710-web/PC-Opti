@@ -161,7 +161,8 @@ func smash(pos: Vector3, size: Vector3, mat: String, vel: Vector3, debris := 1.0
 		PhysicsServer3D.body_set_state(b, PhysicsServer3D.BODY_STATE_ANGULAR_VELOCITY, Vector3(rng.randf_range(-6, 6), rng.randf_range(-6, 6), rng.randf_range(-6, 6)))
 		var mm: MultiMesh = mms[key]
 		var shade := rng.randf_range(0.8, 1.0)
-		mm.set_instance_color(slot, Color(shade, shade, shade))
+		# Broken surfaces: cracked and spalled (the piece shader draws damage from the colour's alpha).
+		mm.set_instance_color(slot, Color(shade, shade, shade, 1.0 - rng.randf_range(0.45, 0.8)))
 		mm.set_instance_custom_data(slot, Color(at.x, at.y, at.z, 0.0))
 		var f := {"body": b, "key": key, "slot": slot, "scale": s, "stretch": stretch, "hitting": true, "mass": clampf(s * s * s * 2.0, 0.25, 4.0), "calm": 0.0, "still": false, "age": 0.0, "drawn": false}
 		live.append(f)
