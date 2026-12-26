@@ -1,6 +1,6 @@
 [package]
 name = "pcopti-ai"
-version = "0.9.6"
+version = "0.9.7"
 edition = "2024"
 # The SDK needs this. CI uses the stable toolchain, which is newer.
 rust-version = "1.94.1"

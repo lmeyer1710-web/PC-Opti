@@ -1,3 +1,4 @@
+import { CrashNoteNotice } from "@/components/CrashNoteNotice"
 import { lazy, Suspense, useEffect, useState } from "react"
 import { Anchor, AppShell, Badge, Divider, Group, NavLink, Stack, Text, Tooltip } from "@mantine/core"
 import { notifications } from "@mantine/notifications"
@@ -17,6 +18,7 @@ const Profiles = lazy(() => import("@/screens/Profiles").then((m) => ({ default:
 const RestoreLog = lazy(() => import("@/screens/RestoreLog").then((m) => ({ default: m.RestoreLog })))
 const MouseTest = lazy(() => import("@/screens/MouseTest").then((m) => ({ default: m.MouseTest })))
 const SettingsScreen = lazy(() => import("@/screens/Settings").then((m) => ({ default: m.SettingsScreen })))
+const HelpScreen = lazy(() => import("@/screens/Help").then((m) => ({ default: m.HelpScreen })))
 const Sonar = lazy(() => import("@/screens/Sonar").then((m) => ({ default: m.Sonar })))
 const FramePacing = lazy(() => import("@/screens/FramePacing").then((m) => ({ default: m.FramePacing })))
 const TempSound = lazy(() => import("@/screens/TempSound").then((m) => ({ default: m.TempSound })))
@@ -42,10 +44,11 @@ const screens: { id: ScreenId; label: string; el: React.ComponentType }[] = [
   { id: "profiles", label: "Games", el: Profiles },
   { id: "restore", label: "Restore & log", el: RestoreLog },
   { id: "settings", label: "Settings", el: SettingsScreen },
+  { id: "help", label: "Help", el: HelpScreen },
 ]
 
 // Grouped by job: check, tune, measure, then the app itself.
-const groups: ScreenId[][] = [["overview", "profiles"], ["health", "radar", "sonar", "mouse", "monitors", "pacing", "vramwatch", "tempsound", "wake", "benchmarks"], ["optimizations", "fans"], ["restore", "settings"]]
+const groups: ScreenId[][] = [["overview", "profiles"], ["health", "radar", "sonar", "mouse", "monitors", "pacing", "vramwatch", "tempsound", "wake", "benchmarks"], ["optimizations", "fans"], ["restore", "settings", "help"]]
 
 const fromHash = (): ScreenId => {
   const raw = window.location.hash.replace("#/", "").split("?")[0]
@@ -119,6 +122,7 @@ export function App() {
         </AppShell.Section>
       </AppShell.Navbar>
       <AppShell.Main>
+        <CrashNoteNotice />
         <Reveal key={screen}><ErrorBoundary what={current.label}><Suspense fallback={null}><Screen /></Suspense></ErrorBoundary></Reveal>
       </AppShell.Main>
     </AppShell>
