@@ -14,10 +14,12 @@ graphics card. They show where the time goes and whether a change helps. They ar
 
 ## What the measurements say
 
-| | Before this round | Now |
+| | Start of round 2 | End of round 3 |
 |---|---|---|
-| Blast frame (152 charges at once) | 4,086 ms | 258–267 ms |
-| Frames during the collapse | 80–100 ms | 80–100 ms (next to fix) |
+| Worst frame (152 charges at once) | 4,086 ms | 136–155 ms |
+| 95th-percentile frame during the collapse | 102 ms | 66–76 ms |
+| Frames over 50 ms | 97 | 59–69 |
+| Game time until everything is still | 17.5 s | 14–17 s |
 
 - **The blast-frame stall** was not physics. Every charge built its own shadow-casting light and its own fog volume
   with a freshly generated 48³ noise texture (about 23 ms each), and every charge scanned all 4,362 pieces. Charges
@@ -227,6 +229,18 @@ Cost: one texture read and a few instructions per pixel. Safe on mid-range cards
 | Convex chunks | Dearer collisions than boxes | Cap 1,200, dust under 0.15 m |
 | Structural check | Grows with building size | Worker thread (done), narrower region, C++ if over 5 ms |
 | SDFGI and volumetric fog | Big on mid-range cards | G turns them off; lower settings listed above |
+
+## Done so far (rounds 2 and 3)
+
+- 1.1 damage and strain: `StructureSolver.util`, `PieceWorld.damage`, cracks in the piece shader, weaker damaged pieces.
+- 1.3 delayed failure of overloaded pieces (`pending`, `OVER_DELAY`), with dust and grit as they crack.
+- 1.4 sag drawn from strain; falling floor sections joined by folding hinges (`_link_sections`).
+- 1.5 impact load from landing sections (`impact_load`).
+- 1.6 steel plastic hinges (`_yield`), wood splinters, glass that cracks before it shatters.
+- 1.7 shelter from solid pieces (`_sheltered`); charge kinds by reach, throw and best material (`charges.gd`).
+- 1.8 slow rubble clumps, contacts only on fast pieces, fast-list knock checks, cheaper chunks.
+- 3.2 landing clouds that drift, lingering haze; grouped blast flashes; live wiring that sparks while on the grid.
+- Charge panel (Tab): groups, delays, spacing.
 
 ## 5. Next steps, each one small and testable
 
