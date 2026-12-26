@@ -1307,6 +1307,9 @@ export const api = {
   async getFastStartup(): Promise<FastStartupView> { return isTauri() ? call<FastStartupView>("get_fast_startup") : { ...sampleFastStartup } },
   async getPageFile(): Promise<PageFileView> { return isTauri() ? call<PageFileView>("get_page_file") : { ...samplePageFile } },
   async getVram(): Promise<VramView> { return isTauri() ? call<VramView>("get_vram") : { ...sampleVram } },
+  /** The cleaned note Lathe left if it crashed last time, or null. Desktop only; nothing is sent anywhere. */
+  async crashNotePending(): Promise<string | null> { return isTauri() ? call<string | null>("crash_note_pending") : null },
+  async crashNoteDismiss(): Promise<void> { if (isTauri()) await call<void>("crash_note_dismiss") },
   async getRestoreCheck(): Promise<RestoreCheckView> { return isTauri() ? call<RestoreCheckView>("get_restore_check") : { ...sampleRestoreCheck } },
   async getSelfCost(): Promise<SelfCost> {
     if (isTauri()) return call<SelfCost>("get_self_cost")

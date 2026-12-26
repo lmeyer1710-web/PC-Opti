@@ -2,6 +2,7 @@
 // change journal and revert; tested everywhere) and pcopti-win (the real registry, PowerShell
 // queries, restore points and health checks). This file only exposes them to the UI.
 
+mod crash_note;
 mod alerts;
 mod drivelat;
 mod bench;
@@ -1030,6 +1031,7 @@ async fn radar_sensitivity(level: u8) -> Result<(), String> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    crash_note::install();
     tauri::Builder::default()
         .setup(|app| {
             // The updater reads its saved state first, before anything else writes to the data folder.
@@ -1117,6 +1119,8 @@ pub fn run() {
             get_power_plan,
             get_page_file,
             get_vram,
+            crash_note::crash_note_pending,
+            crash_note::crash_note_dismiss,
             get_upgrade_backups,
             apply_upgrade,
             get_running_tools,
