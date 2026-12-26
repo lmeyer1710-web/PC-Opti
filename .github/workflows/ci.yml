@@ -8,7 +8,7 @@ on:
     # Docs, packaging, screenshots and the licence need no CI, EXCEPT the two docs that tests read (docs/events.md and
     # docs/fact-format.md: a change to them must run the tests). Later patterns win, so the last two put them back.
     # scripts/check-ci-ignored.mjs fails when anything built or tested reads another skipped file.
-    paths: &docs ['**', '!**.md', '!docs/**', '!packaging/**', '!screenshots/**', '!LICENSE', 'docs/events.md', 'docs/fact-format.md']
+    paths: &docs ['**', '!**.md', '!docs/**', '!packaging/**', '!screenshots/**', '!LICENSE', 'docs/events.md', 'docs/fact-format.md', 'docs/guide/**']
   pull_request:
     paths: *docs
 
