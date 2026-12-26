@@ -1097,7 +1097,7 @@ export const api = {
     const g = upgradeState.find((x) => x.gameId === gameId)
     const f = g?.files.find((x) => x.file === file)
     if (!g || !f?.offer) return
-    backupState = [{ id: `b${Date.now()}`, gameName: g.name, file, time: new Date().toISOString(), backedUpVersion: f.version, canRestore: true, note: null }, ...backupState]
+    backupState = [{ id: `b${Date.now()}`, gameId: g.gameId, reverted: false, state: "inPlace", gameName: g.name, file, time: new Date().toISOString(), backedUpVersion: f.version, canRestore: true, note: null }, ...backupState.filter((b) => !(b.gameId === g.gameId && b.file === file))]
     f.version = f.offer.newVersion
     f.sha256 = f.offer.newSha256
     f.offer = null
@@ -1150,6 +1150,12 @@ export const api = {
     return sampleCrashes.map((c) => ({ ...c }))
   },
 
+  // Windows Settings pages Lathe can open (open-only). The UI sends an id; the address lives in the app.
+  async getSettingsShortcuts(): Promise<SettingsShortcut[]> { return isTauri() ? call<SettingsShortcut[]>("get_settings_shortcuts") : sampleShortcuts.map((s) => ({ ...s })) },
+  async openSettingsPage(id: string): Promise<void> {
+    if (isTauri()) { await call("open_settings_page", { id }); return }
+    throw new Error("Windows Settings opens only in the desktop app.")
+  },
   /** Whether Microsoft still supports this PC's version of Windows, from the last scan. `null` in the browser or when there is nothing to say. */
   async getWindowsSupport(): Promise<SupportCard | null> {
     if (isTauri()) return call<SupportCard | null>("scan_windows_support")

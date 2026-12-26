@@ -6,6 +6,7 @@ import { GameDriveSection } from "@/components/GameDriveSection"
 import { GameSavesSection } from "@/components/GameSavesSection"
 import { GameToolsSection } from "@/components/GameToolsSection"
 import { GameUpgradeSection } from "@/components/GameUpgradeSection"
+import { SettingsShortcuts } from "@/components/SettingsShortcuts"
 import { ConflictNotice } from "@/components/ConflictNotice"
 import { PageHeader } from "@/components/PageHeader"
 import { UpgradePreview } from "@/components/UpgradePreview"
@@ -171,7 +172,12 @@ export function Profiles() {
               </Stack>
               <Stack gap="sm">
                 <Title order={3}>Upgrades</Title>
-                <GameUpgradeSection upgrade={gameUpgrade} backups={gameBackups} onPreview={setPreviewing} onRestore={restoreUpgrade} sample={!isTauri()} />
+                <GameUpgradeSection upgrade={gameUpgrade} backups={gameBackups} onPreview={setPreviewing} onRestore={restoreUpgrade} onReapply={() => gameUpgrade && setPreviewing(gameUpgrade)} sample={!isTauri()} />
+              </Stack>
+              <Stack gap="sm">
+                <Title order={3}>Windows settings</Title>
+                <Text size="sm" c="dimmed">Pages in Windows Settings that matter for games. Lathe opens them and changes nothing.</Text>
+                <SettingsShortcuts />
               </Stack>
               <Stack gap="sm">
                 <Title order={3}>Drive</Title>
