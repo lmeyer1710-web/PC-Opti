@@ -1,0 +1,289 @@
+class_name World
+extends Node3D
+## Light, air, sky and everything round the block that doesn't get knocked down: the street, pavements, grass, trees and
+## the city fading into the haze. Matches the web version (src/stress/demo.ts): late afternoon through haze, a low warm
+## sun behind the buildings from where you start, warm fill from the sky, and thick golden air.
+
+const HAZE := Color8(0xc9, 0xad, 0x86)
+## Points at the sun (x east, y up, z south), as the web version's sunDir.
+const SUN_DIR := Vector3(-0.35, 0.36, -0.86)
+
+var env: Environment
+var sun: DirectionalLight3D
+var surfaces := {}       # name -> {albedo, normal, rough, metres}
+var piece_shader: Shader
+var glass_shader: Shader
+var mats := {}           # material name -> ShaderMaterial for pieces and scenery
+
+
+func _ready() -> void:
+	load_surfaces()
+	make_light_and_air()
+	make_ground()
+	make_scenery()
+
+
+# ------------------------------------------------------------------ surfaces
+func load_surfaces() -> void:
+	piece_shader = load("res://shaders/piece.gdshader")
+	glass_shader = load("res://shaders/glass.gdshader")
+	var metres: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://textures/surfaces.json"))
+	for name in metres.keys():
+		surfaces[name] = {
+			"albedo": load("res://textures/%s_albedo.png" % name),
+			"normal": load("res://textures/%s_normal.png" % name),
+			"rough": load("res://textures/%s_rough.png" % name),
+			"metres": float(metres[name]),
+		}
+	# Pieces of buildings and scenery boxes, one material each (the web version's PIECE_MATS and decor).
+	for name in ["brick", "concrete", "stone", "wood", "pavers", "grass", "bark", "asphalt"]:
+		mats[name] = surface_material(name)
+	mats.steel = surface_material("steel", {"metallic": 0.3})
+	mats.leaves = surface_material("leaves", {"tint": Color8(0xd8, 0xdc, 0xc0)})
+	mats.facade = surface_material("facade", {"normal_strength": 0.6})
+	var g := ShaderMaterial.new()
+	g.shader = glass_shader
+	apply_surface(g, "glass")
+	g.set_shader_parameter("tint", Color8(0x9d, 0xb8, 0xc4))
+	g.set_shader_parameter("metallic", 0.3)
+	g.set_shader_parameter("rough_scale", 0.6)
+	mats.glass = g
+
+
+func apply_surface(m: ShaderMaterial, name: String) -> void:
+	var s: Dictionary = surfaces[name]
+	m.set_shader_parameter("albedo_tex", s.albedo)
+	m.set_shader_parameter("normal_tex", s.normal)
+	m.set_shader_parameter("rough_tex", s.rough)
+	m.set_shader_parameter("metres", s.metres)
+
+
+func surface_material(name: String, extra := {}) -> ShaderMaterial:
+	var m := ShaderMaterial.new()
+	m.shader = piece_shader
+	apply_surface(m, name)
+	for k in extra.keys():
+		m.set_shader_parameter(k, extra[k])
+	return m
+
+
+# ------------------------------------------------------------------ light and air
+func make_light_and_air() -> void:
+	var dir := SUN_DIR.normalized()
+	sun = DirectionalLight3D.new()
+	sun.light_color = Color8(0xff, 0xcf, 0x96)
+	# The web version's 4.1 (three.js, physical units) is about 1.3 here: Godot folds the 1/pi of a matte surface into it.
+	sun.light_energy = 1.45
+	sun.shadow_enabled = true
+	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
+	sun.directional_shadow_max_distance = 220
+	sun.directional_shadow_split_1 = 0.06
+	sun.directional_shadow_split_2 = 0.18
+	sun.directional_shadow_split_3 = 0.45
+	sun.directional_shadow_blend_splits = true
+	sun.shadow_bias = 0.03
+	sun.shadow_normal_bias = 1.2
+	sun.shadow_blur = 1.0
+	sun.light_angular_distance = 0.5    # soft shadow edges that widen with distance, as from the real sun
+	sun.light_volumetric_fog_energy = 1.4
+	add_child(sun)
+	sun.look_at_from_position(dir, Vector3.ZERO, Vector3.UP)
+
+	var sky_mat := ShaderMaterial.new()
+	sky_mat.shader = load("res://shaders/sky.gdshader")
+	sky_mat.set_shader_parameter("haze", HAZE)
+	sky_mat.set_shader_parameter("top", Color8(0x7f, 0x93, 0xa6))
+	sky_mat.set_shader_parameter("glow", Color8(0xff, 0xe2, 0xb0))
+	var sky := Sky.new()
+	sky.sky_material = sky_mat
+	sky.radiance_size = Sky.RADIANCE_SIZE_256
+
+	env = Environment.new()
+	env.background_mode = Environment.BG_SKY
+	env.sky = sky
+	# Warm fill from the sky and brown bounce from the ground, as the web version's hemisphere light.
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	env.ambient_light_color = Color8(0xb4, 0x96, 0x72)
+	env.ambient_light_energy = 0.42
+	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
+	env.tonemap_mode = Environment.TONE_MAPPER_ACES
+	env.tonemap_exposure = 1.05
+	env.tonemap_white = 6.0
+	# Shading in corners and under things (the web version's GTAO), and light bouncing off nearby walls.
+	env.ssao_enabled = true
+	env.ssao_radius = 1.4
+	env.ssao_intensity = 2.0
+	env.ssao_power = 1.6
+	env.ssao_detail = 0.6
+	env.ssil_enabled = true
+	env.ssil_radius = 3.0
+	env.ssil_intensity = 0.8
+	# Reflections in the wet street and the glass.
+	env.ssr_enabled = true
+	env.ssr_max_steps = 96
+	env.ssr_fade_in = 0.15
+	env.ssr_fade_out = 2.0
+	env.ssr_depth_tolerance = 0.25
+	# Glow round bright light (the web version's bloom).
+	env.glow_enabled = true
+	env.glow_intensity = 0.55
+	env.glow_strength = 1.0
+	env.glow_bloom = 0.05
+	env.glow_hdr_threshold = 1.0
+	env.glow_blend_mode = Environment.GLOW_BLEND_MODE_SOFTLIGHT
+	# The haze: thickest down in the street, thinning with height, swallowing the far side of the city.
+	env.fog_enabled = true
+	env.fog_mode = Environment.FOG_MODE_EXPONENTIAL
+	env.fog_light_color = HAZE
+	env.fog_light_energy = 1.0
+	env.fog_sun_scatter = 0.35
+	env.fog_density = 0.0062
+	env.fog_aerial_perspective = 0.25
+	env.fog_sky_affect = 0.0
+	env.fog_height = 6.0
+	env.fog_height_density = 0.012
+	var we := WorldEnvironment.new()
+	we.environment = env
+	add_child(we)
+
+
+## The settings that go beyond the web version: light that bounces round the whole block (SDFGI) and real volumes of
+## lit haze, so the sun throws shafts through gaps and the dust of a collapse glows. Off matches the web version.
+func set_beyond(on: bool) -> void:
+	env.sdfgi_enabled = on
+	if on:
+		env.sdfgi_use_occlusion = true
+		env.sdfgi_cascades = 4
+		env.sdfgi_min_cell_size = 0.2
+		env.sdfgi_energy = 0.9
+		env.sdfgi_bounce_feedback = 0.4
+		env.ambient_light_energy = 0.18
+		env.ssil_intensity = 0.5
+	else:
+		env.ambient_light_energy = 0.42
+		env.ssil_intensity = 0.8
+	env.volumetric_fog_enabled = on
+	env.volumetric_fog_density = 0.006
+	env.volumetric_fog_albedo = HAZE.lightened(0.2)
+	env.volumetric_fog_anisotropy = 0.65
+	env.volumetric_fog_length = 120
+	env.volumetric_fog_detail_spread = 1.8
+	env.volumetric_fog_gi_inject = 0.6
+	env.volumetric_fog_sky_affect = 0.0
+	env.volumetric_fog_temporal_reprojection_enabled = true
+	env.volumetric_fog_temporal_reprojection_amount = 0.88
+	if on:
+		env.fog_density = 0.0042
+
+
+# ------------------------------------------------------------------ the ground and what stands round the block
+func make_ground() -> void:
+	var plane := PlaneMesh.new()
+	plane.size = Vector2(900, 900)
+	plane.subdivide_width = 4
+	plane.subdivide_depth = 4
+	var g := MeshInstance3D.new()
+	g.mesh = plane
+	var gm := ShaderMaterial.new()
+	gm.shader = load("res://shaders/ground.gdshader")
+	var s: Dictionary = surfaces.asphalt
+	gm.set_shader_parameter("albedo_tex", s.albedo)
+	gm.set_shader_parameter("normal_tex", s.normal)
+	gm.set_shader_parameter("rough_tex", s.rough)
+	gm.set_shader_parameter("metres", s.metres)
+	var noise := FastNoiseLite.new()
+	noise.noise_type = FastNoiseLite.TYPE_VALUE_CUBIC
+	noise.frequency = 1.0 / 16.0
+	noise.fractal_octaves = 1
+	var nt := NoiseTexture2D.new()
+	nt.width = 256
+	nt.height = 256
+	nt.seamless = true
+	nt.noise = noise
+	nt.normalize = true
+	gm.set_shader_parameter("puddle_noise", nt)
+	g.material_override = gm
+	add_child(g)
+	var body := StaticBody3D.new()
+	var cs := CollisionShape3D.new()
+	cs.shape = WorldBoundaryShape3D.new()
+	body.add_child(cs)
+	add_child(body)
+
+
+var _ps := 4242
+func pr() -> float:
+	_ps = (_ps * 1664525 + 1013904223) & 0xFFFFFFFF
+	return _ps / 4294967296.0
+
+
+func make_scenery() -> void:
+	var decor := {}
+	var put := func(s: String, x: float, y: float, z: float, sx: float, sy: float, sz: float, rot := 0.0):
+		if not decor.has(s):
+			decor[s] = []
+		decor[s].append([Vector3(x, y, z), Vector3(sx, sy, sz), rot])
+	var S: Dictionary = Buildings.SITES
+	# Pavement round every big building and across the square; white lines on the roads between.
+	for e in [[S.hotel, 14.4, 10.0], [S.glass, 10.8, 10.8], [S.garage, 16.0, 12.0], [S.warehouse, 15.0, 9.0]]:
+		put.call("pavers", e[0].x, 0.01, e[0].y, e[1] + 6, 0.02, e[2] + 6)
+	put.call("pavers", 2, 0.01, 6, 26, 0.02, 22)
+	put.call("pavers", S.church.x, 0.01, S.church.y - 2.25, 16.5, 0.02, 28.5)
+	for k in range(-6, 7):
+		put.call("concrete", k * 7, 0.012, -5.5, 3, 0.01, 0.18)
+		put.call("concrete", 14.5, 0.012, k * 7, 0.18, 0.01, 3)
+	# Grass verges outside the block, trees along them.
+	for v in [[-46, 0, 14, 90], [48, 0, 14, 90], [-23.5, 40, 33, 12], [25.5, 40, 29, 12], [0, -46, 80, 12]]:
+		put.call("grass", v[0], 0.015, v[1], v[2], 0.03, v[3])
+	for n in 46:
+		var side := n % 4
+		var t := (pr() - 0.5) * 80
+		var x := 0.0
+		var z := 0.0
+		if side == 0:
+			x = -44 + pr() * 6; z = t
+		elif side == 1:
+			x = 45 + pr() * 6; z = t
+		elif side == 2:
+			x = t; z = 38 + pr() * 6
+		else:
+			x = t; z = -44 - pr() * 6
+		var h := 3.5 + pr() * 3
+		if absf(x - S.church.x - 2) < 10 and z > 20:
+			continue
+		put.call("bark", x, h / 2, z, 0.45, h, 0.45)
+		for l in [[h - 0.3, 3.6], [h + 0.9, 2.8], [h + 2, 1.8]]:
+			var lx := x + (pr() - 0.5) * 0.6
+			var lz := z + (pr() - 0.5) * 0.6
+			var lw: float = l[1]
+			var w2 := lw * (0.8 + pr() * 0.4)
+			put.call("leaves", lx, l[0], lz, lw, 1.5, w2, pr() * 3)
+	# The city beyond, fading into the haze.
+	for n in 150:
+		var a := pr() * TAU
+		var d := 95 + pr() * 170
+		var h := 12 + pr() * pr() * 70
+		var w := 10 + pr() * 16
+		var sz := 8 + pr() * 14
+		var rot := roundf(pr() * 3) * (PI / 2) + (pr() - 0.5) * 0.3
+		put.call("facade", cos(a) * d, h / 2, sin(a) * d, w, h, sz, rot)
+	var cube := BoxMesh.new()
+	for s in decor.keys():
+		var list: Array = decor[s]
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.use_colors = true
+		mm.use_custom_data = true
+		mm.mesh = cube
+		mm.instance_count = list.size()
+		for i in list.size():
+			var e: Array = list[i]
+			var b := Basis(Vector3.UP, e[2]).scaled(e[1])
+			mm.set_instance_transform(i, Transform3D(b, e[0]))
+			mm.set_instance_color(i, Color.WHITE)
+			mm.set_instance_custom_data(i, Color(e[0].x, e[0].y, e[0].z, 0.0))
+		var mi := MultiMeshInstance3D.new()
+		mi.multimesh = mm
+		mi.material_override = mats[s]
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if s in ["bark", "leaves"] else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(mi)

@@ -1,0 +1,300 @@
+class_name Fx
+extends Node3D
+## What a demolition throws about, all drawn and moved on the graphics card: dust that billows out and hangs in the
+## haze lit by the sun, chips of brick and concrete that bounce on the ground, glass that bursts into glittering
+## shards, and the flash of each charge. With the settings beyond the web version on, each blast also leaves a real
+## volume of dust in the volumetric fog, so it glows where the sun shines through it and darkens what is behind.
+
+var world: World
+var dust: GPUParticles3D
+var chips: GPUParticles3D
+var shards: GPUParticles3D
+var fire: GPUParticles3D
+var flashes: Array = []        # [OmniLight3D, age]
+var clouds: Array = []         # [FogVolume, FogMaterial, age, grow]
+var volumes := false
+var rng := RandomNumberGenerator.new()
+
+const DUST_COLORS := {
+	"brick": Color(0.72, 0.55, 0.45), "concrete": Color(0.78, 0.75, 0.7), "stone": Color(0.82, 0.77, 0.68),
+	"wood": Color(0.6, 0.5, 0.4), "steel": Color(0.5, 0.5, 0.5), "glass": Color(0.85, 0.88, 0.9),
+}
+
+
+func setup(w: World) -> void:
+	world = w
+	rng.seed = 7
+	dust = _system(1600, 12.0, _dust_process(), _dust_mesh())
+	chips = _system(4000, 7.0, _chip_process(), _chip_mesh())
+	shards = _system(3000, 6.0, _shard_process(), _shard_mesh())
+	fire = _system(400, 0.9, _fire_process(), _fire_mesh())
+	var col := GPUParticlesCollisionBox3D.new()
+	col.size = Vector3(600, 10, 600)
+	col.position = Vector3(0, -5, 0)
+	add_child(col)
+
+
+func _system(amount: int, life: float, pm: ParticleProcessMaterial, mesh: Mesh) -> GPUParticles3D:
+	var p := GPUParticles3D.new()
+	p.amount = amount
+	p.lifetime = life
+	p.emitting = true
+	p.explosiveness = 0.0
+	p.amount_ratio = 1.0
+	p.process_material = pm
+	p.draw_pass_1 = mesh
+	p.visibility_aabb = AABB(Vector3(-200, -10, -200), Vector3(400, 120, 400))
+	p.fixed_fps = 0
+	p.interpolate = true
+	p.local_coords = false
+	# Emit nothing by itself: every particle comes from emit_particle() at the place something broke.
+	pm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_POINT
+	p.amount_ratio = 0.0
+	add_child(p)
+	return p
+
+
+func _curve(points: Array) -> CurveTexture:
+	var c := Curve.new()
+	for pt in points:
+		c.add_point(pt)
+	var t := CurveTexture.new()
+	t.curve = c
+	return t
+
+
+func _dust_process() -> ParticleProcessMaterial:
+	var pm := ParticleProcessMaterial.new()
+	pm.gravity = Vector3(0, 0.18, 0)
+	pm.damping_min = 1.6
+	pm.damping_max = 2.6
+	pm.scale_min = 0.8
+	pm.scale_max = 1.4
+	pm.scale_curve = _curve([Vector2(0, 0.25), Vector2(0.25, 0.8), Vector2(1, 1.9)])
+	var g := Gradient.new()
+	g.set_color(0, Color(1, 1, 1, 0.0))
+	g.add_point(0.04, Color(1, 1, 1, 0.75))
+	g.add_point(0.45, Color(1, 1, 1, 0.45))
+	g.set_color(g.get_point_count() - 1, Color(1, 1, 1, 0.0))
+	var gt := GradientTexture1D.new()
+	gt.gradient = g
+	pm.color_ramp = gt
+	pm.angle_min = 0
+	pm.angle_max = 360
+	pm.angular_velocity_min = -12
+	pm.angular_velocity_max = 12
+	pm.turbulence_enabled = true
+	pm.turbulence_noise_strength = 0.6
+	pm.turbulence_noise_scale = 6.0
+	pm.turbulence_influence_min = 0.05
+	pm.turbulence_influence_max = 0.15
+	return pm
+
+
+func _dust_mesh() -> Mesh:
+	var q := QuadMesh.new()
+	q.size = Vector2(3.2, 3.2)
+	var m := ShaderMaterial.new()
+	m.shader = load("res://shaders/dust.gdshader")
+	q.material = m
+	return q
+
+
+func _chip_process() -> ParticleProcessMaterial:
+	var pm := ParticleProcessMaterial.new()
+	pm.gravity = Vector3(0, -9.8, 0)
+	pm.scale_min = 0.4
+	pm.scale_max = 1.6
+	pm.angular_velocity_min = -540
+	pm.angular_velocity_max = 540
+	pm.particle_flag_rotate_y = true
+	pm.collision_mode = ParticleProcessMaterial.COLLISION_RIGID
+	pm.collision_friction = 0.7
+	pm.collision_bounce = 0.25
+	pm.collision_use_scale = true
+	return pm
+
+
+func _chip_mesh() -> Mesh:
+	var b := BoxMesh.new()
+	b.size = Vector3(0.16, 0.1, 0.13)
+	var m := StandardMaterial3D.new()
+	m.vertex_color_use_as_albedo = true
+	m.roughness = 0.92
+	b.material = m
+	return b
+
+
+func _shard_process() -> ParticleProcessMaterial:
+	var pm := _chip_process()
+	pm.scale_min = 0.5
+	pm.scale_max = 1.8
+	pm.collision_bounce = 0.35
+	pm.angular_velocity_min = -900
+	pm.angular_velocity_max = 900
+	return pm
+
+
+func _shard_mesh() -> Mesh:
+	var b := BoxMesh.new()
+	b.size = Vector3(0.14, 0.11, 0.012)
+	var m := StandardMaterial3D.new()
+	m.albedo_color = Color(0.62, 0.72, 0.76, 0.55)
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.metallic = 0.5
+	m.roughness = 0.03
+	m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	b.material = m
+	return b
+
+
+func _fire_process() -> ParticleProcessMaterial:
+	var pm := ParticleProcessMaterial.new()
+	pm.gravity = Vector3(0, 3.0, 0)
+	pm.damping_min = 3.0
+	pm.damping_max = 5.0
+	pm.scale_curve = _curve([Vector2(0, 0.4), Vector2(0.3, 1.0), Vector2(1, 1.4)])
+	var g := Gradient.new()
+	g.set_color(0, Color(1, 0.95, 0.8, 1))
+	g.add_point(0.25, Color(1, 0.55, 0.2, 0.9))
+	g.set_color(g.get_point_count() - 1, Color(0.2, 0.15, 0.1, 0.0))
+	var gt := GradientTexture1D.new()
+	gt.gradient = g
+	pm.color_ramp = gt
+	return pm
+
+
+func _fire_mesh() -> Mesh:
+	var q := QuadMesh.new()
+	q.size = Vector2(2.6, 2.6)
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	m.vertex_color_use_as_albedo = true
+	m.albedo_texture = _soft_dot()
+	m.albedo_color = Color(4, 3, 2)
+	q.material = m
+	return q
+
+
+func _soft_dot() -> GradientTexture2D:
+	var g := Gradient.new()
+	g.set_color(0, Color(1, 1, 1, 1))
+	g.set_color(1, Color(1, 1, 1, 0))
+	var t := GradientTexture2D.new()
+	t.gradient = g
+	t.fill = GradientTexture2D.FILL_RADIAL
+	t.fill_from = Vector2(0.5, 0.5)
+	t.fill_to = Vector2(1.0, 0.5)
+	t.width = 64
+	t.height = 64
+	return t
+
+
+func _emit(p: GPUParticles3D, at: Vector3, vel: Vector3, color: Color) -> void:
+	var b := Basis(Vector3(rng.randf(), rng.randf(), rng.randf()).normalized(), rng.randf() * TAU)
+	p.emit_particle(Transform3D(b, at), vel, color, Color(), GPUParticles3D.EMIT_FLAG_POSITION | GPUParticles3D.EMIT_FLAG_ROTATION_SCALE | GPUParticles3D.EMIT_FLAG_VELOCITY | GPUParticles3D.EMIT_FLAG_COLOR)
+
+
+func _jitter(size: Vector3) -> Vector3:
+	return Vector3(rng.randf_range(-0.5, 0.5) * size.x, rng.randf_range(-0.5, 0.5) * size.y, rng.randf_range(-0.5, 0.5) * size.z)
+
+
+## A piece blown to bits or shattered.
+func burst(pos: Vector3, size: Vector3, mat: String, vel: Vector3) -> void:
+	var volume := size.x * size.y * size.z
+	if mat == "glass":
+		var n := clampi(int(size.x * size.y * size.z * 0 + (size.x + size.z) * size.y * 14), 6, 60)
+		for k in n:
+			var v := vel + Vector3(rng.randf_range(-2, 2), rng.randf_range(-0.5, 3), rng.randf_range(-2, 2))
+			_emit(shards, pos + _jitter(size), v, Color.WHITE)
+		return
+	var base: Color = DUST_COLORS.get(mat, Color(0.7, 0.68, 0.64))
+	var n := clampi(int(volume * 60), 4, 40)
+	for k in n:
+		var v := vel * rng.randf_range(0.3, 1.0) + Vector3(rng.randf_range(-3, 3), rng.randf_range(0, 5), rng.randf_range(-3, 3))
+		var shade := rng.randf_range(0.75, 1.05)
+		_emit(chips, pos + _jitter(size), v, Color(base.r * shade * 0.9, base.g * shade * 0.85, base.b * shade * 0.8))
+	var d := clampi(int(volume * 8), 2, 10)
+	for k in d:
+		var v := vel * 0.25 + Vector3(rng.randf_range(-2, 2), rng.randf_range(0.3, 2.5), rng.randf_range(-2, 2))
+		_emit(dust, pos + _jitter(size), v, base)
+
+
+## Dust kicked up where falling rubble lands.
+func impact(pos: Vector3, mat: String, strength: float) -> void:
+	var base: Color = DUST_COLORS.get(mat, Color(0.7, 0.68, 0.64))
+	for k in clampi(int(strength * 2), 1, 6):
+		var a := rng.randf() * TAU
+		_emit(dust, pos + Vector3(0, 0.3, 0), Vector3(cos(a), 0.25, sin(a)) * rng.randf_range(1.5, 4.0) * minf(strength, 3.0), base)
+
+
+## A charge going off: a flash that lights the street, a fireball, a ring of dust rolling out along the ground.
+func charge(at: Vector3) -> void:
+	var l := OmniLight3D.new()
+	l.light_color = Color(1.0, 0.7, 0.4)
+	l.light_energy = 30.0
+	l.omni_range = 24.0
+	l.omni_attenuation = 1.4
+	l.shadow_enabled = true
+	l.light_volumetric_fog_energy = 4.0
+	l.position = at
+	add_child(l)
+	flashes.append([l, 0.0])
+	for k in 14:
+		var v := Vector3(rng.randf_range(-1, 1), rng.randf_range(0.2, 1.2), rng.randf_range(-1, 1)).normalized() * rng.randf_range(2, 7)
+		_emit(fire, at, v, Color.WHITE)
+	for k in 26:
+		var a := float(k) / 26.0 * TAU + rng.randf() * 0.2
+		_emit(dust, at + Vector3(0, 0.4, 0), Vector3(cos(a), rng.randf_range(0.1, 0.6), sin(a)) * rng.randf_range(5, 11), Color(0.78, 0.72, 0.64))
+	for k in 10:
+		_emit(dust, at + Vector3(0, 1, 0), Vector3(rng.randf_range(-2, 2), rng.randf_range(3, 8), rng.randf_range(-2, 2)), Color(0.75, 0.7, 0.62))
+	if volumes:
+		_cloud(at)
+
+
+func _cloud(at: Vector3) -> void:
+	var fv := FogVolume.new()
+	fv.shape = RenderingServer.FOG_VOLUME_SHAPE_ELLIPSOID
+	fv.size = Vector3.ONE
+	fv.position = at + Vector3(0, 1.0, 0)
+	var fm := FogMaterial.new()
+	fm.density = 0.0
+	fm.albedo = Color(0.82, 0.76, 0.66)
+	fm.height_falloff = 0.08
+	fm.edge_fade = 0.7
+	var noise := FastNoiseLite.new()
+	noise.frequency = 0.08
+	noise.fractal_octaves = 4
+	noise.seed = rng.randi()
+	var n3 := NoiseTexture3D.new()
+	n3.width = 48
+	n3.height = 48
+	n3.depth = 48
+	n3.seamless = true
+	n3.noise = noise
+	fm.density_texture = n3
+	fv.material = fm
+	add_child(fv)
+	clouds.append([fv, fm, 0.0, rng.randf_range(10.0, 14.0), at])
+
+
+func _process(dt: float) -> void:
+	for f in flashes.duplicate():
+		f[1] += dt
+		var l: OmniLight3D = f[0]
+		l.light_energy = 30.0 * exp(-f[1] * 9.0)
+		if f[1] > 0.8:
+			l.queue_free()
+			flashes.erase(f)
+	for c in clouds:
+		c[2] += dt
+		var t: float = c[2]
+		var s := lerpf(2.0, c[3], 1.0 - exp(-t * 0.7))
+		var fv: FogVolume = c[0]
+		fv.size = Vector3(s * 1.4, s * 0.75, s * 1.4)
+		fv.position = c[4] + Vector3(0, s * 0.3 + t * 0.15, 0)
+		var fm: FogMaterial = c[1]
+		fm.density = 0.7 * clampf(t * 4.0, 0.0, 1.0) * exp(-maxf(t - 6.0, 0.0) * 0.12)

@@ -1,0 +1,31 @@
+# Block City (Godot 4)
+
+Lathe's demolition stress test, rebuilt in Godot 4.5: a city block late on a hazy afternoon where every building is made
+of pieces that Jolt physics can knock down. It replaces the web version in `src/stress` (three.js and cannon-es).
+
+- **Same block:** the buildings are ported piece for piece from the web version (`scripts/buildings.gd`,
+  `scripts/structure.gd`), and the painted textures come from the web version's own painting code
+  (`tools/paint_textures.ts`), so both draw the same bricks, concrete and road.
+- **Physics:** Jolt, Godot's built-in physics engine, set explicitly in `project.godot`. Jolt splits every step over the
+  CPU's cores by itself, so a big collapse uses the whole processor without a thread setting.
+- **Graphics:** Godot's Forward+ renderer: physically based materials with normal and roughness maps, soft sun
+  shadows, screen-space reflections in the wet street and the glass, ambient occlusion, ACES tone mapping and the web
+  version's colour grade. On top of that (G toggles it): light that bounces round the block (SDFGI) and volumetric
+  haze and dust lit by the sun.
+
+## Running it
+
+Open the folder in Godot 4.5.1 and press F5, or `godot --path godot/block-city`.
+
+Right mouse + WASD flies (Q/E down and up, Shift faster), a left click puts a charge where you click (up to 8), B sets
+them off, R builds the block again, G switches the extra graphics on and off.
+
+## Screenshots without a graphics card
+
+`godot --path godot/block-city --rendering-driver vulkan --fixed-fps 60 -- --capture <folder> [--shot hotel|street|orbit] [--classic]`
+plays the scripted hotel demolition and saves frames before, during and after. With no GPU it runs on Mesa's software
+Vulkan driver (lavapipe) under a virtual display, at a few seconds a frame.
+
+## Textures
+
+`node --experimental-strip-types godot/block-city/tools/paint_textures.ts` paints them again into `textures/`.

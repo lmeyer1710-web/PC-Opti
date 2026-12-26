@@ -1,0 +1,145 @@
+class_name Structure
+extends RefCounted
+## The things to knock down: buildings made of pieces (blocks, posts, boards, beams) that touch each other.
+## Ported from src/stress/structure.ts of the web version: the same materials, the same piece layout, the same joints.
+
+## What each material weighs and how it behaves. span: how far (m) it can reach out sideways from something holding it up.
+## density in tonnes per cubic metre. reach: how far a blast carries through it. safe_impact: a knock (m/s) it takes unhurt.
+const MATERIALS := {
+	"wood": {"span": 5.5, "density": 0.6, "reach": 1.0, "safe_impact": 3.0},
+	"stone": {"span": 1.5, "density": 2.4, "reach": 1.0, "safe_impact": 3.0},
+	"brick": {"span": 1.5, "density": 1.9, "reach": 1.15, "safe_impact": 2.2},
+	"concrete": {"span": 3.2, "density": 2.4, "reach": 0.9, "safe_impact": 3.5},
+	"glass": {"span": 0.0, "density": 2.5, "reach": 2.6, "safe_impact": 1.2},
+	"steel": {"span": 6.0, "density": 4.5, "reach": 0.8, "safe_impact": 8.0},
+}
+
+## Weight per cubic metre of a piece that no builder gave a material (the old timber-and-stone buildings), by kind.
+const DENSITY := {"post": 0.7, "board": 0.55, "beam": 0.7, "block": 2.4}
+
+
+class Piece:
+	var id: int
+	var kind: String
+	var mat: String
+	var pos: Vector3        ## centre, before anything moves
+	var size: Vector3
+	var anchored := false   ## standing on the ground (or bolted into it)
+	var bolted := false     ## bolted into the ground: never moves, whatever happens to what stands on it (the web version's anchored)
+	var bearing := false    ## carries the floors above it
+	var paint := -1         ## a painted colour (0xRRGGBB) in place of the material's own, or -1
+	var mass := 0.0         ## size times density
+	var part := ""          ## the part of the building it belongs to (a bell tower against a church), or ""
+	var neighbours: PackedInt32Array = PackedInt32Array()  ## indices of pieces it touches face to face
+
+
+var name: String
+var label: String
+var pieces: Array[Piece] = []
+
+
+class Builder:
+	var origin: Vector3
+	var id_base: int
+	var detail := 1
+	var mat := ""           ## "" keeps the old defaults: stone for blocks, wood for everything else
+	var bearing := false
+	var part := ""          ## the part new pieces belong to, while set
+	var pieces: Array[Piece] = []
+
+	func _init(at: Vector2, base: int, d := 1) -> void:
+		origin = Vector3(at.x, 0, at.y)
+		id_base = base
+		detail = d
+
+	## A box with its lowest corner at (x, y, z) relative to the building's origin. density < 0 takes the material's own;
+	## bolted fixes it to the ground for good.
+	func box(kind: String, x: float, y: float, z: float, sx: float, sy: float, sz: float, density := -1.0, bolted := false) -> Piece:
+		var p := Piece.new()
+		p.id = id_base + pieces.size()
+		p.kind = kind
+		p.mat = mat if mat != "" else ("stone" if kind == "block" else "wood")
+		var dens: float = density
+		if dens < 0:
+			dens = MATERIALS[mat]["density"] if mat != "" else DENSITY[kind]
+		p.mass = sx * sy * sz * dens
+		p.size = Vector3(sx, sy, sz)
+		p.pos = origin + Vector3(x + sx / 2, y + sy / 2, z + sz / 2)
+		p.bolted = bolted
+		p.anchored = y < 0.001 or bolted
+		p.bearing = bearing
+		p.part = part
+		pieces.append(p)
+		return p
+
+	## A run of boards along x or z, cut into detail parts along its length.
+	func run(kind: String, x: float, y: float, z: float, length: float, sy: float, sz: float, along_x: bool) -> void:
+		var parts := detail
+		var l := length / parts
+		for i in parts:
+			if along_x:
+				box(kind, x + i * l, y, z, l, sy, sz)
+			else:
+				box(kind, x, y, z + i * l, sz, sy, l)
+
+	## Runs f with new pieces made of m (and load-bearing if b).
+	func with_mat(m: String, f: Callable, b := false) -> void:
+		var old_m := mat
+		var old_b := bearing
+		mat = m
+		bearing = b
+		f.call()
+		mat = old_m
+		bearing = old_b
+
+	func finish(n: String, l := "") -> Structure:
+		var s := Structure.new()
+		s.name = n
+		s.label = l
+		s.pieces = pieces
+		Structure.connect_pieces(pieces)
+		return s
+
+
+## A joint wherever two pieces touch face to face. A grid of 2 m cells keeps it to near neighbours.
+static func connect_pieces(pieces: Array[Piece]) -> void:
+	var grid := {}
+	for i in pieces.size():
+		var p := pieces[i]
+		var lo := ((p.pos - p.size / 2 - Vector3.ONE * 0.03) / 2.0).floor()
+		var hi := ((p.pos + p.size / 2 + Vector3.ONE * 0.03) / 2.0).floor()
+		for x in range(int(lo.x), int(hi.x) + 1):
+			for y in range(int(lo.y), int(hi.y) + 1):
+				for z in range(int(lo.z), int(hi.z) + 1):
+					var k := Vector3i(x, y, z)
+					if not grid.has(k):
+						grid[k] = PackedInt32Array()
+					grid[k].append(i)
+	var seen := {}
+	for cell in grid.values():
+		for a in cell.size():
+			for b in range(a + 1, cell.size()):
+				var i: int = cell[a]
+				var j: int = cell[b]
+				var key := mini(i, j) * 1000003 + maxi(i, j)
+				if seen.has(key):
+					continue
+				seen[key] = true
+				if touching(pieces[i], pieces[j]):
+					pieces[i].neighbours.append(j)
+					pieces[j].neighbours.append(i)
+
+
+static func touching(a: Piece, b: Piece) -> bool:
+	const EPS := 0.03
+	var d := (a.pos - b.pos).abs()
+	var s := (a.size + b.size) / 2
+	var gap := s - d          # > 0 where they overlap along that axis
+	var flat := 0             # axes where the faces meet
+	var overlap := 0          # axes where they share some width
+	for k in 3:
+		if absf(gap[k]) < EPS:
+			flat += 1
+		elif gap[k] > 0.05:
+			overlap += 1
+	return flat == 1 and overlap == 2
