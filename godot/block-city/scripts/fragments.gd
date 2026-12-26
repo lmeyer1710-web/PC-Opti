@@ -16,7 +16,9 @@ const MAX_AGE := 10.0             # a chunk still rocking after this long is mad
 ## The most chunks made in one physics step. A hundred charges at once smash a thousand pieces; past this the rest
 ## turn to dust and chips only, which costs nothing on the processor.
 const SPAWN_PER_STEP := 90
-const MATS := ["concrete", "brick", "stone"]
+const MATS := ["concrete", "brick", "stone", "wood"]
+## Wood breaks across the grain into long splinters: the same chunk shapes stretched along one axis.
+const SPLINTER := Vector3(0.38, 0.38, 2.4)
 
 var world: World
 var space: RID
@@ -94,13 +96,13 @@ func _make_hull() -> Array:
 	return [pts, mesh]
 
 
-func _shape(k: int, s: float) -> RID:
-	var key := "%d:%d" % [k, roundi(s * 20)]
+func _shape(k: int, s: float, stretch := Vector3.ONE) -> RID:
+	var key := "%d:%d:%s" % [k, roundi(s * 20), stretch]
 	if shape_cache.has(key):
 		return shape_cache[key]
 	var scaled := PackedVector3Array()
 	for p in hulls[k][0]:
-		scaled.append(p * (roundi(s * 20) / 20.0) * 0.97)
+		scaled.append(p * stretch * (roundi(s * 20) / 20.0) * 0.97)
 	var rid := PhysicsServer3D.convex_polygon_shape_create()
 	PhysicsServer3D.shape_set_data(rid, scaled)
 	shape_cache[key] = rid
@@ -123,6 +125,7 @@ func smash(pos: Vector3, size: Vector3, mat: String, vel: Vector3, debris := 1.0
 	var n := clampi(int(volume * 6 * debris), 1 if debris < 1.0 else 2, 4)
 	spawned_this_step += n
 	var s := clampf(pow(volume / n, 1.0 / 3.0) * 1.15, 0.12, 0.9)
+	var stretch := SPLINTER if mat == "wood" else Vector3.ONE
 	for c in n:
 		var k := rng.randi_range(0, SHAPES - 1)
 		var key := "%s:%d" % [mat, k]
@@ -138,7 +141,7 @@ func smash(pos: Vector3, size: Vector3, mat: String, vel: Vector3, debris := 1.0
 		var at := pos + Vector3(rng.randf_range(-0.4, 0.4) * size.x, rng.randf_range(-0.4, 0.4) * size.y, rng.randf_range(-0.4, 0.4) * size.z)
 		var b := PhysicsServer3D.body_create()
 		PhysicsServer3D.body_set_mode(b, PhysicsServer3D.BODY_MODE_RIGID)
-		PhysicsServer3D.body_add_shape(b, _shape(k, s))
+		PhysicsServer3D.body_add_shape(b, _shape(k, s, stretch))
 		PhysicsServer3D.body_set_param(b, PhysicsServer3D.BODY_PARAM_MASS, clampf(s * s * s * 2.0, 0.25, 4.0))
 		PhysicsServer3D.body_set_param(b, PhysicsServer3D.BODY_PARAM_FRICTION, 0.9)
 		PhysicsServer3D.body_set_param(b, PhysicsServer3D.BODY_PARAM_BOUNCE, 0.0)
@@ -153,7 +156,7 @@ func smash(pos: Vector3, size: Vector3, mat: String, vel: Vector3, debris := 1.0
 		var shade := rng.randf_range(0.8, 1.0)
 		mm.set_instance_color(slot, Color(shade, shade, shade))
 		mm.set_instance_custom_data(slot, Color(at.x, at.y, at.z, 0.0))
-		var f := {"body": b, "key": key, "slot": slot, "scale": s, "calm": 0.0, "still": false, "age": 0.0, "drawn": false}
+		var f := {"body": b, "key": key, "slot": slot, "scale": s, "stretch": stretch, "calm": 0.0, "still": false, "age": 0.0, "drawn": false}
 		live.append(f)
 		awake_list.append(f)
 		stats.spawned += 1
@@ -227,7 +230,7 @@ func _draw_one(f: Dictionary) -> void:
 	var t: Transform3D = PhysicsServer3D.body_get_state(f.body, PhysicsServer3D.BODY_STATE_TRANSFORM)
 	var mm: MultiMesh = mms[f.key]
 	var q: float = roundi(f.scale * 20) / 20.0
-	mm.set_instance_transform(f.slot, Transform3D(t.basis.scaled_local(Vector3.ONE * q), t.origin))
+	mm.set_instance_transform(f.slot, Transform3D(t.basis.scaled_local(f.stretch * q), t.origin))
 
 
 ## A blast wakes the still chunks near it so they are thrown again.
