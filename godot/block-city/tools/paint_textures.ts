@@ -1,18 +1,25 @@
-// Paints Block City's surface textures as PNG files for the Godot version.
-// Round 3: height-aware edge wear, improved wet/rain darkening, micro-detail on every material,
-// stronger normal contribution, and more realistic roughness variation.
-// Still fully procedural, tiled, and deterministic.
-// Run: node --experimental-strip-types godot/block-city/tools/paint_textures.ts
+// Paints Block City's surface textures as PNG files for the Godot version. The painters started as copies of
+// src/stress/surfaces.ts in the web version (round 5) and have since gained finer detail of their own: several scales
+// of grain, chipped and worn edges, pits, soot and rain streaks.
+// Nothing is loaded or copied from anywhere else: every texture is built from noise and simple shapes, and every one
+// tiles (a texture that doesn't tile shows a line every time it repeats across a wall; tools/check_seams.py checks).
+//
+// Run from the repo root:  node --experimental-strip-types godot/block-city/tools/paint_textures.ts
+// Writes godot/block-city/textures/<name>_albedo.png, _normal.png and _rough.png, plus surfaces.json (metres per tile).
 import { writeFileSync, mkdirSync } from "node:fs"
 import { deflateSync } from "node:zlib"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 
+// ------------------------------------------------------------------ noise that tiles
+
+/** A seeded generator, so every run paints the same textures. */
 function rng(seed: number) {
   let s = seed >>> 0
   return () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296 }
 }
 
+/** Value noise on a lattice of `cells` cells per side that wraps round, so the texture tiles. */
 function lattice(cells: number, seed: number) {
   const r = rng(seed)
   const g = new Float32Array(cells * cells)
@@ -27,12 +34,38 @@ function lattice(cells: number, seed: number) {
   }
 }
 
+/** Several octaves of lattice noise, 0 to 1. `cells` is the coarsest octave. */
 function fbm(cells: number, octaves: number, seed: number) {
   const layers = Array.from({ length: octaves }, (_, k) => lattice(cells << k, seed + k * 101))
   return (u: number, v: number) => {
     let t = 0, w = 0.5, sum = 0
     for (const l of layers) { t += l(u, v) * w; sum += w; w *= 0.5 }
     return t / sum
+  }
+}
+
+/** The same, with a different number of cells across and down, for noise stretched one way (streaks running down a
+ *  wall, grain along a board). Stretching ordinary noise by scaling u or v by a fraction would break the tiling. */
+function fbm2(across: number, down: number, octaves: number, seed: number) {
+  const layers = Array.from({ length: octaves }, (_, k) => lattice2(across << k, down << k, seed + k * 101))
+  return (u: number, v: number) => {
+    let t = 0, w = 0.5, sum = 0
+    for (const l of layers) { t += l(u, v) * w; sum += w; w *= 0.5 }
+    return t / sum
+  }
+}
+
+function lattice2(cx: number, cy: number, seed: number) {
+  const r = rng(seed)
+  const g = new Float32Array(cx * cy)
+  for (let i = 0; i < g.length; i++) g[i] = r()
+  const at = (x: number, y: number) => g[(((y % cy) + cy) % cy) * cx + (((x % cx) + cx) % cx)]
+  return (u: number, v: number) => {
+    const x = u * cx, y = v * cy
+    const x0 = Math.floor(x), y0 = Math.floor(y), fx = x - x0, fy = y - y0
+    const sx = fx * fx * (3 - 2 * fx), sy = fy * fy * (3 - 2 * fy)
+    const a = at(x0, y0), b = at(x0 + 1, y0), c = at(x0, y0 + 1), d = at(x0 + 1, y0 + 1)
+    return a + (b - a) * sx + (c - a) * sy + (a - b - c + d) * sx * sy
   }
 }
 
@@ -43,8 +76,11 @@ type Rgb = [number, number, number]
 const mixRgb = (a: Rgb, b: Rgb, t: number): Rgb => [mix(a[0], b[0], t), mix(a[1], b[1], t), mix(a[2], b[2], t)]
 const scale = (a: Rgb, k: number): Rgb => [a[0] * k, a[1] * k, a[2] * k]
 
+// ------------------------------------------------------------------ painting
+
 interface Texel { c: Rgb; h: number; r: number }
 type Painter = (u: number, v: number, x: number, y: number) => Texel
+
 interface Painted { color: Uint8ClampedArray; height: Float32Array; rough: Uint8ClampedArray; size: number }
 
 function paint(size: number, f: Painter): Painted {
@@ -55,11 +91,13 @@ function paint(size: number, f: Painter): Painted {
     color[i * 4] = t.c[0] * 255; color[i * 4 + 1] = t.c[1] * 255; color[i * 4 + 2] = t.c[2] * 255; color[i * 4 + 3] = 255
     height[i] = t.h
     const r = clamp01(t.r) * 255
+    // Roughness is read from the green channel.
     rough[i * 4] = r; rough[i * 4 + 1] = r; rough[i * 4 + 2] = r; rough[i * 4 + 3] = 255
   }
   return { color, height, rough, size }
 }
 
+/** A tangent-space normal map from a height field (Sobel, wrapping at the edges so it tiles). */
 function normals(p: Painted, strength: number): Uint8ClampedArray {
   const { height: h, size: n } = p
   const out = new Uint8ClampedArray(n * n * 4)
@@ -75,9 +113,14 @@ function normals(p: Painted, strength: number): Uint8ClampedArray {
   return out
 }
 
+// ------------------------------------------------------------------ the materials
+
+/** Bricks in a running bond with recessed mortar, each brick its own shade, with chipped edges, pits, soot and rain
+ *  streaks. A few bricks are burnt dark and a few have a pale bloom of salt. */
 const brick = (size: number): Painter => {
   const ROWS = 16, PER = 4
-  const speck = fbm(128, 5, 11), blotch = fbm(8, 6, 12), streak = fbm(16, 5, 13), chip = fbm(64, 5, 14), fine = fbm(384, 3, 15)
+  const speck = fbm(128, 5, 11), blotch = fbm(8, 6, 12), streak = fbm2(16, 3, 5, 13), chip = fbm(64, 5, 14), fine = fbm(384, 3, 15)
+  const damp = fbm2(12, 2, 4, 16)
   const palette: Rgb[] = [[0.5, 0.25, 0.17], [0.56, 0.3, 0.2], [0.45, 0.23, 0.16], [0.6, 0.36, 0.24], [0.42, 0.21, 0.15], [0.53, 0.33, 0.24], [0.38, 0.2, 0.15]]
   const mortar = 2.4 / size * ROWS
   return (u, v) => {
@@ -85,14 +128,16 @@ const brick = (size: number): Painter => {
     const off = row % 2 ? 0.5 : 0
     const bx = u * PER + off, col = Math.floor(bx), fx = bx - col
     const wrapped = ((col % PER) + PER) % PER
-    const id = (Math.sin(row * 12.9898 + wrapped * 78.233) * 43758.5453) % 1 + (Math.sin(row * 12.9898 + wrapped * 78.233) * 43758.5453 < 0 ? 1 : 0)
+    const s = Math.sin(row * 12.9898 + wrapped * 78.233) * 43758.5453
+    const id = s - Math.floor(s)
     const edge = Math.min(fx * PER / ROWS * 4, (1 - fx) * PER / ROWS * 4, fy, 1 - fy)
     const ragged = mortar * (0.55 + chip(u, v) * 1.2)
-    const inMortar = edge < ragged
-    const soot = smooth(0.35, 0.92, streak(u, v * 0.18)) * 0.35
-    if (inMortar) {
+    // Soot and rain run down the wall in streaks; damp shows as darker, smoother patches. Both tile.
+    const soot = smooth(0.35, 0.92, streak(u, v)) * 0.35
+    const wet = smooth(0.55, 0.9, damp(u, v)) * 0.12
+    if (edge < ragged) {
       const m = 0.52 + speck(u, v) * 0.22
-      return { c: scale([m, m * 0.93, m * 0.82], 1 - soot * 0.65), h: 0.06 + speck(u, v) * 0.14, r: 0.98 }
+      return { c: scale([m, m * 0.93, m * 0.82], 1 - soot * 0.65 - wet), h: 0.06 + speck(u, v) * 0.14, r: 0.98 }
     }
     let c = palette[Math.floor(id * palette.length)]
     c = scale(c, 0.8 + speck(u * 5, v * 5) * 0.38 + (blotch(u, v) - 0.5) * 0.3 + (fine(u, v) - 0.5) * 0.1)
@@ -100,31 +145,36 @@ const brick = (size: number): Painter => {
     if (id < 0.03) c = mixRgb(c, [0.8, 0.74, 0.66], 0.45)
     c = scale(c, 1 - soot)
     const pit = fine(u * 6, v * 6) > 0.86 ? 0.18 : 0
+    // Corners and edges chipped back into the brick.
     const chipAmt = smooth(ragged * 1.8, ragged * 0.4, edge) * 0.3
-    const wet = smooth(0.6, 0.95, v) * 0.12
-    return { c: scale(c, 1 - chipAmt - wet), h: 0.8 + speck(u * 3.5, v * 3.5) * 0.2 - pit - chipAmt * 0.45, r: 0.75 + speck(u, v) * 0.2 + chipAmt * 0.18 - wet * 0.25 }
+    return { c: scale(c, 1 - chipAmt - wet), h: 0.8 + speck(u * 3, v * 3) * 0.2 - pit - chipAmt * 0.45, r: 0.75 + speck(u, v) * 0.2 + chipAmt * 0.18 - wet * 0.25 }
   }
 }
 
+/** Board-formed concrete: blotches, grain at three scales, pits, tie holes, board marks, a seam where two pours met,
+ *  rain streaks running down from the seam, and fine branching cracks. */
 const concrete = (): Painter => {
-  const grain = fbm(256, 4, 21), blotch = fbm(8, 7, 22), streak = fbm(10, 5, 23), crackN = fbm(10, 7, 24), pits = fbm(160, 4, 25), boards = fbm(4, 5, 26), fine = fbm(512, 3, 27)
+  const grain = fbm(256, 4, 21), blotch = fbm(8, 7, 22), streak = fbm2(14, 1, 5, 23), crackN = fbm(10, 7, 24), pits = fbm(160, 4, 25), boards = fbm(2, 5, 26), fine = fbm(512, 3, 27)
   return (u, v) => {
-    let k = 0.58 + (blotch(u, v) - 0.5) * 0.35 + (grain(u, v) - 0.5) * 0.16 + (fine(u, v) - 0.5) * 0.08
-    const plank = Math.floor(v * 10), board = boards(u * 0.5, plank / 10 + 0.01)
-    k += (board - 0.5) * 0.1
+    let k = 0.6 + (blotch(u, v) - 0.5) * 0.3 + (grain(u, v) - 0.5) * 0.16 + (fine(u, v) - 0.5) * 0.08
+    // Faint marks from the formwork boards, ten to a pour.
+    const plank = Math.floor(v * 10), board = boards(u, plank / 10 + 0.01)
+    k += (board - 0.5) * 0.08
     const seam = Math.abs(v - 0.5) < 0.0025 ? -0.18 : 0
-    const rain = smooth(0.45, 0.92, streak(u * 1.4, v * 0.08)) * smooth(0.35, 0.98, v) * 0.3
+    // Rain: dark streaks starting under the seam and growing down the pour below it (and so on round the tile).
+    const below = (v + 0.5) % 1
+    const rain = smooth(0.45, 0.92, streak(u, v)) * smooth(0.0, 0.9, below) * 0.24
     const tx = (u * 6) % 1, ty = (v * 3 + 0.15) % 1
     const tie = Math.hypot(tx - 0.5, (ty - 0.5) * 0.4) < 0.045
     const cr = Math.abs(crackN(u, v) - 0.5) < 0.004 && blotch(u * 3, v * 3) > 0.48
     const pit = pits(u, v) > 0.75 || fine(u * 4, v * 4) > 0.9
-    k = k + seam - rain - (tie ? 0.32 : 0) - (cr ? 0.35 : 0) - (pit ? 0.18 : 0)
-    const c: Rgb = [k * 1.04, k, k * 0.93]
-    return { c, h: 0.65 + (grain(u, v) - 0.5) * 0.25 + seam - (tie ? 0.5 : 0) - (cr ? 0.45 : 0) - (pit ? 0.3 : 0), r: 0.82 + (grain(u * 3, v * 3) - 0.5) * 0.18 - rain * 0.5 + (pit ? 0.12 : 0) }
+    k = k + seam - rain - (tie ? 0.32 : 0) - (cr ? 0.35 : 0) - (pit ? 0.16 : 0)
+    const c: Rgb = [k * 1.03, k, k * 0.94]
+    return { c, h: 0.65 + (grain(u, v) - 0.5) * 0.25 + seam - (tie ? 0.5 : 0) - (cr ? 0.45 : 0) - (pit ? 0.3 : 0), r: 0.84 + (grain(u * 3, v * 3) - 0.5) * 0.16 - rain * 0.5 + (pit ? 0.1 : 0) }
   }
 }
 
-// Remaining materials keep the Round 2 implementations (already multi-scale) with minor normal strength bumps in RECIPES.
+/** Limestone blocks: pale and warm, each block its own shade, eroded edges, dark weathering under each joint. */
 const stone = (): Painter => {
   const grain = fbm(96, 4, 31), blotch = fbm(6, 5, 32), erode = fbm(48, 4, 33), dirt = fbm(12, 4, 34), fine = fbm(256, 2, 35)
   return (u, v) => {
@@ -136,23 +186,25 @@ const stone = (): Painter => {
     const joint = edge < 0.014 + erode(u, v) * 0.012
     let c: Rgb = mixRgb([0.76, 0.7, 0.58], [0.68, 0.61, 0.48], id)
     c = scale(c, 0.88 + (grain(u, v) - 0.5) * 0.2 + (blotch(u, v) - 0.5) * 0.22 + (fine(u, v) - 0.5) * 0.06)
+    if (joint) return { c: scale(c, 0.5), h: 0.08, r: 0.96 }
+    // Weathering runs down the face of each block from the joint above it.
     const grime = smooth(0.25, 0, fy) * 0.3 * dirt(u, v)
     c = scale(c, 1 - grime)
-    if (joint) return { c: scale(c, 0.5), h: 0.08, r: 0.96 }
     const wear = smooth(0.05, 0.0, edge) * 0.35
     return { c: scale(c, 1 - wear * 0.3), h: 0.72 + (grain(u * 2, v * 2) - 0.5) * 0.28 - wear, r: 0.82 + fine(u, v) * 0.12 }
   }
 }
 
+/** Weathered planks: grain along the board at two scales, growth rings, knots, a dark seam between boards. */
 const wood = (): Painter => {
-  const fine = fbm(24, 5, 41), rings = fbm(6, 4, 42), knotN = rng(43), shade = fbm(3, 4, 44), grainFine = fbm(192, 2, 45)
+  const fine = fbm2(5, 96, 5, 41), rings = fbm2(1, 2, 4, 42), knotN = rng(43), shade = fbm(3, 4, 44), grainFine = fbm2(24, 384, 2, 45)
   const knots = Array.from({ length: 8 }, () => ({ u: knotN(), v: knotN(), r: 0.01 + knotN() * 0.025 }))
   return (u, v) => {
     const BOARDS = 6
     const b = Math.floor(v * BOARDS), fy = v * BOARDS - b
     const tone = 0.82 + ((b * 37) % 7) / 7 * 0.35
-    const g = fine(u * 0.2 + b * 0.37, v * 4)
-    const ring = Math.sin((rings(u * 0.15 + b * 0.1, v * 0.4) * 48 + v * 36)) * 0.5 + 0.5
+    const g = fine(u + b * 0.37, v)
+    const ring = Math.sin(rings(u + b * 0.1, v) * 48 + v * Math.PI * 12) * 0.5 + 0.5
     let k = 0.52 + (g - 0.5) * 0.4 + ring * 0.15 + (grainFine(u, v) - 0.5) * 0.08
     let h = 0.58 + (g - 0.5) * 0.35
     for (const n of knots) {
@@ -166,45 +218,49 @@ const wood = (): Painter => {
   }
 }
 
+/** Painted steel: dark grey-blue paint, chipped where the rust shows through, rust runs, rivet lines and scratches. */
 const steel = (): Painter => {
-  const chip = fbm(12, 6, 51), fine = fbm(192, 3, 52), scratch = fbm(48, 3, 53), runs = fbm(8, 4, 54), micro = fbm(384, 2, 55)
+  const chip = fbm(12, 6, 51), fine = fbm(192, 3, 52), scratch = fbm2(19, 240, 3, 53), runs = fbm2(18, 2, 4, 54), micro = fbm(384, 2, 55)
   return (u, v) => {
     const rustAmt = smooth(0.62, 0.78, chip(u, v))
-    const rivet = (() => { const rx = (u * 8) % 1, ry = v % 0.5; return Math.hypot(rx - 0.5, (ry - 0.06) * 8) < 0.13 || Math.hypot(rx - 0.5, (ry - 0.44) * 8) < 0.13 })()
+    const rx = (u * 8) % 1, ry = v % 0.5
+    const rivet = Math.hypot(rx - 0.5, (ry - 0.06) * 8) < 0.13 || Math.hypot(rx - 0.5, (ry - 0.44) * 8) < 0.13
     let c: Rgb = scale([0.34, 0.37, 0.41], 0.88 + (fine(u, v) - 0.5) * 0.18 + (micro(u, v) - 0.5) * 0.06)
-    const rust: Rgb = mixRgb([0.4, 0.18, 0.07], [0.65, 0.34, 0.13], fine(u * 2.5, v * 2.5))
+    const rust: Rgb = mixRgb([0.4, 0.18, 0.07], [0.65, 0.34, 0.13], fine(u * 2, v * 2))
     c = mixRgb(c, rust, rustAmt)
-    c = mixRgb(c, [0.36, 0.2, 0.11], smooth(0.55, 0.92, runs(u * 2.2, v * 0.18)) * 0.35)
-    const sc = Math.abs(scratch(u * 0.4, v * 5) - 0.5) < 0.0035
+    c = mixRgb(c, [0.36, 0.2, 0.11], smooth(0.55, 0.92, runs(u, v)) * 0.35)
+    const sc = Math.abs(scratch(u, v) - 0.5) < 0.0035
     if (sc) c = mixRgb(c, [0.62, 0.62, 0.64], 0.7)
     return { c, h: 0.48 + (rivet ? 0.45 : 0) - rustAmt * 0.18 + (fine(u, v) - 0.5) * 0.05, r: mix(0.4, 0.92, rustAmt) - (sc ? 0.25 : 0) + micro(u, v) * 0.08 }
   }
 }
 
+/** Window glass: nearly clear, with dust in patches, a few spots and streaks where rain ran down. */
 const glass = (): Painter => {
-  const dust = fbm(12, 5, 61), streak = fbm(24, 3, 62), spots = fbm(64, 2, 63)
+  const dust = fbm(12, 5, 61), streak = fbm2(60, 2, 3, 62), spots = fbm(64, 2, 63)
   return (u, v) => {
-    const d = smooth(0.4, 0.85, dust(u, v)) * 0.3 + smooth(0.55, 0.92, streak(u * 2.5, v * 0.08)) * 0.18
+    const d = smooth(0.4, 0.85, dust(u, v)) * 0.3 + smooth(0.55, 0.92, streak(u, v)) * 0.18
     const spot = spots(u, v) > 0.82 ? 0.12 : 0
     const k = 1 - d * 0.65 - spot
     return { c: [k * 0.9, k * 0.96, k], h: 0.5 - spot * 0.1, r: 0.04 + d * 0.65 + spot * 0.3 }
   }
 }
 
+/** Old asphalt: aggregate in a dark binder, pale worn patches, black tar seams, oil stains, cracks. */
 const asphalt = (): Painter => {
-  const agg = fbm(220, 2, 71), wear = fbm(6, 5, 72), crack = fbm(7, 6, 73), oil = fbm(4, 4, 74), fine = fbm(320, 2, 75)
+  const agg = fbm(160, 1, 71), wear = fbm(4, 4, 72), crack = fbm(5, 5, 73), oil = fbm(3, 3, 74)
   return (u, v) => {
-    let k = 0.18 + (wear(u, v) - 0.5) * 0.14 + (fine(u, v) - 0.5) * 0.06
+    let k = 0.2 + (wear(u, v) - 0.5) * 0.12
     const stone = agg(u, v)
-    if (stone > 0.68) k += (stone - 0.68) * 1.1
-    k -= smooth(0.55, 0.88, oil(u, v)) * 0.1
-    const cr = Math.abs(crack(u, v) - 0.5) < 0.0045
-    if (cr) k = 0.06
-    const seam = Math.abs((u * 3) % 1 - 0.5) < 0.008 ? 0.04 : 0
-    return { c: [k * 1.03 + seam, k, k * 0.96], h: 0.48 + (stone - 0.5) * 0.45 - (cr ? 0.45 : 0), r: 0.88 - smooth(0.55, 0.88, oil(u, v)) * 0.35 + fine(u, v) * 0.08 }
+    if (stone > 0.7) k += (stone - 0.7) * 0.9
+    k -= smooth(0.6, 0.85, oil(u, v)) * 0.08
+    const cr = Math.abs(crack(u, v) - 0.5) < 0.005
+    if (cr) k = 0.07
+    return { c: [k * 1.02, k, k * 0.97], h: 0.5 + (stone - 0.5) * 0.4 - (cr ? 0.4 : 0), r: 0.9 - smooth(0.6, 0.85, oil(u, v)) * 0.3 }
   }
 }
 
+/** Concrete paving slabs, 60 cm square: each slab its own shade, worn edges, dark joints with grit in them. */
 const pavers = (): Painter => {
   const grain = fbm(128, 3, 81), blotch = fbm(6, 5, 82), stain = fbm(8, 4, 83), fine = fbm(256, 2, 84)
   return (u, v) => {
@@ -218,6 +274,7 @@ const pavers = (): Painter => {
   }
 }
 
+/** Dry grass with bare patches. */
 const grass = (): Painter => {
   const blade = fbm(160, 3, 91), patch = fbm(6, 5, 92), tone = fbm(12, 4, 93), fine = fbm(320, 2, 94)
   return (u, v) => {
@@ -228,6 +285,7 @@ const grass = (): Painter => {
   }
 }
 
+/** Clusters of leaves, light on top of each cluster and dark in the gaps. */
 const leaves = (): Painter => {
   const cell = fbm(32, 4, 101), fine = fbm(128, 3, 102)
   return (u, v) => {
@@ -238,44 +296,49 @@ const leaves = (): Painter => {
   }
 }
 
+/** Bark: deep fissures running up the trunk. */
 const bark = (): Painter => {
-  const fiss = fbm(16, 5, 111), fine = fbm(96, 3, 112)
+  const fiss = fbm2(35, 4, 5, 111), fine = fbm(96, 3, 112)
   return (u, v) => {
-    const f = fiss(u * 2.2, v * 0.25)
+    const f = fiss(u, v)
     const k = 0.2 + f * 0.28 + (fine(u, v) - 0.5) * 0.1
     return { c: [k * 1.18, k * 0.92, k * 0.72], h: f, r: 0.94 }
   }
 }
 
+/** Far-off buildings: a grid of windows, some lit by the low sun, some dark, on concrete. */
 const facade = (): Painter => {
   const base = concrete(), win = rng(121)
   const lit = Array.from({ length: 64 }, () => win())
   return (u, v, x, y) => {
     const fx = (u * 8) % 1, fy = (v * 8) % 1
     const t = base(u, v, x, y)
-    if (fx > 0.16 && fx < 0.84 && fy > 0.22 && fy < 0.82) {
+    if (fx > 0.18 && fx < 0.82 && fy > 0.25 && fy < 0.8) {
       const l = lit[Math.floor(u * 8) + Math.floor(v * 8) * 8]
-      const c: Rgb = l > 0.82 ? [0.88, 0.68, 0.42] : [0.1 + l * 0.1, 0.12 + l * 0.1, 0.15 + l * 0.1]
-      return { c, h: 0.18, r: 0.08 }
+      const c: Rgb = l > 0.85 ? [0.85, 0.66, 0.42] : [0.12 + l * 0.08, 0.14 + l * 0.08, 0.17 + l * 0.08]
+      return { c, h: 0.2, r: 0.1 }
     }
     return t
   }
 }
 
-const RECIPES = {
-  brick: { size: 2048, metres: 1, bump: 4.0, make: brick },
-  concrete: { size: 2048, metres: 2.4, bump: 3.2, make: concrete },
-  stone: { size: 1024, metres: 1.6, bump: 3.4, make: stone },
-  wood: { size: 1024, metres: 1.2, bump: 3.4, make: wood },
-  steel: { size: 1024, metres: 1.5, bump: 2.8, make: steel },
-  glass: { size: 512, metres: 2, bump: 0.3, make: glass },
-  asphalt: { size: 2048, metres: 4, bump: 2.8, make: asphalt },
-  pavers: { size: 1024, metres: 2.4, bump: 2.5, make: pavers },
-  grass: { size: 1024, metres: 3, bump: 2.5, make: grass },
-  leaves: { size: 1024, metres: 1.5, bump: 3.6, make: leaves },
-  bark: { size: 512, metres: 1, bump: 4.0, make: bark },
-  facade: { size: 1024, metres: 24, bump: 1.4, make: facade },
+const RECIPES: Record<SurfaceName, { size: number; metres: number; bump: number; make: (size: number) => Painter }> = {
+  brick: { size: 1024, metres: 1, bump: 3.5, make: brick },
+  concrete: { size: 1024, metres: 2.4, bump: 2.6, make: concrete },
+  stone: { size: 512, metres: 1.6, bump: 3, make: stone },
+  wood: { size: 512, metres: 1.2, bump: 3, make: wood },
+  steel: { size: 512, metres: 1.5, bump: 2.4, make: steel },
+  glass: { size: 256, metres: 2, bump: 0, make: glass },
+  asphalt: { size: 1024, metres: 4, bump: 2, make: asphalt },
+  pavers: { size: 512, metres: 2.4, bump: 2, make: pavers },
+  grass: { size: 512, metres: 3, bump: 2, make: grass },
+  leaves: { size: 512, metres: 1.5, bump: 3, make: leaves },
+  bark: { size: 256, metres: 1, bump: 3, make: bark },
+  facade: { size: 512, metres: 24, bump: 1, make: facade },
 }
+
+
+// ------------------------------------------------------------------ PNG writing
 
 const CRC = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0 } return t })()
 function crc32(b: Uint8Array) { let c = 0xffffffff; for (const x of b) c = CRC[(c ^ x) & 255] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0 }
@@ -287,6 +350,7 @@ function chunk(type: string, data: Uint8Array) {
   dv.setUint32(8 + data.length, crc32(out.subarray(4, 8 + data.length)))
   return out
 }
+/** An 8-bit RGB PNG from RGBA bytes (alpha is dropped). */
 function png(rgba: Uint8ClampedArray, size: number): Buffer {
   const raw = new Uint8Array(size * (size * 3 + 1))
   for (let y = 0; y < size; y++) {
