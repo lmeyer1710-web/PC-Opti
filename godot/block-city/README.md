@@ -18,7 +18,7 @@ of pieces that Jolt physics can knock down. It replaces the web version in `src/
 Open the folder in Godot 4.5.1 and press F5, or `godot --path godot/block-city`.
 
 Right mouse + WASD flies (Q/E down and up, Shift faster), a left click puts a charge where you click (Ctrl+click takes
-one away), B fires, R builds the block again, G switches the extra graphics on and off.
+one away), B fires, T switches slow motion (a quarter speed) on and off, R builds the block again, G switches the extra graphics on and off.
 
 Tab opens the charge panel: pick the kind of charge a click places and the group it goes in (six groups, each its own
 colour). Each group has a delay (how long after Fire it goes off) and a spacing (how far apart its charges go off, in

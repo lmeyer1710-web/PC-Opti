@@ -4,7 +4,7 @@ extends Node3D
 ##
 ## Controls: hold the right mouse button and use WASD (Q/E down/up, Shift faster) to fly; left click puts a charge where
 ## the cross-hair points (Ctrl+click takes one away); Tab opens the charge panel (kind, group, each group's delay and
-## how far apart its charges go off); B fires; R builds the block again; G turns the settings beyond the web version
+## how far apart its charges go off); B fires; T plays it in slow motion; R builds the block again; G turns the settings beyond the web version
 ## (bounced light and volumetric dust) on and off; F1 hides the help.
 ##
 ## Screenshots without a window: godot --path godot/block-city -- --capture <folder> [--shot hotel|street|close|orbit] [--classic]
@@ -178,7 +178,7 @@ func _make_overlay() -> void:
 	help = Label.new()
 	help.position = Vector2(16, 12)
 	help.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.8))
-	help.text = "Right mouse + WASD fly · click: charge · Tab: charge panel · B: fire · R: rebuild · G: beyond-web settings · F1: hide"
+	help.text = "Right mouse + WASD fly · click: charge · Tab: charge panel · B: fire · T: slow motion · R: rebuild · G: beyond-web settings · F1: hide"
 	layer.add_child(help)
 	panel = ChargePanel.new()
 	layer.add_child(panel)
@@ -263,6 +263,9 @@ func _unhandled_input(e: InputEvent) -> void:
 			KEY_G: set_beyond(not beyond)
 			KEY_F1: help.visible = not help.visible
 			KEY_TAB: panel.visible = not panel.visible
+			KEY_T:
+				# Slow motion, to watch a collapse come down: a quarter speed, or back to full.
+				Engine.time_scale = 1.0 if Engine.time_scale < 1.0 else 0.25
 
 
 func _process(dt: float) -> void:
@@ -283,7 +286,8 @@ func _process(dt: float) -> void:
 			float(Input.is_key_pressed(KEY_E)) - float(Input.is_key_pressed(KEY_Q)),
 			float(Input.is_key_pressed(KEY_S)) - float(Input.is_key_pressed(KEY_W)))
 		var speed := 30.0 if Input.is_key_pressed(KEY_SHIFT) else 9.0
-		cam.position += cam.global_basis * v * speed * dt
+		# The camera flies at full speed in slow motion too.
+		cam.position += cam.global_basis * v * speed * dt / maxf(Engine.time_scale, 0.01)
 
 
 func _capture_step() -> void:
