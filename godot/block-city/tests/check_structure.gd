@@ -35,7 +35,23 @@ func _process(_d: float) -> bool:
 	pw.flush_pending()
 	print("hotel after cutting 8 columns: ", at_once, " fall at once, ", waiting, " overloaded pieces hold a moment first")
 	print("hotel after cutting 8 columns: ", pw.stats.freed, " pieces falling, ", pw.stats.destroyed, " destroyed")
-	var ok: bool = failed.is_empty() and pw.stats.freed > 500
+	# Two neighbours both badly hurt tear apart where they meet.
+	var a := -1
+	var b := -1
+	for i in pw.pieces.size():
+		if pw.alive[i] and pw.pieces[i].mat != "glass":
+			for j in pw.pieces[i].neighbours:
+				if pw.alive[j] and pw.pieces[j].mat != "glass":
+					a = i
+					b = j
+					break
+		if a >= 0:
+			break
+	pw._hurt(a, 0.7)
+	pw._hurt(b, 0.7)
+	var tore: bool = pw.torn.has(mini(a, b) * 1000003 + maxi(a, b))
+	print("joint between two badly hurt pieces torn: ", tore)
+	var ok: bool = failed.is_empty() and pw.stats.freed > 500 and tore
 	if not ok:
 		push_error("structural check failed")
 	quit(0 if ok else 1)
