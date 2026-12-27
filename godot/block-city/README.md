@@ -30,7 +30,8 @@ throws more than it breaks.
 
 `godot --headless --path godot/block-city -- --bench` sets a charge at the foot of every bearing piece on the ground
 (152 of them), fires them all at once, and times every frame until everything is still: it prints the worst frame,
-the 95th percentile and how long it took, and writes every frame to `bench.csv` in Godot's user folder.
+the 95th percentile and how long it took, and writes every frame to `bench.csv` in Godot's user folder. Add
+`--shot hotel` to time just the scripted hotel demolition instead.
 
 ## Screenshots without a graphics card
 

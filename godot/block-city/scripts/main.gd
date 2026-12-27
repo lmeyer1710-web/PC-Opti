@@ -311,11 +311,19 @@ func _bench_step() -> void:
 	if frame == 20:
 		Engine.max_fps = 60
 		var n := 0
-		for s in pieces.structures:
-			for i in pieces.ground_columns(s.name, func(_p): return true, 100000):
-				var p: Structure.Piece = pieces.pieces[i]
-				bench_charges.append([Vector3(p.pos.x, p.pos.y, p.pos.z + p.size.z / 2 + 0.3), null])
-				n += 1
+		if shot == "hotel" and OS.get_cmdline_user_args().has("--shot"):
+			# Just the scripted hotel demolition, as a player would set it up (--bench --shot hotel).
+			script_hotel()
+			for c in rig.list:
+				bench_charges.append([c.at, null])
+			rig.clear()
+			n = bench_charges.size()
+		else:
+			for s in pieces.structures:
+				for i in pieces.ground_columns(s.name, func(_p): return true, 100000):
+					var p: Structure.Piece = pieces.pieces[i]
+					bench_charges.append([Vector3(p.pos.x, p.pos.y, p.pos.z + p.size.z / 2 + 0.3), null])
+					n += 1
 		print("bench: ", n, " charges, ", pieces.pieces.size(), " pieces, ", OS.get_processor_count(), " cores")
 	if frame == 22:
 		bench_t0 = now
