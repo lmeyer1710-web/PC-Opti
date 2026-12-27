@@ -25,6 +25,8 @@ var space: RID
 var hulls: Array = []             # [points (PackedVector3Array), mesh]
 var shape_cache := {}             # "shape:scale" -> RID
 var mms := {}                     # "mat:shape" -> MultiMesh
+var rebar_mms := {}               # "concrete:shape" -> MultiMesh of the bars sticking out of that shape
+const REBAR_SHAPES := 5
 var free_slots := {}              # "mat:shape" -> PackedInt32Array of unused instances
 var live: Array = []              # {body, key, slot, scale, calm, still, age}
 var awake_list: Array = []        # the entries of live still moving (checked on alternate steps, half at a time)
@@ -65,6 +67,57 @@ func setup(w: World) -> void:
 			add_child(mi)
 			mms["%s:%d" % [m, k]] = mm
 			free_slots["%s:%d" % [m, k]] = slots
+			# Broken concrete shows its reinforcing bars: some of the chunk shapes have a few bent steel rods
+			# sticking out, drawn in their own multimesh that follows the chunks.
+			if m == "concrete" and k < REBAR_SHAPES:
+				var rm := MultiMesh.new()
+				rm.transform_format = MultiMesh.TRANSFORM_3D
+				rm.mesh = _make_rebar()
+				rm.instance_count = per
+				for i in per:
+					rm.set_instance_transform(i, Transform3D(Basis.from_scale(Vector3.ONE * 0.0001), Vector3(0, -50, 0)))
+				var ri := MultiMeshInstance3D.new()
+				ri.multimesh = rm
+				ri.material_override = _rebar_material()
+				add_child(ri)
+				rebar_mms["%s:%d" % [m, k]] = rm
+
+
+## Two or three thin rods poking out of a chunk at random angles, each with a kink where it bent as the concrete
+## broke away from it.
+func _make_rebar() -> Mesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for n in rng.randi_range(2, 3):
+		var dir := Vector3(rng.randf_range(-1, 1), rng.randf_range(-0.4, 0.6), rng.randf_range(-1, 1)).normalized()
+		var bend := (dir + Vector3(rng.randf_range(-0.8, 0.8), rng.randf_range(-0.8, 0.2), rng.randf_range(-0.8, 0.8))).normalized()
+		var a := dir * 0.1
+		var b := dir * rng.randf_range(0.5, 0.75)
+		var c := b + bend * rng.randf_range(0.2, 0.45)
+		_rod(st, a, b, 0.018)
+		_rod(st, b, c, 0.018)
+	st.generate_normals()
+	return st.commit()
+
+
+func _rod(st: SurfaceTool, a: Vector3, b: Vector3, r: float) -> void:
+	var d := (b - a).normalized()
+	var u := d.cross(Vector3.UP if absf(d.y) < 0.9 else Vector3.RIGHT).normalized() * r
+	var v := d.cross(u).normalized() * r
+	var ring := [u, v, -u, -v]
+	for k in 4:
+		var p0: Vector3 = ring[k]
+		var p1: Vector3 = ring[(k + 1) % 4]
+		for q in [a + p0, b + p0, b + p1, a + p0, b + p1, a + p1]:
+			st.add_vertex(q)
+
+
+func _rebar_material() -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.albedo_color = Color(0.22, 0.13, 0.08)   # rusty steel
+	m.metallic = 0.6
+	m.roughness = 0.65
+	return m
 
 
 ## A unit box with 4 to 7 random cuts: the planes of the box plus cutting planes facing out at random, then the corners
@@ -179,6 +232,8 @@ func _retire_oldest() -> void:
 	f.body = RID()
 	var mm: MultiMesh = mms[f.key]
 	mm.set_instance_transform(f.slot, Transform3D(Basis.from_scale(Vector3.ONE * 0.0001), Vector3(0, -50, 0)))
+	if rebar_mms.has(f.key):
+		rebar_mms[f.key].set_instance_transform(f.slot, Transform3D(Basis.from_scale(Vector3.ONE * 0.0001), Vector3(0, -50, 0)))
 	var slots: PackedInt32Array = free_slots[f.key]
 	slots.append(f.slot)
 	free_slots[f.key] = slots
@@ -251,6 +306,8 @@ func _process(_dt: float) -> void:
 		var mm: MultiMesh = mms[f.key]
 		var q: float = roundi(f.scale * 20) / 20.0
 		mm.set_instance_transform(f.slot, Transform3D(tt.basis.scaled_local(f.stretch * q), tt.origin))
+		if rebar_mms.has(f.key):
+			rebar_mms[f.key].set_instance_transform(f.slot, Transform3D(tt.basis.scaled_local(Vector3.ONE * q), tt.origin))
 	# Chunks that went still since the last frame are drawn once more where they came to rest.
 	for f in _just_still:
 		_draw_one(f)
@@ -266,6 +323,8 @@ func _draw_one(f: Dictionary) -> void:
 	var mm: MultiMesh = mms[f.key]
 	var q: float = roundi(f.scale * 20) / 20.0
 	mm.set_instance_transform(f.slot, Transform3D(t.basis.scaled_local(f.stretch * q), t.origin))
+	if rebar_mms.has(f.key):
+		rebar_mms[f.key].set_instance_transform(f.slot, Transform3D(t.basis.scaled_local(Vector3.ONE * q), t.origin))
 
 
 ## A blast wakes the still chunks near it so they are thrown again.
