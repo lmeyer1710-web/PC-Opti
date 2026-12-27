@@ -52,7 +52,7 @@ const PRESETS := {
 		"ssil": true,
 		"ssr": true,
 		"ssr_steps": 128,
-		"volume_density": 0.006,
+		"volume_density": 0.005,
 		"glow": 0.25,
 		"particles": 8000,
 		"sdfgi_cell": 0.15,

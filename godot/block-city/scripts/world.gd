@@ -19,7 +19,7 @@ var mats := {}           # material name -> ShaderMaterial for pieces and scener
 var dust_haze := 0.0
 var beyond := true
 const HAZE_FOG := 0.0062            # classic haze density
-const HAZE_FOG_BEYOND := 0.0042     # with volumetric fog doing part of the work
+const HAZE_FOG_BEYOND := 0.0032     # with volumetric fog doing part of the work (Godot 4.8 draws haze thicker than 4.5)
 ## Thickness of the lit haze (volumetric fog), set by the quality preset.
 var volume_density := 0.015
 var quality := "medium"
@@ -131,7 +131,7 @@ func make_light_and_air() -> void:
 	env.adjustment_enabled = true
 	env.adjustment_brightness = 1.0
 	env.adjustment_contrast = 1.05
-	env.adjustment_saturation = 1.2   # AgX washes warm light out; this brings the golden afternoon back
+	env.adjustment_saturation = 1.08  # AgX washes warm light out; this brings the golden afternoon back
 	# Shading in corners and under things (the web version's GTAO), and light bouncing off nearby walls.
 	env.ssao_enabled = true
 	env.ssao_radius = 0.8
