@@ -230,7 +230,7 @@ Cost: one texture read and a few instructions per pixel. Safe on mid-range cards
 | Structural check | Grows with building size | Worker thread (done), narrower region, C++ if over 5 ms |
 | SDFGI and volumetric fog | Big on mid-range cards | G turns them off; lower settings listed above |
 
-## Done so far (rounds 2 and 3)
+## Done so far (rounds 2 to 5)
 
 - 1.1 damage and strain: `StructureSolver.util`, `PieceWorld.damage`, cracks in the piece shader, weaker damaged pieces.
 - 1.3 delayed failure of overloaded pieces (`pending`, `OVER_DELAY`), with dust and grit as they crack.
@@ -241,6 +241,13 @@ Cost: one texture read and a few instructions per pixel. Safe on mid-range cards
 - 1.8 slow rubble clumps, contacts only on fast pieces, fast-list knock checks, cheaper chunks.
 - 3.2 landing clouds that drift, lingering haze; grouped blast flashes; live wiring that sparks while on the grid.
 - Charge panel (Tab): groups, delays, spacing.
+- Round 4: flying debris cracks and frees what it hits (`Fragments.HIT_SPEED`, `PieceWorld.debris_hit`); burning wood;
+  steel sparks; hydrants; motion drawn between physics steps (`_smooth`); the dust height field redrawn while things
+  break.
+- Round 5: two catch-up physics steps at most (`max_physics_steps_per_frame`); torn conduit drapes (`Cables._drape`);
+  dust trails, camera shake, dust decals; rebar in concrete chunks; torn joints (1.2, `PieceWorld.torn`); slow motion.
+- Tried and dropped: running physics on its own thread (`physics/3d/run_on_separate_thread`) stalls, because the
+  scripts read body states outside the physics step; it would need every read moved into `_physics_process`.
 
 ## 5. Next steps, each one small and testable
 
