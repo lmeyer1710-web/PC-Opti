@@ -52,6 +52,8 @@ class Rope:
 	var until := 0.0
 	var still := 0          # steps in a row it has barely moved
 	var asleep := false
+	var drawn := false      # a draped conduit: drawn where it hangs, and the pin it was drawn from
+	var last_pin := Vector3.ZERO
 
 
 class Cable:
@@ -72,6 +74,7 @@ var fx: Fx                  # the block's effects, for the transformer's smoke (
 var cables: Array[Cable] = []
 var mm: MultiMesh
 var buf := PackedFloat32Array()
+var _live := false          # true once the block's cables are built and drawn the first time
 var sparks: GPUParticles3D
 var glow: GPUParticles3D
 var lights: Array = []      # [OmniLight3D, age, peak energy], used in turn
@@ -170,9 +173,11 @@ func build(world: PieceWorld) -> void:
 	_make_drawing()
 	_make_effects()
 	# Draw every cable once in the shape it has as built; after this only the ones that move are drawn again.
+	_live = false
 	for c in cables:
 		_draw_intact(c)
 	mm.buffer = buf
+	_live = true
 	_update_power()
 
 
@@ -431,8 +436,6 @@ func _process(dt: float) -> void:
 	for c in cables:
 		if c.broken and _swing(c, steps, dt):
 			changed = true
-	if changed:
-		mm.buffer = buf
 	_watch_transformer()
 	_live_check -= dt
 	if _live_check <= 0.0:
@@ -545,6 +548,8 @@ func _swing(c: Cable, steps: int, dt: float) -> bool:
 			else:
 				r.crackle = 0.15 + rng.randf() * 0.8
 				arc(r.p[ROPE - 1], 6 + rng.randi() % 10)
+	if c.kind == "conduit":
+		return _drape(c)
 	if r.asleep:
 		return false
 	var seg := c.rest / (ROPE - 1)
@@ -596,6 +601,43 @@ func _swing(c: Cable, steps: int, dt: float) -> bool:
 	return true
 
 
+## Conduit torn inside a building isn't swung like an outside line (there are dozens at once, mostly out of sight
+## under the rubble, and swinging them all cost more than a tenth of each frame): it hangs straight down from the end
+## still tied, lies along the ground past that, and is drawn again only when that end moves.
+func _drape(c: Cable) -> bool:
+	var r := c.rope
+	var pin = _end_at(r.pinned) if r.pinned else null
+	if pin == null:
+		if r.drawn:
+			return false
+		for k in ROPE:
+			var q := r.p[k]
+			q.y = 0.04
+			r.p[k] = q
+	else:
+		var at: Vector3 = pin
+		if r.drawn and at.distance_to(r.last_pin) < 0.05:
+			return false
+		r.last_pin = at
+		var dir := Vector3(r.p[ROPE - 1].x - r.p[0].x, 0, r.p[ROPE - 1].z - r.p[0].z)
+		dir = dir.normalized() if dir.length() > 0.01 else Vector3.RIGHT
+		var seg := c.rest / (ROPE - 1)
+		var drop := maxf(at.y - 0.04, 0.0)
+		for k in ROPE:
+			var l := seg * k
+			if l <= drop:
+				r.p[k] = at + Vector3(0, -l, 0) + dir * l * 0.12
+			else:
+				r.p[k] = Vector3(at.x, 0.04, at.z) + dir * (drop * 0.12 + (l - drop))
+	r.drawn = true
+	for k in SEG:
+		if k < ROPE - 1:
+			_segment(c.slot + k, r.p[k], r.p[k + 1], c.thick)
+		else:
+			_hide(c.slot + k)
+	return true
+
+
 ## Draws an intact cable: a parabola that sags so its arc is as long as the cable's slack length.
 func _draw_intact(c: Cable, pa = null, pb = null) -> void:
 	var a: Vector3 = pa if pa != null else pw.transform_of(c.a.i) * c.a.off
@@ -628,6 +670,11 @@ func _segment(s: int, a: Vector3, b: Vector3, thick: float) -> void:
 	var Y := y * (l * 1.02)
 	var Z := w * thick
 	var o := (a + b) * 0.5
+	if _live:
+		# After the block is built, only the segments that change are sent, one by one: sending the whole buffer
+		# again every frame (3,000 segments) was most of what the cables cost while things fell.
+		mm.set_instance_transform(s, Transform3D(Basis(X, Y, Z), o))
+		return
 	var i := s * 12
 	buf[i] = X.x; buf[i + 1] = Y.x; buf[i + 2] = Z.x; buf[i + 3] = o.x
 	buf[i + 4] = X.y; buf[i + 5] = Y.y; buf[i + 6] = Z.y; buf[i + 7] = o.y
@@ -636,6 +683,9 @@ func _segment(s: int, a: Vector3, b: Vector3, thick: float) -> void:
 
 ## An unused instance: squeezed to nothing.
 func _hide(s: int) -> void:
+	if _live:
+		mm.set_instance_transform(s, Transform3D(Basis.from_scale(Vector3.ZERO), Vector3.ZERO))
+		return
 	var i := s * 12
 	for k in 12:
 		buf[i + k] = 0.0
