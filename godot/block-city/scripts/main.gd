@@ -170,6 +170,11 @@ func place_camera(which: String) -> void:
 	if which == "street":
 		at = Vector3(H.x + 10, 1.7, H.y + 23)
 		look = Vector3(H.x, 6, H.y)
+	elif which == "placed":
+		# The warehouse front and the pavement before it, for charges placed by hand rather than scripted.
+		var W: Vector2 = Buildings.SITES.warehouse
+		at = Vector3(W.x + 14, 4.5, W.y + 16)
+		look = Vector3(W.x + 2, 1.5, W.y + 3)
 	elif which == "close":
 		# Near the foot of the hotel's front, for the cracks, the sparks and the dust at street level.
 		at = Vector3(H.x + 8, 2.2, H.y + 14)
@@ -243,6 +248,19 @@ func script_tower() -> void:
 	rig.kind = "standard"
 	rig.group = 0
 	print("tower: ", rig.count(0), " core charges, ", rig.count(1), " perimeter charges")
+
+
+## Places charges exactly as clicks at these points of the screen would (0 to 1 across and down): used by the
+## "placed" capture to check that effects such as scorch marks follow charges put anywhere, not only scripted ones.
+func _place_by_click(points: Array) -> void:
+	var size := get_viewport().get_visible_rect().size
+	for pt in points:
+		var sp: Vector2 = pt * size
+		var from := cam.project_ray_origin(sp)
+		var to := from + cam.project_ray_normal(sp) * 300
+		var hit := get_world_3d().direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(from, to))
+		if hit:
+			add_charge(hit.position + hit.normal * 0.15)
 
 
 func add_charge(at: Vector3) -> void:
@@ -325,6 +343,8 @@ func _capture_step() -> void:
 	if frame == 30:
 		if shot == "tower":
 			script_tower()
+		elif shot == "placed":
+			_place_by_click([Vector2(0.38, 0.72), Vector2(0.55, 0.55), Vector2(0.7, 0.8)])
 		else:
 			script_hotel()
 	if frame == 40 + 2:

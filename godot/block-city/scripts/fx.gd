@@ -550,6 +550,9 @@ func reset_hydrants() -> void:
 	clouds.clear()
 	recent_landings.clear()
 	surges.clear()
+	for e in scorches:
+		e[0].queue_free()
+	scorches.clear()
 	trickles.clear()
 	if world:
 		world.dust_haze = 0.0
@@ -616,6 +619,58 @@ func _dust_decal(at: Vector3, strength: float) -> void:
 	dust_decals.append([d, 0.0, clampf(strength / 4.0, 0.3, 1.0)])
 
 
+## Soot from a charge: a dark scorch that spreads out over the column and the ground round it in the first half
+## second, then stays (until the block is rebuilt). A cube-shaped decal, so it marks every face inside it.
+const MAX_SCORCH := 24
+var scorches: Array = []        # [Decal, age, full size]
+var _scorch_tex: Texture2D
+
+func scorch_mark(at: Vector3, count: int) -> void:
+	while scorches.size() >= MAX_SCORCH:
+		var old: Array = scorches.pop_front()
+		old[0].queue_free()
+	if _scorch_tex == null:
+		var g := Gradient.new()
+		g.set_color(0, Color(0.02, 0.018, 0.016, 1.0))
+		g.add_point(0.5, Color(0.035, 0.03, 0.027, 0.88))
+		g.add_point(0.8, Color(0.09, 0.08, 0.07, 0.4))
+		g.set_color(g.get_point_count() - 1, Color(0.12, 0.11, 0.1, 0.0))
+		var t := GradientTexture2D.new()
+		t.gradient = g
+		t.fill = GradientTexture2D.FILL_RADIAL
+		t.fill_from = Vector2(0.5, 0.5)
+		t.fill_to = Vector2(1.0, 0.5)
+		t.width = 128
+		t.height = 128
+		_scorch_tex = t
+	var d := Decal.new()
+	d.texture_albedo = _scorch_tex
+	# From the ground to a little above the charge, so the soot reaches the street as well as what is left standing.
+	var tall := at.y + 2.0
+	d.position = Vector3(at.x, tall * 0.5 - 0.3, at.z)
+	d.rotation.y = rng.randf() * TAU
+	d.normal_fade = 0.0
+	d.upper_fade = 0.0
+	d.lower_fade = 0.0
+	d.albedo_mix = 0.0
+	d.size = Vector3(0.5, tall, 0.5)
+	add_child(d)
+	scorches.append([d, 0.0, (3.8 + 0.4 * sqrt(float(count))) * rng.randf_range(0.85, 1.15)])
+
+
+func _step_scorch(dt: float) -> void:
+	for e in scorches:
+		if e[1] > 0.8:
+			continue
+		e[1] += dt
+		var k := clampf(e[1] / 0.6, 0.0, 1.0)
+		k = 1.0 - (1.0 - k) * (1.0 - k)
+		var d: Decal = e[0]
+		var w := lerpf(0.5, e[2], k)
+		d.size = Vector3(w, d.size.y, w)
+		d.albedo_mix = k
+
+
 ## Dust and grit trailing off a falling section.
 func trail(pos: Vector3, mat: String, vel: Vector3) -> void:
 	var base: Color = DUST_COLORS.get(mat, Color(0.7, 0.68, 0.64))
@@ -638,9 +693,13 @@ func crack(pos: Vector3, mat: String) -> void:
 func charges(list: Array) -> void:
 	quiet_until = clock + 1.2
 	var groups: Array = []   # [centre, count]
+	var marks := 0
 	for at in list:
 		_fireball(at)
 		hit_hydrants(at, 5.0)
+		if marks < MAX_SCORCH:
+			scorch_mark(at, 1)
+			marks += 1
 		var joined := false
 		for g in groups:
 			if (g[0] / g[1]).distance_to(at) < GROUP_RADIUS:
@@ -726,6 +785,8 @@ func _process(dt: float) -> void:
 	if not recent_landings.is_empty() or not surges.is_empty():
 		_check_surge(dt)
 	_step_trails(dt)
+	if not scorches.is_empty():
+		_step_scorch(dt)
 	for t in trickles:
 		t[2] -= dt
 		if rng.randf() < 0.5 * t[2]:
