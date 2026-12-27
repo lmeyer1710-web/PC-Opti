@@ -16,7 +16,7 @@ const STACK_RELIEF := 0.8
 
 ## Every piece, copied into flat arrays when the block is built: reading objects from a worker thread is slow in
 ## GDScript, plain arrays are not.
-const MAT_NAMES := ["concrete", "steel", "wood", "brick", "stone", "glass"]
+const MAT_NAMES := ["concrete", "steel", "wood", "brick", "stone", "glass", "fixture"]
 const GLASS := 5
 var n := 0
 var pos := PackedVector3Array()
@@ -26,6 +26,7 @@ var mat := PackedInt32Array()
 var bearing := PackedByteArray()
 var holds := PackedByteArray()       ## 0 for glass and trim: held up by what they touch, holding nothing up
 var grounded := PackedByteArray()
+var hangs := PackedByteArray()       ## 1 for what is fixed under the piece above it (a light and its rod)
 var nb_start := PackedInt32Array()
 var nb := PackedInt32Array()
 var span_of := PackedFloat64Array()
@@ -58,13 +59,14 @@ const STRENGTH := {
 	"brick": {"crush": 950.0, "bend": 160.0},
 	"stone": {"crush": 750.0, "bend": 320.0},
 	"glass": {"crush": 60.0, "bend": 5.0},
+	"fixture": {"crush": 40.0, "bend": 4.0},
 }
 
 
 func _init(p: Array[Structure.Piece], r: Array) -> void:
 	ranges = r
 	n = p.size()
-	pos.resize(n); size.resize(n); mass.resize(n); mat.resize(n); bearing.resize(n); grounded.resize(n); holds.resize(n)
+	pos.resize(n); size.resize(n); mass.resize(n); mat.resize(n); bearing.resize(n); grounded.resize(n); holds.resize(n); hangs.resize(n)
 	nb_start.resize(n + 1)
 	for i in n:
 		var q := p[i]
@@ -75,6 +77,7 @@ func _init(p: Array[Structure.Piece], r: Array) -> void:
 		bearing[i] = 1 if q.bearing else 0
 		holds[i] = 0 if (q.trim or q.mat == "glass") else 1
 		grounded[i] = 1 if (q.anchored or q.bolted) else 0
+		hangs[i] = 1 if q.hangs else 0
 		nb_start[i] = nb.size()
 		nb.append_array(q.neighbours)
 	nb_start[n] = nb.size()
@@ -192,6 +195,14 @@ func _support_pass(first: int, count: int, mask: PackedByteArray) -> PackedInt32
 				continue
 			var bp := pos[j]
 			var bsz := size[j]
+			# A light fixed under a ceiling hangs from it, straight down: it reaches no further than the ceiling does.
+			if hangs[j] and absf(bp.y + bsz.y / 2 - (ap.y - asz.y / 2)) < 0.04:
+				if cost < best[j] - 1e-6:
+					best[j] = cost
+					if debug_support:
+						parent[j] = i
+					_push(cost, j)
+				continue
 			# Nothing is held up by what rests on top of it: a floor can't hang from the wall standing on it.
 			if bp.y + bsz.y / 2 <= ap.y - asz.y / 2 + 0.03:
 				continue
@@ -244,8 +255,8 @@ func _support_pass(first: int, count: int, mask: PackedByteArray) -> PackedInt32
 		if impact.has(i):
 			load[i] += impact[i]
 			carried[i] += impact[i]
-		if grounded[i]:
-			continue   # standing on the ground: the ground takes it
+		if grounded[i] or hangs[i]:
+			continue   # standing on the ground: the ground takes it (a hanging light's few kilos go uncounted)
 		var bp := pos[i]
 		var bsz := size[i]
 		var holders: Array = []   # [index, weight, kind: 0 squarely under, 1 off-centre under, 2 side]
@@ -253,8 +264,8 @@ func _support_pass(first: int, count: int, mask: PackedByteArray) -> PackedInt32
 		var square_total := 0.0
 		for e in range(nb_start[i], nb_start[i + 1]):
 			var j := nb[e]
-			if at[j] <= k or not holds[j]:
-				continue
+			if at[j] <= k or not holds[j] or hangs[j]:
+				continue   # a hanging light holds up only the lamp on it, which weighs next to nothing
 			if not torn.is_empty() and torn.has(mini(i, j) * 1000003 + maxi(i, j)):
 				continue
 			var ap := pos[j]

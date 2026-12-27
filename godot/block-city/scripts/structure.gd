@@ -12,6 +12,8 @@ const MATERIALS := {
 	"concrete": {"span": 5.0, "density": 2.4, "reach": 0.9, "safe_impact": 3.5},
 	"glass": {"span": 0.0, "density": 2.5, "reach": 2.6, "safe_impact": 1.2},
 	"steel": {"span": 6.0, "density": 4.5, "reach": 0.8, "safe_impact": 8.0},
+	# A light fixture: a thin metal housing and a plastic diffuser, light and easily knocked apart.
+	"fixture": {"span": 0.0, "density": 0.9, "reach": 1.2, "safe_impact": 1.0},
 }
 
 ## Weight per cubic metre of a piece that no builder gave a material (the old timber-and-stone buildings), by kind.
@@ -31,6 +33,7 @@ class Piece:
 	var mass := 0.0         ## size times density
 	var part := ""          ## the part of the building it belongs to (a bell tower against a church), or ""
 	var trim := false       ## dressing on a face (a band, sill, frame, fascia): held up by what it touches, holds nothing
+	var hangs := false      ## fixed under the piece above it (a light fixture, its rod): held up from above
 	var neighbours: PackedInt32Array = PackedInt32Array()  ## indices of pieces it touches face to face
 
 

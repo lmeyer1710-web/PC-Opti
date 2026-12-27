@@ -176,7 +176,9 @@ func _make_meshes() -> void:
 				c = Color(j, j, j)
 			base_color[i] = c
 			mm.set_instance_color(k, c)
-			mm.set_instance_custom_data(k, Color(p.pos.x, p.pos.y, p.pos.z, glow if m == "glass" else wear_of(p.id)))
+			# Glass: how brightly the room behind it is lit. Fixtures start dark; the wiring lights the ones with power.
+			var w := glow if m == "glass" else (0.0 if m == "fixture" else wear_of(p.id))
+			mm.set_instance_custom_data(k, Color(p.pos.x, p.pos.y, p.pos.z, w))
 		var mi := MultiMeshInstance3D.new()
 		mi.multimesh = mm
 		mi.material_override = world.mats.get(m, world.mats.concrete)
@@ -1604,14 +1606,22 @@ func _process(dt: float) -> void:
 			_draw_piece(i, _smooth(b))
 
 
-## A building that has lost its power: its lit windows flicker and go dark over a second or two.
+## Lights going out: a lit window or a light fixture whose circuit has lost power flickers for a moment and goes dark.
 var _darkening: Array = []         # [piece, seconds until it goes dark, glow]
 
-func go_dark(k: int) -> void:
-	var first: int = ranges[k][0]
-	for i in range(first, first + ranges[k][1]):
-		if pieces[i].mat == "glass" and alive[i] and lit(pieces[i].id):
-			_darkening.append([i, randf_range(0.1, 1.6), 0.0])
+## How brightly a window or fixture glows now (0 dark).
+func glow_of(i: int) -> float:
+	return (slot_mm[i] as MultiMesh).get_instance_custom_data(slot_i[i]).a
+
+## Sets a window's or fixture's glow at once (the wiring does this as the block is built).
+func set_glow(i: int, glow: float) -> void:
+	var p := pieces[i]
+	(slot_mm[i] as MultiMesh).set_instance_custom_data(slot_i[i], Color(p.pos.x, p.pos.y, p.pos.z, glow))
+
+## Puts a window or fixture out, after a flicker of up to `within` seconds.
+func dim(i: int, within := 0.6) -> void:
+	if alive[i]:
+		_darkening.append([i, randf_range(0.05, within), 0.0])
 
 
 func _step_dark(dt: float) -> void:

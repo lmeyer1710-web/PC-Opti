@@ -50,6 +50,7 @@ const CLOUD_LIFE := 45.0
 const DUST_COLORS := {
 	"brick": Color(0.72, 0.55, 0.45), "concrete": Color(0.78, 0.75, 0.7), "stone": Color(0.82, 0.77, 0.68),
 	"wood": Color(0.6, 0.5, 0.4), "steel": Color(0.5, 0.5, 0.5), "glass": Color(0.85, 0.88, 0.9),
+	"fixture": Color(0.8, 0.8, 0.78),
 }
 
 

@@ -49,7 +49,7 @@ void fragment() {
 	vec2 c = fract(buv * metres * 0.5) - 0.5;
 	float lamp = 1.0 - smoothstep(0.1, 0.7, length(c));
 	EMISSION = glow * room_light * room_energy * (0.55 + 0.45 * lamp);
-	ALPHA = glow > 0.0 ? 0.92 : opacity;
+	ALPHA = glow > 0.0 ? 0.78 : opacity;     // a lit room shows a little through: its ceiling light, its walls
 	float dmg = 1.0 - COLOR.a;
 	if (dmg > 0.02) {
 		float c = glass_cracks((buv - cuv) * metres, dmg, floor(cuv * 13.0));

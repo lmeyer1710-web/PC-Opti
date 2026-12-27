@@ -75,6 +75,9 @@ func load_surfaces() -> void:
 	g.set_shader_parameter("metallic", 0.3)
 	g.set_shader_parameter("rough_scale", 0.6)
 	mats.glass = g
+	var f := ShaderMaterial.new()
+	f.shader = load("res://shaders/fixture.gdshader")
+	mats.fixture = f
 
 
 func apply_surface(m: ShaderMaterial, name: String) -> void:

@@ -1,6 +1,7 @@
 extends SceneTree
-## Checks that every script loads and the block builds as the web version does: the expected number of pieces (5004 at
-## detail 1: the web version's 4362 plus footings, floor beams and exterior detail added on Dec 27) and every piece joined to something. Exits with an error code if not, so CI fails.
+## Checks that every script loads and the block builds as the web version does: the expected number of pieces (5526 at
+## detail 1: the web version's 4362 plus footings, floor beams and exterior detail added on Dec 27, and 522 pieces of
+## light fixtures, ceiling panels and hanging lamps with their rods, added for the next release) and every piece joined to something. Exits with an error code if not, so CI fails.
 
 func _init() -> void:
 	var ok := true
@@ -13,10 +14,10 @@ func _init() -> void:
 			if p.neighbours.is_empty() and not p.anchored:
 				lonely += 1
 	print("structures ", list.size(), ", pieces ", total, ", unsupported loose pieces ", lonely)
-	if total != 5004:
-		push_error("expected 5004 pieces, got %d" % total)
+	if total != 5526:
+		push_error("expected 5526 pieces, got %d" % total)
 		ok = false
-	for path in ["res://scripts/main.gd", "res://scripts/world.gd", "res://scripts/pieces.gd", "res://scripts/fx.gd", "res://scripts/cables.gd"]:
+	for path in ["res://scripts/main.gd", "res://scripts/world.gd", "res://scripts/pieces.gd", "res://scripts/fx.gd", "res://scripts/cables.gd", "res://scripts/wiring.gd"]:
 		if load(path) == null:
 			push_error("could not load " + path)
 			ok = false

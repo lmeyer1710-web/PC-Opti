@@ -15,6 +15,7 @@ var pieces: PieceWorld
 var fx: Fx
 var fragments: Fragments
 var cables: Cables
+var wiring: Wiring
 var cam: Camera3D
 var grade: ColorRect
 var help: Label
@@ -87,6 +88,8 @@ func build() -> void:
 		pieces.queue_free()
 	if cables:
 		cables.queue_free()
+	if wiring:
+		wiring.queue_free()
 	if rig:
 		rig.clear()
 	pieces = PieceWorld.new()
@@ -119,7 +122,9 @@ func build() -> void:
 	cables = Cables.new()
 	add_child(cables)
 	cables.build(pieces)
-	cables.power_lost.connect(func(k): pieces.go_dark(k))
+	wiring = Wiring.new()
+	add_child(wiring)
+	wiring.build(pieces, cables)
 	pieces.steel_hit.connect(func(pos, vel): cables.grind(pos, clampi(int(vel.length() * 2.0), 6, 24), vel))
 
 
