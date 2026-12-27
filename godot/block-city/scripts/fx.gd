@@ -20,6 +20,9 @@ var height: GPUParticlesCollisionHeightField3D
 ## few with a flickering warm light, and it is left charred. Capped, since every flame is drawn and lit.
 var pw: PieceWorld
 var burning: Array = []          # [piece, seconds left, OmniLight3D or null]
+## Dust settling on the street where floors came down: soft pale patches (decals) that fade in over a few seconds.
+var dust_decals: Array = []      # [Decal, age, strength]
+const MAX_DUST_DECALS := 24
 const MAX_BURNING := 10
 ## Fire hydrants on the square, beside three of the poles. A blast close by, or rubble landing on one, breaks it off and
 ## the water main under it sprays for half a minute.
@@ -50,7 +53,8 @@ func setup(w: World) -> void:
 	rng.seed = 7
 	dust = _system(1600, 12.0, _dust_process(), _dust_mesh())
 	chips = _system(4000, 7.0, _chip_process(), _chip_mesh())
-	shards = _system(3000, 6.0, _shard_process(), _shard_mesh())
+	# Broken glass lies glittering on the street for a good while (a long life, and enough of it for a whole block).
+	shards = _system(8000, 25.0, _shard_process(), _shard_mesh())
 	fire = _system(400, 0.9, _fire_process(), _fire_mesh())
 	# The dust clouds' texture is made a few times when the game starts and shared, never in the middle of a blast.
 	for k in 4:
@@ -294,6 +298,7 @@ func landing(pos: Vector3, mass: float, speed: float) -> void:
 		_emit(dust, ground, Vector3(cos(a), rng.randf_range(0.05, 0.4), sin(a)) * rng.randf_range(3.0, 6.0) * sqrt(strength), base)
 	world.dust_haze = minf(world.dust_haze + 0.004 * strength, 1.0)
 	hit_hydrants(pos, 1.5 + strength * 0.5)
+	_dust_decal(ground, strength)
 	if volumes and strength > 2.0:
 		var a := rng.randf() * TAU
 		_cloud(ground, int(strength), Vector3(cos(a), 0.0, sin(a)) * 1.5 * sqrt(strength))
@@ -393,8 +398,16 @@ func _make_hydrants() -> void:
 	water = _system(2400, 1.6, pm, q)
 
 
-## Puts the hydrants back (the block built again).
+## The block built again: hydrants back, the dust on the street and in the air gone.
 func reset_hydrants() -> void:
+	for d in dust_decals:
+		d[0].queue_free()
+	dust_decals.clear()
+	for c in clouds:
+		c[0].queue_free()
+	clouds.clear()
+	if world:
+		world.dust_haze = 0.0
 	for h in hydrants:
 		h[2] = -1.0
 		h[1].visible = true
@@ -419,6 +432,43 @@ func _spray(dt: float) -> void:
 			var v := Vector3(rng.randf_range(-0.8, 0.8), rng.randf_range(8.0, 12.0) * strength, rng.randf_range(-0.8, 0.8))
 			water.emit_particle(Transform3D(Basis(), h[0] + Vector3(0, 0.3, 0)), v, Color.WHITE, Color(),
 				GPUParticles3D.EMIT_FLAG_POSITION | GPUParticles3D.EMIT_FLAG_VELOCITY)
+
+
+var _decal_tex: Texture2D
+
+func _dust_decal(at: Vector3, strength: float) -> void:
+	for d in dust_decals:
+		if (d[0] as Decal).position.distance_to(at) < 3.0:
+			d[2] = minf(d[2] + strength * 0.15, 1.0)
+			return
+	while dust_decals.size() >= MAX_DUST_DECALS:
+		var old: Array = dust_decals.pop_front()
+		old[0].queue_free()
+	if _decal_tex == null:
+		var g := Gradient.new()
+		g.set_color(0, Color(0.8, 0.76, 0.68, 0.85))
+		g.add_point(0.55, Color(0.8, 0.76, 0.68, 0.45))
+		g.set_color(g.get_point_count() - 1, Color(0.8, 0.76, 0.68, 0.0))
+		var t := GradientTexture2D.new()
+		t.gradient = g
+		t.fill = GradientTexture2D.FILL_RADIAL
+		t.fill_from = Vector2(0.5, 0.5)
+		t.fill_to = Vector2(1.0, 0.5)
+		t.width = 128
+		t.height = 128
+		_decal_tex = t
+	var d := Decal.new()
+	var size := 7.0 + strength * 1.5
+	d.size = Vector3(size, 6.0, size)
+	d.position = Vector3(at.x, 1.0, at.z)
+	d.rotation.y = rng.randf() * TAU
+	d.texture_albedo = _decal_tex
+	d.albedo_mix = 0.0
+	d.upper_fade = 0.2
+	d.lower_fade = 0.6
+	d.cull_mask = 1
+	add_child(d)
+	dust_decals.append([d, 0.0, clampf(strength / 4.0, 0.3, 1.0)])
 
 
 ## Dust and grit trailing off a falling section.
@@ -521,6 +571,9 @@ func _cloud(at: Vector3, count := 1, push := Vector3.ZERO) -> void:
 
 func _process(dt: float) -> void:
 	_spray(dt)
+	for d in dust_decals:
+		d[1] += dt
+		(d[0] as Decal).albedo_mix = clampf(d[1] / 6.0, 0.0, 1.0) * 0.7 * d[2]
 	if not burning.is_empty():
 		_burn(dt)
 	# While things are breaking the height field is drawn again every frame (one small depth view from above); once
