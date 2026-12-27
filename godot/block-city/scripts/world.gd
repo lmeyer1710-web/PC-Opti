@@ -123,12 +123,12 @@ func make_light_and_air() -> void:
 	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
 	# AgX keeps bright highlights from clipping to flat white and rolls colour off the way film does.
 	env.tonemap_mode = Environment.TONE_MAPPER_AGX
-	env.tonemap_exposure = 1.05
+	env.tonemap_exposure = 1.2      # AgX sits darker than the old curve; the spec says tune against it
 	env.tonemap_white = 6.5
 	env.adjustment_enabled = true
 	env.adjustment_brightness = 1.0
 	env.adjustment_contrast = 1.05
-	env.adjustment_saturation = 1.0
+	env.adjustment_saturation = 1.2   # AgX washes warm light out; this brings the golden afternoon back
 	# Shading in corners and under things (the web version's GTAO), and light bouncing off nearby walls.
 	env.ssao_enabled = true
 	env.ssao_radius = 0.8
@@ -165,6 +165,29 @@ func make_light_and_air() -> void:
 	var we := WorldEnvironment.new()
 	we.environment = env
 	add_child(we)
+	# One reflection probe over the square, so glass and wet street reflect the buildings round them where the
+	# screen-space reflections can't see (anything off screen or behind something). It renders once, and again
+	# whenever refresh_reflections() is called, after the block is rebuilt and once a collapse has come to rest.
+	probe = ReflectionProbe.new()
+	probe.size = Vector3(110, 45, 110)
+	probe.position = Vector3(0, 6, 0)
+	probe.origin_offset = Vector3(0, -4, 0)   # seen from street level
+	probe.box_projection = true
+	probe.interior = false
+	probe.enable_shadows = true
+	probe.update_mode = ReflectionProbe.UPDATE_ONCE
+	probe.max_distance = 300
+	probe.mesh_lod_threshold = 4.0
+	add_child(probe)
+
+
+var probe: ReflectionProbe
+var _probe_nudge := false
+
+## Draws the reflection probe again (it only renders when something about it changes).
+func refresh_reflections() -> void:
+	_probe_nudge = not _probe_nudge
+	probe.size = Vector3(110, 45, 110) + Vector3.ONE * (0.01 if _probe_nudge else 0.0)
 
 
 ## The settings that go beyond the web version: light that bounces round the whole block (SDFGI) and real volumes of

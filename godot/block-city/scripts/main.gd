@@ -105,6 +105,7 @@ func build() -> void:
 	fragments.pw = pieces
 	fx.pw = pieces
 	fx.reset_hydrants()
+	world.refresh_reflections()
 	for b in fx.burning:
 		if b[2] != null:
 			b[2].queue_free()
@@ -255,6 +256,7 @@ func detonate() -> void:
 func _set_off(due: Array) -> void:
 	if due.is_empty():
 		return
+	reflections_stale = true
 	for c in due:
 		_shake(c.at, 60.0)
 	for c in due:
@@ -291,8 +293,13 @@ func _unhandled_input(e: InputEvent) -> void:
 				Engine.time_scale = 1.0 if Engine.time_scale < 1.0 else 0.25
 
 
+var reflections_stale := false   # something has come down since the reflections were last drawn
+
 func _process(dt: float) -> void:
 	frame += 1
+	if reflections_stale and pieces and frame % 30 == 0 and pieces.awake_count() == 0:
+		reflections_stale = false
+		world.refresh_reflections()
 	if cam:
 		_apply_shake(dt)
 	if rig:

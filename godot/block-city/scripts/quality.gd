@@ -53,7 +53,7 @@ const PRESETS := {
 		"ssr": true,
 		"ssr_steps": 128,
 		"volume_density": 0.006,
-		"glow": 0.12,
+		"glow": 0.25,
 		"particles": 8000,
 		"sdfgi_cell": 0.15,
 	},
