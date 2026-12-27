@@ -18,8 +18,8 @@ var mats := {}           # material name -> ShaderMaterial for pieces and scener
 ## minute. The effects add to it as things break and land.
 var dust_haze := 0.0
 var beyond := true
-const HAZE_FOG := 0.0062            # classic haze density
-const HAZE_FOG_BEYOND := 0.0032     # with volumetric fog doing part of the work (Godot 4.8 draws haze thicker than 4.5)
+const HAZE_FOG := 0.0031            # classic haze density (halved Dec 27: Louis asked for less haze)
+const HAZE_FOG_BEYOND := 0.0016     # with volumetric fog doing part of the work (halved Dec 27: less haze)
 ## Thickness of the lit haze (volumetric fog), set by the quality preset.
 var volume_density := 0.015
 var quality := "medium"
@@ -61,6 +61,7 @@ func load_surfaces() -> void:
 	mats.stone.set_shader_parameter("parallax_depth", 0.035)
 	mats.pavers.set_shader_parameter("parallax_depth", 0.015)
 	mats.brick.set_shader_parameter("macro_strength", 0.14)
+	mats.brick.set_shader_parameter("mortar_cracks", true)
 	# The materials seen close up carry the fine detail layer.
 	for name in ["brick", "concrete", "wood", "stone"]:
 		if mats.has(name):
@@ -171,7 +172,7 @@ func make_light_and_air() -> void:
 	env.fog_light_color = HAZE
 	env.fog_light_energy = 1.0
 	env.fog_sun_scatter = 0.35
-	env.fog_density = 0.0062
+	env.fog_density = HAZE_FOG
 	env.fog_aerial_perspective = 0.25
 	env.fog_sky_affect = 0.0
 	env.fog_height = 6.0

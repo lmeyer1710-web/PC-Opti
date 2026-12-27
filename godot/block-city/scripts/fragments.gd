@@ -42,12 +42,20 @@ const HIT_SPEED := 5.0
 const HIT_STOP := 3.0
 
 
+## Brick comes apart along its mortar: whole bricks and small clusters of them, nearly square-edged (only their
+## corners chipped). These hulls follow the jagged ones in `hulls`.
+func hull_of(mat: String, k: int) -> int:
+	return k + SHAPES if mat == "brick" else k
+
+
 func setup(w: World) -> void:
 	world = w
 	space = get_world_3d().space
 	rng.seed = 1234
 	for k in SHAPES:
 		hulls.append(_make_hull())
+	for k in SHAPES:
+		hulls.append(_make_hull(true))
 	var per := int(MAX_ALIVE / float(SHAPES)) + 40
 	for m in MATS:
 		for k in SHAPES:
@@ -55,7 +63,7 @@ func setup(w: World) -> void:
 			mm.transform_format = MultiMesh.TRANSFORM_3D
 			mm.use_colors = true
 			mm.use_custom_data = true
-			mm.mesh = hulls[k][1]
+			mm.mesh = hulls[hull_of(m, k)][1]
 			mm.instance_count = per
 			var slots := PackedInt32Array()
 			for i in per:
@@ -122,14 +130,20 @@ func _rebar_material() -> StandardMaterial3D:
 
 ## A unit box with 4 to 7 random cuts: the planes of the box plus cutting planes facing out at random, then the corners
 ## of what is left, and a mesh of its faces (each face's corners sorted round its middle and fanned into triangles).
-func _make_hull() -> Array:
+func _make_hull(squared := false) -> Array:
 	var planes: Array[Plane] = []
 	for ax in [Vector3.RIGHT, Vector3.UP, Vector3.BACK]:
 		planes.append(Plane(ax, 0.5))
 		planes.append(Plane(-ax, 0.5))
-	for c in rng.randi_range(4, 7):
-		var nrm := Vector3(rng.randf_range(-1, 1), rng.randf_range(-1, 1), rng.randf_range(-1, 1)).normalized()
-		planes.append(Plane(nrm, rng.randf_range(0.22, 0.42)))
+	if squared:
+		# A brick or a cluster of bricks: the box with two or three corners knocked off.
+		for c in rng.randi_range(2, 3):
+			var nrm := Vector3(rng.randf_range(0.5, 1) * (1 if rng.randf() < 0.5 else -1), rng.randf_range(0.5, 1) * (1 if rng.randf() < 0.5 else -1), rng.randf_range(0.5, 1) * (1 if rng.randf() < 0.5 else -1)).normalized()
+			planes.append(Plane(nrm, rng.randf_range(0.62, 0.74)))
+	else:
+		for c in rng.randi_range(4, 7):
+			var nrm := Vector3(rng.randf_range(-1, 1), rng.randf_range(-1, 1), rng.randf_range(-1, 1)).normalized()
+			planes.append(Plane(nrm, rng.randf_range(0.22, 0.42)))
 	var pts := Geometry3D.compute_convex_mesh_points(planes)
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -156,6 +170,7 @@ func _make_hull() -> Array:
 
 
 func _shape(k: int, s: float, stretch := Vector3.ONE) -> RID:
+	# k is an index into hulls (see hull_of).
 	var key := "%d:%d:%s" % [k, roundi(s * 20), stretch]
 	if shape_cache.has(key):
 		return shape_cache[key]
@@ -182,11 +197,29 @@ func smash(pos: Vector3, size: Vector3, mat: String, vel: Vector3, debris := 1.0
 	if spawned_this_step >= SPAWN_PER_STEP:
 		return
 	var n := clampi(int(volume * 6 * debris), 1 if debris < 1.0 else 2, 4)
+	# Brick breaks into more, smaller pieces than concrete: bricks and clusters of a few.
+	if mat == "brick":
+		n = clampi(int(volume * 10 * debris), 2, 6)
 	spawned_this_step += n
-	var s := clampf(pow(volume / n, 1.0 / 3.0) * 1.15, 0.12, 0.9)
-	var stretch := SPLINTER if mat == "wood" else Vector3.ONE
+	var s0 := clampf(pow(volume / n, 1.0 / 3.0) * 1.15, 0.12, 0.9)
 	for c in n:
+		var s := s0
+		var stretch := SPLINTER if mat == "wood" else Vector3.ONE
 		var k := rng.randi_range(0, SHAPES - 1)
+		if mat == "brick":
+			# A run of bricks in one course, two courses, or a short stack: brick-shaped, about a brick deep.
+			stretch = [Vector3(1.6, 0.45, 0.7), Vector3(1.3, 0.8, 0.65), Vector3(0.9, 0.9, 0.6)][rng.randi_range(0, 2)]
+			s = clampf(s0, 0.2, 0.55)
+		elif mat == "concrete":
+			# Concrete cracks into slabs held together by their bars, and spalls in thin flakes off the faces.
+			var roll := rng.randf()
+			if roll < 0.35:
+				stretch = Vector3(1.5, 0.45, 1.25)
+				k = rng.randi_range(0, REBAR_SHAPES - 1)          # slabs keep their bars
+			elif roll < 0.55:
+				stretch = Vector3(1.0, 0.22, 0.9)
+				s = clampf(s0 * 0.6, 0.12, 0.4)
+				k = rng.randi_range(REBAR_SHAPES, SHAPES - 1)     # a flake has none
 		var key := "%s:%d" % [mat, k]
 		var slots: PackedInt32Array = free_slots[key]
 		if slots.is_empty() or live.size() >= MAX_ALIVE:
@@ -200,8 +233,10 @@ func smash(pos: Vector3, size: Vector3, mat: String, vel: Vector3, debris := 1.0
 		var at := pos + Vector3(rng.randf_range(-0.4, 0.4) * size.x, rng.randf_range(-0.4, 0.4) * size.y, rng.randf_range(-0.4, 0.4) * size.z)
 		var b := PhysicsServer3D.body_create()
 		PhysicsServer3D.body_set_mode(b, PhysicsServer3D.BODY_MODE_RIGID)
-		PhysicsServer3D.body_add_shape(b, _shape(k, s, stretch))
-		PhysicsServer3D.body_set_param(b, PhysicsServer3D.BODY_PARAM_MASS, clampf(s * s * s * 2.0, 0.25, 4.0))
+		PhysicsServer3D.body_add_shape(b, _shape(hull_of(mat, k), s, stretch))
+		# Weight from the material: a hull fills about 0.6 of its box. Tonnes, kept in a range the solver handles.
+		var heft := clampf(Structure.MATERIALS[mat].density * 0.6 * s * s * s * stretch.x * stretch.y * stretch.z, 0.08, 6.0)
+		PhysicsServer3D.body_set_param(b, PhysicsServer3D.BODY_PARAM_MASS, heft)
 		PhysicsServer3D.body_set_param(b, PhysicsServer3D.BODY_PARAM_FRICTION, 0.9)
 		PhysicsServer3D.body_set_param(b, PhysicsServer3D.BODY_PARAM_BOUNCE, 0.0)
 		PhysicsServer3D.body_set_param(b, PhysicsServer3D.BODY_PARAM_ANGULAR_DAMP, 0.4)
@@ -219,7 +254,7 @@ func smash(pos: Vector3, size: Vector3, mat: String, vel: Vector3, debris := 1.0
 		# Broken surfaces: cracked and spalled (the piece shader draws damage from the colour's alpha).
 		mm.set_instance_color(slot, Color(shade, shade, shade, 1.0 - rng.randf_range(0.45, 0.8)))
 		mm.set_instance_custom_data(slot, Color(at.x, at.y, at.z, 0.0))
-		var f := {"body": b, "key": key, "slot": slot, "scale": s, "stretch": stretch, "hitting": true, "mass": clampf(s * s * s * 2.0, 0.25, 4.0), "calm": 0.0, "still": false, "age": 0.0, "drawn": false}
+		var f := {"body": b, "key": key, "slot": slot, "scale": s, "stretch": stretch, "hitting": true, "mass": heft, "calm": 0.0, "still": false, "age": 0.0, "drawn": false}
 		live.append(f)
 		awake_list.append(f)
 		stats.spawned += 1

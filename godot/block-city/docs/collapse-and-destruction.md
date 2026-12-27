@@ -308,3 +308,46 @@ cap utilities, clear hazardous materials, keep a debris zone, otherwise demolish
 - A top-down mode with machinery instead of charges, floor by floor, rubble sent down a chute.
 
 These wait for a go-ahead; none of them is built.
+
+## 7. Real structure, exterior detail, textures and how materials break (Dec 27)
+
+Done in round 6 on Louis's word ("the buildings should have a realistic setup structurally ... but also added
+details to the exteriors"; the textures repeat too often).
+
+**Structure in the load paths.** Every column and wall now stands on a concrete footing below the street (bolted:
+the ground holds it), and every floor sits on beams: in the hotel along the middle line between the inner columns
+and across to the front and back walls; in the car park down-stand ribs along every row of columns; in the office
+tower a raft under the core. The solver sees all of it, so weight goes slab, beam, column, footing, and cutting a
+column drops the beams that framed into it. The warehouse keeps its timber roof beams and boards (they are its
+joists and decking).
+
+**Exterior detail, as pieces that fall with the building:** stone bases on the shop-front columns, a painted fascia
+over the shop windows, cast-stone bands at every floor and a deep cornice, stone sills and painted window frames,
+coping on the parapet, a stair house, air-conditioning units and a water tank on the hotel roof; steel fins on the
+tower's column lines and plant on its roof; a stone base course, sills and a painted eaves board on the warehouse.
+Trim hangs off the face it touches, so it must never sit under anything: window frames stop short of their lintels
+(a frame that touched one carried the wall above and was crushed at load). tests/check_structure.gd now fails if
+anything comes loose or is overloaded on an untouched block, and tests/check_overlap.gd if any two pieces overlap.
+The block went from 4362 pieces to 5004 (+15%).
+
+**Textures.** The roughness file now packs four maps: metalness (red), roughness (green), occlusion (blue) and
+height (alpha). The piece shader uses them for a metal map on steel (bare metal only where paint is chipped or
+scratched) and parallax on brick, stone and paving, and breaks up the repeat with a second copy of the texture on
+concrete and stone, broad light and dark patches, a slight colour and weathering difference per building, dirt
+splashed up the bottom of walls, rain streaks and dust on ledges.
+
+**Concrete and brick now break differently.** Brick cracks in steps along the mortar and comes apart into bricks
+and small clusters (near-square chunks, more of them); concrete cracks across, breaks into slabs that keep their bars
+and spalls thin flakes without them. Chunk weight now comes from the material's density and the chunk's size, so a
+concrete slab hits harder than a wood splinter of the same size.
+
+**Frame-rate cost**, roughly, most to least (measured on the cloud machine without a GPU; to check on the 3080):
+- The extra pieces: still pieces cost little, but a collapse frees up to 15% more bodies at the peak.
+- Brick breaking into up to 6 chunks instead of 4: more bodies right after a blast, within the existing cap on
+  chunks per physics step.
+- Parallax and the second texture copy: one to three more texture reads on the surfaces that use them, faded out
+  with distance.
+- Weathering and colour variation: a few noise lookups per pixel; small.
+
+**Next, if wanted:** balconies and storefront awnings; varied facades between buildings of the same kind; real
+height-based occlusion of the parallax; brick chunks textured to their own brick edges.

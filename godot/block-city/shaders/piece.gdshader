@@ -39,6 +39,10 @@ void vertex() {
 // Damage (1 minus the instance colour's alpha): 0 untouched, 1 about to give. Cracks open from a little damage up,
 // wider and darker as it rises; past about 0.6 the surface spalls in patches. Only worked out on damaged pieces.
 uniform float crack_cell = 0.55;   // metres between crack lines
+// Brick cracks the way brick does: along the mortar, in steps, following a diagonal through the courses, instead of
+// across the bricks. brick_size is one brick and its joint as painted (a 1 m tile of 4 by 16).
+uniform bool mortar_cracks = false;
+uniform vec2 brick_size = vec2(0.25, 0.0625);
 
 vec2 hash2(vec2 p) {
 	p = vec2(dot(p, vec2(127.1, 311.7)), dot(p, vec2(269.5, 183.3)));
@@ -82,6 +86,33 @@ vec3 crack_edge(vec2 x) {
 		}
 	}
 	return vec3(md, hash2(n + mg + other).x, 0.0);
+}
+
+// How far into the mortar joint round a cracked brick this point is (0 on the joint's centre line, large inside a
+// brick that is not on a crack), for damage dmg.
+float mortar_crack(vec2 p, float dmg, float width) {
+	float row = floor(p.y / brick_size.y);
+	float off = mod(row, 2.0) * 0.5;
+	float col = floor(p.x / brick_size.x + off);
+	vec2 local = vec2((p.x / brick_size.x + off - col) * brick_size.x, (p.y / brick_size.y - row) * brick_size.y);
+	float edge = min(min(local.x, brick_size.x - local.x), min(local.y, brick_size.y - local.y));
+	vec2 centre = vec2((col + 0.5 - off) * brick_size.x, (row + 0.5) * brick_size.y);
+	float best = 0.0;
+	// A crack line through each 1.2 m cell and its neighbours: a diagonal (the way load cracks run through brickwork)
+	// through a random point. A brick whose centre lies on it opens all round.
+	vec2 cell = floor(centre / 1.2);
+	for (int j = -1; j <= 1; j++) {
+		for (int i = -1; i <= 1; i++) {
+			vec2 c = cell + vec2(float(i), float(j));
+			vec2 h = hash2(c);
+			if (hash2(c + 7.0).x > dmg * 1.3) continue;
+			float slope = (h.x < 0.5 ? -1.0 : 1.0) * (0.7 + h.y * 0.7);
+			vec2 o = (c + hash2(c + 3.1)) * 1.2;
+			float d = abs((centre.y - o.y) - slope * (centre.x - o.x)) / sqrt(1.0 + slope * slope);
+			best = max(best, 1.0 - step(brick_size.y * 0.95, d));
+		}
+	}
+	return best * (1.0 - smoothstep(width * 0.4, width, edge));
 }
 
 float fbm3(vec2 p) {
@@ -142,10 +173,15 @@ void fragment() {
 		vec2 cp = uv * metres / crack_cell;
 		// A little wobble so the cracks don't run dead straight.
 		cp += vec2(vnoise(cp * 3.1), vnoise(cp * 3.1 + 7.3)) * 0.18;
-		vec3 ce = crack_edge(cp);
 		float width = mix(0.006, 0.05, dmg);
-		float open = step(ce.y, dmg * 1.3);
-		float crack = (1.0 - smoothstep(width * 0.4, width, ce.x)) * open;
+		float crack;
+		if (mortar_cracks) {
+			crack = mortar_crack(uv * metres, dmg, mix(0.006, 0.016, dmg));
+		} else {
+			vec3 ce = crack_edge(cp);
+			float open = step(ce.y, dmg * 1.3);
+			crack = (1.0 - smoothstep(width * 0.4, width, ce.x)) * open;
+		}
 		float spall = smoothstep(0.58, 0.64, vnoise(cp * 1.7 + 3.0)) * smoothstep(0.55, 0.95, dmg);
 		ALBEDO = mix(ALBEDO, ALBEDO * 0.55 + vec3(0.035), spall);
 		ALBEDO *= 1.0 - crack * 0.8;
