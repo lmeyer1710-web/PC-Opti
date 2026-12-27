@@ -365,6 +365,7 @@ func burst(pos: Vector3, size: Vector3, mat: String, vel: Vector3, debris := 1.0
 	for k in d:
 		var v := vel * 0.25 + Vector3(rng.randf_range(-2, 2), rng.randf_range(0.3, 2.5), rng.randf_range(-2, 2))
 		_emit(dust, pos + _jitter(size), v, base)
+	_pocket(pos, clampf(volume * 0.8, 0.2, 0.9), base)
 
 
 ## Dust kicked up where falling rubble lands.
@@ -554,6 +555,9 @@ func reset_hydrants() -> void:
 		e[0].queue_free()
 	scorches.clear()
 	trickles.clear()
+	for p in pockets:
+		p[0].queue_free()
+	pockets.clear()
 	if world:
 		world.dust_haze = 0.0
 	for h in hydrants:
@@ -688,6 +692,90 @@ func crack(pos: Vector3, mat: String) -> void:
 		_emit(chips, pos + Vector3(rng.randf_range(-0.5, 0.5), 0, rng.randf_range(-0.5, 0.5)), Vector3(rng.randf_range(-0.5, 0.5), -1.0, rng.randf_range(-0.5, 0.5)), base * 0.85)
 
 
+## Haze and grit where things break, so a broken edge or a tumbling chunk sits in a little dust rather than showing
+## clean box faces. Three parts, all inside the particle budget:
+## - a pocket of lit haze (a small fog volume) lingering a few seconds round each break, nearby breaks feeding one
+##   pocket rather than making more;
+## - a puff of dust and a few falling grains where each piece tears free (at most POCKET_GRAINS a frame, so a whole
+##   storey letting go doesn't flood the budget);
+## - a thin trail of dust off chunks still tumbling, a handful sampled each frame.
+const MAX_POCKETS := 14
+const POCKET_LIFE := 5.0
+const POCKET_MERGE := 2.8
+const POCKET_GRAINS := 24
+var pockets: Array = []            # [FogVolume, FogMaterial, age, strength, where]
+var _grains_left := POCKET_GRAINS
+var frags: Fragments               # set by main.gd, for dust off tumbling chunks
+
+
+func break_face(pos: Vector3, size: Vector3, mat: String) -> void:
+	if mat == "glass" or mat == "steel":
+		return
+	var base: Color = DUST_COLORS.get(mat, Color(0.7, 0.68, 0.64))
+	if _grains_left > 0:
+		_grains_left -= 1
+		for k in 2:
+			var a := rng.randf() * TAU
+			_emit(dust, pos + _jitter(size) * 0.8, Vector3(cos(a) * 0.5, rng.randf_range(0.0, 0.4), sin(a) * 0.5), base)
+		for k in 2:
+			_emit(chips, pos + _jitter(size), Vector3(rng.randf_range(-0.4, 0.4), -0.6, rng.randf_range(-0.4, 0.4)), base * 0.85)
+	_pocket(pos, clampf(size.x * size.y * size.z * 0.6, 0.1, 0.6), base)
+
+
+func _pocket(at: Vector3, strength: float, base: Color) -> void:
+	for p in pockets:
+		if (p[4] as Vector3).distance_to(at) < POCKET_MERGE:
+			p[3] = minf(p[3] + strength * 0.35, 1.0)
+			p[2] = minf(p[2], 1.2)          # fed again: lingers longer
+			return
+	if pockets.size() >= MAX_POCKETS:
+		var old: Array = pockets.pop_front()
+		old[0].queue_free()
+	var fv := FogVolume.new()
+	fv.shape = RenderingServer.FOG_VOLUME_SHAPE_ELLIPSOID
+	fv.size = Vector3(3.2, 2.4, 3.2)
+	fv.position = at
+	var fm := FogMaterial.new()
+	fm.density = 0.0
+	fm.albedo = base.lightened(0.25)
+	fm.edge_fade = 0.8
+	fm.density_texture = noise_pool[rng.randi() % noise_pool.size()]
+	fv.material = fm
+	add_child(fv)
+	pockets.append([fv, fm, 0.0, strength, at])
+
+
+func _step_pockets(dt: float) -> void:
+	for p in pockets.duplicate():
+		p[2] += dt
+		var t: float = p[2]
+		if t > POCKET_LIFE:
+			p[0].queue_free()
+			pockets.erase(p)
+			continue
+		# Up fast, then thinning out as it spreads and drifts off on the breeze.
+		(p[1] as FogMaterial).density = 0.45 * p[3] * clampf(t * 3.0, 0.0, 1.0) * (1.0 - smoothstep(1.5, POCKET_LIFE, t))
+		var fv: FogVolume = p[0]
+		var grow := 1.0 + t * 0.25
+		fv.size = Vector3(3.2, 2.4, 3.2) * grow
+		fv.position = (p[4] as Vector3) + WIND * t * 0.6 + Vector3(0, t * 0.12, 0)
+
+
+func _chunk_dust() -> void:
+	var awake: Array = frags.awake_list
+	if awake.is_empty():
+		return
+	for n in mini(6, awake.size()):
+		var f: Dictionary = awake[rng.randi() % awake.size()]
+		var v: Vector3 = PhysicsServer3D.body_get_state(f.body, PhysicsServer3D.BODY_STATE_LINEAR_VELOCITY)
+		if v.length() < 1.5:
+			continue
+		var tr: Transform3D = PhysicsServer3D.body_get_state(f.body, PhysicsServer3D.BODY_STATE_TRANSFORM)
+		var mat: String = (f.key as String).get_slice(":", 0)
+		var base: Color = DUST_COLORS.get(mat, Color(0.7, 0.68, 0.64))
+		_emit(dust, tr.origin, -v * 0.08 + Vector3(0, 0.25, 0), base)
+
+
 ## Charges going off together: each one throws its own fireball and ring of dust, and every group of charges close
 ## together gets one flash that lights the street and one billowing cloud.
 func charges(list: Array) -> void:
@@ -785,6 +873,11 @@ func _process(dt: float) -> void:
 	if not recent_landings.is_empty() or not surges.is_empty():
 		_check_surge(dt)
 	_step_trails(dt)
+	_grains_left = POCKET_GRAINS
+	if not pockets.is_empty():
+		_step_pockets(dt)
+	if frags != null:
+		_chunk_dust()
 	if not scorches.is_empty():
 		_step_scorch(dt)
 	for t in trickles:

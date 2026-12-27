@@ -61,6 +61,7 @@ func _ready() -> void:
 	add_child(fragments)
 	fragments.setup(world)
 	fragments.flung.connect(fx.streak)
+	fx.frags = fragments
 	rig = Charges.new()
 	add_child(rig)
 	build()
@@ -96,6 +97,9 @@ func build() -> void:
 		fx.burst(pos, size, mat, vel, debris)
 		fragments.smash(pos, size, mat, vel, debris))
 	pieces.thudded.connect(fx.thud)
+	pieces.piece_freed.connect(func(i):
+		var q: Structure.Piece = pieces.pieces[i]
+		fx.break_face(q.pos, q.size, q.mat))
 	pieces.hinge_torn.connect(func(pos): fx.impact(pos, "concrete", 3.0))
 	# A piece pushed past its limit cracks and sheds a little dust before it gives.
 	pieces.straining.connect(func(pos, mat): fx.crack(pos, mat))
