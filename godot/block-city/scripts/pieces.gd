@@ -453,7 +453,7 @@ func check_support_async() -> void:
 	var mask := _still_mask()
 	var sv := solver
 	_task_which = which
-	_task = WorkerThreadPool.add_task(sv.run.bind(which, mask, damage.duplicate(), impact_load.duplicate()), true, "structural check")
+	_task = WorkerThreadPool.add_task(sv.run.bind(which, mask, damage.duplicate(), impact_load.duplicate(), torn.duplicate()), true, "structural check")
 
 
 func _poll_support() -> void:
@@ -478,6 +478,7 @@ func check_support() -> void:
 		return
 	solver.damage = damage.duplicate()
 	solver.impact = impact_load.duplicate()
+	solver.torn = torn.duplicate()
 	_fall(solver.failures(which, _still_mask()))
 	_last_check_ms = solver.last_ms
 	_take_strain(which)
@@ -1093,6 +1094,9 @@ func debris_hit(j: int, vel: Vector3, mass: float) -> void:
 		free_piece(j, vel * 0.2)
 
 
+var torn := {}                     # joints torn apart (see StructureSolver.torn)
+const TEAR_AT := 1.3
+
 ## Adds damage to a piece (blasts, hard knocks) and shows it.
 func _hurt(i: int, amount: float) -> void:
 	if amount <= 0.0:
@@ -1101,6 +1105,11 @@ func _hurt(i: int, amount: float) -> void:
 	if pieces[i].mat != "glass":
 		dirty[owner_of[i]] = true
 		support_dirty = true
+		# Two pieces both badly hurt tear apart where they meet: the joint carries nothing any more, so a wall can
+		# come away from the floor it stood on though neither piece has broken.
+		for j in pieces[i].neighbours:
+			if damage[i] + damage[j] > TEAR_AT and pieces[j].mat != "glass":
+				torn[mini(i, j) * 1000003 + maxi(i, j)] = true
 	_show_damage(i)
 
 

@@ -92,9 +92,14 @@ const DAMAGE_WEAKENS := 0.7
 ## its weight at rest would.
 var impact := {}
 
-func run(which: Array, mask: PackedByteArray, dmg := PackedFloat32Array(), hits := {}) -> void:
+## Joints torn apart (key: smaller piece index * 1000003 + larger): they carry nothing any more, though both pieces
+## may still stand.
+var torn := {}
+
+func run(which: Array, mask: PackedByteArray, dmg := PackedFloat32Array(), hits := {}, tears := {}) -> void:
 	damage = dmg
 	impact = hits
+	torn = tears
 	result = failures(which, mask)
 
 
@@ -181,6 +186,8 @@ func _support_pass(first: int, count: int, mask: PackedByteArray) -> PackedInt32
 			var j := nb[e]
 			if done[j] or not mask[j]:
 				continue
+			if not torn.is_empty() and torn.has(mini(i, j) * 1000003 + maxi(i, j)):
+				continue
 			var bp := pos[j]
 			var bsz := size[j]
 			# Nothing is held up by what rests on top of it: a floor can't hang from the wall standing on it.
@@ -245,6 +252,8 @@ func _support_pass(first: int, count: int, mask: PackedByteArray) -> PackedInt32
 		for e in range(nb_start[i], nb_start[i + 1]):
 			var j := nb[e]
 			if at[j] <= k or mat[j] == GLASS:
+				continue
+			if not torn.is_empty() and torn.has(mini(i, j) * 1000003 + maxi(i, j)):
 				continue
 			var ap := pos[j]
 			var asz := size[j]
