@@ -4,6 +4,7 @@ import { useHotkeys } from "@mantine/hooks"
 import { api } from "@/lib/api"
 import { go } from "@/lib/nav"
 import { describeResult, paletteItems, searchPalette, type PaletteItem } from "@/lib/palette"
+import { S } from "@/lib/strings"
 
 const KEY = "lathe.palette.recent"
 const RECENT_MAX = 5
@@ -56,25 +57,25 @@ export function CommandPalette() {
   }
 
   return (
-    <Modal opened={opened} onClose={() => setOpened(false)} title="Search" size="lg" padding="md" yOffset="12vh">
+    <Modal opened={opened} onClose={() => setOpened(false)} title={S.commandPalette.search} size="lg" padding="md" yOffset="12vh">
       <Stack gap="sm">
         <TextInput
           data-autofocus
           role="combobox"
-          aria-label="Search screens and games"
+          aria-label={S.commandPalette.searchScreensAndGames}
           aria-expanded
           aria-controls={`${uid}-list`}
           aria-activedescendant={results[active] ? optionId(active) : undefined}
           aria-autocomplete="list"
-          placeholder="Type a screen or a game"
+          placeholder={S.commandPalette.typeAScreenOr}
           value={query}
           onChange={(e) => { setQuery(e.currentTarget.value); setActive(0) }}
           onKeyDown={onKey}
         />
-        {gamesFailed && <Text size="sm" c="dimmed">Your games could not be read, so only screens are listed.</Text>}
+        {gamesFailed && <Text size="sm" c="dimmed">{S.commandPalette.yourGamesCouldNot}</Text>}
         {typed && results.length === 0 && <Text size="sm" c="dimmed">Nothing matches “{query.trim()}”.</Text>}
-        {recentCount > 0 && <Text size="xs" c="dimmed">Recent</Text>}
-        <Stack gap={2} id={`${uid}-list`} role="listbox" aria-label="Results">
+        {recentCount > 0 && <Text size="xs" c="dimmed">{S.commandPalette.recent}</Text>}
+        <Stack gap={2} id={`${uid}-list`} role="listbox" aria-label={S.commandPalette.results}>
           {results.map((item, i) => (
             <UnstyledButton
               key={item.id}

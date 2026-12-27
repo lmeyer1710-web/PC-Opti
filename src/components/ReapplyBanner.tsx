@@ -1,5 +1,6 @@
 import { Alert, Anchor, Group, Text } from "@mantine/core"
 import type { ResetTweak } from "@/lib/history"
+import { S } from "@/lib/strings"
 
 interface Props {
   /** Settings Lathe changed that no longer hold (from the same list as Restore & log). */
@@ -26,7 +27,7 @@ export function ReapplyBanner({ items, names, onReview }: Props) {
         {afterUpdate ? "Windows changed after you set " : "Something has changed "}{items.length === 1 ? "it" : "them"}. Nothing is reapplied unless you choose to.
       </Text>
       <Group mt={8}>
-        <Anchor size="sm" component="button" onClick={onReview}>Review and reapply</Anchor>
+        <Anchor size="sm" component="button" onClick={onReview}>{S.reapplyBanner.reviewAndReapply}</Anchor>
       </Group>
     </Alert>
   )

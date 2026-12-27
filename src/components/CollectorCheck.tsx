@@ -1,5 +1,6 @@
 import { useState } from "react"
 import { Badge, Button, Code, Group, ScrollArea, Stack, Table, Text } from "@mantine/core"
+import { S } from "@/lib/strings"
 
 export interface SelfTestStep { id: string; result: "worked" | "not measured" | "error"; state: string; ms: number; factsExpected: number; factsRead: number; note: string | null }
 export interface SelfTest { steps: SelfTestStep[]; totalMs: number; worked: number; notMeasured: number; errors: number; text: string }
@@ -38,7 +39,7 @@ export function CollectorCheck({ run }: Props) {
             {result.worked} worked, {result.notMeasured} not measured, {result.errors} failed, in {(result.totalMs / 1000).toFixed(1)} s. "Not measured" means Lathe could not read it, so it is never counted as fine.
           </Text>
           <ScrollArea.Autosize mah={320}>
-            <Table verticalSpacing={4} aria-label="What each step could read">
+            <Table verticalSpacing={4} aria-label={S.collectorCheck.whatEachStepCould}>
               <Table.Tbody>
                 {result.steps.map((s) => (
                   <Table.Tr key={s.id}>

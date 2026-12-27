@@ -4,6 +4,7 @@ import { focusParam, go } from "@/lib/nav"
 import { AppLogViewer } from "@/components/AppLogViewer"
 import { SavedReportViewer } from "@/components/SavedReportViewer"
 import { guideById, guides, search, type Block } from "@/lib/help"
+import { S } from "@/lib/strings"
 
 /** Inline Markdown: **bold**, `code`, and links. A link to another guide opens it here; any other link is shown as its text only. */
 function inline(text: string, open: (id: string) => void): ReactNode[] {
@@ -52,9 +53,9 @@ export function HelpScreen() {
   const guide = guideById(openId)
   return (
     <Stack gap="md" maw={760}>
-      <Title order={1}>Help</Title>
-      <Text size="sm" c="dimmed">These guides are inside Lathe, so they work without a network.</Text>
-      <TextInput aria-label="Search the guides" placeholder="Search the guides" value={query} onChange={(e) => setQuery(e.currentTarget.value)} />
+      <Title order={1}>{S.help.help}</Title>
+      <Text size="sm" c="dimmed">{S.help.theseGuidesAreInside}</Text>
+      <TextInput aria-label={S.help.searchTheGuides} placeholder={S.help.searchTheGuides} value={query} onChange={(e) => setQuery(e.currentTarget.value)} />
       {query.trim() ? (
         hits.length ? (
           <Stack gap="xs">
@@ -65,11 +66,11 @@ export function HelpScreen() {
               </Stack>
             ))}
           </Stack>
-        ) : <Text size="sm">Nothing in the guides matches that. Try one word, or read a guide below.</Text>
+        ) : <Text size="sm">{S.help.nothingInTheGuides}</Text>
       ) : guide ? (
         <Stack gap="sm">
           <Group>
-            <Anchor component="button" type="button" size="sm" onClick={() => { setOpenId(null); go("help") }}>All guides</Anchor>
+            <Anchor component="button" type="button" size="sm" onClick={() => { setOpenId(null); go("help") }}>{S.help.allGuides}</Anchor>
           </Group>
           <Blocks blocks={guide.blocks} open={open} />
         </Stack>

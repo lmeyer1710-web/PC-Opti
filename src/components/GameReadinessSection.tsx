@@ -2,6 +2,7 @@ import { useEffect, useState } from "react"
 import { Badge, Stack, Table, Text } from "@mantine/core"
 import { api, isTauri } from "@/lib/api"
 import { readinessLabel, type GameReadiness, type ReadinessState } from "@/lib/gameExtras"
+import { S } from "@/lib/strings"
 
 const color: Record<ReadinessState, string> = { ok: "green", needsAttention: "orange", notMeasured: "gray" }
 
@@ -16,11 +17,11 @@ export function GameReadinessSection({ gameId }: { gameId: string }) {
     api.getGameReadiness(gameId).then(setR).catch(() => setFailed(true))
   }, [gameId])
 
-  if (failed) return <Text size="sm" c="dimmed">Lathe could not read this game's checks.</Text>
-  if (!r) return <Text size="sm" c="dimmed">Checking this game</Text>
+  if (failed) return <Text size="sm" c="dimmed">{S.gameReadinessSection.latheCouldNotRead}</Text>
+  if (!r) return <Text size="sm" c="dimmed">{S.gameReadinessSection.checkingThisGame}</Text>
   return (
     <Stack gap="xs">
-      {!isTauri() && <Badge color="orange" variant="light" w="fit-content">Sample data, not from this PC</Badge>}
+      {!isTauri() && <Badge color="orange" variant="light" w="fit-content">{S.gameReadinessSection.sampleDataNotFrom}</Badge>}
       <Table layout="fixed">
         <Table.Tbody>
           {r.rows.map((row) => (

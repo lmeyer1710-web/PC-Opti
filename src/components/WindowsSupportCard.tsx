@@ -2,6 +2,7 @@ import { useEffect, useState } from "react"
 import { Badge, Card, Group, Stack, Text } from "@mantine/core"
 import { api } from "@/lib/api"
 import type { SupportCard } from "@/lib/support"
+import { S } from "@/lib/strings"
 
 interface Props {
   /** Given in stories and tests. When left out the card asks the app (nothing is shown in the browser). */
@@ -25,7 +26,7 @@ export function WindowsSupportCard({ card }: Props) {
   const c = card === undefined ? read : card
   if (!c) return null
   return (
-    <Card withBorder padding="md" aria-label="Windows support">
+    <Card withBorder padding="md" aria-label={S.windowsSupportCard.windowsSupport}>
       <Stack gap={6}>
         <Group gap="sm">
           <Text fw={600}>{c.product ?? "Windows support"}</Text>

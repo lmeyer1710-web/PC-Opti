@@ -79,6 +79,8 @@ pub fn evaluate_touching(file: &FactFile, now: Time) -> (Report, Vec<String>) {
         defender_game_exclusions,
         documents_in_onedrive,
         cpu_firmware_limited,
+        ram_below_rated,
+        gpu_driver_old,
     ] {
         if let Some(x) = rule(&f) {
             findings.push(x);
@@ -384,6 +386,30 @@ fn disk_health(f: &Facts) -> Option<Finding> {
     }
     ev.sort();
     if ev.is_empty() { None } else { finding("disk.health", ev) }
+}
+
+/// A graphics driver whose build date is a year or more before the scan. The date is the one Windows records for the
+/// installed driver (Win32_VideoController.DriverDate). A year is Lathe's own cut-off, not a Microsoft or maker rule.
+/// This only says the date; it does not say a newer driver exists for this card, that it would help, or that anything is
+/// wrong. Microsoft's own basic and virtual adapters are skipped because their dates are fixed and old.
+pub const GPU_DRIVER_OLD_DAYS: i64 = 365;
+
+fn gpu_driver_old(f: &Facts) -> Option<Finding> {
+    let mut ev: Vec<String> = Vec::new();
+    let mut ids: Vec<&str> = f.ids().map(|i| *i).filter(|i| i.starts_with("sys.gpu.driver_date#")).collect();
+    ids.sort_unstable();
+    for id in ids {
+        let alias = id.trim_start_matches("sys.gpu.driver_date#");
+        if f.text(&format!("sys.gpu.name#{alias}")).is_some_and(|n| n.to_ascii_lowercase().contains("microsoft")) {
+            continue;
+        }
+        let Some(date) = f.time(id) else { continue };
+        let now = f.now;
+        if date <= now && (now - date) / 86_400 >= GPU_DRIVER_OLD_DAYS {
+            ev.push(id.to_string());
+        }
+    }
+    if ev.is_empty() { None } else { finding("gpu.driver-old", ev) }
 }
 
 /// Memory runs at least a tenth slower than the speed its modules report. Information only: the modules'

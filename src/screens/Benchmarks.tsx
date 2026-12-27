@@ -10,6 +10,7 @@ import { TweakCheck } from "@/components/TweakCheck"
 import { api, isTauri, type BenchmarkRun } from "@/lib/api"
 import { go } from "@/lib/nav"
 import { steps } from "@/lib/verdict"
+import { S } from "@/lib/strings"
 
 const SECONDS = 60
 const pct = (now: number, base?: number) => (base ? ((now - base) / base) * 100 : undefined)
@@ -48,11 +49,11 @@ export function Benchmarks() {
     setRecording(false)
   }
 
-  const views = <SegmentedControl size="xs" w="fit-content" aria-label="Benchmarks view" value={view} onChange={(v) => setView(v as "runs" | "speed" | "drives")} data={[{ value: "runs", label: "Game runs" }, { value: "speed", label: "PC speed" }, { value: "drives", label: "Drive latency" }]} />
+  const views = <SegmentedControl size="xs" w="fit-content" aria-label={S.benchmarks.benchmarksView} value={view} onChange={(v) => setView(v as "runs" | "speed" | "drives")} data={[{ value: "runs", label: "Game runs" }, { value: "speed", label: "PC speed" }, { value: "drives", label: "Drive latency" }]} />
   if (view === "drives") {
     return (
       <Stack gap="lg" maw={1100}>
-        <PageHeader title="Benchmarks" context="How quickly your drives answer, over time" />
+        <PageHeader title={S.benchmarks.benchmarks} context="How quickly your drives answer, over time" />
         {views}
         <DriveLatency />
       </Stack>
@@ -61,7 +62,7 @@ export function Benchmarks() {
   if (view === "speed") {
     return (
       <Stack gap="lg" maw={1100}>
-        <PageHeader title="Benchmarks" context="Raw speed of the processor, memory and disk, measured on this PC" />
+        <PageHeader title={S.benchmarks.benchmarks} context="Raw speed of the processor, memory and disk, measured on this PC" />
         {views}
         <PcSpeed />
       </Stack>
@@ -71,27 +72,27 @@ export function Benchmarks() {
   return (
     <Stack gap="xl" maw={1100}>
       <PageHeader
-        title="Benchmarks"
+        title={S.benchmarks.benchmarks}
         context={baseline && `${list.length} runs · compared with the baseline from ${day(baseline.when)}`}
         actions={<>
-          {games.length > 0 && <Select aria-label="Game" w={200} data={games} value={game} onChange={(g) => { if (g) { setGame(g); setSel(null) } }} allowDeselect={false} />}
-          <Tooltip label="Lathe does not capture frames in this version, so there is nothing to record yet." disabled={api.canRecordBenchmark()}>
-            <Button onClick={() => setRecording(true)} disabled={!api.canRecordBenchmark()}>Record a run</Button>
+          {games.length > 0 && <Select aria-label={S.benchmarks.game} w={200} data={games} value={game} onChange={(g) => { if (g) { setGame(g); setSel(null) } }} allowDeselect={false} />}
+          <Tooltip label={S.benchmarks.latheDoesNotCapture} disabled={api.canRecordBenchmark()}>
+            <Button onClick={() => setRecording(true)} disabled={!api.canRecordBenchmark()}>{S.benchmarks.recordARun}</Button>
           </Tooltip>
         </>}
       />
       {views}
 
       {runs.length === 0 && (
-        <Text c="dimmed" maw={560}>No benchmark runs yet. Lathe can't record frame rates in this version, so this screen has nothing to show. It will fill in once frame capture is added.</Text>
+        <Text c="dimmed" maw={560}>{S.benchmarks.noBenchmarkRunsYet}</Text>
       )}
 
       {current && (
         <Stack gap="md">
           <Group gap={56}>
-            <Metric value={current.avgFps} decimals={1} countUp label="Average FPS" diff={vsBase ? pct(current.avgFps, baseline.avgFps) : undefined} />
-            <Metric value={current.low1Fps} decimals={1} countUp label={<Tooltip label="The frame rate of your slowest 1% of frames. It shows stutter better than the average does."><Text span>1% low FPS</Text></Tooltip>} diff={vsBase ? pct(current.low1Fps, baseline.low1Fps) : undefined} />
-            <Metric value={current.stutters} countUp label="Stutters" diff={vsBase ? pct(current.stutters, baseline.stutters) : undefined} lowerIsBetter />
+            <Metric value={current.avgFps} decimals={1} countUp label={S.benchmarks.averageFps} diff={vsBase ? pct(current.avgFps, baseline.avgFps) : undefined} />
+            <Metric value={current.low1Fps} decimals={1} countUp label={<Tooltip label={S.benchmarks.theFrameRateOf}><Text span>{S.benchmarks.n1LowFps}</Text></Tooltip>} diff={vsBase ? pct(current.low1Fps, baseline.low1Fps) : undefined} />
+            <Metric value={current.stutters} countUp label={S.benchmarks.stutters} diff={vsBase ? pct(current.stutters, baseline.stutters) : undefined} lowerIsBetter />
           </Group>
           <TrendChart
             label={`Frame times for ${named(current.label)}${vsBase ? " and the baseline" : ""}`}
@@ -114,11 +115,11 @@ export function Benchmarks() {
       <Table layout="fixed">
         <Table.Thead>
           <Table.Tr>
-            <Table.Th w="22%">When</Table.Th>
-            <Table.Th>Run</Table.Th>
-            <Table.Th w="14%" ta="right">Average</Table.Th>
-            <Table.Th w="14%" ta="right"><Tooltip label="The frame rate of your slowest 1% of frames"><Text span fw="inherit">1% low</Text></Tooltip></Table.Th>
-            <Table.Th w="16%" ta="right">1% low vs baseline</Table.Th>
+            <Table.Th w="22%">{S.benchmarks.when}</Table.Th>
+            <Table.Th>{S.benchmarks.run}</Table.Th>
+            <Table.Th w="14%" ta="right">{S.benchmarks.average}</Table.Th>
+            <Table.Th w="14%" ta="right"><Tooltip label={S.benchmarks.theFrameRateOf2}><Text span fw="inherit">{S.benchmarks.n1Low}</Text></Tooltip></Table.Th>
+            <Table.Th w="16%" ta="right">{S.benchmarks.n1LowVsBaseline}</Table.Th>
           </Table.Tr>
         </Table.Thead>
         <Table.Tbody>
@@ -144,11 +145,11 @@ export function Benchmarks() {
       <Modal opened={recording} onClose={() => elapsed === null && setRecording(false)} title={<Text fw={600}>Record a run in {game}</Text>} withCloseButton={elapsed === null}>
         <Stack gap="md">
           <Text size="sm" c="dimmed">Start the game and stand at a spot you can return to. PresentMon records {SECONDS} seconds of frames.</Text>
-          <TextInput label="Name" value={label} onChange={(e) => setLabel(e.currentTarget.value)} disabled={elapsed !== null} />
-          {elapsed !== null && <Progress value={(elapsed / SECONDS) * 100} size="sm" aria-label="Capture progress" />}
+          <TextInput label={S.benchmarks.name} value={label} onChange={(e) => setLabel(e.currentTarget.value)} disabled={elapsed !== null} />
+          {elapsed !== null && <Progress value={(elapsed / SECONDS) * 100} size="sm" aria-label={S.benchmarks.captureProgress} />}
           <Group justify="flex-end" gap="sm">
-            <Button variant="default" onClick={() => setRecording(false)} disabled={elapsed !== null}>Cancel</Button>
-            <Button onClick={record} loading={elapsed !== null}>Start recording</Button>
+            <Button variant="default" onClick={() => setRecording(false)} disabled={elapsed !== null}>{S.benchmarks.cancel}</Button>
+            <Button onClick={record} loading={elapsed !== null}>{S.benchmarks.startRecording}</Button>
           </Group>
         </Stack>
       </Modal>

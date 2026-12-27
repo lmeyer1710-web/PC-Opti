@@ -129,6 +129,7 @@ Only the power plan facts carry a real `policy` today. For everything else `poli
 | `sys.bios.version`, `sys.bios.date` | String, `YYYY-MM-DD` |
 | `sys.cpu.name` | String |
 | `sys.gpu.name#gpu-N`, `sys.gpu.driver_version#gpu-N` | String |
+| `sys.gpu.driver_date#gpu-N` | UTC time Windows records as the installed graphics driver's build date (Win32_VideoController.DriverDate). Rule `gpu.driver-old` |
 | `sys.has_battery` | true/false. A rough laptop test |
 | `sys.secure_boot` | 1 = on, 0 = off (registry UEFISecureBootEnabled, no admin). `not_set` = legacy BIOS mode, not "off". Rule `game.anticheat` |
 | `sys.tpm.present` | true/false from Win32_Tpm. Denied without admin. A TPM turned off in the BIOS reads as false |
