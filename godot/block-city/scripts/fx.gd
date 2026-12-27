@@ -15,6 +15,7 @@ var clouds: Array = []         # [FogVolume, FogMaterial, age, grow, start, push
 var recent_landings: Array = []  # [where, strength, age]: what has hit the ground in the last moment
 var surges: Array = []           # [where, age]: where a collapse surge has rolled out lately
 var clock := 0.0
+var trickles: Array = []         # [where, strength, seconds left]: dust still sifting from something that landed
 var quiet_until := -1.0          # what the charges themselves throw down doesn't count toward a surge
 var volumes := false
 var rng := RandomNumberGenerator.new()
@@ -330,6 +331,9 @@ func landing(pos: Vector3, mass: float, speed: float) -> void:
 		_cloud(ground, int(strength), Vector3(cos(a), 0.0, sin(a)) * 1.5 * sqrt(strength))
 	if clock > quiet_until:
 		recent_landings.append([ground, strength, 0.0])
+	# Dust keeps sifting out of a landed section for a second or two after it comes to rest.
+	if trickles.size() < 12:
+		trickles.append([ground + Vector3(0, 0.6, 0), strength, 1.8])
 
 
 ## A piece hitting the ground: no dust of its own here (the debris code throws that), but it counts toward a surge.
@@ -485,6 +489,7 @@ func reset_hydrants() -> void:
 	clouds.clear()
 	recent_landings.clear()
 	surges.clear()
+	trickles.clear()
 	if world:
 		world.dust_haze = 0.0
 	for h in hydrants:
@@ -659,6 +664,14 @@ func _process(dt: float) -> void:
 	_spray(dt)
 	if not recent_landings.is_empty() or not surges.is_empty():
 		_check_surge(dt)
+	for t in trickles:
+		t[2] -= dt
+		if rng.randf() < 0.5 * t[2]:
+			var a := rng.randf() * TAU
+			_emit(dust, t[0] + Vector3(cos(a), 0.0, sin(a)) * rng.randf_range(0.3, 1.5) * sqrt(t[1]),
+				Vector3(cos(a) * 0.4, rng.randf_range(0.1, 0.5), sin(a) * 0.4), Color(0.78, 0.74, 0.68))
+	if not trickles.is_empty():
+		trickles = trickles.filter(func(t): return t[2] > 0.0)
 	for d in dust_decals:
 		d[1] += dt
 		(d[0] as Decal).albedo_mix = clampf(d[1] / 6.0, 0.0, 1.0) * 0.7 * d[2]
