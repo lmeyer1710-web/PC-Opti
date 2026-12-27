@@ -24,6 +24,7 @@ var size := PackedVector3Array()
 var mass := PackedFloat64Array()
 var mat := PackedInt32Array()
 var bearing := PackedByteArray()
+var holds := PackedByteArray()       ## 0 for glass and trim: held up by what they touch, holding nothing up
 var grounded := PackedByteArray()
 var nb_start := PackedInt32Array()
 var nb := PackedInt32Array()
@@ -63,7 +64,7 @@ const STRENGTH := {
 func _init(p: Array[Structure.Piece], r: Array) -> void:
 	ranges = r
 	n = p.size()
-	pos.resize(n); size.resize(n); mass.resize(n); mat.resize(n); bearing.resize(n); grounded.resize(n)
+	pos.resize(n); size.resize(n); mass.resize(n); mat.resize(n); bearing.resize(n); grounded.resize(n); holds.resize(n)
 	nb_start.resize(n + 1)
 	for i in n:
 		var q := p[i]
@@ -72,6 +73,7 @@ func _init(p: Array[Structure.Piece], r: Array) -> void:
 		mass[i] = q.mass
 		mat[i] = MAT_NAMES.find(q.mat)
 		bearing[i] = 1 if q.bearing else 0
+		holds[i] = 0 if (q.trim or q.mat == "glass") else 1
 		grounded[i] = 1 if (q.anchored or q.bolted) else 0
 		nb_start[i] = nb.size()
 		nb.append_array(q.neighbours)
@@ -177,8 +179,8 @@ func _support_pass(first: int, count: int, mask: PackedByteArray) -> PackedInt32
 			continue
 		done[i] = 1
 		order.append(i)
-		# Glass is held by its frame and holds nothing up itself.
-		if mat[i] == GLASS:
+		# Glass is held by its frame and holds nothing up itself; nor does trim on a face.
+		if not holds[i]:
 			continue
 		var ap := pos[i]
 		var asz := size[i]
@@ -251,7 +253,7 @@ func _support_pass(first: int, count: int, mask: PackedByteArray) -> PackedInt32
 		var square_total := 0.0
 		for e in range(nb_start[i], nb_start[i + 1]):
 			var j := nb[e]
-			if at[j] <= k or mat[j] == GLASS:
+			if at[j] <= k or not holds[j]:
 				continue
 			if not torn.is_empty() and torn.has(mini(i, j) * 1000003 + maxi(i, j)):
 				continue

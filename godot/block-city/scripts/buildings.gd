@@ -51,12 +51,17 @@ static func beam_z(b: Structure.Builder, z0: float, z1: float, x: float, top: fl
 ## A strip of trim standing proud of a building face: a sill, a string course, a cornice. face is "+z", "-z", "+x" or
 ## "-x"; along is where it runs on that face (from a0 to a1), y0 and h its height, out how far it stands proud. It
 ## touches the face, so the wall holds it up, and it falls with the wall.
+## Trim never carries anything (the solver treats it as it does glass): a band round a floor must not let the walls
+## above hang off it once the columns below are gone.
 static func trim(b: Structure.Builder, face: String, plane: float, a0: float, a1: float, y0: float, h: float, out: float) -> Structure.Piece:
+	var p: Structure.Piece
 	match face:
-		"+z": return b.box("board", a0, y0, plane, a1 - a0, h, out)
-		"-z": return b.box("board", a0, y0, plane - out, a1 - a0, h, out)
-		"+x": return b.box("board", plane, y0, a0, out, h, a1 - a0)
-		_: return b.box("board", plane - out, y0, a0, out, h, a1 - a0)
+		"+z": p = b.box("board", a0, y0, plane, a1 - a0, h, out)
+		"-z": p = b.box("board", a0, y0, plane - out, a1 - a0, h, out)
+		"+x": p = b.box("board", plane, y0, a0, out, h, a1 - a0)
+		_: p = b.box("board", plane - out, y0, a0, out, h, a1 - a0)
+	p.trim = true
+	return p
 
 
 ## Chunks per bay along one side: more, smaller chunks at higher detail levels.
@@ -256,8 +261,8 @@ static func hotel_dress(b: Structure.Builder, xs: Array, zs: Array, col_at: Call
 	b.with_mat("stone", func():
 		# Coping on top of the front and back parapet, overhanging the outside.
 		for i in 8:
-			b.box("board", -W / 2 + i * W / 8, roof + 0.9, D / 2 - 0.6, W / 8, 0.12, 0.72)
-			b.box("board", -W / 2 + i * W / 8, roof + 0.9, -D / 2 - 0.12, W / 8, 0.12, 0.72))
+			b.box("board", -W / 2 + i * W / 8, roof + 0.9, D / 2 - 0.6, W / 8, 0.12, 0.72).trim = true
+			b.box("board", -W / 2 + i * W / 8, roof + 0.9, -D / 2 - 0.12, W / 8, 0.12, 0.72).trim = true)
 	# Stone sills under every upper-floor window, front, back and sides; painted timber frames in the front windows.
 	for s in N:
 		var y0 := G + T + s * (H + T)
@@ -274,7 +279,7 @@ static func hotel_dress(b: Structure.Builder, xs: Array, zs: Array, col_at: Call
 				# rests on them.
 				var gz := D / 2 - WALL + 0.22
 				for fx in [x0, x0 + w / 2 - 0.04, x1 - 0.08]:
-					b.box("board", fx, y0 + 1.0, gz, 0.08, H - 1.62, 0.08))
+					b.box("board", fx, y0 + 1.0, gz, 0.08, H - 1.62, 0.08).trim = true)
 		for x in [-W / 2, W / 2 - WALL]:
 			var face := "-x" if x < 0 else "+x"
 			var plane := -W / 2 if x < 0 else W / 2

@@ -544,6 +544,19 @@ const OVER_DELAY_MAX := 1.5
 const SAG_FROM := 0.55
 const SAG_MAX := 0.16
 var pending := {}                  # piece -> seconds left before it gives
+## Weight resting on what still stands. Loose pieces and falling sections that have come to rest on a still piece put
+## their weight on it, as the floors above did before they came loose: without this, a building whose front columns
+## are gone could leave its upper storeys sitting on the back half, which held nothing but itself.
+var rest_from := {}                # loose piece (or -1 - section) -> {still piece: tonnes}
+var rest_on := {}                  # still piece -> tonnes resting on it
+var rest_seen := {}                # still piece -> the resting weight the last structural check was told about
+const REST_SPEED := 1.5            # m/s: slower than this, a loose piece is resting, not landing
+## Once a building is coming down, what is left of it gives almost at once when overloaded, rather than each storey
+## waiting out its own delay: real buildings drop in a second or two once they start.
+const COLLAPSE_DELAY_MAX := 0.25
+const COLLAPSE_WINDOW := 2.5       # s after the last piece of a structure fell that it counts as coming down
+var _clock := 0.0
+var last_fall := {}                # structure -> _clock when a piece of it last fell
 var impact_load := {}              # piece -> extra tonnes landing on it now (fades over about half a second)
 const IMPACT_LOAD := 0.3
 var sag_target := {}               # piece -> how far down it should be drawn (m)
@@ -588,7 +601,10 @@ func _take_strain(which: Array) -> void:
 	for i in solver.over:
 		if not _still(i):
 			continue
-		var t := clampf(OVER_DELAY / maxf(solver.over[i] - 1.0, 0.01), 0.05, OVER_DELAY_MAX)
+		var cap := OVER_DELAY_MAX
+		if _clock - last_fall.get(owner_of[i], -99.0) < COLLAPSE_WINDOW:
+			cap = COLLAPSE_DELAY_MAX
+		var t := clampf(OVER_DELAY / maxf(solver.over[i] - 1.0, 0.01), 0.05, cap)
 		if not pending.has(i):
 			straining.emit(pieces[i].pos - Vector3(0, pieces[i].size.y / 2, 0), pieces[i].mat)
 		pending[i] = minf(pending.get(i, INF), t)
@@ -617,13 +633,59 @@ func _take_strain(which: Array) -> void:
 				sag_target.erase(i)
 
 
+## A slow loose piece (or section, key -1 - its index) touching still pieces below it: its weight goes on them.
+func _note_resting(key: int, st: PhysicsDirectBodyState3D, tonnes: float) -> void:
+	var under := {}
+	for n in st.get_contact_count():
+		var other: RID = st.get_contact_collider(n)
+		if rid_to_piece.has(other):
+			var j: int = rid_to_piece[other]
+			if _still(j) and st.get_contact_local_position(n).y < st.transform.origin.y - 0.05:
+				under[j] = true
+	var share := {}
+	for j in under:
+		share[j] = tonnes / under.size()
+	_rest(key, share)
+
+
+## Records what loose piece (or section) key rests on: {still piece: tonnes}. A still piece whose resting weight has
+## grown by a quarter since the structural check last saw it is checked again.
+func _rest(key: int, loads: Dictionary) -> void:
+	var old: Dictionary = rest_from.get(key, {})
+	if old == loads:
+		return
+	for j in old:
+		rest_on[j] = rest_on.get(j, 0.0) - old[j]
+	for j in loads:
+		rest_on[j] = rest_on.get(j, 0.0) + loads[j]
+		if rest_on[j] > rest_seen.get(j, 0.0) * 1.25 + 0.3:
+			rest_seen[j] = rest_on[j]
+			dirty[owner_of[j]] = true
+			support_dirty = true
+	if loads.is_empty():
+		rest_from.erase(key)
+	else:
+		rest_from[key] = loads
+
+
 func _tick_pending(dt: float) -> void:
+	_clock += dt
 	if not impact_load.is_empty():
 		var fade := exp(-dt / 0.4)
 		for j in impact_load.keys():
 			impact_load[j] *= fade
 			if impact_load[j] < 0.05:
 				impact_load.erase(j)
+	if not rest_from.is_empty():
+		for key in rest_from.keys():
+			if key >= 0 and not alive[key]:
+				_rest(key, {})
+		for j in rest_on.keys():
+			if not _still(j) or rest_on[j] < 0.05:
+				rest_on.erase(j)
+				rest_seen.erase(j)
+				continue
+			impact_load[j] = maxf(impact_load.get(j, 0.0), rest_on[j])
 	if pending.is_empty():
 		return
 	var due := PackedInt32Array()
@@ -688,6 +750,7 @@ func _fall(failed: PackedInt32Array) -> void:
 	var is_failed := {}
 	for i in failed:
 		is_failed[i] = true
+		last_fall[owner_of[i]] = _clock
 	var seen := {}
 	for i in failed:
 		if seen.has(i) or not _still(i):
@@ -771,6 +834,10 @@ func _physics_process(_dt: float) -> void:
 			continue
 		var v := st.linear_velocity
 		var speed := v.length()
+		if speed < REST_SPEED:
+			_note_resting(i, st, pieces[i].mass)
+		elif rest_from.has(i):
+			_rest(i, {})
 		if speed < 1.0:
 			continue
 		if not reporting[i]:
@@ -1348,6 +1415,11 @@ func _step_clusters(dt: float) -> void:
 						dirty[owner_of[j]] = true
 						support_dirty = true
 			hit = true
+		if c.last_speed < REST_SPEED:
+			var total := 0.0
+			for m in c.members:
+				total += pieces[m].mass
+			_note_resting(-1 - k, st, total)
 		if hit and c.last_speed > SHATTER_SPEED and not c.joint.is_valid():
 			landed.emit(st.transform.origin, c.mass, c.last_speed)
 			_shatter(k)
