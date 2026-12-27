@@ -122,6 +122,14 @@ static func lit(id: int) -> bool:
 	return ((id * 2246822519) & 0xFFFFFFFF) % 100 < 26
 
 
+## How weathered the building that piece id belongs to is, 0.25 to 1 (the shader's grime and its slight shift of
+## colour per building); 0 for loose scenery. Buildings number their pieces from their own base (20000 for the hotel
+## and so on), so the base picks the building.
+static func wear_of(id: int) -> float:
+	var key := id / 10000 if id >= 10000 else id / 1000
+	return 0.25 + (((key * 2246822519 + 374761393) & 0xFFFFFFFF) % 1000) / 1000.0 * 0.75
+
+
 static func jitter(id: int) -> float:
 	return 0.88 + (((id * 2654435761) & 0xFFFFFFFF) % 1000) / 1000.0 * 0.22
 
@@ -167,7 +175,7 @@ func _make_meshes() -> void:
 				c = Color(j, j, j)
 			base_color[i] = c
 			mm.set_instance_color(k, c)
-			mm.set_instance_custom_data(k, Color(p.pos.x, p.pos.y, p.pos.z, glow))
+			mm.set_instance_custom_data(k, Color(p.pos.x, p.pos.y, p.pos.z, glow if m == "glass" else wear_of(p.id)))
 		var mi := MultiMeshInstance3D.new()
 		mi.multimesh = mm
 		mi.material_override = world.mats.get(m, world.mats.concrete)
@@ -1025,7 +1033,7 @@ func _yield(i: int, vel: Vector3, spin: Vector3) -> void:
 	var slot := spare_slots[spare_slots.size() - 1]
 	spare_slots.resize(spare_slots.size() - 1)
 	steel_mm.set_instance_color(slot, base_color[i])
-	steel_mm.set_instance_custom_data(slot, Color(p.pos.x, p.pos.y, p.pos.z, 0.0))
+	steel_mm.set_instance_custom_data(slot, Color(p.pos.x, p.pos.y, p.pos.z, wear_of(p.id)))
 	twins[i] = {"body": b2, "joint": j, "slot": slot, "half": half, "axis": axis}
 	stats.yielded += 1
 

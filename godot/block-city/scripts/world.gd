@@ -49,7 +49,18 @@ func load_surfaces() -> void:
 	# Pieces of buildings and scenery boxes, one material each (the web version's PIECE_MATS and decor).
 	for name in ["brick", "concrete", "stone", "wood", "pavers", "grass", "bark", "asphalt"]:
 		mats[name] = surface_material(name)
-	mats.steel = surface_material("steel", {"metallic": 0.3})
+	mats.steel = surface_material("steel", {"metallic": 0.3, "metal_map": 1.0, "grime_strength": 0.5})
+	# Breaking up the repeat (see piece.gdshader): a second copy of the texture where it has no regular pattern,
+	# weathering on what stands outdoors, and parallax where the relief is deep.
+	for k in ["concrete", "stone"]:
+		mats[k].set_shader_parameter("anti_tile", 1.0)
+	for k in ["brick", "concrete", "stone"]:
+		mats[k].set_shader_parameter("grime_strength", 1.0)
+	mats.wood.set_shader_parameter("grime_strength", 0.6)
+	mats.brick.set_shader_parameter("parallax_depth", 0.03)
+	mats.stone.set_shader_parameter("parallax_depth", 0.035)
+	mats.pavers.set_shader_parameter("parallax_depth", 0.015)
+	mats.brick.set_shader_parameter("macro_strength", 0.14)
 	# The materials seen close up carry the fine detail layer.
 	for name in ["brick", "concrete", "wood", "stone"]:
 		if mats.has(name):

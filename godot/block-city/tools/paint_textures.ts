@@ -5,7 +5,7 @@
 // tiles (a texture that doesn't tile shows a line every time it repeats across a wall; tools/check_seams.py checks).
 //
 // Run from the repo root:  node --experimental-strip-types godot/block-city/tools/paint_textures.ts
-// Writes godot/block-city/textures/<name>_albedo.png, _normal.png and _rough.png (roughness in red and green, ambient
+// Writes godot/block-city/textures/<name>_albedo.png, _normal.png and _rough.png (metalness in red, roughness in green, ambient
 // occlusion in blue), plus surfaces.json (metres per tile).
 import { writeFileSync, mkdirSync } from "node:fs"
 import { deflateSync } from "node:zlib"
@@ -79,7 +79,7 @@ const scale = (a: Rgb, k: number): Rgb => [a[0] * k, a[1] * k, a[2] * k]
 
 // ------------------------------------------------------------------ painting
 
-interface Texel { c: Rgb; h: number; r: number }
+interface Texel { c: Rgb; h: number; r: number; m?: number }
 type Painter = (u: number, v: number, x: number, y: number) => Texel
 
 interface Painted { color: Uint8ClampedArray; height: Float32Array; rough: Uint8ClampedArray; size: number }
@@ -98,8 +98,10 @@ function paint(size: number, f: Painter): Painted {
     color[i * 4 + 2] = Math.min(Math.max(t.c[2], lo), hi) * 255; color[i * 4 + 3] = 255
     height[i] = t.h
     const r = clamp01(t.r) * 255
-    // Roughness is read from the green channel.
-    rough[i * 4] = r; rough[i * 4 + 1] = r; rough[i * 4 + 2] = r; rough[i * 4 + 3] = 255
+    // The "rough" file packs four maps: metalness in red, roughness in green, ambient occlusion in blue (written
+    // later by occlusion()) and height in alpha (for the shader's parallax).
+    rough[i * 4] = clamp01(t.m ?? 0) * 255; rough[i * 4 + 1] = r; rough[i * 4 + 2] = r
+    rough[i * 4 + 3] = clamp01(t.h) * 255
   }
   return { color, height, rough, size }
 }
@@ -266,7 +268,10 @@ const steel = (): Painter => {
     c = mixRgb(c, [0.36, 0.2, 0.11], smooth(0.55, 0.92, runs(u, v)) * 0.35)
     const sc = Math.abs(scratch(u, v) - 0.5) < 0.0035
     if (sc) c = mixRgb(c, [0.62, 0.62, 0.64], 0.7)
-    return { c, h: 0.48 + (rivet ? 0.45 : 0) - rustAmt * 0.18 + (fine(u, v) - 0.5) * 0.05, r: mix(0.4, 0.92, rustAmt) - (sc ? 0.25 : 0) + micro(u, v) * 0.08 }
+    // Bare metal shows only in the scratches; paint and rust are not metallic, so the steel reads as painted steel
+    // with worn edges rather than one even metal.
+    const m = sc ? 0.9 : smooth(0.55, 0.62, chip(u, v)) * (1 - rustAmt) * 0.85 + 0.05
+    return { c, h: 0.48 + (rivet ? 0.45 : 0) - rustAmt * 0.18 + (fine(u, v) - 0.5) * 0.05, r: mix(0.4, 0.92, rustAmt) - (sc ? 0.25 : 0) + micro(u, v) * 0.08, m }
   }
 }
 
@@ -385,15 +390,16 @@ function chunk(type: string, data: Uint8Array) {
   dv.setUint32(8 + data.length, crc32(out.subarray(4, 8 + data.length)))
   return out
 }
-/** An 8-bit RGB PNG from RGBA bytes (alpha is dropped). */
-function png(rgba: Uint8ClampedArray, size: number): Buffer {
-  const raw = new Uint8Array(size * (size * 3 + 1))
+/** An 8-bit PNG from RGBA bytes: RGB (alpha dropped), or RGBA when alpha is set. */
+function png(rgba: Uint8ClampedArray, size: number, alpha = false): Buffer {
+  const ch = alpha ? 4 : 3
+  const raw = new Uint8Array(size * (size * ch + 1))
   for (let y = 0; y < size; y++) {
-    raw[y * (size * 3 + 1)] = 0
-    for (let x = 0; x < size; x++) for (let k = 0; k < 3; k++) raw[y * (size * 3 + 1) + 1 + x * 3 + k] = rgba[(y * size + x) * 4 + k]
+    raw[y * (size * ch + 1)] = 0
+    for (let x = 0; x < size; x++) for (let k = 0; k < ch; k++) raw[y * (size * ch + 1) + 1 + x * ch + k] = rgba[(y * size + x) * 4 + k]
   }
   const ihdr = new Uint8Array(13), dv = new DataView(ihdr.buffer)
-  dv.setUint32(0, size); dv.setUint32(4, size); ihdr[8] = 8; ihdr[9] = 2
+  dv.setUint32(0, size); dv.setUint32(4, size); ihdr[8] = 8; ihdr[9] = alpha ? 6 : 2
   return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk("IHDR", ihdr), chunk("IDAT", deflateSync(raw, { level: 9 })), chunk("IEND", new Uint8Array())])
 }
 
@@ -406,7 +412,7 @@ for (const [name, r] of Object.entries(RECIPES)) {
   writeFileSync(join(out, `${name}_albedo.png`), png(p.color, r.size))
   writeFileSync(join(out, `${name}_normal.png`), png(normals(p, r.bump), r.size))
   occlusion(p, Math.max(2, Math.round(r.size / 160)), 2.2)
-  writeFileSync(join(out, `${name}_rough.png`), png(p.rough, r.size))
+  writeFileSync(join(out, `${name}_rough.png`), png(p.rough, r.size, true))
   metres[name] = r.metres
   console.log("painted", name, r.size)
 }

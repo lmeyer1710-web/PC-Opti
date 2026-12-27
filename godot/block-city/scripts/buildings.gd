@@ -31,6 +31,34 @@ static func column(b: Structure.Builder, x: float, y: float, z: float, sx: float
 		b.box("post", x, y + k * h / segs, z, sx, h / segs, sz)
 
 
+## A concrete footing under a column or along a wall, below the street (bolted: the ground holds it). Columns and walls
+## stand on it, so it is the bottom of every load path, as in a real building; it is never blown out or moved.
+static func footing(b: Structure.Builder, x: float, z: float, sx: float, sz: float, depth := 0.8) -> void:
+	b.with_mat("concrete", func(): b.box("block", x, -depth, z, sx, depth, sz, -1.0, true))
+
+
+## A concrete beam under a floor between two supports, along x (from x0 to x1, centred on z) or along z.
+static func beam_x(b: Structure.Builder, x0: float, x1: float, z: float, top: float, depth: float, width := 0.4) -> void:
+	if x1 - x0 > 0.1:
+		b.box("beam", x0, top - depth, z - width / 2, x1 - x0, depth, width)
+
+
+static func beam_z(b: Structure.Builder, z0: float, z1: float, x: float, top: float, depth: float, width := 0.4) -> void:
+	if z1 - z0 > 0.1:
+		b.box("beam", x - width / 2, top - depth, z0, width, depth, z1 - z0)
+
+
+## A strip of trim standing proud of a building face: a sill, a string course, a cornice. face is "+z", "-z", "+x" or
+## "-x"; along is where it runs on that face (from a0 to a1), y0 and h its height, out how far it stands proud. It
+## touches the face, so the wall holds it up, and it falls with the wall.
+static func trim(b: Structure.Builder, face: String, plane: float, a0: float, a1: float, y0: float, h: float, out: float) -> Structure.Piece:
+	match face:
+		"+z": return b.box("board", a0, y0, plane, a1 - a0, h, out)
+		"-z": return b.box("board", a0, y0, plane - out, a1 - a0, h, out)
+		"+x": return b.box("board", plane, y0, a0, out, h, a1 - a0)
+		_: return b.box("board", plane - out, y0, a0, out, h, a1 - a0)
+
+
 ## Chunks per bay along one side: more, smaller chunks at higher detail levels.
 static func chunks(detail: int) -> int:
 	return mini(4, 1 + ceili(detail / 2.0))
@@ -147,7 +175,139 @@ static func hotel(at: Vector2, detail: int, id_base := 20000) -> Structure:
 	for p in b.pieces:
 		if p.mat == "wood" and p.pos.y > roof + 1:
 			p.paint = 0xb3352a
+	hotel_structure(b, xs, zs, col_at, col_at_z, G, H, T, N, WALL, W, D)
+	hotel_dress(b, xs, zs, col_at, col_at_z, G, H, T, N, WALL, W, D, roof)
 	return b.finish("hotel", "Hotel")
+
+
+## The hotel's hidden structure: footings under the column grid and the back wall, and concrete beams under every floor
+## between the inner columns and from them out to the walls, so each floor's weight goes slab, beam, column, footing.
+static func hotel_structure(b: Structure.Builder, xs: Array, zs: Array, col_at: Callable, col_at_z: Callable, G: float, H: float, T: float, N: int, WALL: float, W: float, D: float) -> void:
+	for x in xs:
+		for z in zs:
+			var cx: float = col_at.call(x, 0.8)
+			var cz: float = col_at_z.call(z, 0.8)
+			footing(b, cx - 0.4, cz - 0.4, 1.6, 1.6)
+	# The back wall's strip footing, between the column pads.
+	for i in 4:
+		var x0: float = col_at.call(xs[i], 0.8) + 1.2
+		var x1: float = col_at.call(xs[i + 1], 0.8) - 0.4
+		footing(b, x0, -D / 2 - 0.15, x1 - x0, 0.8, 0.6)
+	b.with_mat("concrete", func():
+		# Under the first floor: along the middle line between the ground columns, and across from the middle columns
+		# to the front and back ones.
+		for i in 4:
+			beam_x(b, col_at.call(xs[i], 0.8) + 0.8, col_at.call(xs[i + 1], 0.8), 0.0, G, 0.5)
+		for x in xs.slice(1, 4):
+			beam_z(b, col_at_z.call(zs[0], 0.8) + 0.8, col_at_z.call(zs[1], 0.8), x, G, 0.5)
+			beam_z(b, col_at_z.call(zs[1], 0.8) + 0.8, col_at_z.call(zs[2], 0.8), x, G, 0.5)
+		# Under each floor above: the inner columns are 0.6 square on the middle line; the side walls and the front and
+		# back walls carry the ends.
+		for s in N:
+			var top := G + T + s * (H + T) + H
+			var stops := [-W / 2 + WALL]
+			for x in xs.slice(1, 4):
+				stops.append(x - 0.3)
+				stops.append(x + 0.3)
+			stops.append(W / 2 - WALL)
+			for k in range(0, stops.size(), 2):
+				beam_x(b, stops[k], stops[k + 1], 0.0, top, 0.4)
+			for x in xs.slice(1, 4):
+				beam_z(b, -D / 2 + WALL, -0.3, x, top, 0.4)
+				beam_z(b, 0.3, D / 2 - WALL, x, top, 0.4))
+
+
+## What makes the hotel read as a 1920s building rather than a stack of boxes: stone bases on the shop-front columns, a
+## painted fascia over the shop windows, a stone band at every floor, stone sills and painted frames at every window,
+## a deep cornice and a coping on the parapet, and on the roof a stair house, air-conditioning units and a water tank.
+static func hotel_dress(b: Structure.Builder, xs: Array, zs: Array, col_at: Callable, col_at_z: Callable, G: float, H: float, T: float, N: int, WALL: float, W: float, D: float, roof: float) -> void:
+	var first := b.pieces.size()
+	b.with_mat("stone", func():
+		# Bases on the ground-floor columns facing the street.
+		for x in xs:
+			var cx: float = col_at.call(x, 0.8)
+			trim(b, "+z", D / 2, cx, cx + 0.8, 0, 0.75, 0.1)
+		for z in zs:
+			var cz: float = col_at_z.call(z, 0.8)
+			trim(b, "-x", -W / 2, cz, cz + 0.8, 0, 0.75, 0.1)
+			trim(b, "+x", W / 2, cz, cz + 0.8, 0, 0.75, 0.1)
+		)
+	b.with_mat("concrete", func():
+		# A band at every floor above the first, round all four sides; the top one is the cornice. Cast stone (concrete):
+		# a run that long hung off the floor edge needs concrete's reach, as a real string course needs its ties.
+		for s in N + 1:
+			var yf := G + s * (H + T)
+			var top := s == N
+			var h := T + (0.25 if top else 0.0)
+			var y := yf - (0.25 if top else 0.0)
+			var out := 0.35 if top else 0.1
+			if s == 0:
+				continue
+			for i in 4:
+				# The front and back runs reach past the corners over the side runs' ends, so the band wraps round.
+				var a0: float = xs[i] - (out if i == 0 else 0.0)
+				var a1: float = xs[i + 1] + (out if i == 3 else 0.0)
+				trim(b, "+z", D / 2, a0, a1, y, h, out)
+				trim(b, "-z", -D / 2, a0, a1, y, h, out)
+			for j in 2:
+				trim(b, "-x", -W / 2, zs[j], zs[j + 1], y, h, out)
+				trim(b, "+x", W / 2, zs[j], zs[j + 1], y, h, out)
+		)
+	b.with_mat("stone", func():
+		# Coping on top of the front and back parapet, overhanging the outside.
+		for i in 8:
+			b.box("board", -W / 2 + i * W / 8, roof + 0.9, D / 2 - 0.6, W / 8, 0.12, 0.72)
+			b.box("board", -W / 2 + i * W / 8, roof + 0.9, -D / 2 - 0.12, W / 8, 0.12, 0.72))
+	# Stone sills under every upper-floor window, front, back and sides; painted timber frames in the front windows.
+	for s in N:
+		var y0 := G + T + s * (H + T)
+		for i in 4:
+			var x0: float = col_at.call(xs[i], 0.9) + 0.9
+			var x1: float = col_at.call(xs[i + 1], 0.9)
+			var w := x1 - x0
+			b.with_mat("stone", func():
+				trim(b, "+z", D / 2, x0 - 0.08, x1 + 0.08, y0 + 0.86, 0.14, 0.12)
+				trim(b, "-z", -D / 2, x0 - 0.08, x1 + 0.08, y0 + 0.86, 0.14, 0.12))
+			b.with_mat("wood", func():
+				# The front glass sits 0.1 in from the wall's inner line; frames stand just in front of it on the sill wall:
+				# two jambs and a mullion between the panes. They stop just short of the lintel, so the wall above never
+				# rests on them.
+				var gz := D / 2 - WALL + 0.22
+				for fx in [x0, x0 + w / 2 - 0.04, x1 - 0.08]:
+					b.box("board", fx, y0 + 1.0, gz, 0.08, H - 1.62, 0.08))
+		for x in [-W / 2, W / 2 - WALL]:
+			var face := "-x" if x < 0 else "+x"
+			var plane := -W / 2 if x < 0 else W / 2
+			for zz in [[-D / 2 + WALL, -0.45], [0.45, D / 2 - WALL]]:
+				b.with_mat("stone", func():
+					trim(b, face, plane, zz[0] + 0.12, zz[1] - 0.12, y0 + 0.86, 0.14, 0.12))
+	for p in b.pieces.slice(first):
+		if p.mat == "wood":
+			p.paint = 0xdcd5c4
+	# A painted fascia over the shop windows, the length of the front, carrying the hotel's name board.
+	b.with_mat("wood", func():
+		for i in 4:
+			var a: float = col_at.call(xs[i], 0.8) + 0.8
+			var e: float = col_at.call(xs[i + 1], 0.8)
+			var f := trim(b, "+z", D / 2, a, e, G - 0.55, 0.55 + T, 0.14)
+			f.paint = 0x23382f)
+	# On the roof: a brick stair house with a concrete lid, three air-conditioning units and a water tank on steel legs.
+	b.with_mat("brick", func():
+		b.box("block", -6.4, roof, -4.3, 2.2, 2.6, 0.3)
+		b.box("block", -6.4, roof, -2.3, 2.2, 2.6, 0.3)
+		b.box("block", -6.4, roof, -4.0, 0.3, 2.6, 1.7)
+		b.box("block", -4.5, roof, -4.0, 0.3, 2.6, 1.7))
+	b.with_mat("concrete", func(): b.box("board", -6.5, roof + 2.6, -4.4, 2.4, 0.2, 2.4))
+	b.with_mat("steel", func():
+		for u in [[0.6, -3.6], [2.2, -3.6], [0.6, 2.4]]:
+			b.box("block", u[0], roof, u[1], 1.2, 0.85, 0.9)
+		for lx in [4.4, 5.8]:
+			for lz in [1.4, 2.8]:
+				b.box("post", lx, roof, lz, 0.15, 1.6, 0.15)
+		b.box("board", 4.3, roof + 1.6, 1.3, 1.8, 0.12, 1.8))
+	b.with_mat("wood", func():
+		var t := b.box("block", 4.4, roof + 1.72, 1.4, 1.6, 1.5, 1.6)
+		t.paint = 0x6b5a48)
 
 
 ## [u0, u1] with the gaps (pairs [g0, g1]) cut out of it: a list of the pairs [p0, p1] that are left.
@@ -237,6 +397,31 @@ static func glass_tower(at: Vector2, detail: int, id_base := 30000) -> Structure
 			for xz in [[-0.6, -0.6], [0.4, -0.6], [-0.6, 0.4], [0.4, 0.4]]:
 				b.box("post", xz[0], roof + k * 1.5, xz[1], 0.2, 1.3, 0.2)
 			b.box("board", -0.6, roof + k * 1.5 + 1.3, -0.6, 1.2, 0.2, 1.2))
+	# Footings: a pad under each perimeter column and a raft under the core.
+	for x in lines:
+		for z in lines:
+			if absf(x) > 2 or absf(z) > 2:
+				footing(b, at0.call(x) - 0.4, at0.call(z) - 0.4, C + 0.8, C + 0.8)
+	footing(b, -2.2, -2.2, 4.4, 4.4, 1.2)
+	# Fins: steel mullions outside the glass on every column line, each running down in front of the ring beam below,
+	# so the faces read as a curtain wall rather than flat sheets. They sit on the columns, not on the glass: a fin
+	# the glass hung from would be overloaded by it.
+	b.with_mat("steel", func():
+		for s in N:
+			var y0 := s * (H + T)
+			var yb := y0 - T if s > 0 else 0.0
+			var stops := []
+			for i in 4:
+				stops.append(at0.call(lines[i]) + C / 2)
+			for u in stops:
+				trim(b, "+z", S / 2, u - 0.06, u + 0.06, yb, y0 + H - yb, 0.22)
+				trim(b, "-z", -S / 2, u - 0.06, u + 0.06, yb, y0 + H - yb, 0.22)
+				trim(b, "+x", S / 2, u - 0.06, u + 0.06, yb, y0 + H - yb, 0.22)
+				trim(b, "-x", -S / 2, u - 0.06, u + 0.06, yb, y0 + H - yb, 0.22)
+		# Plant on the roof: air-conditioning units and a lift motor room.
+		for u in [[2.2, 2.2], [2.2, -3.4], [-3.6, 2.2]]:
+			b.box("block", u[0], roof, u[1], 1.4, 1.0, 1.1))
+	b.with_mat("concrete", func(): b.box("block", -4.4, roof, -4.4, 2.4, 2.2, 2.4))
 	return b.finish("glass tower", "Office tower")
 
 
@@ -281,6 +466,18 @@ static func garage(at: Vector2, detail: int, id_base := 40000) -> Structure:
 					var a: float = pos.call(zs[j], D / 2) + C
 					var e: float = pos.call(zs[j + 1], D / 2)
 					b.box("beam", W / 2 - 0.2, y0 + H + T + 0.45, a, 0.12, 0.3, e - a))
+	# Under each deck, down-stand beams along every row of columns (the deep ribs seen in any car park), and a pad
+	# footing under every column.
+	for s in N:
+		var top := s * (H + T) + H
+		b.with_mat("concrete", func():
+			for z in zs:
+				var zc: float = pos.call(z, D / 2) + C / 2
+				for i in 4:
+					beam_x(b, pos.call(xs[i], W / 2) + C, pos.call(xs[i + 1], W / 2), zc, top, 0.55, 0.4))
+	for x in xs:
+		for z in zs:
+			footing(b, pos.call(x, W / 2) - 0.4, pos.call(z, D / 2) - 0.4, C + 0.8, C + 0.8)
 	return b.finish("garage", "Car park")
 
 
@@ -348,6 +545,28 @@ static func warehouse(at: Vector2, detail: int, id_base := 50000) -> Structure:
 			b.box("beam", -L / 2 + 0.6 + i * ((L - 1.6) / 5), top, -D / 2, 0.4, 0.5, D)
 		for k in 6:
 			b.run("board", -L / 2, top + 0.5, -D / 2 + k * (D / 6), L, 0.15, D / 6, true))
+	# Strip footings under all four walls.
+	for k in 3:
+		footing(b, -L / 2 - 0.2 + k * (L + 0.4) / 3, -D / 2 - 0.2, (L + 0.4) / 3, WALL + 0.4, 0.6)
+		footing(b, -L / 2 - 0.2 + k * (L + 0.4) / 3, D / 2 - WALL - 0.2, (L + 0.4) / 3, WALL + 0.4, 0.6)
+	for x in [-L / 2 - 0.2, L / 2 - WALL - 0.2]:
+		footing(b, x, -D / 2 + WALL + 0.2, WALL + 0.4, D - 2 * WALL - 0.4, 0.6)
+	# A stone base course along the long walls, stone sills under the windows, a painted fascia along the eaves and a
+	# vent on the roof.
+	b.with_mat("stone", func():
+		for k in 5:
+			var a := -L / 2 + k * L / 5
+			trim(b, "+z", D / 2, a, a + L / 5, 0, 0.5, 0.08)
+			trim(b, "-z", -D / 2, a, a + L / 5, 0, 0.5, 0.08)
+		for win in windows:
+			trim(b, "+z", D / 2, win[0] - 0.12, win[1] + 0.12, 3 * COURSE - 0.14, 0.14, 0.12)
+			trim(b, "-z", -D / 2, win[0] - 0.12, win[1] + 0.12, 3 * COURSE - 0.14, 0.14, 0.12))
+	b.with_mat("wood", func():
+		for k in 3:
+			var a := -L / 2 + k * L / 3
+			trim(b, "+z", D / 2, a, a + L / 3, top, 0.65, 0.06).paint = 0x3a4a3f
+			trim(b, "-z", -D / 2, a, a + L / 3, top, 0.65, 0.06).paint = 0x3a4a3f)
+	b.with_mat("steel", func(): b.box("block", 1.6, top + 0.65, -0.6, 1.2, 0.8, 1.2))
 	return b.finish("warehouse", "Warehouse")
 
 
