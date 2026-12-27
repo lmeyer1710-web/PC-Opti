@@ -17,7 +17,7 @@ Jolt. Everything runs at the spec's High values for now; the Low and Medium pres
 | Indirect light | SDFGI: 4 cascades, 0.15 m cells, 75% Y scale, occlusion on, bounce 0.5, energy 1.0; SSIL on |
 | Reflections | SSR at 128 steps, plus one reflection probe over the square that redraws after a rebuild and after a collapse settles |
 | Glow | Soft-light glow |
-| Textures | Albedo kept within 0.04–0.85, mipmaps on (they were missing), texture streaming with a 768 MB budget, every texture tiles (tools/check_seams.py) |
+| Textures | Albedo kept within 0.04–0.85, mipmaps on (they were missing), texture streaming with a 2.5 GB budget (room for higher-resolution textures on a 10 GB card), every texture tiles (tools/check_seams.py) |
 | Close-up detail | A finer copy of the surface's own bumps on brick, concrete, wood and stone, fading out by 9 m |
 | Damage | Per-instance damage drives cracks, spall, darker albedo and higher roughness in the shader; no material swaps |
 | Particles | Budget from the preset (8000 at High); emission eases to 60% past 20 ms a frame and 30% past 33 ms, never zero |
