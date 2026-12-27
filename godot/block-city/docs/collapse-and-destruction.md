@@ -1,7 +1,7 @@
 # Block City: realistic collapse and destruction, the plan
 
 How to push Block City's physics and graphics further towards a believable progressive collapse while staying in
-Godot 4.5 and Jolt through `PhysicsServer3D`. It builds on what is there: the load-flow check in `solver.gd`
+Godot 4.8 and Jolt through `PhysicsServer3D`. It builds on what is there: the load-flow check in `solver.gd`
 (`StructureSolver`), settle-and-harden and falling sections in `pieces.gd` (`PieceWorld`), jagged chunks in
 `fragments.gd`, effects in `fx.gd` and the cables in `cables.gd`. Every item ends in a test that can be run headless.
 

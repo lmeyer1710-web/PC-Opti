@@ -1,6 +1,6 @@
 # Block City (Godot 4)
 
-Lathe's demolition stress test, rebuilt in Godot 4.5: a city block late on a hazy afternoon where every building is made
+Lathe's demolition stress test, rebuilt in Godot 4.8: a city block late on a hazy afternoon where every building is made
 of pieces that Jolt physics can knock down. It replaces the web version in `src/stress` (three.js and cannon-es).
 
 - **Same block:** the buildings are ported piece for piece from the web version (`scripts/buildings.gd`,
@@ -15,7 +15,7 @@ of pieces that Jolt physics can knock down. It replaces the web version in `src/
 
 ## Running it
 
-Open the folder in Godot 4.5.1 and press F5, or `godot --path godot/block-city`.
+Open the folder in Godot 4.8 and press F5, or `godot --path godot/block-city`.
 
 Right mouse + WASD flies (Q/E down and up, Shift faster), a left click puts a charge where you click (Ctrl+click takes
 one away), B fires, T switches slow motion (a quarter speed) on and off, R builds the block again, G switches the extra graphics on and off.
