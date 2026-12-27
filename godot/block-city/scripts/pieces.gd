@@ -1250,7 +1250,10 @@ func _make_cluster(members: PackedInt32Array) -> int:
 
 var rid_to_cluster := {}
 
+var _trail_budget := 0
+
 func _step_clusters(dt: float) -> void:
+	_trail_budget = 6
 	var still_falling := PackedInt32Array()
 	for k in active:
 		if clusters[k].body.is_valid():
@@ -1265,6 +1268,11 @@ func _step_clusters(dt: float) -> void:
 		if st == null:
 			continue
 		var speed := st.linear_velocity.length() + st.angular_velocity.length() * 2.0
+		# A section falling fast sheds dust and grit from its broken edges as it goes.
+		if st.linear_velocity.length() > 4.0 and _trail_budget > 0 and randf() < 0.35:
+			_trail_budget -= 1
+			var m: int = c.members[randi() % c.members.size()]
+			shedding.emit(st.transform * c.offsets[c.members.find(m)].origin, pieces[m].mat, st.linear_velocity)
 		if c.joint.is_valid():
 			var bent := st.transform.basis.get_rotation_quaternion().get_angle()
 			if bent > HINGE_BREAK or c.age > HINGE_MAX_TIME:
@@ -1312,6 +1320,8 @@ signal hinge_torn(pos: Vector3)
 signal steel_hit(pos: Vector3, vel: Vector3)
 ## Wood set alight by a blast.
 signal ignited(index: int)
+## A falling section shedding dust (where, its material, how it moves).
+signal shedding(pos: Vector3, mat: String, vel: Vector3)
 ## A falling section hit the ground or the floor below hard (where, how heavy in tonnes, how fast in m/s).
 signal landed(pos: Vector3, mass: float, speed: float)
 

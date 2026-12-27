@@ -421,6 +421,14 @@ func _spray(dt: float) -> void:
 				GPUParticles3D.EMIT_FLAG_POSITION | GPUParticles3D.EMIT_FLAG_VELOCITY)
 
 
+## Dust and grit trailing off a falling section.
+func trail(pos: Vector3, mat: String, vel: Vector3) -> void:
+	var base: Color = DUST_COLORS.get(mat, Color(0.7, 0.68, 0.64))
+	_emit(dust, pos, vel * 0.25 + Vector3(rng.randf_range(-0.6, 0.6), 0.4, rng.randf_range(-0.6, 0.6)), base)
+	if rng.randf() < 0.5:
+		_emit(chips, pos, vel * 0.6 + Vector3(rng.randf_range(-1.5, 1.5), rng.randf_range(0, 1.5), rng.randf_range(-1.5, 1.5)), base * 0.85)
+
+
 ## A piece cracking under too much load: a little dust and grit falling from underneath it.
 func crack(pos: Vector3, mat: String) -> void:
 	var base: Color = DUST_COLORS.get(mat, Color(0.7, 0.68, 0.64))

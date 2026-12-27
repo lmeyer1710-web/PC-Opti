@@ -91,7 +91,10 @@ func build() -> void:
 	pieces.hinge_torn.connect(func(pos): fx.impact(pos, "concrete", 3.0))
 	# A piece pushed past its limit cracks and sheds a little dust before it gives.
 	pieces.straining.connect(func(pos, mat): fx.crack(pos, mat))
-	pieces.landed.connect(func(pos, mass, speed): fx.landing(pos, mass, speed))
+	pieces.landed.connect(func(pos, mass, speed):
+		fx.landing(pos, mass, speed)
+		_shake(pos, mass * speed))
+	pieces.shedding.connect(func(pos, mat, vel): fx.trail(pos, mat, vel))
 	fragments.pw = pieces
 	fx.pw = pieces
 	fx.reset_hydrants()
@@ -105,6 +108,29 @@ func build() -> void:
 	cables.build(pieces)
 	cables.power_lost.connect(func(k): pieces.go_dark(k))
 	pieces.steel_hit.connect(func(pos, vel): cables.grind(pos, clampi(int(vel.length() * 2.0), 6, 24), vel))
+
+
+## The ground shakes under a heavy landing or a blast: the camera trembles, more the nearer and heavier it is, and
+## settles in about a second.
+var shake := 0.0
+var _shake_offset := Vector3.ZERO
+
+func _shake(at: Vector3, impulse: float) -> void:
+	if cam == null:
+		return
+	var d := maxf(cam.global_position.distance_to(at), 4.0)
+	shake = minf(shake + impulse / (d * d) * 0.06, 0.35)
+
+
+func _apply_shake(dt: float) -> void:
+	cam.position -= _shake_offset
+	if shake <= 0.001:
+		_shake_offset = Vector3.ZERO
+		return
+	var t := Time.get_ticks_msec() / 1000.0
+	_shake_offset = Vector3(sin(t * 47.0) + sin(t * 23.0) * 0.5, sin(t * 53.0 + 1.0) * 0.8, cos(t * 41.0)) * shake * 0.12
+	cam.position += _shake_offset
+	shake *= exp(-dt * 3.5)
 
 
 func set_beyond(on: bool) -> void:
@@ -208,6 +234,8 @@ func _set_off(due: Array) -> void:
 	if due.is_empty():
 		return
 	for c in due:
+		_shake(c.at, 60.0)
+	for c in due:
 		pieces.queue_blast(c.at, 1.0, c.kind)
 		fragments.blast(c.at, Charges.reach_for(c.kind, "concrete"))
 	fx.charges(due.map(func(c): return c.at))
@@ -239,6 +267,8 @@ func _unhandled_input(e: InputEvent) -> void:
 
 func _process(dt: float) -> void:
 	frame += 1
+	if cam:
+		_apply_shake(dt)
 	if rig:
 		_set_off(rig.step(1.0 / 60.0 if capture_dir != "" else dt))
 	if capture_dir != "":
