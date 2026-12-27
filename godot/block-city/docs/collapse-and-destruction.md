@@ -263,3 +263,48 @@ Cost: one texture read and a few instructions per pixel. Safe on mid-range cards
 7. Steel plastic hinges. Test: a crane or tower steel member bends and stays in one piece.
 8. Charge placement panel in game: place, group, stagger, set delays and charge kind. Test: a scripted group with
    delays goes off in order (logged).
+
+## 6. Lessons from real demolitions (Dec 27)
+
+Written accounts of filmed building implosions, and OSHA's demolition standards (29 CFR 1926 Subpart T), set against
+the hotel demolition renders (block-city-godot/real-vs-game/hotel-vs-real.jpg). Only what can be seen is used here;
+charges in the game stay fictional, defined by their effect.
+
+**What real collapses look like, and where the game stands**
+
+| | Real collapses | The game today |
+|---|---|---|
+| Start | The whole building above the failed floors starts down within about a second, often with a slight kink | The base goes, then everything above stands still for a second or more |
+| Fall | The upper building drops mostly in one piece and breaks up where it lands; a building the hotel's size is down 3 to 5 s after it starts moving | Upper floors stay up and come apart in mid-air; the fall takes 8 s or more |
+| Base | Quick flashes, sharp grey puffs, windows bursting; little or no fire | Orange fireballs along the base |
+| Dust | Pale tan, lit by the sun; swallows the building from the bottom up, rolls out along the streets, rises to about the building's height, lingers for minutes | A dark column at first; closer to real once it spreads |
+| Rubble | A compact pile inside the footprint, about a quarter of the building's height, layered slabs, mostly small and medium pieces, little thrown far | Not yet checked after the dust clears |
+
+**Design: realistic behaviour wherever the charges go.** It's a game: the player won't place charges the way a
+professional crew would. So none of this may be scripted. The physics has to give the real pattern when the supports
+of a whole floor go at once, and believable partial results when they don't:
+
+- **Falling as a block.** When every support under part of the building fails, the part above becomes one falling
+  body (as falling floors already do), not hundreds of pieces each waiting out its own failure delay. It breaks up
+  where it lands, by the impact load it delivers, so the breaking moves up the building as it comes down.
+- **Shorter hesitation once things move.** The overload delay is there so a briefly overloaded piece can hold;
+  once the structure below is moving, the pieces above should give at once.
+- **Sloppy placement.** If only one side's supports go, the block above rotates about what still stands and leans or
+  topples that way. If a core survives, floors can hang from it, part-collapsed. If too little goes, the building
+  cracks and settles and stays up. These follow from the solver's load paths and the folding links; they need test
+  cases, not special code.
+- **Dust.** Brighter and lit (higher albedo, lower density at the core so light gets in), rising from the bottom of the
+  fall and driven outward along the ground by the landing mass, which the collapse surge already starts.
+- **Base effects.** Brief flashes and grey puffs instead of fireballs, with the glass bursting first.
+- **Rubble.** Check the final pile against a quarter of the building's height inside its footprint, and tune impact
+  breakup and chunk sizes until it comes out that way.
+
+**Optional, later: gameplay from how real sites work** (from OSHA's standards: survey first, remove glass, shut off and
+cap utilities, clear hazardous materials, keep a debris zone, otherwise demolish from the top down):
+
+- A preparation step before setting charges: strip the glass and cut the power. Unprepared buildings throw more
+  glass and leave live wires sparking in the rubble (as they do now); prepared ones come down cleaner.
+- A debris zone marked on the ground from the building's height, with the result showing how much landed outside it.
+- A top-down mode with machinery instead of charges, floor by floor, rubble sent down a chute.
+
+These wait for a go-ahead; none of them is built.
