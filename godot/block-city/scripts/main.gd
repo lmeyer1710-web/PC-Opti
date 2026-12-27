@@ -4,7 +4,7 @@ extends Node3D
 ##
 ## Controls: hold the right mouse button and use WASD (Q/E down/up, Shift faster) to fly; left click puts a charge where
 ## the cross-hair points (Ctrl+click takes one away); Tab opens the charge panel (kind, group, each group's delay and
-## how far apart its charges go off); B fires; R builds the block again; G turns the settings beyond the web version
+## how far apart its charges go off); B fires; T plays it in slow motion; R builds the block again; G turns the settings beyond the web version
 ## (bounced light and volumetric dust) on and off; F1 hides the help.
 ##
 ## Screenshots without a window: godot --path godot/block-city -- --capture <folder> [--shot hotel|street|close|orbit] [--classic]
@@ -23,6 +23,8 @@ var panel: ChargePanel
 var bench_charges: Array = []
 var detail := 1
 var beyond := true
+var preset := "high"            # quality preset (see Quality), recorded with every bench run; High until presets get their turn
+var preset_changed := false     # the preset was changed after the charges went off: the run can't be compared
 var yaw := 0.0
 var pitch := 0.0
 var capture_dir := ""
@@ -47,6 +49,9 @@ func _ready() -> void:
 			"--classic": beyond = false
 			"--detail": detail = int(args[i + 1])
 			"--bench": bench = true
+			"--preset":
+				if Quality.valid(args[i + 1]):
+					preset = args[i + 1]
 	world = World.new()
 	add_child(world)
 	fx = Fx.new()
@@ -55,6 +60,8 @@ func _ready() -> void:
 	fragments = Fragments.new()
 	add_child(fragments)
 	fragments.setup(world)
+	fragments.flung.connect(fx.streak)
+	fx.frags = fragments
 	rig = Charges.new()
 	add_child(rig)
 	build()
@@ -65,6 +72,7 @@ func _ready() -> void:
 	add_child(cam)
 	_make_overlay()
 	set_beyond(beyond)
+	set_preset(preset, false)
 	place_camera(shot)
 	if capture_dir != "":
 		DirAccess.make_dir_recursive_absolute(capture_dir)
@@ -88,13 +96,21 @@ func build() -> void:
 	pieces.piece_destroyed.connect(func(_i, pos, size, mat, vel, debris):
 		fx.burst(pos, size, mat, vel, debris)
 		fragments.smash(pos, size, mat, vel, debris))
+	pieces.thudded.connect(fx.thud)
+	pieces.piece_freed.connect(func(i):
+		var q: Structure.Piece = pieces.pieces[i]
+		fx.break_face(q.pos, q.size, q.mat))
 	pieces.hinge_torn.connect(func(pos): fx.impact(pos, "concrete", 3.0))
 	# A piece pushed past its limit cracks and sheds a little dust before it gives.
 	pieces.straining.connect(func(pos, mat): fx.crack(pos, mat))
-	pieces.landed.connect(func(pos, mass, speed): fx.landing(pos, mass, speed))
+	pieces.landed.connect(func(pos, mass, speed):
+		fx.landing(pos, mass, speed)
+		_shake(pos, mass * speed))
+	pieces.shedding.connect(func(pos, mat, vel): fx.trail(pos, mat, vel))
 	fragments.pw = pieces
 	fx.pw = pieces
 	fx.reset_hydrants()
+	world.refresh_reflections()
 	for b in fx.burning:
 		if b[2] != null:
 			b[2].queue_free()
@@ -107,10 +123,48 @@ func build() -> void:
 	pieces.steel_hit.connect(func(pos, vel): cables.grind(pos, clampi(int(vel.length() * 2.0), 6, 24), vel))
 
 
+## The ground shakes under a heavy landing or a blast: the camera trembles, more the nearer and heavier it is, and
+## settles in about a second.
+var shake := 0.0
+var _shake_offset := Vector3.ZERO
+
+func _shake(at: Vector3, impulse: float) -> void:
+	if cam == null:
+		return
+	var d := maxf(cam.global_position.distance_to(at), 4.0)
+	shake = minf(shake + impulse / (d * d) * 0.06, 0.35)
+
+
+func _apply_shake(dt: float) -> void:
+	cam.position -= _shake_offset
+	if shake <= 0.001:
+		_shake_offset = Vector3.ZERO
+		return
+	var t := Time.get_ticks_msec() / 1000.0
+	_shake_offset = Vector3(sin(t * 47.0) + sin(t * 23.0) * 0.5, sin(t * 53.0 + 1.0) * 0.8, cos(t * 41.0)) * shake * 0.12
+	cam.position += _shake_offset
+	shake *= exp(-dt * 3.5)
+
+
 func set_beyond(on: bool) -> void:
 	beyond = on
 	world.set_beyond(on)
 	fx.volumes = on
+
+
+func set_preset(name: String, by_player := true) -> void:
+	preset = name
+	Quality.apply_viewport(get_viewport(), name)
+	world.set_quality(name)
+	fx.set_budget(Quality.PRESETS[name].particles)
+	if by_player and detonated_at >= 0:
+		preset_changed = true
+	if help:
+		help.text = _help_text()
+
+
+func _help_text() -> String:
+	return "Right mouse + WASD fly · click: charge · Tab: charge panel · B: fire · T: slow motion · R: rebuild · G: beyond-web settings · F2: quality (%s) · F1: hide" % preset
 
 
 func place_camera(which: String) -> void:
@@ -120,6 +174,11 @@ func place_camera(which: String) -> void:
 	if which == "street":
 		at = Vector3(H.x + 10, 1.7, H.y + 23)
 		look = Vector3(H.x, 6, H.y)
+	elif which == "placed":
+		# The warehouse front and the pavement before it, for charges placed by hand rather than scripted.
+		var W: Vector2 = Buildings.SITES.warehouse
+		at = Vector3(W.x + 14, 4.5, W.y + 16)
+		look = Vector3(W.x + 2, 1.5, W.y + 3)
 	elif which == "close":
 		# Near the foot of the hotel's front, for the cracks, the sparks and the dust at street level.
 		at = Vector3(H.x + 8, 2.2, H.y + 14)
@@ -152,7 +211,7 @@ func _make_overlay() -> void:
 	help = Label.new()
 	help.position = Vector2(16, 12)
 	help.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.8))
-	help.text = "Right mouse + WASD fly · click: charge · Tab: charge panel · B: fire · R: rebuild · G: beyond-web settings · F1: hide"
+	help.text = _help_text()
 	layer.add_child(help)
 	panel = ChargePanel.new()
 	layer.add_child(panel)
@@ -195,6 +254,19 @@ func script_tower() -> void:
 	print("tower: ", rig.count(0), " core charges, ", rig.count(1), " perimeter charges")
 
 
+## Places charges exactly as clicks at these points of the screen would (0 to 1 across and down): used by the
+## "placed" capture to check that effects such as scorch marks follow charges put anywhere, not only scripted ones.
+func _place_by_click(points: Array) -> void:
+	var size := get_viewport().get_visible_rect().size
+	for pt in points:
+		var sp: Vector2 = pt * size
+		var from := cam.project_ray_origin(sp)
+		var to := from + cam.project_ray_normal(sp) * 300
+		var hit := get_world_3d().direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(from, to))
+		if hit:
+			add_charge(hit.position + hit.normal * 0.15)
+
+
 func add_charge(at: Vector3) -> void:
 	rig.add(at)
 
@@ -207,6 +279,9 @@ func detonate() -> void:
 func _set_off(due: Array) -> void:
 	if due.is_empty():
 		return
+	reflections_stale = true
+	for c in due:
+		_shake(c.at, 60.0)
 	for c in due:
 		pieces.queue_blast(c.at, 1.0, c.kind)
 		fragments.blast(c.at, Charges.reach_for(c.kind, "concrete"))
@@ -233,12 +308,23 @@ func _unhandled_input(e: InputEvent) -> void:
 			KEY_B: detonate()
 			KEY_R: build()
 			KEY_G: set_beyond(not beyond)
+			KEY_F2: set_preset(Quality.next(preset))
 			KEY_F1: help.visible = not help.visible
 			KEY_TAB: panel.visible = not panel.visible
+			KEY_T:
+				# Slow motion, to watch a collapse come down: a quarter speed, or back to full.
+				Engine.time_scale = 1.0 if Engine.time_scale < 1.0 else 0.25
 
+
+var reflections_stale := false   # something has come down since the reflections were last drawn
 
 func _process(dt: float) -> void:
 	frame += 1
+	if reflections_stale and pieces and frame % 30 == 0 and pieces.awake_count() == 0:
+		reflections_stale = false
+		world.refresh_reflections()
+	if cam:
+		_apply_shake(dt)
 	if rig:
 		_set_off(rig.step(1.0 / 60.0 if capture_dir != "" else dt))
 	if capture_dir != "":
@@ -253,13 +339,16 @@ func _process(dt: float) -> void:
 			float(Input.is_key_pressed(KEY_E)) - float(Input.is_key_pressed(KEY_Q)),
 			float(Input.is_key_pressed(KEY_S)) - float(Input.is_key_pressed(KEY_W)))
 		var speed := 30.0 if Input.is_key_pressed(KEY_SHIFT) else 9.0
-		cam.position += cam.global_basis * v * speed * dt
+		# The camera flies at full speed in slow motion too.
+		cam.position += cam.global_basis * v * speed * dt / maxf(Engine.time_scale, 0.01)
 
 
 func _capture_step() -> void:
 	if frame == 30:
 		if shot == "tower":
 			script_tower()
+		elif shot == "placed":
+			_place_by_click([Vector2(0.38, 0.72), Vector2(0.55, 0.55), Vector2(0.7, 0.8)])
 		else:
 			script_hotel()
 	if frame == 40 + 2:
@@ -277,11 +366,19 @@ func _bench_step() -> void:
 	if frame == 20:
 		Engine.max_fps = 60
 		var n := 0
-		for s in pieces.structures:
-			for i in pieces.ground_columns(s.name, func(_p): return true, 100000):
-				var p: Structure.Piece = pieces.pieces[i]
-				bench_charges.append([Vector3(p.pos.x, p.pos.y, p.pos.z + p.size.z / 2 + 0.3), null])
-				n += 1
+		if shot == "hotel" and OS.get_cmdline_user_args().has("--shot"):
+			# Just the scripted hotel demolition, as a player would set it up (--bench --shot hotel).
+			script_hotel()
+			for c in rig.list:
+				bench_charges.append([c.at, null])
+			rig.clear()
+			n = bench_charges.size()
+		else:
+			for s in pieces.structures:
+				for i in pieces.ground_columns(s.name, func(_p): return true, 100000):
+					var p: Structure.Piece = pieces.pieces[i]
+					bench_charges.append([Vector3(p.pos.x, p.pos.y, p.pos.z + p.size.z / 2 + 0.3), null])
+					n += 1
 		print("bench: ", n, " charges, ", pieces.pieces.size(), " pieces, ", OS.get_processor_count(), " cores")
 	if frame == 22:
 		bench_t0 = now
@@ -328,11 +425,50 @@ func _bench_report(t: float) -> void:
 	for e in bench_log:
 		f.store_line("%.3f,%.2f,%.2f,%d,%d" % e)
 	print("bench: frames in ", ProjectSettings.globalize_path("user://bench.csv"))
+	_record_run({"peak_ms": worst[1], "peak_at_s": worst[0], "p95_ms": p95, "frames": bench_log.size(),
+		"over_20": over[20], "over_33": over[33], "over_50": over[50], "still_after_s": t,
+		"freed": pieces.stats.freed, "destroyed": pieces.stats.destroyed, "chunks": fragments.stats.spawned,
+		"debris_hits": fragments.stats.hits})
+
+
+## Every bench run leaves a record of what it ran on and with, so two runs are only ever compared like for like
+## (tools/compare_runs.py refuses runs with different presets, scenes or machines, and any run whose preset changed
+## part way). Records go to user://runs/, one file a run, plus a line in user://runs/history.csv.
+func _record_run(results: Dictionary) -> void:
+	DirAccess.make_dir_recursive_absolute("user://runs")
+	var stamp := Time.get_datetime_string_from_system(true).replace(":", "-")
+	var rec := {
+		"when": Time.get_datetime_string_from_system(true) + "Z",
+		"preset": preset,
+		"preset_changed": preset_changed,
+		"beyond_web": beyond,
+		"scene": shot if OS.get_cmdline_user_args().has("--shot") else "city",
+		"detail": detail,
+		"cores": OS.get_processor_count(),
+		"cpu": OS.get_processor_name(),
+		"gpu": RenderingServer.get_video_adapter_name(),
+		"driver": RenderingServer.get_current_rendering_driver_name(),
+		"headless": DisplayServer.get_name() == "headless",
+		"godot": Engine.get_version_info().string,
+		"physics_hz": Engine.physics_ticks_per_second,
+		"results": results,
+	}
+	var path := "user://runs/run-%s.json" % stamp
+	FileAccess.open(path, FileAccess.WRITE).store_string(JSON.stringify(rec, "  "))
+	var hist := "user://runs/history.csv"
+	var new_file := not FileAccess.file_exists(hist)
+	var h := FileAccess.open(hist, FileAccess.READ_WRITE if not new_file else FileAccess.WRITE)
+	h.seek_end()
+	if new_file:
+		h.store_line("when,preset,preset_changed,scene,cores,gpu,peak_ms,p95_ms,over_33,over_50,still_after_s")
+	h.store_line("%s,%s,%s,%s,%d,%s,%.1f,%.1f,%d,%d,%.1f" % [rec.when, preset, preset_changed, rec.scene, rec.cores,
+		str(rec.gpu).replace(",", " "), results.peak_ms, results.p95_ms, results.over_33, results.over_50, results.still_after_s])
+	print("bench: run record in ", ProjectSettings.globalize_path(path))
 
 
 func _save(name: String) -> void:
 	await RenderingServer.frame_post_draw
 	var img := get_viewport().get_texture().get_image()
-	var path := "%s/%s-%s%s.png" % [capture_dir, shot, name, "" if beyond else "-classic"]
+	var path := "%s/%s-%s%s%s.png" % [capture_dir, shot, name, "" if beyond else "-classic", "" if preset == "high" else "-" + preset]
 	img.save_png(path)
 	print("saved ", path, " frame ", frame, " freed ", pieces.stats.freed, " destroyed ", pieces.stats.destroyed)

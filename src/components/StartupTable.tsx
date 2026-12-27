@@ -3,6 +3,7 @@ import { Badge, Group, SegmentedControl, Stack, Switch, Table, Text, TextInput, 
 import { Lock } from "lucide-react"
 import { isTauri } from "@/lib/api"
 import type { StartupItem, StartupList } from "@/lib/startup"
+import { S } from "@/lib/strings"
 
 type Filter = "all" | "running" | "off"
 
@@ -25,22 +26,22 @@ export function StartupTable({ list, onToggle, busy }: Props) {
     <Stack gap="md">
       <Group justify="space-between">
         <Group gap="md">
-          <SegmentedControl size="xs" aria-label="Show" value={filter} onChange={(v) => setFilter(v as Filter)}
+          <SegmentedControl size="xs" aria-label={S.startupTable.show} value={filter} onChange={(v) => setFilter(v as Filter)}
             data={[{ value: "all", label: "All" }, { value: "running", label: "Starts with Windows" }, { value: "off", label: "Switched off" }]} />
-          {!isTauri() && <Badge color="orange" variant="light">Sample data, not from this PC</Badge>}
+          {!isTauri() && <Badge color="orange" variant="light">{S.startupTable.sampleDataNotFrom}</Badge>}
         </Group>
-        <TextInput size="xs" placeholder="Search by name" aria-label="Search startup programs" value={query} onChange={(e) => setQuery(e.currentTarget.value)} w={220} />
+        <TextInput size="xs" placeholder={S.startupTable.searchByName} aria-label={S.startupTable.searchStartupPrograms} value={query} onChange={(e) => setQuery(e.currentTarget.value)} w={220} />
       </Group>
       <Table verticalSpacing="xs">
         <Table.Thead>
-          <Table.Tr><Table.Th>Starts with Windows</Table.Th><Table.Th>Name</Table.Th><Table.Th>Where</Table.Th><Table.Th>Startup impact</Table.Th></Table.Tr>
+          <Table.Tr><Table.Th>{S.startupTable.startsWithWindows}</Table.Th><Table.Th>{S.startupTable.name}</Table.Th><Table.Th>{S.startupTable.where}</Table.Th><Table.Th>{S.startupTable.startupImpact}</Table.Th></Table.Tr>
         </Table.Thead>
         <Table.Tbody>
           {rows.map((i) => (
             <Table.Tr key={i.id}>
               <Table.Td w={150}>
                 {i.protected ? (
-                  <Tooltip label="Needed by Windows"><Group gap={6} wrap="nowrap" aria-label={`${i.name} is needed by Windows`}><Lock size={14} /><Text size="sm" c="dimmed">Always on</Text></Group></Tooltip>
+                  <Tooltip label={S.startupTable.neededByWindows}><Group gap={6} wrap="nowrap" aria-label={`${i.name} is needed by Windows`}><Lock size={14} /><Text size="sm" c="dimmed">{S.startupTable.alwaysOn}</Text></Group></Tooltip>
                 ) : (
                   <Switch aria-label={`${i.name} starts with Windows`} checked={i.state !== "disabled"} disabled={busy === i.id || i.state === "unknown"} onChange={(e) => onToggle(i, e.currentTarget.checked)} />
                 )}
@@ -49,7 +50,7 @@ export function StartupTable({ list, onToggle, busy }: Props) {
                 <Text size="sm">{i.name}</Text>
                 {i.program && <Text size="xs" c="dimmed" lineClamp={1} title={i.program}>{i.program}</Text>}
               </Table.Td>
-              <Table.Td><Text size="sm">{i.whereText}</Text>{i.needsAdmin && <Text size="xs" c="dimmed">Changing it needs administrator rights</Text>}</Table.Td>
+              <Table.Td><Text size="sm">{i.whereText}</Text>{i.needsAdmin && <Text size="xs" c="dimmed">{S.startupTable.changingItNeedsAdministrator}</Text>}</Table.Td>
               <Table.Td><Text size="sm" c="dimmed">{i.impact ?? "Not measured"}</Text></Table.Td>
             </Table.Tr>
           ))}

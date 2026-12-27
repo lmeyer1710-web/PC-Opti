@@ -3,6 +3,7 @@ import { Anchor, Badge, Box, Button, Group, Menu, Stack, Table, Text, Title } fr
 import { RowAction } from "@/components/RowAction"
 import { when } from "@/lib/format"
 import { howLabel, severityLabel, SNOOZES, stamp, type AlertsView } from "@/lib/alerts"
+import { S } from "@/lib/strings"
 
 interface Props {
   view: AlertsView
@@ -19,9 +20,9 @@ export function AlertsList({ view, onDismiss, onSnooze, sample }: Props) {
     <Stack gap="sm" maw={720}>
       <Group justify="space-between" align="baseline">
         <Title order={2}>Alerts{view.count > 0 ? ` (${view.count})` : ""}</Title>
-        {sample && <Badge color="orange" variant="light">Sample data, not from this PC</Badge>}
+        {sample && <Badge color="orange" variant="light">{S.alertsList.sampleDataNotFrom}</Badge>}
       </Group>
-      {view.alerts.length === 0 && <Text size="sm" c="dimmed">No alerts. One appears only when a scan finds a problem and can show what it read.</Text>}
+      {view.alerts.length === 0 && <Text size="sm" c="dimmed">{S.alertsList.noAlertsOneAppears}</Text>}
       {view.alerts.map((a) => (
         <Group key={a.key} justify="space-between" wrap="nowrap" align="flex-start">
           <Group gap="sm" wrap="nowrap" align="flex-start">
@@ -34,14 +35,14 @@ export function AlertsList({ view, onDismiss, onSnooze, sample }: Props) {
           </Group>
           <Group gap="xs" wrap="nowrap">
             <Menu position="bottom-end">
-              <Menu.Target><Button size="xs" variant="default" aria-label={`Snooze: ${a.title}`}>Snooze</Button></Menu.Target>
+              <Menu.Target><Button size="xs" variant="default" aria-label={`Snooze: ${a.title}`}>{S.alertsList.snooze}</Button></Menu.Target>
               <Menu.Dropdown>{SNOOZES.map((s) => <Menu.Item key={s.hours} onClick={() => onSnooze(a.key, s.hours)}>{s.label}</Menu.Item>)}</Menu.Dropdown>
             </Menu>
-            <RowAction aria-label={`Dismiss: ${a.title}`} onClick={() => onDismiss(a.key)}>Dismiss</RowAction>
+            <RowAction aria-label={`Dismiss: ${a.title}`} onClick={() => onDismiss(a.key)}>{S.alertsList.dismiss}</RowAction>
           </Group>
         </Group>
       ))}
-      <Text size="xs" c="dimmed">Alerts wait in this list. Lathe does not pop one up while a game is running.</Text>
+      <Text size="xs" c="dimmed">{S.alertsList.alertsWaitInThis}</Text>
       {view.history.length > 0 && (
         <>
           <Anchor size="sm" component="button" w="fit-content" aria-expanded={history} onClick={() => setHistory((h) => !h)}>History ({view.history.length})</Anchor>

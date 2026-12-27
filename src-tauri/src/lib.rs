@@ -1102,6 +1102,7 @@ pub fn run() {
             scan::get_boot_history,
             monitors::get_monitors,
             wake::get_wake_report,
+            scan::get_reliability_timeline,
             drivelat::drivelat_status, drivelat::drivelat_set_enabled, drivelat::drivelat_view, drivelat::drivelat_clear,
             netlog::netlog_status, netlog::netlog_set_enabled, netlog::netlog_summary, netlog::netlog_clear,
             scan::get_error_digest,

@@ -1,16 +1,48 @@
 shader_type spatial;
 // Opaque building pieces and scenery boxes. COLOR is a per-piece shade (0.88 to 1.1) or a painted colour.
+// INSTANCE_CUSTOM.w is the building's weathering (0.25 to 1, one value per building; 0 for scenery), which also picks
+// its slight shift of colour, so two buildings of the same brick don't look poured from one tin.
 #include "res://shaders/box_mapped.gdshaderinc"
+
+// Breaking up the repeat. Every surface is one painted tile, so on a long wall the same blotch comes back every few
+// metres. Three things hide that, all worked out from where the piece stood (so the pattern stays put on a falling
+// piece and reads as one surface across many pieces):
+// - anti_tile: a second copy of the texture at another scale and offset, blended in patches (two more samples; only on
+//   textures with no regular pattern to misalign: concrete, stone).
+// - macro_strength: broad light and dark patches tens of metres across, and a slight warm or cool cast.
+// - grime_strength: dirt splashed up the bottom metre or so, rain streaks down walls, dust on the tops of ledges, scaled
+//   by the building's weathering.
+uniform float anti_tile = 0.0;
+uniform float macro_strength = 0.1;
+uniform float grime_strength = 0.0;
+// metal_map 1 reads metalness from the red channel of rough_tex (bare metal where paint is chipped or scratched)
+// instead of the even metallic value.
+uniform float metal_map = 0.0;
+// Parallax from the height in rough_tex's alpha: deep mortar joints and stone faces shift with the view as real
+// relief does. One extra sample, faded out with distance. 0 turns it off.
+uniform float parallax_depth = 0.0;
+
+varying vec3 rest_pos;
+varying vec3 rest_n;
+varying float vsign;
 
 void vertex() {
 	vec3 sz = vec3(length(MODEL_MATRIX[0].xyz), length(MODEL_MATRIX[1].xyz), length(MODEL_MATRIX[2].xyz));
 	buv = box_uv(VERTEX, NORMAL, sz, INSTANCE_CUSTOM, TANGENT, BINORMAL);
 	glow = INSTANCE_CUSTOM.w;
+	rest_pos = VERTEX * sz + INSTANCE_CUSTOM.xyz;
+	rest_n = NORMAL;
+	// The texture's rows run against the binormal on walls and with it on floors and roofs (see box_uv).
+	vsign = abs(NORMAL.y) > 0.5 ? 1.0 : -1.0;
 }
 
 // Damage (1 minus the instance colour's alpha): 0 untouched, 1 about to give. Cracks open from a little damage up,
 // wider and darker as it rises; past about 0.6 the surface spalls in patches. Only worked out on damaged pieces.
 uniform float crack_cell = 0.55;   // metres between crack lines
+// Brick cracks the way brick does: along the mortar, in steps, following a diagonal through the courses, instead of
+// across the bricks. brick_size is one brick and its joint as painted (a 1 m tile of 4 by 16).
+uniform bool mortar_cracks = false;
+uniform vec2 brick_size = vec2(0.25, 0.0625);
 
 vec2 hash2(vec2 p) {
 	p = vec2(dot(p, vec2(127.1, 311.7)), dot(p, vec2(269.5, 183.3)));
@@ -56,27 +88,107 @@ vec3 crack_edge(vec2 x) {
 	return vec3(md, hash2(n + mg + other).x, 0.0);
 }
 
+// How far into the mortar joint round a cracked brick this point is (0 on the joint's centre line, large inside a
+// brick that is not on a crack), for damage dmg.
+float mortar_crack(vec2 p, float dmg, float width) {
+	float row = floor(p.y / brick_size.y);
+	float off = mod(row, 2.0) * 0.5;
+	float col = floor(p.x / brick_size.x + off);
+	vec2 local = vec2((p.x / brick_size.x + off - col) * brick_size.x, (p.y / brick_size.y - row) * brick_size.y);
+	float edge = min(min(local.x, brick_size.x - local.x), min(local.y, brick_size.y - local.y));
+	vec2 centre = vec2((col + 0.5 - off) * brick_size.x, (row + 0.5) * brick_size.y);
+	float best = 0.0;
+	// A crack line through each 1.2 m cell and its neighbours: a diagonal (the way load cracks run through brickwork)
+	// through a random point. A brick whose centre lies on it opens all round.
+	vec2 cell = floor(centre / 1.2);
+	for (int j = -1; j <= 1; j++) {
+		for (int i = -1; i <= 1; i++) {
+			vec2 c = cell + vec2(float(i), float(j));
+			vec2 h = hash2(c);
+			if (hash2(c + 7.0).x > dmg * 1.3) continue;
+			float slope = (h.x < 0.5 ? -1.0 : 1.0) * (0.7 + h.y * 0.7);
+			vec2 o = (c + hash2(c + 3.1)) * 1.2;
+			float d = abs((centre.y - o.y) - slope * (centre.x - o.x)) / sqrt(1.0 + slope * slope);
+			best = max(best, 1.0 - step(brick_size.y * 0.95, d));
+		}
+	}
+	return best * (1.0 - smoothstep(width * 0.4, width, edge));
+}
+
+float fbm3(vec2 p) {
+	return vnoise(p) * 0.5 + vnoise(p * 2.03 + 1.7) * 0.3 + vnoise(p * 4.01 + 3.1) * 0.2;
+}
+
 void fragment() {
-	ALBEDO = texture(albedo_tex, buv).rgb * tint.rgb * COLOR.rgb;
-	ROUGHNESS = clamp(texture(rough_tex, buv).g * rough_scale, 0.02, 1.0);
-	NORMAL_MAP = texture(normal_tex, buv).rgb;
+	float dist = -VERTEX.z;
+	vec2 uv = buv;
+	if (parallax_depth > 0.0) {
+		float fade = 1.0 - smoothstep(6.0, 18.0, dist);
+		if (fade > 0.0) {
+			vec3 tv = vec3(dot(VIEW, TANGENT), dot(VIEW, BINORMAL), dot(VIEW, NORMAL));
+			float h = texture(rough_tex, uv).a;
+			vec2 off = tv.xy / max(tv.z, 0.3) * (h - 0.5) * parallax_depth * fade / metres;
+			uv += vec2(off.x, off.y * vsign);
+		}
+	}
+	vec3 alb = texture(albedo_tex, uv).rgb;
+	vec4 rs = texture(rough_tex, uv);           // metal in red, roughness in green, sky occlusion in blue, height in alpha
+	vec3 nm = detailed_normal(normal_tex, uv, dist);
+	if (anti_tile > 0.0) {
+		float w = smoothstep(0.38, 0.62, fbm3(rest_pos.xz * 0.09 + vec2(rest_pos.y * 0.11, rest_pos.y * 0.07))) * anti_tile;
+		if (w > 0.01) {
+			vec2 uv2 = uv * 0.71 + vec2(0.37, 0.19);
+			alb = mix(alb, texture(albedo_tex, uv2).rgb, w);
+			rs = mix(rs, texture(rough_tex, uv2), w);
+			nm = mix(nm, texture(normal_tex, uv2).rgb, w);
+		}
+	}
+	float bw = glow;
+	vec3 building = bw > 0.0 ? mix(vec3(0.95, 0.98, 1.03), vec3(1.05, 1.0, 0.93), fract(bw * 13.7)) * (0.93 + 0.14 * fract(bw * 29.1)) : vec3(1.0);
+	float m = fbm3(rest_pos.xz * 0.045 + vec2(rest_pos.y * 0.03, 0.0));
+	float m2 = vnoise(rest_pos.xz * 0.021 + vec2(5.3, rest_pos.y * 0.02));
+	vec3 macro = vec3(1.0 + (m - 0.5) * 2.0 * macro_strength) * mix(vec3(0.97, 0.99, 1.03), vec3(1.03, 1.0, 0.96), m2);
+	ALBEDO = alb * tint.rgb * COLOR.rgb * building * macro;
+	ROUGHNESS = clamp(rs.g * rough_scale, 0.02, 1.0);
+	AO = rs.b;
+	NORMAL_MAP = nm;
 	NORMAL_MAP_DEPTH = normal_strength;
+	if (grime_strength > 0.0) {
+		float wear = bw > 0.0 ? bw : 0.5;
+		float across = abs(rest_n.x) > 0.5 ? rest_pos.z : rest_pos.x;
+		float upright = 1.0 - step(0.5, abs(rest_n.y));
+		// Dirt splashed up from the street, with a ragged top edge.
+		float splash = (1.0 - smoothstep(0.1, 1.3 + vnoise(rest_pos.xz * 1.7 + rest_pos.yy) * 0.6, rest_pos.y)) * upright;
+		// Rain streaks: thin vertical runs that come and go along the wall.
+		float streak = smoothstep(0.62, 0.88, vnoise(vec2(across * 3.3, rest_pos.y * 0.22))) * smoothstep(0.35, 0.7, vnoise(vec2(across * 0.4, rest_pos.y * 0.15 + 2.0))) * upright;
+		// Dust and soot settled on the tops of ledges, sills and parapets.
+		float settled = step(0.5, rest_n.y) * smoothstep(0.3, 0.7, vnoise(rest_pos.xz * 0.9));
+		float grime = clamp((splash * 0.55 + streak * 0.5 + settled * 0.45) * wear * grime_strength, 0.0, 0.75);
+		ALBEDO = mix(ALBEDO, ALBEDO * vec3(0.6, 0.56, 0.5), grime);
+		ROUGHNESS = mix(ROUGHNESS, min(1.0, ROUGHNESS + 0.12), grime);
+		AO *= 1.0 - grime * 0.15;
+	}
 	float dmg = 1.0 - COLOR.a;
 	if (dmg > 0.02) {
-		vec2 cp = buv * metres / crack_cell;
+		vec2 cp = uv * metres / crack_cell;
 		// A little wobble so the cracks don't run dead straight.
 		cp += vec2(vnoise(cp * 3.1), vnoise(cp * 3.1 + 7.3)) * 0.18;
-		vec3 ce = crack_edge(cp);
 		float width = mix(0.006, 0.05, dmg);
-		float open = step(ce.y, dmg * 1.3);
-		float crack = (1.0 - smoothstep(width * 0.4, width, ce.x)) * open;
+		float crack;
+		if (mortar_cracks) {
+			crack = mortar_crack(uv * metres, dmg, mix(0.006, 0.016, dmg));
+		} else {
+			vec3 ce = crack_edge(cp);
+			float open = step(ce.y, dmg * 1.3);
+			crack = (1.0 - smoothstep(width * 0.4, width, ce.x)) * open;
+		}
 		float spall = smoothstep(0.58, 0.64, vnoise(cp * 1.7 + 3.0)) * smoothstep(0.55, 0.95, dmg);
 		ALBEDO = mix(ALBEDO, ALBEDO * 0.55 + vec3(0.035), spall);
 		ALBEDO *= 1.0 - crack * 0.8;
 		ROUGHNESS = mix(ROUGHNESS, 1.0, max(crack, spall * 0.6));
-		AO = 1.0 - crack * 0.85 - spall * 0.25;
+		AO *= 1.0 - crack * 0.85 - spall * 0.25;
 		NORMAL_MAP_DEPTH = normal_strength * (1.0 + spall * 1.5);
 	}
-	METALLIC = metallic;
+	METALLIC = mix(metallic, rs.r, metal_map);
 	SPECULAR = specular_level;
 }

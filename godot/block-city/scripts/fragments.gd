@@ -25,6 +25,8 @@ var space: RID
 var hulls: Array = []             # [points (PackedVector3Array), mesh]
 var shape_cache := {}             # "shape:scale" -> RID
 var mms := {}                     # "mat:shape" -> MultiMesh
+var rebar_mms := {}               # "concrete:shape" -> MultiMesh of the bars sticking out of that shape
+const REBAR_SHAPES := 5
 var free_slots := {}              # "mat:shape" -> PackedInt32Array of unused instances
 var live: Array = []              # {body, key, slot, scale, calm, still, age}
 var awake_list: Array = []        # the entries of live still moving (checked on alternate steps, half at a time)
@@ -40,12 +42,20 @@ const HIT_SPEED := 5.0
 const HIT_STOP := 3.0
 
 
+## Brick comes apart along its mortar: whole bricks and small clusters of them, nearly square-edged (only their
+## corners chipped). These hulls follow the jagged ones in `hulls`.
+func hull_of(mat: String, k: int) -> int:
+	return k + SHAPES if mat == "brick" else k
+
+
 func setup(w: World) -> void:
 	world = w
 	space = get_world_3d().space
 	rng.seed = 1234
 	for k in SHAPES:
 		hulls.append(_make_hull())
+	for k in SHAPES:
+		hulls.append(_make_hull(true))
 	var per := int(MAX_ALIVE / float(SHAPES)) + 40
 	for m in MATS:
 		for k in SHAPES:
@@ -53,7 +63,7 @@ func setup(w: World) -> void:
 			mm.transform_format = MultiMesh.TRANSFORM_3D
 			mm.use_colors = true
 			mm.use_custom_data = true
-			mm.mesh = hulls[k][1]
+			mm.mesh = hulls[hull_of(m, k)][1]
 			mm.instance_count = per
 			var slots := PackedInt32Array()
 			for i in per:
@@ -65,18 +75,75 @@ func setup(w: World) -> void:
 			add_child(mi)
 			mms["%s:%d" % [m, k]] = mm
 			free_slots["%s:%d" % [m, k]] = slots
+			# Broken concrete shows its reinforcing bars: some of the chunk shapes have a few bent steel rods
+			# sticking out, drawn in their own multimesh that follows the chunks.
+			if m == "concrete" and k < REBAR_SHAPES:
+				var rm := MultiMesh.new()
+				rm.transform_format = MultiMesh.TRANSFORM_3D
+				rm.mesh = _make_rebar()
+				rm.instance_count = per
+				for i in per:
+					rm.set_instance_transform(i, Transform3D(Basis.from_scale(Vector3.ONE * 0.0001), Vector3(0, -50, 0)))
+				var ri := MultiMeshInstance3D.new()
+				ri.multimesh = rm
+				ri.material_override = _rebar_material()
+				add_child(ri)
+				rebar_mms["%s:%d" % [m, k]] = rm
+
+
+## Two or three thin rods poking out of a chunk at random angles, each with a kink where it bent as the concrete
+## broke away from it.
+func _make_rebar() -> Mesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for n in rng.randi_range(2, 3):
+		var dir := Vector3(rng.randf_range(-1, 1), rng.randf_range(-0.4, 0.6), rng.randf_range(-1, 1)).normalized()
+		var bend := (dir + Vector3(rng.randf_range(-0.8, 0.8), rng.randf_range(-0.8, 0.2), rng.randf_range(-0.8, 0.8))).normalized()
+		var a := dir * 0.1
+		var b := dir * rng.randf_range(0.5, 0.75)
+		var c := b + bend * rng.randf_range(0.2, 0.45)
+		_rod(st, a, b, 0.018)
+		_rod(st, b, c, 0.018)
+	st.generate_normals()
+	return st.commit()
+
+
+func _rod(st: SurfaceTool, a: Vector3, b: Vector3, r: float) -> void:
+	var d := (b - a).normalized()
+	var u := d.cross(Vector3.UP if absf(d.y) < 0.9 else Vector3.RIGHT).normalized() * r
+	var v := d.cross(u).normalized() * r
+	var ring := [u, v, -u, -v]
+	for k in 4:
+		var p0: Vector3 = ring[k]
+		var p1: Vector3 = ring[(k + 1) % 4]
+		for q in [a + p0, b + p0, b + p1, a + p0, b + p1, a + p1]:
+			st.add_vertex(q)
+
+
+func _rebar_material() -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.albedo_color = Color(0.22, 0.13, 0.08)   # rusty steel
+	m.metallic = 0.6
+	m.roughness = 0.65
+	return m
 
 
 ## A unit box with 4 to 7 random cuts: the planes of the box plus cutting planes facing out at random, then the corners
 ## of what is left, and a mesh of its faces (each face's corners sorted round its middle and fanned into triangles).
-func _make_hull() -> Array:
+func _make_hull(squared := false) -> Array:
 	var planes: Array[Plane] = []
 	for ax in [Vector3.RIGHT, Vector3.UP, Vector3.BACK]:
 		planes.append(Plane(ax, 0.5))
 		planes.append(Plane(-ax, 0.5))
-	for c in rng.randi_range(4, 7):
-		var nrm := Vector3(rng.randf_range(-1, 1), rng.randf_range(-1, 1), rng.randf_range(-1, 1)).normalized()
-		planes.append(Plane(nrm, rng.randf_range(0.22, 0.42)))
+	if squared:
+		# A brick or a cluster of bricks: the box with two or three corners knocked off.
+		for c in rng.randi_range(2, 3):
+			var nrm := Vector3(rng.randf_range(0.5, 1) * (1 if rng.randf() < 0.5 else -1), rng.randf_range(0.5, 1) * (1 if rng.randf() < 0.5 else -1), rng.randf_range(0.5, 1) * (1 if rng.randf() < 0.5 else -1)).normalized()
+			planes.append(Plane(nrm, rng.randf_range(0.62, 0.74)))
+	else:
+		for c in rng.randi_range(4, 7):
+			var nrm := Vector3(rng.randf_range(-1, 1), rng.randf_range(-1, 1), rng.randf_range(-1, 1)).normalized()
+			planes.append(Plane(nrm, rng.randf_range(0.22, 0.42)))
 	var pts := Geometry3D.compute_convex_mesh_points(planes)
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -103,6 +170,7 @@ func _make_hull() -> Array:
 
 
 func _shape(k: int, s: float, stretch := Vector3.ONE) -> RID:
+	# k is an index into hulls (see hull_of).
 	var key := "%d:%d:%s" % [k, roundi(s * 20), stretch]
 	if shape_cache.has(key):
 		return shape_cache[key]
@@ -129,11 +197,29 @@ func smash(pos: Vector3, size: Vector3, mat: String, vel: Vector3, debris := 1.0
 	if spawned_this_step >= SPAWN_PER_STEP:
 		return
 	var n := clampi(int(volume * 6 * debris), 1 if debris < 1.0 else 2, 4)
+	# Brick breaks into more, smaller pieces than concrete: bricks and clusters of a few.
+	if mat == "brick":
+		n = clampi(int(volume * 10 * debris), 2, 6)
 	spawned_this_step += n
-	var s := clampf(pow(volume / n, 1.0 / 3.0) * 1.15, 0.12, 0.9)
-	var stretch := SPLINTER if mat == "wood" else Vector3.ONE
+	var s0 := clampf(pow(volume / n, 1.0 / 3.0) * 1.15, 0.12, 0.9)
 	for c in n:
+		var s := s0
+		var stretch := SPLINTER if mat == "wood" else Vector3.ONE
 		var k := rng.randi_range(0, SHAPES - 1)
+		if mat == "brick":
+			# A run of bricks in one course, two courses, or a short stack: brick-shaped, about a brick deep.
+			stretch = [Vector3(1.6, 0.45, 0.7), Vector3(1.3, 0.8, 0.65), Vector3(0.9, 0.9, 0.6)][rng.randi_range(0, 2)]
+			s = clampf(s0, 0.2, 0.55)
+		elif mat == "concrete":
+			# Concrete cracks into slabs held together by their bars, and spalls in thin flakes off the faces.
+			var roll := rng.randf()
+			if roll < 0.35:
+				stretch = Vector3(1.5, 0.45, 1.25)
+				k = rng.randi_range(0, REBAR_SHAPES - 1)          # slabs keep their bars
+			elif roll < 0.55:
+				stretch = Vector3(1.0, 0.22, 0.9)
+				s = clampf(s0 * 0.6, 0.12, 0.4)
+				k = rng.randi_range(REBAR_SHAPES, SHAPES - 1)     # a flake has none
 		var key := "%s:%d" % [mat, k]
 		var slots: PackedInt32Array = free_slots[key]
 		if slots.is_empty() or live.size() >= MAX_ALIVE:
@@ -147,27 +233,38 @@ func smash(pos: Vector3, size: Vector3, mat: String, vel: Vector3, debris := 1.0
 		var at := pos + Vector3(rng.randf_range(-0.4, 0.4) * size.x, rng.randf_range(-0.4, 0.4) * size.y, rng.randf_range(-0.4, 0.4) * size.z)
 		var b := PhysicsServer3D.body_create()
 		PhysicsServer3D.body_set_mode(b, PhysicsServer3D.BODY_MODE_RIGID)
-		PhysicsServer3D.body_add_shape(b, _shape(k, s, stretch))
-		PhysicsServer3D.body_set_param(b, PhysicsServer3D.BODY_PARAM_MASS, clampf(s * s * s * 2.0, 0.25, 4.0))
+		PhysicsServer3D.body_add_shape(b, _shape(hull_of(mat, k), s, stretch))
+		# Weight from the material: a hull fills about 0.6 of its box. Tonnes, kept in a range the solver handles.
+		var heft := clampf(Structure.MATERIALS[mat].density * 0.6 * s * s * s * stretch.x * stretch.y * stretch.z, 0.08, 6.0)
+		PhysicsServer3D.body_set_param(b, PhysicsServer3D.BODY_PARAM_MASS, heft)
 		PhysicsServer3D.body_set_param(b, PhysicsServer3D.BODY_PARAM_FRICTION, 0.9)
 		PhysicsServer3D.body_set_param(b, PhysicsServer3D.BODY_PARAM_BOUNCE, 0.0)
 		PhysicsServer3D.body_set_param(b, PhysicsServer3D.BODY_PARAM_ANGULAR_DAMP, 0.4)
+		PhysicsServer3D.body_set_param(b, PhysicsServer3D.BODY_PARAM_LINEAR_DAMP, 0.06)
 		PhysicsServer3D.body_set_enable_continuous_collision_detection(b, s < 0.3)
 		PhysicsServer3D.body_set_max_contacts_reported(b, 2)
 		PhysicsServer3D.body_set_space(b, space)
 		var basis := Basis(Vector3(rng.randf(), rng.randf(), rng.randf()).normalized(), rng.randf() * TAU)
 		PhysicsServer3D.body_set_state(b, PhysicsServer3D.BODY_STATE_TRANSFORM, Transform3D(basis, at))
-		PhysicsServer3D.body_set_state(b, PhysicsServer3D.BODY_STATE_LINEAR_VELOCITY, vel * rng.randf_range(0.4, 1.0) + Vector3(rng.randf_range(-2, 2), rng.randf_range(0, 3), rng.randf_range(-2, 2)))
+		var v0 := vel * rng.randf_range(0.4, 1.0) + Vector3(rng.randf_range(-2, 2), rng.randf_range(0, 3), rng.randf_range(-2, 2))
+		PhysicsServer3D.body_set_state(b, PhysicsServer3D.BODY_STATE_LINEAR_VELOCITY, v0)
 		PhysicsServer3D.body_set_state(b, PhysicsServer3D.BODY_STATE_ANGULAR_VELOCITY, Vector3(rng.randf_range(-6, 6), rng.randf_range(-6, 6), rng.randf_range(-6, 6)))
 		var mm: MultiMesh = mms[key]
 		var shade := rng.randf_range(0.8, 1.0)
 		# Broken surfaces: cracked and spalled (the piece shader draws damage from the colour's alpha).
 		mm.set_instance_color(slot, Color(shade, shade, shade, 1.0 - rng.randf_range(0.45, 0.8)))
 		mm.set_instance_custom_data(slot, Color(at.x, at.y, at.z, 0.0))
-		var f := {"body": b, "key": key, "slot": slot, "scale": s, "stretch": stretch, "hitting": true, "mass": clampf(s * s * s * 2.0, 0.25, 4.0), "calm": 0.0, "still": false, "age": 0.0, "drawn": false}
+		var f := {"body": b, "key": key, "slot": slot, "scale": s, "stretch": stretch, "hitting": true, "mass": heft, "calm": 0.0, "still": false, "age": 0.0, "drawn": false}
 		live.append(f)
 		awake_list.append(f)
 		stats.spawned += 1
+		if v0.length() > FLING_SPEED:
+			flung.emit(f, mat)
+
+
+## A chunk thrown fast (by a charge, mostly): the effects may draw a streak of dust behind it.
+signal flung(f: Dictionary, mat: String)
+const FLING_SPEED := 9.0
 
 
 func _retire_oldest() -> void:
@@ -179,6 +276,8 @@ func _retire_oldest() -> void:
 	f.body = RID()
 	var mm: MultiMesh = mms[f.key]
 	mm.set_instance_transform(f.slot, Transform3D(Basis.from_scale(Vector3.ONE * 0.0001), Vector3(0, -50, 0)))
+	if rebar_mms.has(f.key):
+		rebar_mms[f.key].set_instance_transform(f.slot, Transform3D(Basis.from_scale(Vector3.ONE * 0.0001), Vector3(0, -50, 0)))
 	var slots: PackedInt32Array = free_slots[f.key]
 	slots.append(f.slot)
 	free_slots[f.key] = slots
@@ -251,6 +350,8 @@ func _process(_dt: float) -> void:
 		var mm: MultiMesh = mms[f.key]
 		var q: float = roundi(f.scale * 20) / 20.0
 		mm.set_instance_transform(f.slot, Transform3D(tt.basis.scaled_local(f.stretch * q), tt.origin))
+		if rebar_mms.has(f.key):
+			rebar_mms[f.key].set_instance_transform(f.slot, Transform3D(tt.basis.scaled_local(Vector3.ONE * q), tt.origin))
 	# Chunks that went still since the last frame are drawn once more where they came to rest.
 	for f in _just_still:
 		_draw_one(f)
@@ -266,6 +367,8 @@ func _draw_one(f: Dictionary) -> void:
 	var mm: MultiMesh = mms[f.key]
 	var q: float = roundi(f.scale * 20) / 20.0
 	mm.set_instance_transform(f.slot, Transform3D(t.basis.scaled_local(f.stretch * q), t.origin))
+	if rebar_mms.has(f.key):
+		rebar_mms[f.key].set_instance_transform(f.slot, Transform3D(t.basis.scaled_local(Vector3.ONE * q), t.origin))
 
 
 ## A blast wakes the still chunks near it so they are thrown again.

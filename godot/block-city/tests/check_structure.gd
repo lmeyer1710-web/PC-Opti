@@ -23,6 +23,14 @@ func _process(_d: float) -> bool:
 	for k in pw.ranges.size():
 		failed.append_array(pw.solver._support_pass(pw.ranges[k][0], pw.ranges[k][1], mask))
 	print("intact block: ", failed.size(), " pieces would fall")
+	# Nothing may come loose or be overloaded on an untouched block either (a piece crushed at load breaks into
+	# chunks before any charge goes off).
+	pw.check_support()
+	pw.flush_pending()
+	var idle_ok: bool = pw.stats.freed == 0 and pw.solver.over.is_empty()
+	print("untouched block: ", pw.stats.freed, " freed, ", pw.solver.over.size(), " overloaded")
+	if not idle_ok:
+		push_error("pieces come loose or are overloaded on an untouched block")
 	var H: Vector2 = Buildings.SITES.hotel
 	var cols := pw.ground_columns("hotel", func(p): return p.pos.z > H.y + 3, 5)
 	cols += pw.ground_columns("hotel", func(p): return absf(p.pos.z - H.y) < 1 and absf(p.pos.x - H.x) < 5, 3)
@@ -35,7 +43,23 @@ func _process(_d: float) -> bool:
 	pw.flush_pending()
 	print("hotel after cutting 8 columns: ", at_once, " fall at once, ", waiting, " overloaded pieces hold a moment first")
 	print("hotel after cutting 8 columns: ", pw.stats.freed, " pieces falling, ", pw.stats.destroyed, " destroyed")
-	var ok: bool = failed.is_empty() and pw.stats.freed > 500
+	# Two neighbours both badly hurt tear apart where they meet.
+	var a := -1
+	var b := -1
+	for i in pw.pieces.size():
+		if pw.alive[i] and pw.pieces[i].mat != "glass":
+			for j in pw.pieces[i].neighbours:
+				if pw.alive[j] and pw.pieces[j].mat != "glass":
+					a = i
+					b = j
+					break
+		if a >= 0:
+			break
+	pw._hurt(a, 0.7)
+	pw._hurt(b, 0.7)
+	var tore: bool = pw.torn.has(mini(a, b) * 1000003 + maxi(a, b))
+	print("joint between two badly hurt pieces torn: ", tore)
+	var ok: bool = failed.is_empty() and idle_ok and pw.stats.freed > 500 and tore
 	if not ok:
 		push_error("structural check failed")
 	quit(0 if ok else 1)

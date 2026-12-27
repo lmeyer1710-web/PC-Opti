@@ -623,6 +623,26 @@ $Collectors['defender'] = {
   } catch { Add-Fact 'defender.exclusions' $null (Get-FailState $_) $src 'local_only' }
 }
 
+$Collectors['reliability'] = {
+  # Windows' own Reliability Monitor records (Win32_ReliabilityRecords): application failures, Windows failures and
+  # other failures, as the "Reliability history" page shows them. Only the source name, the event number and the
+  # product name are kept; the message text is never read. Local only.
+  $src = 'cim:Win32_ReliabilityRecords'
+  try {
+    $dmtf = [Management.ManagementDateTimeConverter]::ToDmtfDateTime($Since)
+    $all = @(Get-CimInstance Win32_ReliabilityRecords -Filter "TimeGenerated >= '$dmtf'" -Property SourceName, EventIdentifier, ProductName, TimeGenerated -ErrorAction Stop | Sort-Object TimeGenerated -Descending)
+    $records = New-Object System.Collections.ArrayList
+    foreach ($r in $all) {
+      if ($records.Count -ge $MaxRecords) { break }
+      [void]$records.Add([ordered]@{ at = (Format-Utc $r.TimeGenerated); eventId = [int]$r.EventIdentifier; data = [ordered]@{ Source = (Limit-Text $r.SourceName); Product = (Limit-Text $r.ProductName) } })
+    }
+    $first = $null; $last = $null
+    if ($records.Count -gt 0) { $last = $records[0].at; $first = $records[$records.Count - 1].at }
+    $value = [ordered]@{ read = [int]$all.Count; count = [int]$records.Count; truncated = [bool]($all.Count -gt $records.Count); first = $first; last = $last; records = @($records) }
+    Add-Fact 'reliability.records' $value 'ok' $src 'local_only' $last
+  } catch { Add-Fact 'reliability.records' $null (Get-FailState $_) $src 'local_only' }
+}
+
 $Collectors['crash.config'] = {
   $cc = 'SYSTEM\CurrentControlSet\Control\CrashControl'
   Add-RegNumber 'crash.config.dump_type' $cc 'CrashDumpEnabled'
@@ -1021,6 +1041,7 @@ $Owns = @{
   'startup' = @('startup.entry#*')
   'devices' = @('device.inventory')
   'defender' = @('defender.exclusions')
+  'reliability' = @('reliability.records')
   'crash.config' = @('crash.config.*', 'gpu.config.*', 'driver.verifier.drivers')
   'memory' = @('ram.*')
   'battery' = @('battery.*')

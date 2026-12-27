@@ -30,6 +30,7 @@ class Piece:
 	var paint := -1         ## a painted colour (0xRRGGBB) in place of the material's own, or -1
 	var mass := 0.0         ## size times density
 	var part := ""          ## the part of the building it belongs to (a bell tower against a church), or ""
+	var trim := false       ## dressing on a face (a band, sill, frame, fascia): held up by what it touches, holds nothing
 	var neighbours: PackedInt32Array = PackedInt32Array()  ## indices of pieces it touches face to face
 
 

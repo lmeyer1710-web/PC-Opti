@@ -1,6 +1,6 @@
 # Block City (Godot 4)
 
-Lathe's demolition stress test, rebuilt in Godot 4.5: a city block late on a hazy afternoon where every building is made
+Lathe's demolition stress test, rebuilt in Godot 4.8: a city block late on a hazy afternoon where every building is made
 of pieces that Jolt physics can knock down. It replaces the web version in `src/stress` (three.js and cannon-es).
 
 - **Same block:** the buildings are ported piece for piece from the web version (`scripts/buildings.gd`,
@@ -15,10 +15,10 @@ of pieces that Jolt physics can knock down. It replaces the web version in `src/
 
 ## Running it
 
-Open the folder in Godot 4.5.1 and press F5, or `godot --path godot/block-city`.
+Open the folder in Godot 4.8 and press F5, or `godot --path godot/block-city`.
 
 Right mouse + WASD flies (Q/E down and up, Shift faster), a left click puts a charge where you click (Ctrl+click takes
-one away), B fires, R builds the block again, G switches the extra graphics on and off.
+one away), B fires, T switches slow motion (a quarter speed) on and off, R builds the block again, G switches the extra graphics on and off.
 
 Tab opens the charge panel: pick the kind of charge a click places and the group it goes in (six groups, each its own
 colour). Each group has a delay (how long after Fire it goes off) and a spacing (how far apart its charges go off, in
@@ -30,7 +30,8 @@ throws more than it breaks.
 
 `godot --headless --path godot/block-city -- --bench` sets a charge at the foot of every bearing piece on the ground
 (152 of them), fires them all at once, and times every frame until everything is still: it prints the worst frame,
-the 95th percentile and how long it took, and writes every frame to `bench.csv` in Godot's user folder.
+the 95th percentile and how long it took, and writes every frame to `bench.csv` in Godot's user folder. Add
+`--shot hotel` to time just the scripted hotel demolition instead.
 
 ## Screenshots without a graphics card
 

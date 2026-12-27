@@ -4,6 +4,7 @@ import { notifications } from "@mantine/notifications"
 import { api, isTauri } from "@/lib/api"
 import { judgeCapture } from "@/lib/benchVerdict"
 import { SPEED_LABEL, stageText, type SavedSpeed, type SpeedProgress } from "@/lib/pcSpeed"
+import { S } from "@/lib/strings"
 
 const num = (v: number) => (v >= 100 ? Math.round(v).toLocaleString() : v.toFixed(1))
 
@@ -45,7 +46,7 @@ export function PcSpeed() {
     <Stack gap="lg">
       <Stack gap="xs">
         <Text size="sm">{SPEED_LABEL} It uses every processor core for about a minute and writes one 256 MB temporary file to your temp folder, which it deletes afterwards. Close other programs first for steadier numbers.</Text>
-        {!isTauri() && <Badge color="orange" variant="light" w="fit-content">Sample data, not from this PC</Badge>}
+        {!isTauri() && <Badge color="orange" variant="light" w="fit-content">{S.pcSpeed.sampleDataNotFrom}</Badge>}
       </Stack>
 
       {running ? (
@@ -54,31 +55,31 @@ export function PcSpeed() {
             <Text size="sm">{progress && progress.pass === 0 ? "Warming up (this pass is thrown away)" : stageText[progress?.stage ?? ""] ?? "Running"}{progress && progress.pass > 0 ? `, pass ${progress.pass} of ${progress.passes}` : ""}</Text>
             <Button variant="default" size="compact-sm" disabled={stopping} onClick={() => { setStopping(true); api.abortSpeedTest().catch((e) => { setStopping(false); notifications.show({ color: "red", title: "Could not stop the test", message: e instanceof Error ? e.message : String(e) }) }) }}>{stopping ? "Stopping..." : "Abort"}</Button>
           </Group>
-          <Progress value={progress ? (done / ((progress.passes + 1) * 4)) * 100 : 0} size="sm" aria-label="Test progress" />
+          <Progress value={progress ? (done / ((progress.passes + 1) * 4)) * 100 : 0} size="sm" aria-label={S.pcSpeed.testProgress} />
         </Stack>
       ) : (
         <Group align="flex-end">
-          <TextInput label="Name this test" value={label} onChange={(e) => setLabel(e.currentTarget.value)} w={240} />
-          <Button onClick={start} disabled={!runs}>Run test</Button>
+          <TextInput label={S.pcSpeed.nameThisTest} value={label} onChange={(e) => setLabel(e.currentTarget.value)} w={240} />
+          <Button onClick={start} disabled={!runs}>{S.pcSpeed.runTest}</Button>
         </Group>
       )}
 
-      {runs && runs.length === 0 && !running && <Text size="sm" c="dimmed">No tests saved yet. Run one before you change something, and another after, to see whether it made a measurable difference.</Text>}
+      {runs && runs.length === 0 && !running && <Text size="sm" c="dimmed">{S.pcSpeed.noTestsSavedYet}</Text>}
 
       {current && (
         <Stack gap="sm">
           <Group>
-            <Select aria-label="Show test" w={260} data={options} value={show} onChange={setShow} allowDeselect={false} />
-            <Select aria-label="Compare with" w={260} placeholder="Compare with" data={options.filter((o) => o.value !== show)} value={against && against !== show ? against : null} onChange={setAgainst} clearable />
+            <Select aria-label={S.pcSpeed.showTest} w={260} data={options} value={show} onChange={setShow} allowDeselect={false} />
+            <Select aria-label={S.pcSpeed.compareWith} w={260} placeholder={S.pcSpeed.compareWith} data={options.filter((o) => o.value !== show)} value={against && against !== show ? against : null} onChange={setAgainst} clearable />
           </Group>
           <Table verticalSpacing="xs">
-            <Table.Thead><Table.Tr><Table.Th>Measured</Table.Th><Table.Th>Result</Table.Th><Table.Th>Varied by</Table.Th><Table.Th>Each pass</Table.Th></Table.Tr></Table.Thead>
+            <Table.Thead><Table.Tr><Table.Th>{S.pcSpeed.measured}</Table.Th><Table.Th>{S.pcSpeed.result}</Table.Th><Table.Th>{S.pcSpeed.variedBy}</Table.Th><Table.Th>{S.pcSpeed.eachPass}</Table.Th></Table.Tr></Table.Thead>
             <Table.Tbody>
               {current.capture.metrics.map((m) => (
                 <Table.Tr key={m.id}>
                   <Table.Td>{m.label}</Table.Td>
                   <Table.Td>{num(m.mean)} {m.unit}</Table.Td>
-                  <Table.Td>{m.spreadPct.toFixed(1)}%{m.noisy && <Badge ml="xs" color="yellow" variant="light">Noisy</Badge>}</Table.Td>
+                  <Table.Td>{m.spreadPct.toFixed(1)}%{m.noisy && <Badge ml="xs" color="yellow" variant="light">{S.pcSpeed.noisy}</Badge>}</Table.Td>
                   <Table.Td c="dimmed">{m.values.map(num).join(", ")}</Table.Td>
                 </Table.Tr>
               ))}

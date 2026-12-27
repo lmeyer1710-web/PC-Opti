@@ -1,7 +1,7 @@
 # Block City: realistic collapse and destruction, the plan
 
 How to push Block City's physics and graphics further towards a believable progressive collapse while staying in
-Godot 4.5 and Jolt through `PhysicsServer3D`. It builds on what is there: the load-flow check in `solver.gd`
+Godot 4.8 and Jolt through `PhysicsServer3D`. It builds on what is there: the load-flow check in `solver.gd`
 (`StructureSolver`), settle-and-harden and falling sections in `pieces.gd` (`PieceWorld`), jagged chunks in
 `fragments.gd`, effects in `fx.gd` and the cables in `cables.gd`. Every item ends in a test that can be run headless.
 
@@ -230,7 +230,7 @@ Cost: one texture read and a few instructions per pixel. Safe on mid-range cards
 | Structural check | Grows with building size | Worker thread (done), narrower region, C++ if over 5 ms |
 | SDFGI and volumetric fog | Big on mid-range cards | G turns them off; lower settings listed above |
 
-## Done so far (rounds 2 and 3)
+## Done so far (rounds 2 to 5)
 
 - 1.1 damage and strain: `StructureSolver.util`, `PieceWorld.damage`, cracks in the piece shader, weaker damaged pieces.
 - 1.3 delayed failure of overloaded pieces (`pending`, `OVER_DELAY`), with dust and grit as they crack.
@@ -241,6 +241,13 @@ Cost: one texture read and a few instructions per pixel. Safe on mid-range cards
 - 1.8 slow rubble clumps, contacts only on fast pieces, fast-list knock checks, cheaper chunks.
 - 3.2 landing clouds that drift, lingering haze; grouped blast flashes; live wiring that sparks while on the grid.
 - Charge panel (Tab): groups, delays, spacing.
+- Round 4: flying debris cracks and frees what it hits (`Fragments.HIT_SPEED`, `PieceWorld.debris_hit`); burning wood;
+  steel sparks; hydrants; motion drawn between physics steps (`_smooth`); the dust height field redrawn while things
+  break.
+- Round 5: two catch-up physics steps at most (`max_physics_steps_per_frame`); torn conduit drapes (`Cables._drape`);
+  dust trails, camera shake, dust decals; rebar in concrete chunks; torn joints (1.2, `PieceWorld.torn`); slow motion.
+- Tried and dropped: running physics on its own thread (`physics/3d/run_on_separate_thread`) stalls, because the
+  scripts read body states outside the physics step; it would need every read moved into `_physics_process`.
 
 ## 5. Next steps, each one small and testable
 
@@ -256,3 +263,91 @@ Cost: one texture read and a few instructions per pixel. Safe on mid-range cards
 7. Steel plastic hinges. Test: a crane or tower steel member bends and stays in one piece.
 8. Charge placement panel in game: place, group, stagger, set delays and charge kind. Test: a scripted group with
    delays goes off in order (logged).
+
+## 6. Lessons from real demolitions (Dec 27)
+
+Written accounts of filmed building implosions, and OSHA's demolition standards (29 CFR 1926 Subpart T), set against
+the hotel demolition renders (block-city-godot/real-vs-game/hotel-vs-real.jpg). Only what can be seen is used here;
+charges in the game stay fictional, defined by their effect.
+
+**What real collapses look like, and where the game stands**
+
+| | Real collapses | The game today |
+|---|---|---|
+| Start | The whole building above the failed floors starts down within about a second, often with a slight kink | The base goes, then everything above stands still for a second or more |
+| Fall | The upper building drops mostly in one piece and breaks up where it lands; a building the hotel's size is down 3 to 5 s after it starts moving | Upper floors stay up and come apart in mid-air; the fall takes 8 s or more |
+| Base | Quick flashes, sharp grey puffs, windows bursting; little or no fire | Orange fireballs along the base |
+| Dust | Pale tan, lit by the sun; swallows the building from the bottom up, rolls out along the streets, rises to about the building's height, lingers for minutes | A dark column at first; closer to real once it spreads |
+| Rubble | A compact pile inside the footprint, about a quarter of the building's height, layered slabs, mostly small and medium pieces, little thrown far | Not yet checked after the dust clears |
+
+**Design: realistic behaviour wherever the charges go.** It's a game: the player won't place charges the way a
+professional crew would. So none of this may be scripted. The physics has to give the real pattern when the supports
+of a whole floor go at once, and believable partial results when they don't:
+
+- **Falling as a block.** When every support under part of the building fails, the part above becomes one falling
+  body (as falling floors already do), not hundreds of pieces each waiting out its own failure delay. It breaks up
+  where it lands, by the impact load it delivers, so the breaking moves up the building as it comes down.
+- **Shorter hesitation once things move.** The overload delay is there so a briefly overloaded piece can hold;
+  once the structure below is moving, the pieces above should give at once.
+- **Sloppy placement.** If only one side's supports go, the block above rotates about what still stands and leans or
+  topples that way. If a core survives, floors can hang from it, part-collapsed. If too little goes, the building
+  cracks and settles and stays up. These follow from the solver's load paths and the folding links; they need test
+  cases, not special code.
+- **Dust.** Brighter and lit (higher albedo, lower density at the core so light gets in), rising from the bottom of the
+  fall and driven outward along the ground by the landing mass, which the collapse surge already starts.
+- **Base effects.** Brief flashes and grey puffs instead of fireballs, with the glass bursting first.
+- **Rubble.** Check the final pile against a quarter of the building's height inside its footprint, and tune impact
+  breakup and chunk sizes until it comes out that way.
+
+**Optional, later: gameplay from how real sites work** (from OSHA's standards: survey first, remove glass, shut off and
+cap utilities, clear hazardous materials, keep a debris zone, otherwise demolish from the top down):
+
+- A preparation step before setting charges: strip the glass and cut the power. Unprepared buildings throw more
+  glass and leave live wires sparking in the rubble (as they do now); prepared ones come down cleaner.
+- A debris zone marked on the ground from the building's height, with the result showing how much landed outside it.
+- A top-down mode with machinery instead of charges, floor by floor, rubble sent down a chute.
+
+These wait for a go-ahead; none of them is built.
+
+## 7. Real structure, exterior detail, textures and how materials break (Dec 27)
+
+Done in round 6 on Louis's word ("the buildings should have a realistic setup structurally ... but also added
+details to the exteriors"; the textures repeat too often).
+
+**Structure in the load paths.** Every column and wall now stands on a concrete footing below the street (bolted:
+the ground holds it), and every floor sits on beams: in the hotel along the middle line between the inner columns
+and across to the front and back walls; in the car park down-stand ribs along every row of columns; in the office
+tower a raft under the core. The solver sees all of it, so weight goes slab, beam, column, footing, and cutting a
+column drops the beams that framed into it. The warehouse keeps its timber roof beams and boards (they are its
+joists and decking).
+
+**Exterior detail, as pieces that fall with the building:** stone bases on the shop-front columns, a painted fascia
+over the shop windows, cast-stone bands at every floor and a deep cornice, stone sills and painted window frames,
+coping on the parapet, a stair house, air-conditioning units and a water tank on the hotel roof; steel fins on the
+tower's column lines and plant on its roof; a stone base course, sills and a painted eaves board on the warehouse.
+Trim hangs off the face it touches, so it must never sit under anything: window frames stop short of their lintels
+(a frame that touched one carried the wall above and was crushed at load). tests/check_structure.gd now fails if
+anything comes loose or is overloaded on an untouched block, and tests/check_overlap.gd if any two pieces overlap.
+The block went from 4362 pieces to 5004 (+15%).
+
+**Textures.** The roughness file now packs four maps: metalness (red), roughness (green), occlusion (blue) and
+height (alpha). The piece shader uses them for a metal map on steel (bare metal only where paint is chipped or
+scratched) and parallax on brick, stone and paving, and breaks up the repeat with a second copy of the texture on
+concrete and stone, broad light and dark patches, a slight colour and weathering difference per building, dirt
+splashed up the bottom of walls, rain streaks and dust on ledges.
+
+**Concrete and brick now break differently.** Brick cracks in steps along the mortar and comes apart into bricks
+and small clusters (near-square chunks, more of them); concrete cracks across, breaks into slabs that keep their bars
+and spalls thin flakes without them. Chunk weight now comes from the material's density and the chunk's size, so a
+concrete slab hits harder than a wood splinter of the same size.
+
+**Frame-rate cost**, roughly, most to least (measured on the cloud machine without a GPU; to check on the 3080):
+- The extra pieces: still pieces cost little, but a collapse frees up to 15% more bodies at the peak.
+- Brick breaking into up to 6 chunks instead of 4: more bodies right after a blast, within the existing cap on
+  chunks per physics step.
+- Parallax and the second texture copy: one to three more texture reads on the surfaces that use them, faded out
+  with distance.
+- Weathering and colour variation: a few noise lookups per pixel; small.
+
+**Next, if wanted:** balconies and storefront awnings; varied facades between buildings of the same kind; real
+height-based occlusion of the parallax; brick chunks textured to their own brick edges.

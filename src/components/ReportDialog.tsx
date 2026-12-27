@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react"
 import { Button, Code, Group, Modal, ScrollArea, SegmentedControl, Stack, Text } from "@mantine/core"
+import { S } from "@/lib/strings"
 
 export type ReportFormat = "md" | "html"
 
@@ -34,16 +35,16 @@ export function ReportDialog({ opened, onClose, getText, onSave }: Props) {
     try { setNote(`Saved to ${await onSave(format)}`) } catch (e) { setError(e instanceof Error ? e.message : String(e)) }
   }
   return (
-    <Modal opened={opened} onClose={onClose} title={<Text fw={600}>Your scan report</Text>} size="lg">
+    <Modal opened={opened} onClose={onClose} title={<Text fw={600}>{S.reportDialog.yourScanReport}</Text>} size="lg">
       <Stack gap="md">
-        <Text size="sm" c="dimmed">This is exactly what gets copied or saved. Your name, the PC's name, Wi-Fi names, addresses and serial numbers are left out. Lathe does not send it anywhere.</Text>
-        <SegmentedControl value={format} onChange={(v) => setFormat(v as ReportFormat)} data={[{ value: "md", label: "Markdown" }, { value: "html", label: "HTML" }]} aria-label="Report format" />
-        <ScrollArea.Autosize mah={320}><Code block aria-label="Report text">{text || (error ? "" : "Building the report…")}</Code></ScrollArea.Autosize>
+        <Text size="sm" c="dimmed">{S.reportDialog.thisIsExactlyWhat}</Text>
+        <SegmentedControl value={format} onChange={(v) => setFormat(v as ReportFormat)} data={[{ value: "md", label: "Markdown" }, { value: "html", label: "HTML" }]} aria-label={S.reportDialog.reportFormat} />
+        <ScrollArea.Autosize mah={320}><Code block aria-label={S.reportDialog.reportText}>{text || (error ? "" : "Building the report…")}</Code></ScrollArea.Autosize>
         {error && <Text size="sm" c="red" role="alert">{error}</Text>}
         {note && <Text size="sm" role="status">{note}</Text>}
         <Group justify="flex-end" gap="sm">
-          <Button variant="default" onClick={copy} disabled={!text}>Copy</Button>
-          <Button onClick={save} disabled={!text}>Save to Downloads</Button>
+          <Button variant="default" onClick={copy} disabled={!text}>{S.reportDialog.copy}</Button>
+          <Button onClick={save} disabled={!text}>{S.reportDialog.saveToDownloads}</Button>
         </Group>
       </Stack>
     </Modal>

@@ -5,6 +5,7 @@ import { ChangeDialog } from "@/components/ChangeDialog"
 import { TrendChart } from "@/components/TrendChart"
 import { api, isTauri } from "@/lib/api"
 import { msText, type DriveLatencyStatus, type DriveLatencyView, type Figures } from "@/lib/driveLatency"
+import { S } from "@/lib/strings"
 
 const RANGES = [{ value: "1", label: "Last hour" }, { value: "24", label: "Last day" }, { value: "168", label: "Last week" }]
 const when = (t: number) => new Date(t * 1000).toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })
@@ -41,33 +42,33 @@ export function DriveLatency() {
     <Stack gap="lg">
       <Stack gap="xs">
         <Switch
-          label="Record drive latency"
-          description="While this is on, Lathe reads Windows' own disk counters every 30 seconds and keeps numbers and times only, on this PC. Nothing is installed and nothing is sent. It is off until you turn it on."
+          label={S.driveLatency.recordDriveLatency}
+          description={S.driveLatency.whileThisIsOn}
           checked={!!status?.enabled}
           disabled={!status}
           onChange={(e) => toggle(e.currentTarget.checked)}
         />
         {status?.problem && <Text size="sm" c="red">{status.problem}</Text>}
-        {!isTauri() && <Badge color="orange" variant="light" w="fit-content">Sample data, not from this PC</Badge>}
+        {!isTauri() && <Badge color="orange" variant="light" w="fit-content">{S.driveLatency.sampleDataNotFrom}</Badge>}
       </Stack>
 
       {status?.enabled && (
         <Group justify="space-between">
-          <SegmentedControl size="xs" aria-label="Time range" value={hours} onChange={setHours} data={RANGES} />
-          <Button variant="default" size="compact-sm" onClick={() => setClearing(true)}>Clear history</Button>
+          <SegmentedControl size="xs" aria-label={S.driveLatency.timeRange} value={hours} onChange={setHours} data={RANGES} />
+          <Button variant="default" size="compact-sm" onClick={() => setClearing(true)}>{S.driveLatency.clearHistory}</Button>
         </Group>
       )}
 
-      {status?.enabled && views && views.length === 0 && <Text size="sm" c="dimmed">Nothing recorded in this time range yet. Figures appear after the first few minutes.</Text>}
+      {status?.enabled && views && views.length === 0 && <Text size="sm" c="dimmed">{S.driveLatency.nothingRecordedInThis}</Text>}
 
       {status?.enabled && views?.map((v) => (
         <Stack key={v.drive} gap="sm">
           <Title order={3}>{v.drive}</Title>
           <Table verticalSpacing="xs">
-            <Table.Thead><Table.Tr><Table.Th>Average response</Table.Th><Table.Th>Typical</Table.Th><Table.Th>Slowest 5 in 100</Table.Th><Table.Th>Worst</Table.Th><Table.Th>Seen in</Table.Th></Table.Tr></Table.Thead>
+            <Table.Thead><Table.Tr><Table.Th>{S.driveLatency.averageResponse}</Table.Th><Table.Th>{S.driveLatency.typical}</Table.Th><Table.Th>{S.driveLatency.slowest5In100}</Table.Th><Table.Th>{S.driveLatency.worst}</Table.Th><Table.Th>{S.driveLatency.seenIn}</Table.Th></Table.Tr></Table.Thead>
             <Table.Tbody>
-              <FigureRow label="Reads" f={v.read} />
-              <FigureRow label="Writes" f={v.write} />
+              <FigureRow label={S.driveLatency.reads} f={v.read} />
+              <FigureRow label={S.driveLatency.writes} f={v.write} />
             </Table.Tbody>
           </Table>
           <TrendChart
@@ -79,20 +80,20 @@ export function DriveLatency() {
           />
           {v.slowest.length > 0 && (
             <Stack gap={2}>
-              <Text size="sm" fw={600}>Slowest moments</Text>
+              <Text size="sm" fw={600}>{S.driveLatency.slowestMoments}</Text>
               {v.slowest.map((s) => <Text key={`${s.t}${s.kind}`} size="sm" c="dimmed">{when(s.t)} · {s.kind === "read" ? "Reads" : "Writes"} averaged {s.ms.toFixed(1)} ms</Text>)}
             </Stack>
           )}
         </Stack>
       ))}
 
-      {status?.enabled && <Text size="xs" c="dimmed">Each figure is Windows' average over a 30 second interval, not a single operation, and an idle interval shows "No activity" rather than zero. Lathe does not rate these figures. Compare a drive with its own history.</Text>}
+      {status?.enabled && <Text size="xs" c="dimmed">{S.driveLatency.eachFigureIsWindows}</Text>}
 
       <ChangeDialog
         opened={clearing}
         onClose={() => setClearing(false)}
-        title="Clear the drive latency history"
-        description="This deletes the numbers Lathe has recorded about your drives. Recording carries on if it is switched on."
+        title={S.driveLatency.clearTheDriveLatency}
+        description={S.driveLatency.thisDeletesTheNumbers}
         changes={[]}
         confirmLabel="Clear history"
         restorePointOption={false}

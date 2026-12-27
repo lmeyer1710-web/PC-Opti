@@ -10,6 +10,7 @@ import { api, isTauri, type SelfCost, type Settings, type UpdateStatus } from "@
 import { getMotionSetting, setMotionSetting } from "@/lib/motion"
 import { notifications } from "@mantine/notifications"
 import { LEVEL_HINT, type AutoFixLevel } from "@/lib/scan"
+import { S } from "@/lib/strings"
 
 /** Settings save themselves; a notification confirms each save. */
 export function SettingsScreen() {
@@ -76,81 +77,81 @@ export function SettingsScreen() {
   if (!s) return null
   return (
     <Stack gap="lg" maw={720}>
-      <PageHeader title="Settings" context="Changes save automatically." />
+      <PageHeader title={S.settings.settings} context="Changes save automatically." />
       <Stack gap="xs">
-        <Title order={2}>Scanning</Title>
+        <Title order={2}>{S.settings.scanning}</Title>
         <Stack gap={0}>
-        <SettingRow label="Claude API key" hint={keyError ?? "Kept in Windows Credential Manager for your account. It can't be shown again."} labelFor="key">
+        <SettingRow label={S.settings.claudeApiKey} hint={keyError ?? "Kept in Windows Credential Manager for your account. It can't be shown again."} labelFor="key">
           {keySaved ? (
             <Group gap="sm" wrap="nowrap">
-              <Text size="sm" c="dimmed">Saved</Text>
-              <Button variant="default" onClick={removeKey}>Remove</Button>
+              <Text size="sm" c="dimmed">{S.settings.saved}</Text>
+              <Button variant="default" onClick={removeKey}>{S.settings.remove}</Button>
             </Group>
           ) : (
             <Group gap="sm" wrap="nowrap">
-              <PasswordInput id="key" w={240} placeholder="sk-ant-…" visibilityToggleButtonProps={{ tabIndex: 0, "aria-label": "Show or hide the key" }} value={keyDraft} onChange={(e) => setKeyDraft(e.currentTarget.value)} />
-              <Button variant="default" disabled={!keyDraft.trim() || keySaved === null} onClick={saveKey}>Save</Button>
+              <PasswordInput id="key" w={240} placeholder={S.settings.skAnt} visibilityToggleButtonProps={{ tabIndex: 0, "aria-label": "Show or hide the key" }} value={keyDraft} onChange={(e) => setKeyDraft(e.currentTarget.value)} />
+              <Button variant="default" disabled={!keyDraft.trim() || keySaved === null} onClick={saveKey}>{S.settings.save}</Button>
             </Group>
           )}
         </SettingRow>
         <Divider />
         {api.scanAvailable() && (
           <>
-            <SettingRow label="Automatic fixes" hint={level ? LEVEL_HINT[level] : "Loading…"} labelFor="level">
+            <SettingRow label={S.settings.automaticFixes} hint={level ? LEVEL_HINT[level] : "Loading…"} labelFor="level">
               <NativeSelect id="level" w={220} disabled={level === null} value={level ?? ""} onChange={(e) => { const v = e.currentTarget.value as AutoFixLevel; setLevel(v); api.setScanLevel(v).catch((err) => notifications.show({ color: "red", message: String(err) })) }}
                 data={[...(level === null ? [{ value: "", label: "Loading…" }] : []), { value: "auto", label: "Fix automatically" }, { value: "tell", label: "Fix and tell me after" }, { value: "ask", label: "Ask first" }, { value: "off", label: "Off" }]} />
             </SettingRow>
             <Divider />
-            <SettingRow label="Settings Lathe leaves alone" hint="Fixes you undid, or chose to leave as they are">
-              <Button variant="default" onClick={async () => setLeft(await api.getLeftAlone())}>Show list</Button>
+            <SettingRow label={S.settings.settingsLatheLeavesAlone} hint="Fixes you undid, or chose to leave as they are">
+              <Button variant="default" onClick={async () => setLeft(await api.getLeftAlone())}>{S.settings.showList}</Button>
             </SettingRow>
             <Divider />
           </>
         )}
-        <SettingRow label="Restore point before changes" labelFor="rp">
+        <SettingRow label={S.settings.restorePointBeforeChanges} labelFor="rp">
           <Switch id="rp" checked={s.restorePointFirst} onChange={(e) => up({ restorePointFirst: e.currentTarget.checked })} />
         </SettingRow>
         </Stack>
       </Stack>
       <Stack gap="xs">
-        <Title order={2}>Updates</Title>
+        <Title order={2}>{S.settings.updates}</Title>
         <Stack gap={0}>
-        <SettingRow label="Install updates automatically" hint="Checks at each start and restarts Lathe to update" labelFor="autoupdate">
+        <SettingRow label={S.settings.installUpdatesAutomatically} hint="Checks at each start and restarts Lathe to update" labelFor="autoupdate">
           <Switch id="autoupdate" checked={s.autoUpdate} onChange={(e) => up({ autoUpdate: e.currentTarget.checked })} />
         </SettingRow>
         <Divider />
-        <SettingRow label="Check for updates" hint={u ? `Version ${u.current}${u.message ? `. ${u.message}` : ""}` : undefined}>
+        <SettingRow label={S.settings.checkForUpdates} hint={u ? `Version ${u.current}${u.message ? `. ${u.message}` : ""}` : undefined}>
           <Group gap="sm" wrap="nowrap">
-            {u?.canInstall && <Button variant="default" disabled={checking} onClick={() => check(true)}>Install now</Button>}
-            <Button variant="default" loading={checking} onClick={() => check(false)}>Check now</Button>
+            {u?.canInstall && <Button variant="default" disabled={checking} onClick={() => check(true)}>{S.settings.installNow}</Button>}
+            <Button variant="default" loading={checking} onClick={() => check(false)}>{S.settings.checkNow}</Button>
           </Group>
         </SettingRow>
         </Stack>
       </Stack>
       <Stack gap="xs">
-        <Title order={2}>This PC</Title>
+        <Title order={2}>{S.settings.thisPc}</Title>
         <Stack gap={0}>
-        <SettingRow label="Start with Windows" hint="Off by default. Adds one startup entry for you only; it is in the change log and in Task Manager too" labelFor="startup">
+        <SettingRow label={S.settings.startWithWindows} hint="Off by default. Adds one startup entry for you only; it is in the change log and in Task Manager too" labelFor="startup">
           <Switch id="startup" checked={s.startWithWindows} onChange={(e) => up({ startWithWindows: e.currentTarget.checked })} />
         </SettingRow>
         <Divider />
-        <SettingRow label="Game watcher" hint="Applies a game's profile when it starts" labelFor="watcher">
+        <SettingRow label={S.settings.gameWatcher} hint="Applies a game's profile when it starts" labelFor="watcher">
           <Switch id="watcher" checked={s.gameWatcher} onChange={(e) => up({ gameWatcher: e.currentTarget.checked })} />
         </SettingRow>
         <Divider />
-        <SettingRow label="Animations" hint="Page transitions and counting numbers. Always off when Windows asks for reduced motion." labelFor="motion">
+        <SettingRow label={S.settings.animations} hint="Page transitions and counting numbers. Always off when Windows asks for reduced motion." labelFor="motion">
           <Switch id="motion" checked={motionOn} onChange={(e) => { setMotionOn(e.currentTarget.checked); setMotionSetting(e.currentTarget.checked) }} />
         </SettingRow>
         <Divider />
-        <SettingRow label="Temperature unit" hint="Applies to Overview. The fan screen stays in °C, because its targets are set in °C.">
-          <SegmentedControl size="xs" aria-label="Temperature unit" value={s.tempUnit} onChange={(v) => { setTempUnit(v as TempUnit); up({ tempUnit: v as Settings["tempUnit"] }) }} data={[{ value: "C", label: "°C" }, { value: "F", label: "°F" }]} />
+        <SettingRow label={S.settings.temperatureUnit} hint="Applies to Overview. The fan screen stays in °C, because its targets are set in °C.">
+          <SegmentedControl size="xs" aria-label={S.settings.temperatureUnit} value={s.tempUnit} onChange={(v) => { setTempUnit(v as TempUnit); up({ tempUnit: v as Settings["tempUnit"] }) }} data={[{ value: "C", label: "°C" }, { value: "F", label: "°F" }]} />
         </SettingRow>
         <Divider />
-        <SettingRow label="Sensor refresh" labelFor="refresh">
+        <SettingRow label={S.settings.sensorRefresh} labelFor="refresh">
           <NumberInput id="refresh" w={120} suffix=" ms" min={250} max={5000} step={250} value={s.refreshMs} onChange={(v) => up({ refreshMs: Number(v) || 1000 })} />
         </SettingRow>
         <Divider />
-        <SettingRow label="What Lathe uses" hint={cost ? `${cost.sample ? "Sample, not measured. " : ""}Lathe and its web view, ${cost.processes} processes. Memory is an upper estimate, because the web view's processes share some of it. Budget while idle: ${cost.memoryBudgetMb} MB and ${cost.cpuBudgetPercent}% of one core.` : "Not available"}>
+        <SettingRow label={S.settings.whatLatheUses} hint={cost ? `${cost.sample ? "Sample, not measured. " : ""}Lathe and its web view, ${cost.processes} processes. Memory is an upper estimate, because the web view's processes share some of it. Budget while idle: ${cost.memoryBudgetMb} MB and ${cost.cpuBudgetPercent}% of one core.` : "Not available"}>
           {cost && (
             <Text size="sm" ff="monospace" c={cost.overBudget ? "red" : undefined}>
               {cost.memoryMb} MB · {cost.cpuPercent === null ? "measuring" : `${cost.cpuPercent.toFixed(1)}% CPU`}
@@ -158,37 +159,37 @@ export function SettingsScreen() {
           )}
         </SettingRow>
         <Divider />
-        <SettingRow label="What Lathe can read" hint="Runs each scan step once and lists what it could and could not read on this PC. Nothing is changed, sent or saved.">
+        <SettingRow label={S.settings.whatLatheCanRead} hint="Runs each scan step once and lists what it could and could not read on this PC. Nothing is changed, sent or saved.">
           <CollectorCheck run={api.scanSelfTest} />
         </SettingRow>
         {isTauri() && (
           <>
             <Divider />
-            <SettingRow label="Your data" hint="Your scan history and the last scan's findings as a file you can keep. You read it first; nothing is sent.">
-              <Button variant="default" size="xs" onClick={() => setExportOpen(true)}>Export your data</Button>
+            <SettingRow label={S.settings.yourData} hint="Your scan history and the last scan's findings as a file you can keep. You read it first; nothing is sent.">
+              <Button variant="default" size="xs" onClick={() => setExportOpen(true)}>{S.settings.exportYourData}</Button>
             </SettingRow>
           </>
         )}
         <Divider />
-        <SettingRow label="Reset Lathe's settings" hint="Puts the restore-point box, temperature unit, sensor refresh and animations back to how they came. Nothing in Windows changes, and Start with Windows, the game watcher and updates stay as they are.">
-          <Button variant="default" size="xs" onClick={() => { setResetError(null); setResetOpen(true) }}>Reset to defaults</Button>
+        <SettingRow label={S.settings.resetLatheSSettings2} hint="Puts the restore-point box, temperature unit, sensor refresh and animations back to how they came. Nothing in Windows changes, and Start with Windows, the game watcher and updates stay as they are.">
+          <Button variant="default" size="xs" onClick={() => { setResetError(null); setResetOpen(true) }}>{S.settings.resetToDefaults}</Button>
         </SettingRow>
         </Stack>
       </Stack>
-      <Modal opened={resetOpen} onClose={() => setResetOpen(false)} title={<Text fw={600}>Reset Lathe's settings?</Text>}>
+      <Modal opened={resetOpen} onClose={() => setResetOpen(false)} title={<Text fw={600}>{S.settings.resetLatheSSettings}</Text>}>
         <Stack gap="sm">
-          <Text size="sm">These go back to their defaults: create a restore point first (on), temperature unit (°C), sensor refresh (1000 ms) and animations (on).</Text>
-          <Text size="sm" c="dimmed">Nothing in Windows is changed. Your tweaks, profiles, history and the other switches on this page are kept.</Text>
+          <Text size="sm">{S.settings.theseGoBackTo}</Text>
+          <Text size="sm" c="dimmed">{S.settings.nothingInWindowsIs}</Text>
           {resetError && <Text size="sm" c="red" role="alert">Couldn't reset: {resetError}</Text>}
           <Group justify="flex-end">
-            <Button variant="subtle" color="gray" onClick={() => setResetOpen(false)}>Cancel</Button>
-            <Button onClick={resetAll} loading={resetting}>Reset settings</Button>
+            <Button variant="subtle" color="gray" onClick={() => setResetOpen(false)}>{S.settings.cancel}</Button>
+            <Button onClick={resetAll} loading={resetting}>{S.settings.resetSettings}</Button>
           </Group>
         </Stack>
       </Modal>
       <SelfCheck />
-      <Modal opened={!!left} onClose={() => setLeft(null)} title={<Text fw={600}>Settings Lathe leaves alone</Text>}>
-        {left?.length ? <List size="sm" spacing="xs">{left.map((l) => <List.Item key={l.id}>{l.title}</List.Item>)}</List> : <Text size="sm" c="dimmed">Nothing yet. A fix you undo is added here, and Lathe will not apply it by itself again.</Text>}
+      <Modal opened={!!left} onClose={() => setLeft(null)} title={<Text fw={600}>{S.settings.settingsLatheLeavesAlone}</Text>}>
+        {left?.length ? <List size="sm" spacing="xs">{left.map((l) => <List.Item key={l.id}>{l.title}</List.Item>)}</List> : <Text size="sm" c="dimmed">{S.settings.nothingYetAFix}</Text>}
       </Modal>
       <DataExportDialog opened={exportOpen} onClose={() => setExportOpen(false)} getText={api.dataExportText} onSave={api.dataExportSave} />
     </Stack>

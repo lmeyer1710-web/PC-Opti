@@ -38,7 +38,11 @@ pub const TABLE: &[(&str, &str, &str)] = &[
     ("memory.low-virtual", "documented", "Microsoft documents Resource-Exhaustion-Detector event 2004 for low virtual memory"),
     ("memory.low-virtual-repeated", "documented", "Same documented event, shown as needs-attention only when it repeats"),
     ("update.repeated-failure", "anecdote", "The event meaning rests on a weak archive page, so this stays information"),
-    ("defender.game-exclusions", "measured", "Read straight from Windows Security's exclusion list; it states only that the exclusion exists")
+    ("defender.game-exclusions", "measured", "Read straight from Windows Security's exclusion list; it states only that the exclusion exists"),
+    ("cpu.firmware-limited", "measured", "Windows' own processor power events recorded on this PC"),
+    ("display.refresh-below-max", "measured", "The refresh rate set and the rates Windows lists for the screen, both read on this PC"),
+    ("gpu.driver-old", "measured", "The driver build date Windows records for the installed graphics driver on this PC"),
+    ("ram.speed-below-rated", "measured", "The memory's running speed and the speed its modules report, both read on this PC")
 ];
 
 /// The tier of a rule, or `None` for a rule that is not in the table.

@@ -122,6 +122,14 @@ static func lit(id: int) -> bool:
 	return ((id * 2246822519) & 0xFFFFFFFF) % 100 < 26
 
 
+## How weathered the building that piece id belongs to is, 0.25 to 1 (the shader's grime and its slight shift of
+## colour per building); 0 for loose scenery. Buildings number their pieces from their own base (20000 for the hotel
+## and so on), so the base picks the building.
+static func wear_of(id: int) -> float:
+	var key := id / 10000 if id >= 10000 else id / 1000
+	return 0.25 + (((key * 2246822519 + 374761393) & 0xFFFFFFFF) % 1000) / 1000.0 * 0.75
+
+
 static func jitter(id: int) -> float:
 	return 0.88 + (((id * 2654435761) & 0xFFFFFFFF) % 1000) / 1000.0 * 0.22
 
@@ -167,7 +175,7 @@ func _make_meshes() -> void:
 				c = Color(j, j, j)
 			base_color[i] = c
 			mm.set_instance_color(k, c)
-			mm.set_instance_custom_data(k, Color(p.pos.x, p.pos.y, p.pos.z, glow))
+			mm.set_instance_custom_data(k, Color(p.pos.x, p.pos.y, p.pos.z, glow if m == "glass" else wear_of(p.id)))
 		var mi := MultiMeshInstance3D.new()
 		mi.multimesh = mm
 		mi.material_override = world.mats.get(m, world.mats.concrete)
@@ -233,7 +241,9 @@ func free_piece(i: int, vel := Vector3.ZERO, spin := Vector3.ZERO) -> void:
 	# Small pieces moving fast could pass through a floor between steps; continuous collision stops that.
 	var small := minf(p.size.x, minf(p.size.y, p.size.z)) < 0.25
 	PhysicsServer3D.body_set_enable_continuous_collision_detection(b, small)
-	PhysicsServer3D.body_set_param(b, PhysicsServer3D.BODY_PARAM_LINEAR_DAMP, 0.02)
+	# A little air drag (the spec asks 0.05 to 0.1): enough to take the endless drift off a slow piece, not enough to
+	# slow a fall you would notice.
+	PhysicsServer3D.body_set_param(b, PhysicsServer3D.BODY_PARAM_LINEAR_DAMP, 0.06)
 	PhysicsServer3D.body_set_param(b, PhysicsServer3D.BODY_PARAM_ANGULAR_DAMP, 0.15)
 	_report(i, true)
 	PhysicsServer3D.body_set_state(b, PhysicsServer3D.BODY_STATE_LINEAR_VELOCITY, vel)
@@ -311,14 +321,19 @@ func blast(at: Vector3, power := 1.0, kind := "standard") -> void:
 	# Nearest first, so what stands right by the charge is broken before it decides what shelters the pieces behind.
 	# (Sorted as whole numbers, distance in millimetres above the piece's index: far quicker than sorting pairs.)
 	var keys := PackedInt64Array()
+	var limit := {}             # how far the blast does anything to each material
+	for m in Structure.MATERIALS:
+		var mr: float = Structure.MATERIALS[m].reach * power * Charges.reach_for(kind, m)
+		limit[m] = 11.0 * mr / Structure.MATERIALS.glass.reach if m == "glass" else 4.0 * mr
 	for i in _near(at, _blast_radius(kind) * power):
 		if not alive[i]:
 			continue
 		var p := pieces[i]
-		var c := transform_of(i).origin
+		var c := p.pos if _still(i) and cluster_of[i] < 0 else transform_of(i).origin
 		var q := (at - c).abs() - p.size / 2
 		var dist := Vector3(maxf(q.x, 0), maxf(q.y, 0), maxf(q.z, 0)).length()
-		keys.append((int(dist * 1000.0) << 20) | i)
+		if dist < limit[p.mat]:
+			keys.append((int(dist * 1000.0) << 20) | i)
 	keys.sort()
 	var space_state := get_world_3d().direct_space_state if is_inside_tree() else null
 	var rays := 0
@@ -375,6 +390,8 @@ const SHELTER_RAYS := 900
 const SHELTER_RAYS_EACH := 48      # the nearest pieces to a charge are the ones that matter
 var _rays_step := -1
 var _rays_left := 0
+var _ray := PhysicsRayQueryParameters3D.new()
+var _ray_hit := PhysicsIntersectRayResult3D.new()
 
 func _sheltered(state: PhysicsDirectSpaceState3D, from: Vector3, i: int, to: Vector3) -> bool:
 	if state == null:
@@ -386,46 +403,65 @@ func _sheltered(state: PhysicsDirectSpaceState3D, from: Vector3, i: int, to: Vec
 	if _rays_left <= 0:
 		return false
 	_rays_left -= 1
-	var hit := state.intersect_ray(PhysicsRayQueryParameters3D.create(from, to))
-	if hit.is_empty() or hit.rid == bodies[i]:
+	# One query and one result, filled in again for every ray (Godot 4.8): no dictionary made per ray.
+	_ray.from = from
+	_ray.to = to
+	if not state.intersect_ray_into(_ray, _ray_hit) or _ray_hit.collider_rid == bodies[i]:
 		return false
-	var j: int = rid_to_piece.get(hit.rid, -1)
+	var j: int = rid_to_piece.get(_ray_hit.collider_rid, -1)
 	# Glass doesn't shelter what is behind it, and a piece moving through the blast hardly does.
 	return j >= 0 and alive[j] and pieces[j].mat != "glass" and not moving[j]
 
 
-## Where every piece is, in 4 m cells, so a blast only looks at the pieces round it instead of all of them. Made again
-## at most once a physics step, the first time a blast asks (a hundred charges set off together share one).
+## Where every piece is, in 4 m cells, so a blast only looks at the pieces round it instead of all of them. Still
+## pieces never move, so their cells are worked out once; only the pieces that have come loose are sorted again, at
+## most once a physics step, the first time a blast asks (a hundred charges set off together share one).
 const GRID := 4.0
-var _grid := {}
+var _fixed_grid := {}           # every piece where it was built
+var _fixed_count := -1
+var _loose_grid := {}           # pieces that have come loose, where they are now
 var _grid_step := -1
 var _largest := 0.0
 
+static func _cell(v: Vector3) -> int:
+	var c := Vector3i((v / GRID).floor()) + Vector3i(512, 512, 512)
+	return (c.x << 20) | (c.y << 10) | c.z
+
 func _near(at: Vector3, radius: float) -> PackedInt32Array:
+	if _fixed_count != pieces.size():
+		_fixed_count = pieces.size()
+		_fixed_grid.clear()
+		_largest = 0.0
+		for i in pieces.size():
+			var k := _cell(pieces[i].pos)
+			if not _fixed_grid.has(k):
+				_fixed_grid[k] = PackedInt32Array()
+			_fixed_grid[k].append(i)
+			_largest = maxf(_largest, pieces[i].size.length() / 2)
 	var step := Engine.get_physics_frames()
 	if step != _grid_step:
 		_grid_step = step
-		_grid.clear()
+		_loose_grid.clear()
 		for i in pieces.size():
-			if not alive[i]:
-				continue
-			var k := Vector3i((transform_of(i).origin / GRID).floor())
-			if not _grid.has(k):
-				_grid[k] = PackedInt32Array()
-			_grid[k].append(i)
-		if _largest == 0.0:
-			for p in pieces:
-				_largest = maxf(_largest, p.size.length() / 2)
+			if alive[i] and (moving[i] or hardened[i] or cluster_of[i] >= 0):
+				var k := _cell(transform_of(i).origin)
+				if not _loose_grid.has(k):
+					_loose_grid[k] = PackedInt32Array()
+				_loose_grid[k].append(i)
 	var out := PackedInt32Array()
 	var r := radius + _largest
-	var lo := Vector3i(((at - Vector3.ONE * r) / GRID).floor())
-	var hi := Vector3i(((at + Vector3.ONE * r) / GRID).floor())
+	var lo := Vector3i(((at - Vector3.ONE * r) / GRID).floor()) + Vector3i(512, 512, 512)
+	var hi := Vector3i(((at + Vector3.ONE * r) / GRID).floor()) + Vector3i(512, 512, 512)
 	for x in range(lo.x, hi.x + 1):
 		for y in range(lo.y, hi.y + 1):
 			for z in range(lo.z, hi.z + 1):
-				var k := Vector3i(x, y, z)
-				if _grid.has(k):
-					out.append_array(_grid[k])
+				var k := (x << 20) | (y << 10) | z
+				if _fixed_grid.has(k):
+					for i in _fixed_grid[k]:
+						if _still(i) and cluster_of[i] < 0:
+							out.append(i)
+				if _loose_grid.has(k):
+					out.append_array(_loose_grid[k])
 	return out
 
 
@@ -453,7 +489,7 @@ func check_support_async() -> void:
 	var mask := _still_mask()
 	var sv := solver
 	_task_which = which
-	_task = WorkerThreadPool.add_task(sv.run.bind(which, mask, damage.duplicate(), impact_load.duplicate()), true, "structural check")
+	_task = WorkerThreadPool.add_task(sv.run.bind(which, mask, damage.duplicate(), impact_load.duplicate(), torn.duplicate()), true, "structural check")
 
 
 func _poll_support() -> void:
@@ -478,6 +514,7 @@ func check_support() -> void:
 		return
 	solver.damage = damage.duplicate()
 	solver.impact = impact_load.duplicate()
+	solver.torn = torn.duplicate()
 	_fall(solver.failures(which, _still_mask()))
 	_last_check_ms = solver.last_ms
 	_take_strain(which)
@@ -507,6 +544,19 @@ const OVER_DELAY_MAX := 1.5
 const SAG_FROM := 0.55
 const SAG_MAX := 0.16
 var pending := {}                  # piece -> seconds left before it gives
+## Weight resting on what still stands. Loose pieces and falling sections that have come to rest on a still piece put
+## their weight on it, as the floors above did before they came loose: without this, a building whose front columns
+## are gone could leave its upper storeys sitting on the back half, which held nothing but itself.
+var rest_from := {}                # loose piece (or -1 - section) -> {still piece: tonnes}
+var rest_on := {}                  # still piece -> tonnes resting on it
+var rest_seen := {}                # still piece -> the resting weight the last structural check was told about
+const REST_SPEED := 1.5            # m/s: slower than this, a loose piece is resting, not landing
+## Once a building is coming down, what is left of it gives almost at once when overloaded, rather than each storey
+## waiting out its own delay: real buildings drop in a second or two once they start.
+const COLLAPSE_DELAY_MAX := 0.25
+const COLLAPSE_WINDOW := 2.5       # s after the last piece of a structure fell that it counts as coming down
+var _clock := 0.0
+var last_fall := {}                # structure -> _clock when a piece of it last fell
 var impact_load := {}              # piece -> extra tonnes landing on it now (fades over about half a second)
 const IMPACT_LOAD := 0.3
 var sag_target := {}               # piece -> how far down it should be drawn (m)
@@ -551,7 +601,10 @@ func _take_strain(which: Array) -> void:
 	for i in solver.over:
 		if not _still(i):
 			continue
-		var t := clampf(OVER_DELAY / maxf(solver.over[i] - 1.0, 0.01), 0.05, OVER_DELAY_MAX)
+		var cap := OVER_DELAY_MAX
+		if _clock - last_fall.get(owner_of[i], -99.0) < COLLAPSE_WINDOW:
+			cap = COLLAPSE_DELAY_MAX
+		var t := clampf(OVER_DELAY / maxf(solver.over[i] - 1.0, 0.01), 0.05, cap)
 		if not pending.has(i):
 			straining.emit(pieces[i].pos - Vector3(0, pieces[i].size.y / 2, 0), pieces[i].mat)
 		pending[i] = minf(pending.get(i, INF), t)
@@ -580,13 +633,59 @@ func _take_strain(which: Array) -> void:
 				sag_target.erase(i)
 
 
+## A slow loose piece (or section, key -1 - its index) touching still pieces below it: its weight goes on them.
+func _note_resting(key: int, st: PhysicsDirectBodyState3D, tonnes: float) -> void:
+	var under := {}
+	for n in st.get_contact_count():
+		var other: RID = st.get_contact_collider(n)
+		if rid_to_piece.has(other):
+			var j: int = rid_to_piece[other]
+			if _still(j) and st.get_contact_local_position(n).y < st.transform.origin.y - 0.05:
+				under[j] = true
+	var share := {}
+	for j in under:
+		share[j] = tonnes / under.size()
+	_rest(key, share)
+
+
+## Records what loose piece (or section) key rests on: {still piece: tonnes}. A still piece whose resting weight has
+## grown by a quarter since the structural check last saw it is checked again.
+func _rest(key: int, loads: Dictionary) -> void:
+	var old: Dictionary = rest_from.get(key, {})
+	if old == loads:
+		return
+	for j in old:
+		rest_on[j] = rest_on.get(j, 0.0) - old[j]
+	for j in loads:
+		rest_on[j] = rest_on.get(j, 0.0) + loads[j]
+		if rest_on[j] > rest_seen.get(j, 0.0) * 1.25 + 0.3:
+			rest_seen[j] = rest_on[j]
+			dirty[owner_of[j]] = true
+			support_dirty = true
+	if loads.is_empty():
+		rest_from.erase(key)
+	else:
+		rest_from[key] = loads
+
+
 func _tick_pending(dt: float) -> void:
+	_clock += dt
 	if not impact_load.is_empty():
 		var fade := exp(-dt / 0.4)
 		for j in impact_load.keys():
 			impact_load[j] *= fade
 			if impact_load[j] < 0.05:
 				impact_load.erase(j)
+	if not rest_from.is_empty():
+		for key in rest_from.keys():
+			if key >= 0 and not alive[key]:
+				_rest(key, {})
+		for j in rest_on.keys():
+			if not _still(j) or rest_on[j] < 0.05:
+				rest_on.erase(j)
+				rest_seen.erase(j)
+				continue
+			impact_load[j] = maxf(impact_load.get(j, 0.0), rest_on[j])
 	if pending.is_empty():
 		return
 	var due := PackedInt32Array()
@@ -651,6 +750,7 @@ func _fall(failed: PackedInt32Array) -> void:
 	var is_failed := {}
 	for i in failed:
 		is_failed[i] = true
+		last_fall[owner_of[i]] = _clock
 	var seen := {}
 	for i in failed:
 		if seen.has(i) or not _still(i):
@@ -711,6 +811,7 @@ func _physics_process(_dt: float) -> void:
 	var knocked := 0
 	var smashed := 0
 	var sparked := 0
+	var thuds := 0
 	# Half the moving pieces are looked at on even steps, the other half on odd ones: 30 looks a second still catches
 	# every hard hit, at half the cost.
 	var parity := Engine.get_physics_frames() & 1
@@ -733,6 +834,10 @@ func _physics_process(_dt: float) -> void:
 			continue
 		var v := st.linear_velocity
 		var speed := v.length()
+		if speed < REST_SPEED:
+			_note_resting(i, st, pieces[i].mass)
+		elif rest_from.has(i):
+			_rest(i, {})
 		if speed < 1.0:
 			continue
 		if not reporting[i]:
@@ -742,6 +847,10 @@ func _physics_process(_dt: float) -> void:
 		if pieces[i].mat == "steel" and speed > 5.0 and st.get_contact_count() > 0 and sparked < 6:
 			steel_hit.emit(st.get_contact_local_position(0), v)
 			sparked += 1
+		# Heavy pieces striking the ground: what adds up to a collapse's dust surge.
+		if speed > 4.0 and thuds < 12 and st.transform.origin.y < 3.0 and st.get_contact_count() > 0:
+			thudded.emit(st.transform.origin, pieces[i].mass * speed)
+			thuds += 1
 		# Brittle pieces that land very hard break into chunks.
 		if speed > SMASH_SPEED and st.get_contact_count() > 0 and pieces[i].mat in ["brick", "concrete", "stone"] and smashed < MAX_SMASH_PER_STEP:
 			destroy(i, v * 0.4)
@@ -991,7 +1100,7 @@ func _yield(i: int, vel: Vector3, spin: Vector3) -> void:
 	var slot := spare_slots[spare_slots.size() - 1]
 	spare_slots.resize(spare_slots.size() - 1)
 	steel_mm.set_instance_color(slot, base_color[i])
-	steel_mm.set_instance_custom_data(slot, Color(p.pos.x, p.pos.y, p.pos.z, 0.0))
+	steel_mm.set_instance_custom_data(slot, Color(p.pos.x, p.pos.y, p.pos.z, wear_of(p.id)))
 	twins[i] = {"body": b2, "joint": j, "slot": slot, "half": half, "axis": axis}
 	stats.yielded += 1
 
@@ -1093,6 +1202,9 @@ func debris_hit(j: int, vel: Vector3, mass: float) -> void:
 		free_piece(j, vel * 0.2)
 
 
+var torn := {}                     # joints torn apart (see StructureSolver.torn)
+const TEAR_AT := 1.3
+
 ## Adds damage to a piece (blasts, hard knocks) and shows it.
 func _hurt(i: int, amount: float) -> void:
 	if amount <= 0.0:
@@ -1101,6 +1213,11 @@ func _hurt(i: int, amount: float) -> void:
 	if pieces[i].mat != "glass":
 		dirty[owner_of[i]] = true
 		support_dirty = true
+		# Two pieces both badly hurt tear apart where they meet: the joint carries nothing any more, so a wall can
+		# come away from the floor it stood on though neither piece has broken.
+		for j in pieces[i].neighbours:
+			if damage[i] + damage[j] > TEAR_AT and pieces[j].mat != "glass":
+				torn[mini(i, j) * 1000003 + maxi(i, j)] = true
 	_show_damage(i)
 
 
@@ -1250,7 +1367,10 @@ func _make_cluster(members: PackedInt32Array) -> int:
 
 var rid_to_cluster := {}
 
+var _trail_budget := 0
+
 func _step_clusters(dt: float) -> void:
+	_trail_budget = 6
 	var still_falling := PackedInt32Array()
 	for k in active:
 		if clusters[k].body.is_valid():
@@ -1265,6 +1385,11 @@ func _step_clusters(dt: float) -> void:
 		if st == null:
 			continue
 		var speed := st.linear_velocity.length() + st.angular_velocity.length() * 2.0
+		# A section falling fast sheds dust and grit from its broken edges as it goes.
+		if st.linear_velocity.length() > 4.0 and _trail_budget > 0 and randf() < 0.35:
+			_trail_budget -= 1
+			var m: int = c.members[randi() % c.members.size()]
+			shedding.emit(st.transform * c.offsets[c.members.find(m)].origin, pieces[m].mat, st.linear_velocity)
 		if c.joint.is_valid():
 			var bent := st.transform.basis.get_rotation_quaternion().get_angle()
 			if bent > HINGE_BREAK or c.age > HINGE_MAX_TIME:
@@ -1290,6 +1415,11 @@ func _step_clusters(dt: float) -> void:
 						dirty[owner_of[j]] = true
 						support_dirty = true
 			hit = true
+		if c.last_speed < REST_SPEED:
+			var total := 0.0
+			for m in c.members:
+				total += pieces[m].mass
+			_note_resting(-1 - k, st, total)
 		if hit and c.last_speed > SHATTER_SPEED and not c.joint.is_valid():
 			landed.emit(st.transform.origin, c.mass, c.last_speed)
 			_shatter(k)
@@ -1312,8 +1442,12 @@ signal hinge_torn(pos: Vector3)
 signal steel_hit(pos: Vector3, vel: Vector3)
 ## Wood set alight by a blast.
 signal ignited(index: int)
+## A falling section shedding dust (where, its material, how it moves).
+signal shedding(pos: Vector3, mat: String, vel: Vector3)
 ## A falling section hit the ground or the floor below hard (where, how heavy in tonnes, how fast in m/s).
 signal landed(pos: Vector3, mass: float, speed: float)
+## A loose piece hitting the ground hard (momentum, mass times speed).
+signal thudded(pos: Vector3, momentum: float)
 
 ## Breaks a cluster into its pieces, each moving as the cluster was.
 func _shatter(k: int) -> void:

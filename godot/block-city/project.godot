@@ -5,7 +5,7 @@ config_version=5
 config/name="Block City"
 config/description="Lathe's demolition stress test: a city block late on a hazy afternoon, made of pieces you can blow up."
 run/main_scene="res://main.tscn"
-config/features=PackedStringArray("4.5", "Forward Plus")
+config/features=PackedStringArray("4.8", "Forward Plus")
 
 [display]
 window/size/viewport_width=1280
@@ -19,16 +19,24 @@ pointing/emulate_touch_from_mouse=false
 ; Jolt is Godot's built-in multithreaded physics engine (it spreads each step over the CPU's cores by itself).
 3d/physics_engine="Jolt Physics"
 common/physics_ticks_per_second=60
-common/max_physics_steps_per_frame=4
+; At most two physics steps to catch up in one frame: in the heaviest moment of a collapse the game slows a touch
+; instead of stuttering (four made a slow frame run four steps, which made the next frame slower still).
+common/max_physics_steps_per_frame=2
 jolt_physics_3d/simulation/allow_sleep=true
 
 [rendering]
 renderer/rendering_method="forward_plus"
-anti_aliasing/quality/use_taa=true
-anti_aliasing/quality/msaa_3d=0
+anti_aliasing/quality/msaa_3d=2
+anti_aliasing/quality/screen_space_aa=2
+anti_aliasing/quality/use_debanding=true
 lights_and_shadows/directional_shadow/size=8192
-lights_and_shadows/directional_shadow/soft_shadow_filter_quality=3
-lights_and_shadows/positional_shadow/soft_shadow_filter_quality=3
+lights_and_shadows/contact_shadow/enabled=true
+lights_and_shadows/contact_shadow/shadow_length=1.0
+textures/streaming/enabled=true
+textures/streaming/memory_budget_enabled=true
+textures/streaming/memory_budget_mb=2560
+lights_and_shadows/directional_shadow/soft_shadow_filter_quality=4
+lights_and_shadows/positional_shadow/soft_shadow_filter_quality=4
 textures/default_filters/anisotropic_filtering_level=4
 environment/ssao/quality=3
 environment/ssil/quality=2

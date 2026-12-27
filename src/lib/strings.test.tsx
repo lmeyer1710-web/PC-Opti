@@ -7,11 +7,15 @@ const DIRS = ["src/screens", "src/components"]
 const PROPS = /\b(?:title|label|placeholder|aria-label|description|message)="([^"]*[A-Za-z]{3,}[^"]*)"/g
 const TEXT = /(?<![=\-])>([^<>{}]*[A-Za-z]{3,}[^<>{}]*)</g
 
+/** Code caught between a `>` and a `<` that is not a text node: a TypeScript type argument (`useState<T>(…)`) or a
+ *  comparison (`i > last) … out.push(<b>`). JSX text never starts with a bracket or holds statements. */
+const CODE = /^[()]|\b(?:const|let)\s|\breturn$|\bif \(|===|!==|&&|\|\||\.push\(|\)\s*:|\?\s*\(/
+
 /** Pieces of hardcoded wording in one source file: text between tags, and words in label-like props. */
 export function hardcoded(source: string): string[] {
   const code = source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "")
   const found: string[] = []
-  for (const m of code.matchAll(TEXT)) if (m[1].trim()) found.push(m[1].trim())
+  for (const m of code.matchAll(TEXT)) if (m[1].trim() && !CODE.test(m[1].trim())) found.push(m[1].trim())
   for (const m of code.matchAll(PROPS)) found.push(m[1])
   return found
 }
@@ -25,6 +29,10 @@ describe("UI string catalog", () => {
     expect(hardcoded('<Text>Hello there</Text>')).toEqual(["Hello there"])
     expect(hardcoded('<Button title="Close it" onClick={() => go()}>{S.common.close}</Button>')).toEqual(["Close it"])
     expect(hardcoded("// <b>comment words</b>\n/* <i>more words</i> */\nconst x = () => 1")).toEqual([])
+    expect(hardcoded("const [names, setNames] = useState<string[]>([])\n  const [view, setView] = useState<View>(null)")).toEqual([])
+    expect(hardcoded("if (i > last) out.push(text.slice(last, i))\n    out.push(<b>{x}</b>)")).toEqual([])
+    expect(hardcoded("<Text>Failed</Text>\n  if (!report) return <Text>Loading</Text>")).toEqual(["Failed", "Loading"])
+    expect(hardcoded("<p>Still caught (with brackets inside)</p>")).toEqual(["Still caught (with brackets inside)"])
   })
 
   it("no screen or component gains hardcoded text; move wording to src/lib/strings.ts and lower the baseline", () => {

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react"
 import { Button, Group, ScrollArea, SegmentedControl, Stack, Text, Title } from "@mantine/core"
 import { api, type LogLevel, type LogLine } from "@/lib/api"
+import { S } from "@/lib/strings"
 
 const LEVELS = [
   { value: "info", label: "Everything" },
@@ -34,13 +35,13 @@ export function AppLogViewer() {
 
   return (
     <Stack gap="xs">
-      <Title order={2}>Lathe's own log</Title>
-      <Text size="sm">What Lathe itself did and where it hit a problem. It stays on this PC and is never uploaded.</Text>
+      <Title order={2}>{S.appLogViewer.latheSOwnLog}</Title>
+      <Text size="sm">{S.appLogViewer.whatLatheItselfDid}</Text>
       <Group gap="md">
-        <SegmentedControl size="xs" aria-label="Show" data={LEVELS} value={level} onChange={(v) => setLevel(v as LogLevel)} />
-        <SegmentedControl size="xs" aria-label="Time" data={SPANS} value={span} onChange={setSpan} />
+        <SegmentedControl size="xs" aria-label={S.appLogViewer.show} data={LEVELS} value={level} onChange={(v) => setLevel(v as LogLevel)} />
+        <SegmentedControl size="xs" aria-label={S.appLogViewer.time} data={SPANS} value={span} onChange={setSpan} />
       </Group>
-      {lines !== null && lines.length === 0 && <Text size="sm">Nothing logged for this choice.</Text>}
+      {lines !== null && lines.length === 0 && <Text size="sm">{S.appLogViewer.nothingLoggedForThis}</Text>}
       {lines !== null && lines.length > 0 && (
         <ScrollArea.Autosize mah={300}>
           <Stack gap={2}>
@@ -51,8 +52,8 @@ export function AppLogViewer() {
         </ScrollArea.Autosize>
       )}
       <Group gap="xs">
-        <Button size="xs" variant="default" onClick={() => void copy()}>Copy these lines</Button>
-        <Button size="xs" variant="default" onClick={openFolder}>Open the folder</Button>
+        <Button size="xs" variant="default" onClick={() => void copy()}>{S.appLogViewer.copyTheseLines}</Button>
+        <Button size="xs" variant="default" onClick={openFolder}>{S.appLogViewer.openTheFolder}</Button>
       </Group>
       {note && <Text size="xs" role="status">{note}</Text>}
     </Stack>

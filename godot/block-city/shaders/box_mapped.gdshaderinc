@@ -10,6 +10,25 @@ uniform float metallic = 0.0;
 uniform float normal_strength = 1.2;
 uniform float rough_scale = 1.0;
 uniform float specular_level = 0.5;
+// Close up, a finer copy of the surface's own bumps (the texture again at detail_scale times smaller) so a wall seen from
+// a metre away still has grain. It fades out by detail_fade metres away, where it would only shimmer.
+uniform float detail_strength = 0.0;
+uniform float detail_scale = 14.0;
+uniform float detail_fade = 9.0;
+
+// The surface's normal map with the detail layer laid over it, for a surface seen from `dist` metres.
+vec3 detailed_normal(sampler2D tex, vec2 uv, float dist) {
+	vec3 base = texture(tex, uv).rgb;
+	float k = detail_strength * (1.0 - smoothstep(detail_fade * 0.5, detail_fade, dist));
+	if (k <= 0.001) {
+		return base;
+	}
+	vec3 a = base * 2.0 - 1.0;
+	vec3 b = texture(tex, uv * detail_scale + vec2(0.37, 0.61)).rgb * 2.0 - 1.0;
+	// Whiteout blend: add the slopes, multiply the up components.
+	vec3 n = normalize(vec3(a.xy + b.xy * k, a.z * mix(1.0, b.z, k)));
+	return n * 0.5 + 0.5;
+}
 
 varying vec2 buv;
 varying float glow;

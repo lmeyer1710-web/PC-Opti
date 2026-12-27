@@ -1,5 +1,6 @@
 import { Component, type ErrorInfo, type ReactNode } from "react"
 import { Alert, Button, Text } from "@mantine/core"
+import { S } from "@/lib/strings"
 
 interface Props {
   /** What failed, in the person's words: "Health check", "Drive card". */
@@ -43,8 +44,8 @@ export class ErrorBoundary extends Component<Props, State> {
     return (
       <Alert role="alert" color="red" variant="light" title={`${this.props.what}: this part failed`}>
         <Text size="sm">{reasonOf(this.state.error)}</Text>
-        <Text size="sm" c="dimmed" mt={4}>The rest of Lathe still works. Nothing on your PC was changed by this.</Text>
-        <Button size="xs" variant="default" mt="sm" onClick={() => this.setState({ error: null })}>Try again</Button>
+        <Text size="sm" c="dimmed" mt={4}>{S.errorBoundary.theRestOfLathe}</Text>
+        <Button size="xs" variant="default" mt="sm" onClick={() => this.setState({ error: null })}>{S.errorBoundary.tryAgain}</Button>
       </Alert>
     )
   }

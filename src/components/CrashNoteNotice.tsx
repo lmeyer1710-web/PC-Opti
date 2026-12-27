@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react"
 import { Alert, Button, Code, Group, ScrollArea, Stack, Text } from "@mantine/core"
 import { api } from "@/lib/api"
+import { S } from "@/lib/strings"
 
 interface Props {
   /** Given in stories and tests. When left out the notice asks the app itself (nothing is shown in the browser). */
@@ -25,9 +26,9 @@ export function CrashNoteNotice({ note }: Props) {
   if (!text || gone) return null
   const putAway = () => { void api.crashNoteDismiss().catch(() => {}); setGone(true) }
   return (
-    <Alert variant="light" color="yellow" title="Lathe stopped by itself last time">
+    <Alert variant="light" color="yellow" title={S.crashNoteNotice.latheStoppedByItself}>
       <Stack gap="xs">
-        <Text size="sm">Lathe left a short note about it on this PC. Nothing was sent anywhere. Names and folders were removed, but read it before you share it.</Text>
+        <Text size="sm">{S.crashNoteNotice.latheLeftAShort}</Text>
         {open && (
           <ScrollArea.Autosize mah={200}>
             <Code block fz="xs">{text}</Code>
@@ -35,7 +36,7 @@ export function CrashNoteNotice({ note }: Props) {
         )}
         <Group gap="xs">
           <Button size="xs" variant="default" onClick={() => setOpen((o) => !o)}>{open ? "Hide the note" : "Read the note"}</Button>
-          <Button size="xs" variant="default" onClick={putAway}>Put the note away</Button>
+          <Button size="xs" variant="default" onClick={putAway}>{S.crashNoteNotice.putTheNoteAway}</Button>
         </Group>
       </Stack>
     </Alert>
