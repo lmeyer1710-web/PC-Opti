@@ -311,14 +311,19 @@ func blast(at: Vector3, power := 1.0, kind := "standard") -> void:
 	# Nearest first, so what stands right by the charge is broken before it decides what shelters the pieces behind.
 	# (Sorted as whole numbers, distance in millimetres above the piece's index: far quicker than sorting pairs.)
 	var keys := PackedInt64Array()
+	var limit := {}             # how far the blast does anything to each material
+	for m in Structure.MATERIALS:
+		var mr: float = Structure.MATERIALS[m].reach * power * Charges.reach_for(kind, m)
+		limit[m] = 11.0 * mr / Structure.MATERIALS.glass.reach if m == "glass" else 4.0 * mr
 	for i in _near(at, _blast_radius(kind) * power):
 		if not alive[i]:
 			continue
 		var p := pieces[i]
-		var c := transform_of(i).origin
+		var c := p.pos if _still(i) and cluster_of[i] < 0 else transform_of(i).origin
 		var q := (at - c).abs() - p.size / 2
 		var dist := Vector3(maxf(q.x, 0), maxf(q.y, 0), maxf(q.z, 0)).length()
-		keys.append((int(dist * 1000.0) << 20) | i)
+		if dist < limit[p.mat]:
+			keys.append((int(dist * 1000.0) << 20) | i)
 	keys.sort()
 	var space_state := get_world_3d().direct_space_state if is_inside_tree() else null
 	var rays := 0
@@ -394,38 +399,55 @@ func _sheltered(state: PhysicsDirectSpaceState3D, from: Vector3, i: int, to: Vec
 	return j >= 0 and alive[j] and pieces[j].mat != "glass" and not moving[j]
 
 
-## Where every piece is, in 4 m cells, so a blast only looks at the pieces round it instead of all of them. Made again
-## at most once a physics step, the first time a blast asks (a hundred charges set off together share one).
+## Where every piece is, in 4 m cells, so a blast only looks at the pieces round it instead of all of them. Still
+## pieces never move, so their cells are worked out once; only the pieces that have come loose are sorted again, at
+## most once a physics step, the first time a blast asks (a hundred charges set off together share one).
 const GRID := 4.0
-var _grid := {}
+var _fixed_grid := {}           # every piece where it was built
+var _fixed_count := -1
+var _loose_grid := {}           # pieces that have come loose, where they are now
 var _grid_step := -1
 var _largest := 0.0
 
+static func _cell(v: Vector3) -> int:
+	var c := Vector3i((v / GRID).floor()) + Vector3i(512, 512, 512)
+	return (c.x << 20) | (c.y << 10) | c.z
+
 func _near(at: Vector3, radius: float) -> PackedInt32Array:
+	if _fixed_count != pieces.size():
+		_fixed_count = pieces.size()
+		_fixed_grid.clear()
+		_largest = 0.0
+		for i in pieces.size():
+			var k := _cell(pieces[i].pos)
+			if not _fixed_grid.has(k):
+				_fixed_grid[k] = PackedInt32Array()
+			_fixed_grid[k].append(i)
+			_largest = maxf(_largest, pieces[i].size.length() / 2)
 	var step := Engine.get_physics_frames()
 	if step != _grid_step:
 		_grid_step = step
-		_grid.clear()
+		_loose_grid.clear()
 		for i in pieces.size():
-			if not alive[i]:
-				continue
-			var k := Vector3i((transform_of(i).origin / GRID).floor())
-			if not _grid.has(k):
-				_grid[k] = PackedInt32Array()
-			_grid[k].append(i)
-		if _largest == 0.0:
-			for p in pieces:
-				_largest = maxf(_largest, p.size.length() / 2)
+			if alive[i] and (moving[i] or hardened[i] or cluster_of[i] >= 0):
+				var k := _cell(transform_of(i).origin)
+				if not _loose_grid.has(k):
+					_loose_grid[k] = PackedInt32Array()
+				_loose_grid[k].append(i)
 	var out := PackedInt32Array()
 	var r := radius + _largest
-	var lo := Vector3i(((at - Vector3.ONE * r) / GRID).floor())
-	var hi := Vector3i(((at + Vector3.ONE * r) / GRID).floor())
+	var lo := Vector3i(((at - Vector3.ONE * r) / GRID).floor()) + Vector3i(512, 512, 512)
+	var hi := Vector3i(((at + Vector3.ONE * r) / GRID).floor()) + Vector3i(512, 512, 512)
 	for x in range(lo.x, hi.x + 1):
 		for y in range(lo.y, hi.y + 1):
 			for z in range(lo.z, hi.z + 1):
-				var k := Vector3i(x, y, z)
-				if _grid.has(k):
-					out.append_array(_grid[k])
+				var k := (x << 20) | (y << 10) | z
+				if _fixed_grid.has(k):
+					for i in _fixed_grid[k]:
+						if _still(i) and cluster_of[i] < 0:
+							out.append(i)
+				if _loose_grid.has(k):
+					out.append_array(_loose_grid[k])
 	return out
 
 
