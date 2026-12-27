@@ -205,6 +205,7 @@ func smash(pos: Vector3, size: Vector3, mat: String, vel: Vector3, debris := 1.0
 		PhysicsServer3D.body_set_param(b, PhysicsServer3D.BODY_PARAM_FRICTION, 0.9)
 		PhysicsServer3D.body_set_param(b, PhysicsServer3D.BODY_PARAM_BOUNCE, 0.0)
 		PhysicsServer3D.body_set_param(b, PhysicsServer3D.BODY_PARAM_ANGULAR_DAMP, 0.4)
+		PhysicsServer3D.body_set_param(b, PhysicsServer3D.BODY_PARAM_LINEAR_DAMP, 0.06)
 		PhysicsServer3D.body_set_enable_continuous_collision_detection(b, s < 0.3)
 		PhysicsServer3D.body_set_max_contacts_reported(b, 2)
 		PhysicsServer3D.body_set_space(b, space)

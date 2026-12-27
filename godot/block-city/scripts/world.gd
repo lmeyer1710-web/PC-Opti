@@ -20,7 +20,11 @@ var dust_haze := 0.0
 var beyond := true
 const HAZE_FOG := 0.0062            # classic haze density
 const HAZE_FOG_BEYOND := 0.0042     # with volumetric fog doing part of the work
-const HAZE_VOLUME := 0.006
+## Thickness of the lit haze (volumetric fog), set by the quality preset.
+var volume_density := 0.015
+var quality := "medium"
+## The sun's strength before dust in the air dims it.
+const SUN_ENERGY := 1.3
 
 
 func _ready() -> void:
@@ -46,6 +50,10 @@ func load_surfaces() -> void:
 	for name in ["brick", "concrete", "stone", "wood", "pavers", "grass", "bark", "asphalt"]:
 		mats[name] = surface_material(name)
 	mats.steel = surface_material("steel", {"metallic": 0.3})
+	# The materials seen close up carry the fine detail layer.
+	for name in ["brick", "concrete", "wood", "stone"]:
+		if mats.has(name):
+			mats[name].set_shader_parameter("detail_strength", 0.6)
 	mats.leaves = surface_material("leaves", {"tint": Color8(0xd8, 0xdc, 0xc0)})
 	mats.facade = surface_material("facade", {"normal_strength": 0.6})
 	var g := ShaderMaterial.new()
@@ -80,7 +88,7 @@ func make_light_and_air() -> void:
 	sun = DirectionalLight3D.new()
 	sun.light_color = Color8(0xff, 0xcf, 0x96)
 	# The web version's 4.1 (three.js, physical units) is about 1.3 here: Godot folds the 1/pi of a matte surface into it.
-	sun.light_energy = 1.45
+	sun.light_energy = SUN_ENERGY
 	sun.shadow_enabled = true
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
 	sun.directional_shadow_max_distance = 220
@@ -113,14 +121,19 @@ func make_light_and_air() -> void:
 	env.ambient_light_color = Color8(0xb4, 0x96, 0x72)
 	env.ambient_light_energy = 0.42
 	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
-	env.tonemap_mode = Environment.TONE_MAPPER_ACES
+	# AgX keeps bright highlights from clipping to flat white and rolls colour off the way film does.
+	env.tonemap_mode = Environment.TONE_MAPPER_AGX
 	env.tonemap_exposure = 1.05
-	env.tonemap_white = 6.0
+	env.tonemap_white = 6.5
+	env.adjustment_enabled = true
+	env.adjustment_brightness = 1.0
+	env.adjustment_contrast = 1.05
+	env.adjustment_saturation = 1.0
 	# Shading in corners and under things (the web version's GTAO), and light bouncing off nearby walls.
 	env.ssao_enabled = true
-	env.ssao_radius = 1.4
-	env.ssao_intensity = 2.0
-	env.ssao_power = 1.6
+	env.ssao_radius = 0.8
+	env.ssao_intensity = 1.8
+	env.ssao_power = 1.5
 	env.ssao_detail = 0.6
 	env.ssil_enabled = true
 	env.ssil_radius = 3.0
@@ -133,7 +146,7 @@ func make_light_and_air() -> void:
 	env.ssr_depth_tolerance = 0.25
 	# Glow round bright light (the web version's bloom).
 	env.glow_enabled = true
-	env.glow_intensity = 0.55
+	env.glow_intensity = 0.08
 	env.glow_strength = 1.0
 	env.glow_bloom = 0.05
 	env.glow_hdr_threshold = 1.0
@@ -162,19 +175,23 @@ func set_beyond(on: bool) -> void:
 	if on:
 		env.sdfgi_use_occlusion = true
 		env.sdfgi_cascades = 4
-		env.sdfgi_min_cell_size = 0.2
-		env.sdfgi_energy = 0.9
-		env.sdfgi_bounce_feedback = 0.4
+		env.sdfgi_min_cell_size = Quality.PRESETS[quality].sdfgi_cell
+		env.sdfgi_y_scale = Environment.SDFGI_Y_SCALE_75_PERCENT
+		env.sdfgi_energy = 1.0
+		env.sdfgi_bounce_feedback = 0.5
 		env.ambient_light_energy = 0.18
 		env.ssil_intensity = 0.5
 	else:
 		env.ambient_light_energy = 0.42
 		env.ssil_intensity = 0.8
 	env.volumetric_fog_enabled = on
-	env.volumetric_fog_density = HAZE_VOLUME
+	env.volumetric_fog_density = volume_density
+	# The haze's own colour stays the block's warm gold (the spec's warm grey turns the whole scene grey).
 	env.volumetric_fog_albedo = HAZE.lightened(0.2)
+	env.volumetric_fog_emission = Color(0.06, 0.045, 0.03)    # a faint warm glow of its own, so shafts read in shadow
+	env.volumetric_fog_emission_energy = 1.0
 	env.volumetric_fog_anisotropy = 0.65
-	env.volumetric_fog_length = 120
+	env.volumetric_fog_length = 120   # the spec's 64 m cuts the haze off short of the far buildings
 	env.volumetric_fog_detail_spread = 1.8
 	env.volumetric_fog_gi_inject = 0.6
 	env.volumetric_fog_sky_affect = 0.0
@@ -183,14 +200,27 @@ func set_beyond(on: bool) -> void:
 	env.fog_density = HAZE_FOG_BEYOND if on else HAZE_FOG
 
 
+## The light and air settings that change with the quality preset (see Quality).
+func set_quality(name: String) -> void:
+	quality = name
+	var q: Dictionary = Quality.PRESETS[name]
+	volume_density = q.volume_density
+	env.ssao_enabled = q.ssao
+	env.ssil_enabled = q.ssil
+	env.ssr_enabled = q.ssr
+	env.ssr_max_steps = q.ssr_steps
+	env.glow_intensity = q.glow
+	set_beyond(beyond)
+
+
 func _process(dt: float) -> void:
 	if dust_haze <= 0.0005:
 		return
 	dust_haze *= exp(-dt / 45.0)
 	env.fog_density = (HAZE_FOG_BEYOND if beyond else HAZE_FOG) * (1.0 + 0.9 * dust_haze)
-	env.volumetric_fog_density = HAZE_VOLUME * (1.0 + 1.2 * dust_haze)
+	env.volumetric_fog_density = volume_density * (1.0 + 1.2 * dust_haze)
 	# Dust in the air takes the edge off the sun.
-	sun.light_energy = 1.45 * (1.0 - 0.12 * dust_haze)
+	sun.light_energy = SUN_ENERGY * (1.0 - 0.12 * dust_haze)
 
 
 # ------------------------------------------------------------------ the ground and what stands round the block

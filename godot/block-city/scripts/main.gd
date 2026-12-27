@@ -23,6 +23,8 @@ var panel: ChargePanel
 var bench_charges: Array = []
 var detail := 1
 var beyond := true
+var preset := "high"            # quality preset (see Quality), recorded with every bench run; High until presets get their turn
+var preset_changed := false     # the preset was changed after the charges went off: the run can't be compared
 var yaw := 0.0
 var pitch := 0.0
 var capture_dir := ""
@@ -47,6 +49,9 @@ func _ready() -> void:
 			"--classic": beyond = false
 			"--detail": detail = int(args[i + 1])
 			"--bench": bench = true
+			"--preset":
+				if Quality.valid(args[i + 1]):
+					preset = args[i + 1]
 	world = World.new()
 	add_child(world)
 	fx = Fx.new()
@@ -65,6 +70,7 @@ func _ready() -> void:
 	add_child(cam)
 	_make_overlay()
 	set_beyond(beyond)
+	set_preset(preset, false)
 	place_camera(shot)
 	if capture_dir != "":
 		DirAccess.make_dir_recursive_absolute(capture_dir)
@@ -140,6 +146,21 @@ func set_beyond(on: bool) -> void:
 	fx.volumes = on
 
 
+func set_preset(name: String, by_player := true) -> void:
+	preset = name
+	Quality.apply_viewport(get_viewport(), name)
+	world.set_quality(name)
+	fx.set_budget(Quality.PRESETS[name].particles)
+	if by_player and detonated_at >= 0:
+		preset_changed = true
+	if help:
+		help.text = _help_text()
+
+
+func _help_text() -> String:
+	return "Right mouse + WASD fly · click: charge · Tab: charge panel · B: fire · T: slow motion · R: rebuild · G: beyond-web settings · F2: quality (%s) · F1: hide" % preset
+
+
 func place_camera(which: String) -> void:
 	var H: Vector2 = Buildings.SITES.hotel
 	var at := Vector3(H.x + 15, 13.0, H.y + 38)
@@ -179,7 +200,7 @@ func _make_overlay() -> void:
 	help = Label.new()
 	help.position = Vector2(16, 12)
 	help.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.8))
-	help.text = "Right mouse + WASD fly · click: charge · Tab: charge panel · B: fire · T: slow motion · R: rebuild · G: beyond-web settings · F1: hide"
+	help.text = _help_text()
 	layer.add_child(help)
 	panel = ChargePanel.new()
 	layer.add_child(panel)
@@ -262,6 +283,7 @@ func _unhandled_input(e: InputEvent) -> void:
 			KEY_B: detonate()
 			KEY_R: build()
 			KEY_G: set_beyond(not beyond)
+			KEY_F2: set_preset(Quality.next(preset))
 			KEY_F1: help.visible = not help.visible
 			KEY_TAB: panel.visible = not panel.visible
 			KEY_T:
@@ -371,11 +393,50 @@ func _bench_report(t: float) -> void:
 	for e in bench_log:
 		f.store_line("%.3f,%.2f,%.2f,%d,%d" % e)
 	print("bench: frames in ", ProjectSettings.globalize_path("user://bench.csv"))
+	_record_run({"peak_ms": worst[1], "peak_at_s": worst[0], "p95_ms": p95, "frames": bench_log.size(),
+		"over_20": over[20], "over_33": over[33], "over_50": over[50], "still_after_s": t,
+		"freed": pieces.stats.freed, "destroyed": pieces.stats.destroyed, "chunks": fragments.stats.spawned,
+		"debris_hits": fragments.stats.hits})
+
+
+## Every bench run leaves a record of what it ran on and with, so two runs are only ever compared like for like
+## (tools/compare_runs.py refuses runs with different presets, scenes or machines, and any run whose preset changed
+## part way). Records go to user://runs/, one file a run, plus a line in user://runs/history.csv.
+func _record_run(results: Dictionary) -> void:
+	DirAccess.make_dir_recursive_absolute("user://runs")
+	var stamp := Time.get_datetime_string_from_system(true).replace(":", "-")
+	var rec := {
+		"when": Time.get_datetime_string_from_system(true) + "Z",
+		"preset": preset,
+		"preset_changed": preset_changed,
+		"beyond_web": beyond,
+		"scene": shot if OS.get_cmdline_user_args().has("--shot") else "city",
+		"detail": detail,
+		"cores": OS.get_processor_count(),
+		"cpu": OS.get_processor_name(),
+		"gpu": RenderingServer.get_video_adapter_name(),
+		"driver": RenderingServer.get_current_rendering_driver_name(),
+		"headless": DisplayServer.get_name() == "headless",
+		"godot": Engine.get_version_info().string,
+		"physics_hz": Engine.physics_ticks_per_second,
+		"results": results,
+	}
+	var path := "user://runs/run-%s.json" % stamp
+	FileAccess.open(path, FileAccess.WRITE).store_string(JSON.stringify(rec, "  "))
+	var hist := "user://runs/history.csv"
+	var new_file := not FileAccess.file_exists(hist)
+	var h := FileAccess.open(hist, FileAccess.READ_WRITE if not new_file else FileAccess.WRITE)
+	h.seek_end()
+	if new_file:
+		h.store_line("when,preset,preset_changed,scene,cores,gpu,peak_ms,p95_ms,over_33,over_50,still_after_s")
+	h.store_line("%s,%s,%s,%s,%d,%s,%.1f,%.1f,%d,%d,%.1f" % [rec.when, preset, preset_changed, rec.scene, rec.cores,
+		str(rec.gpu).replace(",", " "), results.peak_ms, results.p95_ms, results.over_33, results.over_50, results.still_after_s])
+	print("bench: run record in ", ProjectSettings.globalize_path(path))
 
 
 func _save(name: String) -> void:
 	await RenderingServer.frame_post_draw
 	var img := get_viewport().get_texture().get_image()
-	var path := "%s/%s-%s%s.png" % [capture_dir, shot, name, "" if beyond else "-classic"]
+	var path := "%s/%s-%s%s%s.png" % [capture_dir, shot, name, "" if beyond else "-classic", "" if preset == "high" else "-" + preset]
 	img.save_png(path)
 	print("saved ", path, " frame ", frame, " freed ", pieces.stats.freed, " destroyed ", pieces.stats.destroyed)

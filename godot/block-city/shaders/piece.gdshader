@@ -58,8 +58,10 @@ vec3 crack_edge(vec2 x) {
 
 void fragment() {
 	ALBEDO = texture(albedo_tex, buv).rgb * tint.rgb * COLOR.rgb;
-	ROUGHNESS = clamp(texture(rough_tex, buv).g * rough_scale, 0.02, 1.0);
-	NORMAL_MAP = texture(normal_tex, buv).rgb;
+	vec3 rs = texture(rough_tex, buv).rgb;     // roughness in green, occlusion of the sky's light in blue
+	ROUGHNESS = clamp(rs.g * rough_scale, 0.02, 1.0);
+	AO = rs.b;
+	NORMAL_MAP = detailed_normal(normal_tex, buv, -VERTEX.z);
 	NORMAL_MAP_DEPTH = normal_strength;
 	float dmg = 1.0 - COLOR.a;
 	if (dmg > 0.02) {
@@ -74,7 +76,7 @@ void fragment() {
 		ALBEDO = mix(ALBEDO, ALBEDO * 0.55 + vec3(0.035), spall);
 		ALBEDO *= 1.0 - crack * 0.8;
 		ROUGHNESS = mix(ROUGHNESS, 1.0, max(crack, spall * 0.6));
-		AO = 1.0 - crack * 0.85 - spall * 0.25;
+		AO = rs.b * (1.0 - crack * 0.85 - spall * 0.25);
 		NORMAL_MAP_DEPTH = normal_strength * (1.0 + spall * 1.5);
 	}
 	METALLIC = metallic;

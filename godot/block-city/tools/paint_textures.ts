@@ -5,7 +5,8 @@
 // tiles (a texture that doesn't tile shows a line every time it repeats across a wall; tools/check_seams.py checks).
 //
 // Run from the repo root:  node --experimental-strip-types godot/block-city/tools/paint_textures.ts
-// Writes godot/block-city/textures/<name>_albedo.png, _normal.png and _rough.png, plus surfaces.json (metres per tile).
+// Writes godot/block-city/textures/<name>_albedo.png, _normal.png and _rough.png (roughness in red and green, ambient
+// occlusion in blue), plus surfaces.json (metres per tile).
 import { writeFileSync, mkdirSync } from "node:fs"
 import { deflateSync } from "node:zlib"
 import { dirname, join } from "node:path"
@@ -83,18 +84,52 @@ type Painter = (u: number, v: number, x: number, y: number) => Texel
 
 interface Painted { color: Uint8ClampedArray; height: Float32Array; rough: Uint8ClampedArray; size: number }
 
+let albedoRange = [0.04, 0.85]
+
 function paint(size: number, f: Painter): Painted {
   const color = new Uint8ClampedArray(size * size * 4), height = new Float32Array(size * size), rough = new Uint8ClampedArray(size * size * 4)
   for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
     const t = f((x + 0.5) / size, (y + 0.5) / size, x, y)
     const i = y * size + x
-    color[i * 4] = t.c[0] * 255; color[i * 4 + 1] = t.c[1] * 255; color[i * 4 + 2] = t.c[2] * 255; color[i * 4 + 3] = 255
+    // Real surfaces are never pure black or pure white: albedo stays between 0.04 and 0.85 (glass is clamped by its
+    // own shader, so it may go higher here).
+    const lo = albedoRange[0], hi = albedoRange[1]
+    color[i * 4] = Math.min(Math.max(t.c[0], lo), hi) * 255; color[i * 4 + 1] = Math.min(Math.max(t.c[1], lo), hi) * 255
+    color[i * 4 + 2] = Math.min(Math.max(t.c[2], lo), hi) * 255; color[i * 4 + 3] = 255
     height[i] = t.h
     const r = clamp01(t.r) * 255
     // Roughness is read from the green channel.
     rough[i * 4] = r; rough[i * 4 + 1] = r; rough[i * 4 + 2] = r; rough[i * 4 + 3] = 255
   }
   return { color, height, rough, size }
+}
+
+/** Ambient occlusion from the height field: a texel lower than the ground round it (mortar between bricks, a pit, a
+ *  crack, the seam between boards) gets less of the light from the sky. Written into the roughness file's blue channel. */
+function occlusion(p: Painted, radius: number, strength: number) {
+  const { height: h, size: n } = p
+  // A box blur of the height, wrapping round so it tiles, done as two passes.
+  const tmp = new Float32Array(n * n), avg = new Float32Array(n * n)
+  for (let y = 0; y < n; y++) {
+    let sum = 0
+    for (let k = -radius; k <= radius; k++) sum += h[y * n + ((k + n) % n)]
+    for (let x = 0; x < n; x++) {
+      tmp[y * n + x] = sum / (2 * radius + 1)
+      sum += h[y * n + ((x + radius + 1) % n)] - h[y * n + ((x - radius + n) % n)]
+    }
+  }
+  for (let x = 0; x < n; x++) {
+    let sum = 0
+    for (let k = -radius; k <= radius; k++) sum += tmp[((k + n) % n) * n + x]
+    for (let y = 0; y < n; y++) {
+      avg[y * n + x] = sum / (2 * radius + 1)
+      sum += tmp[((y + radius + 1) % n) * n + x] - tmp[((y - radius + n) % n) * n + x]
+    }
+  }
+  for (let i = 0; i < n * n; i++) {
+    const ao = Math.max(0.35, clamp01(1 - Math.max(avg[i] - h[i], 0) * strength))
+    p.rough[i * 4 + 2] = ao * 255
+  }
 }
 
 /** A tangent-space normal map from a height field (Sobel, wrapping at the edges so it tiles). */
@@ -366,9 +401,11 @@ const out = join(dirname(fileURLToPath(import.meta.url)), "..", "textures")
 mkdirSync(out, { recursive: true })
 const metres: Record<string, number> = {}
 for (const [name, r] of Object.entries(RECIPES)) {
+  albedoRange = name === "glass" ? [0, 1] : [0.04, 0.85]
   const p = paint(r.size, r.make(r.size))
   writeFileSync(join(out, `${name}_albedo.png`), png(p.color, r.size))
   writeFileSync(join(out, `${name}_normal.png`), png(normals(p, r.bump), r.size))
+  occlusion(p, Math.max(2, Math.round(r.size / 160)), 2.2)
   writeFileSync(join(out, `${name}_rough.png`), png(p.rough, r.size))
   metres[name] = r.metres
   console.log("painted", name, r.size)

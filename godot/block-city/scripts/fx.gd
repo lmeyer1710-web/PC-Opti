@@ -26,7 +26,7 @@ var pw: PieceWorld
 var burning: Array = []          # [piece, seconds left, OmniLight3D or null]
 ## Dust settling on the street where floors came down: soft pale patches (decals) that fade in over a few seconds.
 var dust_decals: Array = []      # [Decal, age, strength]
-const MAX_DUST_DECALS := 24
+const MAX_DUST_DECALS := 40
 const MAX_BURNING := 10
 ## Fire hydrants on the square, beside three of the poles. A blast close by, or rubble landing on one, breaks it off and
 ## the water main under it sprays for half a minute.
@@ -50,6 +50,26 @@ const DUST_COLORS := {
 	"brick": Color(0.72, 0.55, 0.45), "concrete": Color(0.78, 0.75, 0.7), "stone": Color(0.82, 0.77, 0.68),
 	"wood": Color(0.6, 0.5, 0.4), "steel": Color(0.5, 0.5, 0.5), "glass": Color(0.85, 0.88, 0.9),
 }
+
+
+## Particle budget (from the quality preset): the most live particles there can be, shared out between the systems in
+## proportion to what each was made with. While frames run long the effects emit fewer (60 % past 20 ms a frame,
+## 30 % past 33 ms), never none, so a collapse always throws its dust.
+const BASE := {"dust": 1600, "chips": 4000, "shards": 8000, "fire": 400}
+var budget := 5000
+var throttle := 1.0
+var _frame_ms := 16.0
+
+func set_budget(n: int) -> void:
+	budget = n
+	var total := 0
+	for k in BASE:
+		total += BASE[k]
+	var share := minf(float(n) / total, 1.0)
+	for k in BASE:
+		var p: GPUParticles3D = get(k)
+		if p:
+			p.amount = maxi(int(BASE[k] * share), 64)
 
 
 func setup(w: World) -> void:
@@ -251,6 +271,8 @@ func _soft_dot() -> GradientTexture2D:
 
 
 func _emit(p: GPUParticles3D, at: Vector3, vel: Vector3, color: Color) -> void:
+	if throttle < 1.0 and rng.randf() > throttle:
+		return
 	var b := Basis(Vector3(rng.randf(), rng.randf(), rng.randf()).normalized(), rng.randf() * TAU)
 	p.emit_particle(Transform3D(b, at), vel, color, Color(), GPUParticles3D.EMIT_FLAG_POSITION | GPUParticles3D.EMIT_FLAG_ROTATION_SCALE | GPUParticles3D.EMIT_FLAG_VELOCITY | GPUParticles3D.EMIT_FLAG_COLOR)
 
@@ -632,6 +654,8 @@ func _cloud(at: Vector3, count := 1, push := Vector3.ZERO, flat := 1.0) -> void:
 
 func _process(dt: float) -> void:
 	clock += dt
+	_frame_ms = lerpf(_frame_ms, dt * 1000.0 / maxf(Engine.time_scale, 0.01), 0.1)
+	throttle = 1.0 if _frame_ms < 20.0 else (0.6 if _frame_ms < 33.0 else 0.3)
 	_spray(dt)
 	if not recent_landings.is_empty() or not surges.is_empty():
 		_check_surge(dt)

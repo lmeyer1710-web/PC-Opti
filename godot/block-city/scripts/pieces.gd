@@ -233,7 +233,9 @@ func free_piece(i: int, vel := Vector3.ZERO, spin := Vector3.ZERO) -> void:
 	# Small pieces moving fast could pass through a floor between steps; continuous collision stops that.
 	var small := minf(p.size.x, minf(p.size.y, p.size.z)) < 0.25
 	PhysicsServer3D.body_set_enable_continuous_collision_detection(b, small)
-	PhysicsServer3D.body_set_param(b, PhysicsServer3D.BODY_PARAM_LINEAR_DAMP, 0.02)
+	# A little air drag (the spec asks 0.05 to 0.1): enough to take the endless drift off a slow piece, not enough to
+	# slow a fall you would notice.
+	PhysicsServer3D.body_set_param(b, PhysicsServer3D.BODY_PARAM_LINEAR_DAMP, 0.06)
 	PhysicsServer3D.body_set_param(b, PhysicsServer3D.BODY_PARAM_ANGULAR_DAMP, 0.15)
 	_report(i, true)
 	PhysicsServer3D.body_set_state(b, PhysicsServer3D.BODY_STATE_LINEAR_VELOCITY, vel)
