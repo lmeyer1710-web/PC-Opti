@@ -734,6 +734,7 @@ func _physics_process(_dt: float) -> void:
 	var knocked := 0
 	var smashed := 0
 	var sparked := 0
+	var thuds := 0
 	# Half the moving pieces are looked at on even steps, the other half on odd ones: 30 looks a second still catches
 	# every hard hit, at half the cost.
 	var parity := Engine.get_physics_frames() & 1
@@ -765,6 +766,10 @@ func _physics_process(_dt: float) -> void:
 		if pieces[i].mat == "steel" and speed > 5.0 and st.get_contact_count() > 0 and sparked < 6:
 			steel_hit.emit(st.get_contact_local_position(0), v)
 			sparked += 1
+		# Heavy pieces striking the ground: what adds up to a collapse's dust surge.
+		if speed > 4.0 and thuds < 12 and st.transform.origin.y < 3.0 and st.get_contact_count() > 0:
+			thudded.emit(st.transform.origin, pieces[i].mass * speed)
+			thuds += 1
 		# Brittle pieces that land very hard break into chunks.
 		if speed > SMASH_SPEED and st.get_contact_count() > 0 and pieces[i].mat in ["brick", "concrete", "stone"] and smashed < MAX_SMASH_PER_STEP:
 			destroy(i, v * 0.4)
@@ -1355,6 +1360,8 @@ signal ignited(index: int)
 signal shedding(pos: Vector3, mat: String, vel: Vector3)
 ## A falling section hit the ground or the floor below hard (where, how heavy in tonnes, how fast in m/s).
 signal landed(pos: Vector3, mass: float, speed: float)
+## A loose piece hitting the ground hard (momentum, mass times speed).
+signal thudded(pos: Vector3, momentum: float)
 
 ## Breaks a cluster into its pieces, each moving as the cluster was.
 func _shatter(k: int) -> void:

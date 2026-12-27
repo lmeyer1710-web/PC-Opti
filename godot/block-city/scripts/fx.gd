@@ -11,7 +11,11 @@ var chips: GPUParticles3D
 var shards: GPUParticles3D
 var fire: GPUParticles3D
 var flashes: Array = []        # [OmniLight3D, age]
-var clouds: Array = []         # [FogVolume, FogMaterial, age, grow]
+var clouds: Array = []         # [FogVolume, FogMaterial, age, grow, start, push, flat]
+var recent_landings: Array = []  # [where, strength, age]: what has hit the ground in the last moment
+var surges: Array = []           # [where, age]: where a collapse surge has rolled out lately
+var clock := 0.0
+var quiet_until := -1.0          # what the charges themselves throw down doesn't count toward a surge
 var volumes := false
 var rng := RandomNumberGenerator.new()
 var noise_pool: Array[NoiseTexture3D] = []
@@ -39,7 +43,7 @@ const GROUP_RADIUS := 9.0
 ## biggest few groups get them.
 const SHADOWED_FLASHES := 3
 const MAX_FLASHES := 16
-const MAX_CLOUDS := 20
+const MAX_CLOUDS := 28
 const CLOUD_LIFE := 45.0
 
 const DUST_COLORS := {
@@ -302,6 +306,57 @@ func landing(pos: Vector3, mass: float, speed: float) -> void:
 	if volumes and strength > 2.0:
 		var a := rng.randf() * TAU
 		_cloud(ground, int(strength), Vector3(cos(a), 0.0, sin(a)) * 1.5 * sqrt(strength))
+	if clock > quiet_until:
+		recent_landings.append([ground, strength, 0.0])
+
+
+## A piece hitting the ground: no dust of its own here (the debris code throws that), but it counts toward a surge.
+func thud(pos: Vector3, momentum: float) -> void:
+	if clock > quiet_until:
+		recent_landings.append([Vector3(pos.x, 0.3, pos.z), clampf(momentum / 40.0, 0.0, 3.0), 0.0])
+
+
+## When a lot comes down in one place at once (a building's floors landing on each other), the air it pushes out
+## rolls the dust out along the ground in every direction: a low, fast surge that spreads down the street and slows
+## as it goes, before the breeze takes it. One per collapse, not one per piece that lands.
+const SURGE_AT := 22.0          # this much landing within SURGE_REACH, inside SURGE_TIME, sets one off
+const SURGE_REACH := 12.0
+const SURGE_TIME := 1.5
+const SURGE_CLOUDS := 7
+
+func _check_surge(dt: float) -> void:
+	for l in recent_landings:
+		l[2] += dt
+	recent_landings = recent_landings.filter(func(l): return l[2] < SURGE_TIME)
+	for s in surges:
+		s[1] += dt
+	surges = surges.filter(func(s): return s[1] < 8.0)
+	if recent_landings.size() < 4 or not volumes:
+		return
+	var newest: Array = recent_landings[-1]
+	var at := Vector2((newest[0] as Vector3).x, (newest[0] as Vector3).z)
+	for s in surges:
+		if Vector2(s[0].x, s[0].z).distance_to(at) < SURGE_REACH * 1.5:
+			return
+	var total := 0.0
+	var centre := Vector3.ZERO
+	for l in recent_landings:
+		if Vector2(l[0].x, l[0].z).distance_to(at) < SURGE_REACH:
+			total += l[1]
+			centre += (l[0] as Vector3) * l[1]
+	if total < SURGE_AT:
+		return
+	centre /= total
+	centre.y = 0.3
+	surges.append([centre, 0.0])
+	var power := sqrt(total / SURGE_AT)
+	var turn := rng.randf() * TAU
+	for k in SURGE_CLOUDS:
+		var a := turn + TAU * k / SURGE_CLOUDS + rng.randf_range(-0.2, 0.2)
+		var out := Vector3(cos(a), 0.0, sin(a))
+		_cloud(centre + out * 3.0, 6, out * rng.randf_range(4.5, 6.5) * power, 0.45)
+	world.dust_haze = minf(world.dust_haze + 0.05 * power, 1.0)
+	busy = maxf(busy, 4.0)
 
 
 func ignite(i: int) -> void:
@@ -406,6 +461,8 @@ func reset_hydrants() -> void:
 	for c in clouds:
 		c[0].queue_free()
 	clouds.clear()
+	recent_landings.clear()
+	surges.clear()
 	if world:
 		world.dust_haze = 0.0
 	for h in hydrants:
@@ -491,6 +548,7 @@ func crack(pos: Vector3, mat: String) -> void:
 ## Charges going off together: each one throws its own fireball and ring of dust, and every group of charges close
 ## together gets one flash that lights the street and one billowing cloud.
 func charges(list: Array) -> void:
+	quiet_until = clock + 1.2
 	var groups: Array = []   # [centre, count]
 	for at in list:
 		_fireball(at)
@@ -548,7 +606,7 @@ func _fireball(at: Vector3) -> void:
 ## Dust drifts on a light breeze along the street.
 const WIND := Vector3(0.45, 0.0, 0.2)
 
-func _cloud(at: Vector3, count := 1, push := Vector3.ZERO) -> void:
+func _cloud(at: Vector3, count := 1, push := Vector3.ZERO, flat := 1.0) -> void:
 	while clouds.size() >= MAX_CLOUDS:
 		var old: Array = clouds.pop_front()
 		old[0].queue_free()
@@ -566,11 +624,17 @@ func _cloud(at: Vector3, count := 1, push := Vector3.ZERO) -> void:
 	add_child(fv)
 	# A bigger group throws up a bigger cloud.
 	var grow := rng.randf_range(10.0, 14.0) * (1.0 + 0.35 * log(float(count)))
-	clouds.append([fv, fm, 0.0, grow, at, push])
+	if flat < 1.0:
+		fm.height_falloff = 0.3      # thick at the ground, thin above: it hugs the street
+		fm.albedo = Color(0.86, 0.82, 0.75)
+	clouds.append([fv, fm, 0.0, grow, at, push, flat])
 
 
 func _process(dt: float) -> void:
+	clock += dt
 	_spray(dt)
+	if not recent_landings.is_empty() or not surges.is_empty():
+		_check_surge(dt)
 	for d in dust_decals:
 		d[1] += dt
 		(d[0] as Decal).albedo_mix = clampf(d[1] / 6.0, 0.0, 1.0) * 0.7 * d[2]
@@ -601,10 +665,11 @@ func _process(dt: float) -> void:
 		var t: float = c[2]
 		var s := lerpf(2.0, c[3], 1.0 - exp(-t * 0.7))
 		var fv: FogVolume = c[0]
-		fv.size = Vector3(s * 1.4, s * 0.75, s * 1.4)
+		var flat: float = c[6]
+		fv.size = Vector3(s * 1.4, s * 0.75 * flat, s * 1.4)
 		# Pushed out at first by whatever threw it up, then carried on the breeze.
 		var push: Vector3 = c[5]
 		var drift := push * (1.0 - exp(-t * 0.6)) / 0.6 + WIND * t
-		fv.position = c[4] + drift + Vector3(0, s * 0.3 + t * 0.15, 0)
+		fv.position = c[4] + drift + Vector3(0, (s * 0.3 + t * 0.15) * flat, 0)
 		var fm: FogMaterial = c[1]
 		fm.density = 0.6 * clampf(t * 4.0, 0.0, 1.0) * exp(-maxf(t - 5.0, 0.0) * 0.16)
