@@ -699,10 +699,10 @@ func crack(pos: Vector3, mat: String) -> void:
 ## - a puff of dust and a few falling grains where each piece tears free (at most POCKET_GRAINS a frame, so a whole
 ##   storey letting go doesn't flood the budget);
 ## - a thin trail of dust off chunks still tumbling, a handful sampled each frame.
-const MAX_POCKETS := 14
-const POCKET_LIFE := 5.0
-const POCKET_MERGE := 2.8
-const POCKET_GRAINS := 24
+const MAX_POCKETS := 24
+const POCKET_LIFE := 7.0
+const POCKET_MERGE := 3.0
+const POCKET_GRAINS := 48
 var pockets: Array = []            # [FogVolume, FogMaterial, age, strength, where]
 var _grains_left := POCKET_GRAINS
 var frags: Fragments               # set by main.gd, for dust off tumbling chunks
@@ -714,18 +714,18 @@ func break_face(pos: Vector3, size: Vector3, mat: String) -> void:
 	var base: Color = DUST_COLORS.get(mat, Color(0.7, 0.68, 0.64))
 	if _grains_left > 0:
 		_grains_left -= 1
-		for k in 2:
+		for k in 3:
 			var a := rng.randf() * TAU
-			_emit(dust, pos + _jitter(size) * 0.8, Vector3(cos(a) * 0.5, rng.randf_range(0.0, 0.4), sin(a) * 0.5), base)
+			_emit(dust, pos + _jitter(size) * 0.8, Vector3(cos(a) * 0.6, rng.randf_range(-0.2, 0.4), sin(a) * 0.6), base.lightened(0.1))
 		for k in 2:
 			_emit(chips, pos + _jitter(size), Vector3(rng.randf_range(-0.4, 0.4), -0.6, rng.randf_range(-0.4, 0.4)), base * 0.85)
-	_pocket(pos, clampf(size.x * size.y * size.z * 0.6, 0.1, 0.6), base)
+	_pocket(pos, clampf(0.3 + size.x * size.y * size.z * 0.5, 0.3, 0.8), base)
 
 
 func _pocket(at: Vector3, strength: float, base: Color) -> void:
 	for p in pockets:
 		if (p[4] as Vector3).distance_to(at) < POCKET_MERGE:
-			p[3] = minf(p[3] + strength * 0.35, 1.0)
+			p[3] = minf(p[3] + strength * 0.25, 1.6)
 			p[2] = minf(p[2], 1.2)          # fed again: lingers longer
 			return
 	if pockets.size() >= MAX_POCKETS:
@@ -733,11 +733,13 @@ func _pocket(at: Vector3, strength: float, base: Color) -> void:
 		old[0].queue_free()
 	var fv := FogVolume.new()
 	fv.shape = RenderingServer.FOG_VOLUME_SHAPE_ELLIPSOID
-	fv.size = Vector3(3.2, 2.4, 3.2)
+	fv.size = Vector3(4.5, 3.4, 4.5)
 	fv.position = at
 	var fm := FogMaterial.new()
 	fm.density = 0.0
-	fm.albedo = base.lightened(0.25)
+	fm.albedo = base.lightened(0.35)
+	# Fine dust scatters light into itself, so it reads pale even where the building shades it, not as dark smoke.
+	fm.emission = Color(base.lightened(0.3)) * 0.5
 	fm.edge_fade = 0.8
 	fm.density_texture = noise_pool[rng.randi() % noise_pool.size()]
 	fv.material = fm
@@ -754,11 +756,13 @@ func _step_pockets(dt: float) -> void:
 			pockets.erase(p)
 			continue
 		# Up fast, then thinning out as it spreads and drifts off on the breeze.
-		(p[1] as FogMaterial).density = 0.45 * p[3] * clampf(t * 3.0, 0.0, 1.0) * (1.0 - smoothstep(1.5, POCKET_LIFE, t))
+		# Thick enough to swallow the broken edges: the breaking storeys sit in it, soft-edged, and it sinks and
+		# spreads into the street cloud below.
+		(p[1] as FogMaterial).density = (0.9 + 0.7 * p[3]) * clampf(t * 4.0, 0.0, 1.0) * (1.0 - smoothstep(2.5, POCKET_LIFE, t))
 		var fv: FogVolume = p[0]
-		var grow := 1.0 + t * 0.25
-		fv.size = Vector3(3.2, 2.4, 3.2) * grow
-		fv.position = (p[4] as Vector3) + WIND * t * 0.6 + Vector3(0, t * 0.12, 0)
+		var grow: float = (1.0 + t * 0.3) * (0.8 + 0.4 * float(p[3]))
+		fv.size = Vector3(4.5, 3.4, 4.5) * grow
+		fv.position = (p[4] as Vector3) + WIND * t * 0.6 + Vector3(0, -t * 0.15, 0)
 
 
 func _chunk_dust() -> void:

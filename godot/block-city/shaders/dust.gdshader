@@ -47,5 +47,7 @@ void fragment() {
 	// A rounded normal so the side towards the sun is lit and the far side falls into shadow.
 	NORMAL = normalize(vec3(p.x * 1.4, -p.y * 1.4, 0.7));
 	BACKLIGHT = tint * 0.25;
+	// Light bounced about inside the dust and off the street: a cloud in shade still reads pale, not as dark smoke.
+	EMISSION = tint * 0.14 * (0.6 + 0.4 * n);
 	ALPHA = clamp(shape * alpha * soft, 0.0, 1.0);
 }

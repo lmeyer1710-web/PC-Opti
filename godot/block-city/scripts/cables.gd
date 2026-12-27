@@ -289,7 +289,7 @@ func _make_effects() -> void:
 		l.light_energy = 0.0
 		l.omni_range = 16.0
 		l.omni_attenuation = 1.4
-		l.light_volumetric_fog_energy = 3.0
+		l.light_volumetric_fog_energy = 0.5     # a glint in the dust, not a blue glow through all of it
 		l.visible = false
 		add_child(l)
 		lights.append([l, 1.0, 0.0])
