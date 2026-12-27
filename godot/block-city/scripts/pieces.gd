@@ -109,6 +109,7 @@ func build(w: World, list: Array[Structure]) -> void:
 	solver = StructureSolver.new(pieces, ranges)
 	solver.delayed = true
 	_prepare_sag()
+	_prepare_drop()
 	# The floors' sag as built (a floor carrying a lot already bends a little), drawn from the start.
 	for k in structures.size():
 		dirty[k] = true
@@ -504,6 +505,7 @@ func _poll_support() -> void:
 			still.append(i)
 	_fall(still)
 	_take_strain(_task_which)
+	_check_drop(_task_which)
 
 
 func check_support() -> void:
@@ -518,6 +520,7 @@ func check_support() -> void:
 	_fall(solver.failures(which, _still_mask()))
 	_last_check_ms = solver.last_ms
 	_take_strain(which)
+	_check_drop(which)
 
 
 ## For tests and tools: lets every overloaded piece give now instead of after its delay, until nothing more fails.
@@ -557,6 +560,15 @@ const COLLAPSE_DELAY_MAX := 0.25
 const COLLAPSE_WINDOW := 2.5       # s after the last piece of a structure fell that it counts as coming down
 var _clock := 0.0
 var last_fall := {}                # structure -> _clock when a piece of it last fell
+## A building that has lost most of what stands on its ground drops its upper storeys as one mass, as real buildings
+## do once their base goes: the storeys above can't stand on the few supports left, and they come down together within
+## a second, breaking up where they land, not storey by storey over many seconds. Lose fewer supports (charges on one
+## side, a few columns) and it doesn't apply: the structural check and the physics decide, and the building leans,
+## sags or drops a part.
+const DROP_WHEN_LEFT := 0.5        # fraction of a building's ground supports still standing at which the top drops
+const DROP_ABOVE := 2.0            # m: what lies above this height drops; what is below is left to the check
+var ground_supports := {}          # structure -> PackedInt32Array of its bearing pieces standing on the ground
+var dropped := {}                  # structure -> true once its top has dropped
 var impact_load := {}              # piece -> extra tonnes landing on it now (fades over about half a second)
 const IMPACT_LOAD := 0.3
 var sag_target := {}               # piece -> how far down it should be drawn (m)
@@ -566,6 +578,51 @@ var below: Array = []              # piece -> PackedInt32Array of the pieces it 
 var by_height: Array = []          # structure -> its pieces sorted by the height of their underside
 var _task_which: Array = []
 signal straining(pos: Vector3, mat: String)
+
+
+func _prepare_drop() -> void:
+	ground_supports.clear()
+	dropped.clear()
+	for i in pieces.size():
+		var p := pieces[i]
+		if p.bearing and not p.bolted and p.pos.y - p.size.y / 2 < 0.05:
+			var k := owner_of[i]
+			if not ground_supports.has(k):
+				ground_supports[k] = PackedInt32Array()
+			ground_supports[k].append(i)
+
+
+## Drops the top of each building in which that has lost most of its ground supports (see DROP_WHEN_LEFT).
+func _check_drop(which: Array) -> void:
+	for k in which:
+		if dropped.has(k) or not ground_supports.has(k):
+			continue
+		var list: PackedInt32Array = ground_supports[k]
+		if list.size() < 4:
+			continue
+		var left := 0
+		for i in list:
+			if _still(i):
+				left += 1
+		if float(left) / list.size() >= DROP_WHEN_LEFT:
+			continue
+		dropped[k] = true
+		var top := PackedInt32Array()
+		for i in range(ranges[k][0], ranges[k][0] + ranges[k][1]):
+			if _still(i) and not pieces[i].bolted and pieces[i].pos.y > DROP_ABOVE:
+				top.append(i)
+		if top.size() < CLUSTER_MIN:
+			continue
+		last_fall[k] = _clock
+		# One body: stacked separate sections touch along whole floors and push each other apart. It falls free (no
+		# hinge to what is left standing) and breaks into its pieces where it lands.
+		var solid := PackedInt32Array()
+		for i in top:
+			if pieces[i].mat == "glass":
+				destroy(i, Vector3(0, -1, 0))
+			else:
+				solid.append(i)
+		_make_cluster(solid, false)
 
 
 func _prepare_sag() -> void:
@@ -1310,7 +1367,7 @@ func _step_links() -> void:
 	links = keep
 
 
-func _make_cluster(members: PackedInt32Array) -> int:
+func _make_cluster(members: PackedInt32Array, hinge := true) -> int:
 	var total := 0.0
 	var com := Vector3.ZERO
 	for i in members:
@@ -1347,7 +1404,7 @@ func _make_cluster(members: PackedInt32Array) -> int:
 				contacts.append((pieces[i].pos + pieces[j].pos) * 0.5)
 				holder = j
 	var joint := RID()
-	if not contacts.is_empty() and holder >= 0:
+	if hinge and not contacts.is_empty() and holder >= 0:
 		var pivot := Vector3.ZERO
 		for c in contacts:
 			pivot += c
