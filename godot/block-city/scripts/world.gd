@@ -100,6 +100,9 @@ func make_light_and_air() -> void:
 	sun.shadow_normal_bias = 1.2
 	sun.shadow_blur = 1.0
 	sun.light_angular_distance = 0.5    # soft shadow edges that widen with distance, as from the real sun
+	# Screen-space contact shadows (Godot 4.8): the thin shadow where a brick or slab meets the ground, which the
+	# shadow map is too coarse to draw, so rubble sits on the street instead of hovering over it.
+	sun.shadow_contact_shadows_allow = true
 	sun.light_volumetric_fog_energy = 1.4
 	add_child(sun)
 	sun.look_at_from_position(dir, Vector3.ZERO, Vector3.UP)

@@ -211,7 +211,8 @@ func smash(pos: Vector3, size: Vector3, mat: String, vel: Vector3, debris := 1.0
 		PhysicsServer3D.body_set_space(b, space)
 		var basis := Basis(Vector3(rng.randf(), rng.randf(), rng.randf()).normalized(), rng.randf() * TAU)
 		PhysicsServer3D.body_set_state(b, PhysicsServer3D.BODY_STATE_TRANSFORM, Transform3D(basis, at))
-		PhysicsServer3D.body_set_state(b, PhysicsServer3D.BODY_STATE_LINEAR_VELOCITY, vel * rng.randf_range(0.4, 1.0) + Vector3(rng.randf_range(-2, 2), rng.randf_range(0, 3), rng.randf_range(-2, 2)))
+		var v0 := vel * rng.randf_range(0.4, 1.0) + Vector3(rng.randf_range(-2, 2), rng.randf_range(0, 3), rng.randf_range(-2, 2))
+		PhysicsServer3D.body_set_state(b, PhysicsServer3D.BODY_STATE_LINEAR_VELOCITY, v0)
 		PhysicsServer3D.body_set_state(b, PhysicsServer3D.BODY_STATE_ANGULAR_VELOCITY, Vector3(rng.randf_range(-6, 6), rng.randf_range(-6, 6), rng.randf_range(-6, 6)))
 		var mm: MultiMesh = mms[key]
 		var shade := rng.randf_range(0.8, 1.0)
@@ -222,6 +223,13 @@ func smash(pos: Vector3, size: Vector3, mat: String, vel: Vector3, debris := 1.0
 		live.append(f)
 		awake_list.append(f)
 		stats.spawned += 1
+		if v0.length() > FLING_SPEED:
+			flung.emit(f, mat)
+
+
+## A chunk thrown fast (by a charge, mostly): the effects may draw a streak of dust behind it.
+signal flung(f: Dictionary, mat: String)
+const FLING_SPEED := 9.0
 
 
 func _retire_oldest() -> void:

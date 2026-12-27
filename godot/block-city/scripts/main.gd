@@ -60,6 +60,7 @@ func _ready() -> void:
 	fragments = Fragments.new()
 	add_child(fragments)
 	fragments.setup(world)
+	fragments.flung.connect(fx.streak)
 	rig = Charges.new()
 	add_child(rig)
 	build()

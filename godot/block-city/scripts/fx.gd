@@ -73,6 +73,66 @@ func set_budget(n: int) -> void:
 			p.amount = maxi(int(BASE[k] * share), 64)
 
 
+## Streaks of dust behind chunks thrown fast by a blast (Godot 4.8's Trail3D), a few at a time: the fastest pieces
+## draw a thin ribbon that thins and fades behind them, which reads as the dust and grit they shed in flight.
+const TRAILS := 16
+var trails: Array = []          # [Trail3D, followed chunk (Dictionary) or null, seconds left]
+
+func _make_trails() -> void:
+	var grad := Gradient.new()
+	grad.set_color(0, Color(0.8, 0.75, 0.68, 0.0))
+	grad.add_point(0.25, Color(0.8, 0.75, 0.68, 0.45))
+	grad.set_color(grad.get_point_count() - 1, Color(0.85, 0.8, 0.72, 0.9))
+	var wc := Curve.new()
+	wc.add_point(Vector2(0, 0.0))
+	wc.add_point(Vector2(1, 1.0))
+	for k in TRAILS:
+		var t := Trail3D.new()
+		t.emitting = false
+		t.limit_mode = Trail3D.LIMIT_MODE_LIFETIME
+		t.lifetime = 0.6
+		t.width = 0.35
+		t.width_curve = wc
+		t.color_gradient = grad
+		t.mesh_alignment = LineBase3D.MESH_ALIGNMENT_BILLBOARD
+		t.min_section_length = 0.15
+		add_child(t)
+		trails.append([t, null, 0.0])
+
+
+func streak(f: Dictionary, mat: String) -> void:
+	if mat == "glass" or mat == "steel":
+		return
+	for e in trails:
+		if e[1] == null and e[2] <= 0.0:
+			var tr: Trail3D = e[0]
+			var x: Transform3D = PhysicsServer3D.body_get_state(f.body, PhysicsServer3D.BODY_STATE_TRANSFORM)
+			tr.global_position = x.origin
+			tr.color = DUST_COLORS.get(mat, Color(0.75, 0.72, 0.66))
+			tr.emitting = true
+			e[1] = f
+			e[2] = 1.6
+			return
+
+
+func _step_trails(dt: float) -> void:
+	for e in trails:
+		if e[2] <= 0.0:
+			continue
+		e[2] -= dt
+		var f = e[1]
+		var tr: Trail3D = e[0]
+		if f != null and (f.body as RID).is_valid() and e[2] > 0.6:
+			var x: Transform3D = PhysicsServer3D.body_get_state(f.body, PhysicsServer3D.BODY_STATE_TRANSFORM)
+			var v: Vector3 = PhysicsServer3D.body_get_state(f.body, PhysicsServer3D.BODY_STATE_LINEAR_VELOCITY)
+			tr.global_position = x.origin
+			if v.length() < 3.0:
+				e[2] = minf(e[2], 0.6)
+		elif tr.emitting:
+			tr.emitting = false     # let what is drawn fade out before the trail is used again
+			e[1] = null
+
+
 func setup(w: World) -> void:
 	world = w
 	rng.seed = 7
@@ -94,6 +154,7 @@ func setup(w: World) -> void:
 		n3.noise = noise
 		noise_pool.append(n3)
 	_make_hydrants()
+	_make_trails()
 	var col := GPUParticlesCollisionBox3D.new()
 	col.size = Vector3(600, 10, 600)
 	col.position = Vector3(0, -5, 0)
@@ -664,6 +725,7 @@ func _process(dt: float) -> void:
 	_spray(dt)
 	if not recent_landings.is_empty() or not surges.is_empty():
 		_check_surge(dt)
+	_step_trails(dt)
 	for t in trickles:
 		t[2] -= dt
 		if rng.randf() < 0.5 * t[2]:

@@ -382,6 +382,8 @@ const SHELTER_RAYS := 900
 const SHELTER_RAYS_EACH := 48      # the nearest pieces to a charge are the ones that matter
 var _rays_step := -1
 var _rays_left := 0
+var _ray := PhysicsRayQueryParameters3D.new()
+var _ray_hit := PhysicsIntersectRayResult3D.new()
 
 func _sheltered(state: PhysicsDirectSpaceState3D, from: Vector3, i: int, to: Vector3) -> bool:
 	if state == null:
@@ -393,10 +395,12 @@ func _sheltered(state: PhysicsDirectSpaceState3D, from: Vector3, i: int, to: Vec
 	if _rays_left <= 0:
 		return false
 	_rays_left -= 1
-	var hit := state.intersect_ray(PhysicsRayQueryParameters3D.create(from, to))
-	if hit.is_empty() or hit.rid == bodies[i]:
+	# One query and one result, filled in again for every ray (Godot 4.8): no dictionary made per ray.
+	_ray.from = from
+	_ray.to = to
+	if not state.intersect_ray_into(_ray, _ray_hit) or _ray_hit.collider_rid == bodies[i]:
 		return false
-	var j: int = rid_to_piece.get(hit.rid, -1)
+	var j: int = rid_to_piece.get(_ray_hit.collider_rid, -1)
 	# Glass doesn't shelter what is behind it, and a piece moving through the blast hardly does.
 	return j >= 0 and alive[j] and pieces[j].mat != "glass" and not moving[j]
 
