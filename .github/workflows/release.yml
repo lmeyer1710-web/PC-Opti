@@ -41,14 +41,13 @@ jobs:
           tagName: ${{ github.ref_type == 'tag' && github.ref_name || 'v__VERSION__' }}
           releaseName: Lathe v__VERSION__ (preview)
           releaseBody: |
-            **Lathe v0.9.8 (preview)**
+            **Lathe v0.9.9 (preview)**
 
-            This preview adds more ways to understand and manage games, hardware, and PC health, along with a substantially expanded Block City.
+            This preview makes the checks that 0.9.8 announced actually run, and brings Block City's biggest round yet.
 
-            - **On screen:** a Ctrl+K command palette for screens, games, and actions; Home alerts you can snooze or dismiss; an updated Home layout; game pages with readiness and drive details; a first-scan guide; searchable in-app Help; a local app log and crash note; and a History tab in Restore & log.
-            - **More PC and game information:** processor firmware-limiting events, older graphics drivers, anti-cheat readiness, memory facts and speed, and estimated graphics-card power use with an optional electricity price. Startup signatures and reliability events add context to health information.
-            - **Block City:** a Godot 4 project using Jolt physics, with painted materials, collapsing buildings, a status HUD, and a count of standing structures. It is a test toy, not a benchmark.
-            - **Under the hood:** backup support for alerts and hand-added games; a USB connection-tree model (not yet shown in the UI); and broader rule, accessibility, screenshot, installer-upgrade, and documentation checks.
+            - **Fixed checks:** older graphics drivers, memory running below its rated speed, and Windows' Reliability Monitor history now really run in a scan. Parts of them were lost when 0.9.8 was put together. The first-scan page now lists the memory, start-up program and reliability readings too.
+            - **Block City (Godot 4.8 with Jolt):** buildings with footings and floor beams that the collapse follows, and richer outsides (floor bands, cornices, sills, window frames, shop fronts, rooftop plant); a building now comes all the way down once its supports go instead of leaving upper floors hanging; brick and concrete break differently and weigh what they should; textures that repeat far less, with weathering per building; lighter haze and pale dust where things break. It is a test toy, not a benchmark.
+            - **Under the hood:** the screen-text check no longer mistakes code for text, and the wording added since its baseline now lives in the text catalog; new checks catch overlapping or self-breaking pieces in Block City.
 
             Still a preview: most of this has not run on a wide range of real PCs. The installer isn't code-signed, so Windows SmartScreen will say "Windows protected your PC" (click **More info**, then **Run anyway**). Updates are not signature-checked yet either. Benchmarks still can't record frame rates, and most tweaks are advice only. Automatic update install stays off by default. Check the log and use Undo or a restore point if anything looks wrong.
           releaseDraft: false
