@@ -56,6 +56,7 @@ const DUST_COLORS := {
 	"granite": Color(0.66, 0.64, 0.63), "precast": Color(0.8, 0.79, 0.76), "aluminium": Color(0.6, 0.6, 0.62),
 	"plaster": Color(0.9, 0.89, 0.86),
 	"ceiling_tile": Color(0.88, 0.87, 0.84),
+	"fabric": Color(0.74, 0.72, 0.69),
 }
 
 

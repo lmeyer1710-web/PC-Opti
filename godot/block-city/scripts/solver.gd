@@ -16,7 +16,7 @@ const STACK_RELIEF := 0.8
 
 ## Every piece, copied into flat arrays when the block is built: reading objects from a worker thread is slow in
 ## GDScript, plain arrays are not.
-const MAT_NAMES := ["concrete", "steel", "wood", "brick", "stone", "glass", "fixture", "brick_buff", "brick_dark", "sandstone", "granite", "precast", "aluminium", "plaster", "ceiling_tile"]
+const MAT_NAMES := ["concrete", "steel", "wood", "brick", "stone", "glass", "fixture", "brick_buff", "brick_dark", "sandstone", "granite", "precast", "aluminium", "plaster", "ceiling_tile", "fabric"]
 const GLASS := 5
 var n := 0
 var pos := PackedVector3Array()
@@ -70,6 +70,7 @@ const STRENGTH := {
 	# little.
 	"plaster": {"crush": 120.0, "bend": 60.0},
 	"ceiling_tile": {"crush": 8.0, "bend": 1.5},
+	"fabric": {"crush": 30.0, "bend": 3.0},
 }
 
 

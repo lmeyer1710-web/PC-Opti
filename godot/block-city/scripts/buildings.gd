@@ -35,7 +35,7 @@ static func column(b: Structure.Builder, x: float, y: float, z: float, sx: float
 ## rod ("pendant", the rod `drop` metres long), about `spacing` apart. Each is a small piece of its own: it holds nothing
 ## up, hangs off the slab it is fixed to, falls with it, and glows while its circuit has power (wiring.gd: the wiring
 ## inside the building is not drawn, only followed). Only where there is a clear ceiling with room under it, so none
-## sits in a wall or across a beam.
+## sits in a wall or across a beam, and only under the structure: never under a bed or a shelf of the furniture.
 ## Where the storey has a suspended ceiling (interior_ceilings.gd) the panels go in it instead: flush light panels
 ## fixed under the ceiling tiles, a little closer together (offices are lit more evenly than a bare soffit), hanging
 ## from the ceiling panel and wired through it and its rods. These come first, so the cap never leaves a ceiling dark;
@@ -44,7 +44,7 @@ static func fixtures(b: Structure.Builder, style: String, spacing := 3.2, drop :
 	var mounts: Array[Structure.Piece] = []
 	var ceilings: Array[Structure.Piece] = []
 	for p in b.pieces:
-		if p.mat == "glass" or p.mat == "fixture" or p.trim or p.size.y > 0.6 or minf(p.size.x, p.size.z) < 0.8:
+		if p.mat == "glass" or p.mat == "fixture" or p.trim or p.part == "furniture" or p.size.y > 0.6 or minf(p.size.x, p.size.z) < 0.8:
 			continue
 		if p.pos.y - p.size.y / 2 < 2.4:
 			continue
