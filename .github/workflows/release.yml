@@ -41,13 +41,19 @@ jobs:
           tagName: ${{ github.ref_type == 'tag' && github.ref_name || 'v__VERSION__' }}
           releaseName: Lathe v__VERSION__ (preview)
           releaseBody: |
-            **Lathe v0.9.9 (preview)**
+            **Lathe v0.10.0 (preview)**
 
-            This preview makes the checks that 0.9.8 announced actually run, and brings Block City's biggest round yet.
+            This preview is all Block City: the game now comes in the same release as Lathe, and it gains seeded maps, real interiors and a proper set of menus. Lathe itself is unchanged from 0.9.9.
 
-            - **Fixed checks:** older graphics drivers, memory running below its rated speed, and Windows' Reliability Monitor history now really run in a scan. Parts of them were lost when 0.9.8 was put together. The first-scan page now lists the memory, start-up program and reliability readings too.
-            - **Block City (Godot 4.8 with Jolt):** buildings with footings and floor beams that the collapse follows, and richer outsides (floor bands, cornices, sills, window frames, shop fronts, rooftop plant); a building now comes all the way down once its supports go instead of leaving upper floors hanging; brick and concrete break differently and weigh what they should; textures that repeat far less, with weathering per building; lighter haze and pale dust where things break. It is a test toy, not a benchmark.
-            - **Under the hood:** the screen-text check no longer mistakes code for text, and the wording added since its baseline now lives in the text catalog; new checks catch overlapping or self-breaking pieces in Block City.
+            - **Block City download:** BlockCity.exe is attached to this release next to the installers, with its SHA-256 and build provenance. It is one file; run it from anywhere.
+            - **Maps from seeds:** each seed builds one to three buildings of its own (brick, stone or precast flats and shops, steel and glass or clad offices), some over a basement with retaining walls and piles that the collapse falls into. Six new materials, each with its own weight and way of breaking, and sharper textures.
+            - **Inside the buildings:** real room layouts on every floor (hotel rooms with their own bathrooms off a corridor, flats with a living room, kitchen, bedrooms and bathroom, offices around a core, shops with a stock room), with doors, stairs and lifts, suspended ceilings and ducts, and furniture for each kind of room. Lights stay on only while their wiring back to the street supply stands, and windows glow from the rooms behind them.
+            - **How things come down:** an upper building whose supports are gone falls as one block; rubble lands in a compact heap on the footprint; charges pop with a flash and grey dust; brick breaks along its mortar. Interiors cost almost nothing until something hits them.
+            - **Looks:** corners and sills catch the light, walls weather with water stains and street soot, windows reflect along the street and show the rooms behind, fair-weather clouds, and a skyline with depth.
+            - **Menus and planning:** a main menu, a map picker by seed, a cleaner HUD and charge panel, a pause menu, an inventory of everything you can place, and a demolition sequence view to group charges, set their order and delays on a time line, preview the order and fire.
+            - **Camera controls:** smoother right-mouse flying with captured mouse input, lower sensitivity and a safer pitch limit.
+
+            Block City is a test toy, not a benchmark, and its frame rate has only been measured on a cloud machine without a graphics card.
 
             Still a preview: most of this has not run on a wide range of real PCs. The installer isn't code-signed, so Windows SmartScreen will say "Windows protected your PC" (click **More info**, then **Run anyway**). Updates are not signature-checked yet either. Benchmarks still can't record frame rates, and most tweaks are advice only. Automatic update install stays off by default. Check the log and use Undo or a restore point if anything looks wrong.
           releaseDraft: false
@@ -112,3 +118,53 @@ jobs:
           ./scripts/make-update-manifest.ps1 -Tag $tag -Repo $env:GITHUB_REPOSITORY -Installer $files -Out latest.json
           Get-Content latest.json
           gh release upload $tag latest.json --clobber --repo $env:GITHUB_REPOSITORY
+
+  # Block City ships with Lathe: the same release carries the game's Windows build (one file, its data packed in),
+  # built and checked the same way as the Block City workflow, with its own SHA-256 and build provenance.
+  blockcity:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      GODOT_VERSION: "4.8"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Download Godot and its Windows export templates
+        run: |
+          mkdir -p ~/godot ~/.local/share/godot/export_templates/${GODOT_VERSION}.stable
+          cd ~/godot
+          curl -sSL -o g.zip https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}-stable/Godot_v${GODOT_VERSION}-stable_linux.x86_64.zip
+          unzip -q g.zip && rm g.zip && mv Godot_v*_linux.x86_64 godot
+          curl -sSL -o t.tpz https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}-stable/Godot_v${GODOT_VERSION}-stable_export_templates.tpz
+          unzip -q t.tpz && rm t.tpz
+          mv templates/windows_release_x86_64.exe templates/windows_debug_x86_64.exe templates/version.txt ~/.local/share/godot/export_templates/${GODOT_VERSION}.stable/
+          rm -rf templates
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      - name: Paint the textures
+        run: node --experimental-strip-types godot/block-city/tools/paint_textures.ts
+      - name: Import
+        run: ~/godot/godot --headless --path godot/block-city --import
+      - name: Check the block builds and stands
+        run: |
+          ~/godot/godot --headless --path godot/block-city --script res://tests/check_layout.gd
+          ~/godot/godot --headless --path godot/block-city --script res://tests/check_structure.gd
+      - name: Export for Windows
+        run: |
+          mkdir -p godot/block-city/build
+          ~/godot/godot --headless --path godot/block-city --export-release "Windows Desktop" build/BlockCity.exe
+          ls -la godot/block-city/build
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
+        with:
+          subject-path: godot/block-city/build/BlockCity.exe
+      - name: Attach Block City to the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          tag="${{ github.ref_type == 'tag' && github.ref_name || '' }}"
+          if [ -z "$tag" ]; then tag=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 1 --json tagName --jq '.[0].tagName'); fi
+          cd godot/block-city/build
+          sha256sum BlockCity.exe > BlockCity.exe.sha256
+          cat BlockCity.exe.sha256
+          gh release upload "$tag" BlockCity.exe BlockCity.exe.sha256 --clobber --repo "$GITHUB_REPOSITORY"

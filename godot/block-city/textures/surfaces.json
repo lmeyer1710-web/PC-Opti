@@ -1,5 +1,11 @@
 {
-  "brick": 1,
+  "brick": 2,
+  "brick_buff": 2,
+  "brick_dark": 2,
+  "sandstone": 2,
+  "granite": 2.4,
+  "precast": 3,
+  "aluminium": 2.4,
   "concrete": 2.4,
   "stone": 1.6,
   "wood": 1.2,
@@ -10,5 +16,9 @@
   "grass": 3,
   "leaves": 1.5,
   "bark": 1,
-  "facade": 24
+  "facade": 24,
+  "grit": 0.25,
+  "plaster": 2.4,
+  "ceiling_tile": 2.4,
+  "fabric": 0.6
 }

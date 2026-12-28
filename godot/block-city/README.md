@@ -17,14 +17,35 @@ of pieces that Jolt physics can knock down. It replaces the web version in `src/
 
 Open the folder in Godot 4.8 and press F5, or `godot --path godot/block-city`.
 
-Right mouse + WASD flies (Q/E down and up, Shift faster), a left click puts a charge where you click (Ctrl+click takes
-one away), B fires, T switches slow motion (a quarter speed) on and off, R builds the block again, G switches the extra graphics on and off.
+The game opens on the main menu, over a slowly turning view of the block: play the classic block, a new random map,
+or choose a map by its seed. The map picker shows what a seed makes (each building's name, storeys, frame and basement
+levels) before you build it, rolls random seeds, and lists the maps you've built this session.
+
+Hold right mouse to capture the pointer and fly with WASD (Q/E down and up, Shift faster); releasing it returns the
+pointer. A left click puts a charge where you click (Ctrl+click takes one away), B fires, T switches slow motion (a
+quarter speed) on and off, R builds the block again, N makes a new random map, M goes back to the classic block, G
+switches the extra graphics on and off, F2 cycles the quality preset and F1 hides the key hints. Esc pauses the game
+(charges, physics and dust all stop) and opens the pause menu: resume, rebuild this map, change map, go to the main
+menu or quit. The HUD shows the map in use top left, the charges in each group top right, and a short note at the
+bottom when something happens. Keys typed into a text field stay in the field.
 
 Tab opens the charge panel: pick the kind of charge a click places and the group it goes in (six groups, each its own
 colour). Each group has a delay (how long after Fire it goes off) and a spacing (how far apart its charges go off, in
 the order you placed them), so a building can come down in stages. The kinds are game pieces: Standard; Cutter, small
 and best against steel and concrete; Breaker, best against brick and stone walls; and Shove, which reaches wider and
 throws more than it breaks.
+
+I opens the inventory (or its button at the top right of the screen, or in the charge panel): everything you can place, with a symbol,
+what it does and its numbers next to a standard charge (how far it reaches, how hard it throws, the materials it does
+best and worst on). Pick one and clicks place it; the top right of the screen shows what a click places and in which group.
+
+L opens the demolition sequence (or its button at the top right of the screen, in the charge panel or in the pause
+menu): every placed charge on a time axis, one lane per group. Drag a group's bar to change its delay and its right end
+to change the spacing, or type them in. Drag a charge along its lane to change its place in the group, or onto another
+lane to move it there. Picked charges (Shift+click picks several) glow in the world and can be put in a group, moved
+sooner or later, or taken away (Delete). The group buttons move a whole group sooner or later in the firing order.
+Preview runs a marker along the axis and lights each charge in turn, in the order they will go off, without setting
+anything off; Fire sets the plan going. The charge panel and the sequence edit the same plan.
 
 ## Timing the whole block
 
@@ -41,4 +62,12 @@ Vulkan driver (lavapipe) under a virtual display, at a few seconds a frame.
 
 ## Textures
 
-`node --experimental-strip-types godot/block-city/tools/paint_textures.ts` paints them again into `textures/`.
+The textures are painted from code and are not kept in the repository (at 2048 pixels they come to about 180 MB).
+After cloning, and whenever `tools/paint_textures.ts` changes, run from the repo root (Node 22 or later):
+
+`node --experimental-strip-types godot/block-city/tools/paint_textures.ts`
+
+It writes every surface into `textures/` in about a minute and a half; CI does the same before it imports the
+project. The `.import` files beside them stay in the repository: they set every texture to a compressed
+graphics-card format (BC7 for colour and the packed metal, roughness, occlusion and height map, BC5 for normal maps),
+with mipmaps.

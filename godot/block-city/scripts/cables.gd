@@ -1,8 +1,8 @@
 class_name Cables
 extends Node3D
 ## Electrical infrastructure, ported from src/stress/cables.ts of the web version: power lines strung between the
-## wooden poles round the square and down to the buildings, and conduit runs along each floor inside the big buildings,
-## from column to column. A cable is tied to two pieces and follows them. It sags between them while they stay put; when
+## wooden poles round the square and down to the buildings (the wiring inside the buildings is not drawn: wiring.gd
+## follows it through the structure). A cable is tied to two pieces and follows them. It sags between them while they stay put; when
 ## they move apart further than the cable can stretch, or one of them is blown away, it rips with a blue-white arc, and
 ## the loose end swings down and lies on the ground, still crackling for a while. A pole's transformer that comes down
 ## goes up in a bigger flash.
@@ -87,15 +87,19 @@ var rng := RandomNumberGenerator.new()
 ## How many cables have ripped since the block was built.
 var ripped := 0
 ## Buildings still on the grid: fed by an intact service drop from a pole whose transformer still stands. Broken
-## wiring in a live building keeps arcing in the rubble; when its drop rips or the transformer goes, the building goes
-## dark (its lit windows flicker out) and the sparks stop.
+## wiring in a live building keeps arcing in the rubble (wiring.gd); when its drop rips or the transformer goes, the
+## building goes dark (its lights and lit windows flicker out) and the sparks stop.
 var live := {}              # structure index -> true while it has power
 var _live_check := 0.0
 signal power_lost(building: int)
 
 
-## Strings the cables for a newly built block.
-func build(world: PieceWorld) -> void:
+## Strings the cables for a newly built block. plan, for a seeded map (generator.gd), gives its spans, service drops
+## and which pole carries the transformer; empty, the classic block's.
+var transformer_pole := Buildings.TRANSFORMER_POLE
+var transformer_at := Buildings.POLES[Buildings.TRANSFORMER_POLE]
+
+func build(world: PieceWorld, plan := {}) -> void:
 	pw = world
 	rng.seed = 11
 	cables.clear()
@@ -120,53 +124,22 @@ func build(world: PieceWorld) -> void:
 			if p.kind == "beam":
 				return _tie(poles[k].pieces, p.pos + Vector3(along, p.size.y / 2 + 0.02, 0))
 		return null
-	for sp in SPANS:
+	var spans: Array = plan.get("spans", SPANS)
+	var drops: Array = plan.get("drops", DROPS)
+	transformer_pole = plan.get("transformer", Buildings.TRANSFORMER_POLE)
+	var pole_at: Array = plan.get("poles", Buildings.POLES)
+	if transformer_pole < pole_at.size():
+		transformer_at = pole_at[transformer_pole]
+	for sp in spans:
 		for along in [-0.95, 0.0, 0.95]:
 			_add(arm.call(sp[0], along), arm.call(sp[1], along), 1.03, 0.022, "span")
-	for d in DROPS:
+	for d in drops:
 		var end: End = _tie(all, d.at)
 		var drop := _add(arm.call(d.pole, 0.5), end, 1.06, 0.03, "drop")
 		if drop:
 			drop.building = pw.owner_of[end.i]
-	# Conduit along each floor of the big buildings: from the top of each column to the next one along.
-	for s in pw.structures:
-		if s.label == "" or s.name == "church":
-			continue
-		# Only at real floors: where a floor slab sits on the columns (a column made of several segments has joints
-		# part way up a storey, and conduit strung there hung across the windows).
-		var slab_at := {}
-		for p in s.pieces:
-			if p.size.y <= 0.6 and minf(p.size.x, p.size.z) >= 0.8 and p.mat != "glass":
-				slab_at[roundi((p.pos.y - p.size.y / 2) * 10)] = true
-		var floors := {}
-		for p in s.pieces:
-			if p.bearing and (p.mat == "concrete" or p.mat == "steel" or p.mat == "brick") and p.size.y > 1:
-				var top := roundi((p.pos.y + p.size.y / 2) * 10)
-				if not (slab_at.has(top) or slab_at.has(top - 1) or slab_at.has(top + 1)):
-					continue
-				var k := top
-				if not floors.has(k):
-					floors[k] = []
-				floors[k].append(p)
-		var n := 0
-		for list in floors.values():
-			list.sort_custom(func(p, q): return p.pos.z < q.pos.z or (p.pos.z == q.pos.z and p.pos.x < q.pos.x))
-			for k in range(list.size() - 1):
-				if n >= 48:
-					break
-				var p: Structure.Piece = list[k]
-				var q: Structure.Piece = list[k + 1]
-				if absf(p.pos.z - q.pos.z) > 0.6 or q.pos.x - p.pos.x < 2 or q.pos.x - p.pos.x > 8:
-					continue
-				# Run tight just under the ceiling, above the window heads.
-				var y := p.pos.y + p.size.y / 2 - 0.1
-				var cd := _add(End.new(pw.index_of_id[p.id], Vector3(p.size.x / 2, y - p.pos.y, 0)),
-					End.new(pw.index_of_id[q.id], Vector3(-q.size.x / 2, y - q.pos.y, 0)), 1.002, 0.03, "conduit")
-				if cd:
-					cd.building = pw.structures.find(s)
-				n += 1
-	if Buildings.TRANSFORMER_POLE < poles.size():
-		for p in poles[Buildings.TRANSFORMER_POLE].pieces:
+	if transformer_pole < poles.size():
+		for p in poles[transformer_pole].pieces:
 			if p.mat == "steel":
 				transformer = pw.index_of_id[p.id]
 				break
@@ -470,7 +443,7 @@ func _watch_transformer() -> void:
 		return
 	var at := Vector3.ZERO
 	if not pw.alive[transformer]:
-		var P: Vector2 = Buildings.POLES[Buildings.TRANSFORMER_POLE]
+		var P: Vector2 = transformer_at
 		at = Vector3(P.x, ARM_Y - 1.2, P.y)
 	elif pw.moving[transformer]:
 		at = pw.transform_of(transformer).origin

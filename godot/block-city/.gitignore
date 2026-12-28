@@ -1,2 +1,5 @@
 .godot/
 /build/
+# Painted by tools/paint_textures.ts (in CI before the import, and once by hand after cloning); their .import
+# files, which hold the compression settings, stay in the repository.
+/textures/*.png

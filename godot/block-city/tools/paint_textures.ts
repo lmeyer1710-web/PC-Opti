@@ -154,11 +154,22 @@ function normals(p: Painted, strength: number): Uint8ClampedArray {
 
 /** Bricks in a running bond with recessed mortar, each brick its own shade, with chipped edges, pits, soot and rain
  *  streaks. A few bricks are burnt dark and a few have a pale bloom of salt. */
-const brick = (size: number): Painter => {
-  const ROWS = 16, PER = 4
-  const speck = fbm(128, 5, 11), blotch = fbm(8, 6, 12), streak = fbm2(16, 3, 5, 13), chip = fbm(64, 5, 14), fine = fbm(384, 3, 15)
-  const damp = fbm2(12, 2, 4, 16)
-  const palette: Rgb[] = [[0.5, 0.25, 0.17], [0.56, 0.3, 0.2], [0.45, 0.23, 0.16], [0.6, 0.36, 0.24], [0.42, 0.21, 0.15], [0.53, 0.33, 0.24], [0.38, 0.2, 0.15]]
+interface BrickKind { palette: Rgb[]; mortar: Rgb; rough: number; chip: number; seed: number }
+const RED_BRICK: BrickKind = { palette: [[0.5, 0.25, 0.17], [0.56, 0.3, 0.2], [0.45, 0.23, 0.16], [0.6, 0.36, 0.24], [0.42, 0.21, 0.15], [0.53, 0.33, 0.24], [0.38, 0.2, 0.15]], mortar: [1, 0.93, 0.82], rough: 0, chip: 1, seed: 0 }
+/** Yellow stock brick: buff and sandy, softer, with dark flecks from the clinker in the clay. */
+const BUFF_BRICK: BrickKind = { palette: [[0.72, 0.6, 0.4], [0.66, 0.54, 0.35], [0.76, 0.65, 0.45], [0.6, 0.5, 0.34], [0.7, 0.57, 0.36], [0.64, 0.56, 0.42]], mortar: [0.95, 0.92, 0.86], rough: 0.04, chip: 1.3, seed: 300 }
+/** Engineering brick: dense blue-black, hard-fired with a faint sheen, crisp edges, thin dark mortar. */
+const DARK_BRICK: BrickKind = { palette: [[0.2, 0.2, 0.23], [0.24, 0.22, 0.25], [0.17, 0.17, 0.2], [0.27, 0.24, 0.26], [0.22, 0.2, 0.21]], mortar: [0.72, 0.72, 0.72], rough: -0.3, chip: 0.4, seed: 600 }
+
+const brick = (size: number, kind: BrickKind = RED_BRICK): Painter => {
+  // A 1024 tile holds 16 courses of 4 bricks (a metre square); a larger tile holds more of them at the same size, so
+  // the pattern of shades, soot and chips repeats less often across a wall.
+  const k = Math.max(1, Math.round(size / 1024))
+  const ROWS = 16 * k, PER = 4 * k
+  const q = kind.seed
+  const speck = fbm(128 * k, 5, 11 + q), blotch = fbm(8 * k, 6, 12 + q), streak = fbm2(16 * k, 3 * k, 5, 13 + q), chip = fbm(64 * k, 5, 14 + q), fine = fbm(384 * k, 3, 15 + q)
+  const damp = fbm2(12 * k, 2 * k, 4, 16 + q)
+  const palette = kind.palette
   const mortar = 2.4 / size * ROWS
   return (u, v) => {
     const row = Math.floor(v * ROWS), fy = v * ROWS - row
@@ -167,14 +178,14 @@ const brick = (size: number): Painter => {
     const wrapped = ((col % PER) + PER) % PER
     const s = Math.sin(row * 12.9898 + wrapped * 78.233) * 43758.5453
     const id = s - Math.floor(s)
-    const edge = Math.min(fx * PER / ROWS * 4, (1 - fx) * PER / ROWS * 4, fy, 1 - fy)
-    const ragged = mortar * (0.55 + chip(u, v) * 1.2)
+    const edge = Math.min(fx * 4 / 16 * 4, (1 - fx) * 4 / 16 * 4, fy, 1 - fy)
+    const ragged = mortar * (0.55 + chip(u, v) * 1.2 * kind.chip)
     // Soot and rain run down the wall in streaks; damp shows as darker, smoother patches. Both tile.
     const soot = smooth(0.35, 0.92, streak(u, v)) * 0.35
     const wet = smooth(0.55, 0.9, damp(u, v)) * 0.12
     if (edge < ragged) {
       const m = 0.52 + speck(u, v) * 0.22
-      return { c: scale([m, m * 0.93, m * 0.82], 1 - soot * 0.65 - wet), h: 0.06 + speck(u, v) * 0.14, r: 0.98 }
+      return { c: scale([m * kind.mortar[0], m * kind.mortar[1], m * kind.mortar[2]], 1 - soot * 0.65 - wet), h: 0.06 + speck(u, v) * 0.14, r: 0.98 }
     }
     let c = palette[Math.floor(id * palette.length)]
     c = scale(c, 0.8 + speck(u * 5, v * 5) * 0.38 + (blotch(u, v) - 0.5) * 0.3 + (fine(u, v) - 0.5) * 0.1)
@@ -183,8 +194,9 @@ const brick = (size: number): Painter => {
     c = scale(c, 1 - soot)
     const pit = fine(u * 6, v * 6) > 0.86 ? 0.18 : 0
     // Corners and edges chipped back into the brick.
-    const chipAmt = smooth(ragged * 1.8, ragged * 0.4, edge) * 0.3
-    return { c: scale(c, 1 - chipAmt - wet), h: 0.8 + speck(u * 3, v * 3) * 0.2 - pit - chipAmt * 0.45, r: 0.75 + speck(u, v) * 0.2 + chipAmt * 0.18 - wet * 0.25 }
+    const chipAmt = smooth(ragged * 1.8, ragged * 0.4, edge) * 0.3 * kind.chip
+    if (kind === BUFF_BRICK && fine(u * 3, v * 3) > 0.8) c = scale(c, 0.55)     // clinker flecks
+    return { c: scale(c, 1 - chipAmt - wet), h: 0.8 + speck(u * 3, v * 3) * 0.2 - pit - chipAmt * 0.45, r: 0.75 + kind.rough + speck(u, v) * 0.2 + chipAmt * 0.18 - wet * 0.25 }
   }
 }
 
@@ -275,6 +287,144 @@ const steel = (): Painter => {
   }
 }
 
+/** Sandstone ashlar: warm red-brown blocks laid in courses, the stone's bedding showing as fine layers across each
+ *  block, soft eroded edges and arrises, and darker weathering where water sits on the joints. */
+const sandstone = (): Painter => {
+  const grain = fbm(128, 4, 131), blotch = fbm(6, 5, 132), erode = fbm(40, 5, 133), beds = fbm2(3, 48, 4, 134), dirt = fbm(10, 4, 135), fine = fbm(320, 2, 136)
+  return (u, v) => {
+    const ROWS = 5, PER = 2
+    const row = Math.floor(v * ROWS), fy = v * ROWS - row
+    const bx = u * PER + (row % 2 ? 0.5 : 0), col = Math.floor(bx), fx = bx - col
+    const id = ((row * 29 + (((col % PER) + PER) % PER) * 13) % 11) / 11
+    const edge = Math.min(fx / 2.5, (1 - fx) / 2.5, fy * 0.2, (1 - fy) * 0.2)
+    const joint = edge < 0.012 + erode(u, v) * 0.016
+    let c: Rgb = mixRgb([0.62, 0.38, 0.27], [0.7, 0.5, 0.36], id)
+    const bed = Math.sin((v * ROWS * 14 + beds(u, v) * 6) * Math.PI) * 0.5 + 0.5
+    c = scale(c, 0.86 + (grain(u, v) - 0.5) * 0.22 + (blotch(u, v) - 0.5) * 0.2 + bed * 0.08 + (fine(u, v) - 0.5) * 0.06)
+    if (joint) return { c: scale(c, 0.45), h: 0.06, r: 0.97 }
+    const grime = smooth(0.3, 0, fy) * 0.35 * dirt(u, v)
+    // Sandstone wears soft: the arrises round off and the face pits where softer beds have weathered out.
+    const wear = smooth(0.07, 0.0, edge) * 0.5
+    const scoop = smooth(0.62, 0.8, erode(u * 2, v * 2)) * 0.25
+    return { c: scale(c, 1 - grime - wear * 0.25 - scoop * 0.3), h: 0.7 + (bed - 0.5) * 0.08 + (grain(u, v) - 0.5) * 0.2 - wear - scoop, r: 0.9 + fine(u, v) * 0.08 }
+  }
+}
+
+/** Granite: polished grey blocks flecked with black mica, pale quartz and pink feldspar, with fine tight joints. Hard
+ *  and smooth: the light catches it. */
+const granite = (): Painter => {
+  const crystal = fbm(220, 2, 141), grain = fbm(90, 3, 142), cloud = fbm(5, 5, 143), mica = fbm(300, 1, 144), dirt = fbm(12, 4, 145)
+  return (u, v) => {
+    const ROWS = 3, PER = 2
+    const row = Math.floor(v * ROWS), fy = v * ROWS - row
+    const bx = u * PER + (row % 2 ? 0.5 : 0), col = Math.floor(bx), fx = bx - col
+    const id = ((row * 17 + (((col % PER) + PER) % PER) * 23) % 7) / 7
+    const edge = Math.min(fx / 2, (1 - fx) / 2, fy / 3, (1 - fy) / 3)
+    if (edge < 0.005) return { c: [0.3, 0.3, 0.3], h: 0.1, r: 0.9 }
+    const x = crystal(u, v)
+    let c: Rgb = scale([0.55, 0.54, 0.55], 0.85 + (cloud(u, v) - 0.5) * 0.15 + id * 0.08)
+    if (x > 0.66) c = mixRgb(c, [0.7, 0.55, 0.52], smooth(0.66, 0.76, x))          // feldspar
+    if (x < 0.34) c = mixRgb(c, [0.84, 0.83, 0.8], smooth(0.34, 0.26, x))          // quartz
+    const m = mica(u, v)
+    if (m > 0.78) c = scale(c, 0.25)                                               // mica
+    c = scale(c, 1 - smooth(0.25, 0, fy) * 0.15 * dirt(u, v))
+    return { c, h: 0.75 + (grain(u, v) - 0.5) * 0.06, r: 0.32 + (grain(u, v) - 0.5) * 0.12 + smooth(0.6, 0.9, dirt(u, v)) * 0.25, m: m > 0.78 ? 0.25 : 0 }
+  }
+}
+
+/** Precast concrete panels: smooth and pale, cast in a factory mould, with chamfered joints between panels, fine
+ *  pinholes, lifting-anchor plugs and faint rust stains running down from the fixings. */
+const precast = (): Painter => {
+  const grain = fbm(256, 3, 151), blotch = fbm(5, 6, 152), pins = fbm(200, 2, 153), stain = fbm2(20, 2, 4, 154), fine = fbm(512, 2, 155)
+  return (u, v) => {
+    const PU = 2, PV = 2
+    const fx = (u * PU) % 1, fy = (v * PV) % 1
+    const id = ((Math.floor(u * PU) * 7 + Math.floor(v * PV) * 3) % 5) / 5
+    const edge = Math.min(fx, 1 - fx, fy, 1 - fy)
+    let k = 0.7 + (id - 0.5) * 0.04 + (blotch(u, v) - 0.5) * 0.1 + (grain(u, v) - 0.5) * 0.06 + (fine(u, v) - 0.5) * 0.03
+    if (edge < 0.012) return { c: [0.28, 0.27, 0.26], h: 0.05, r: 1 }
+    const chamfer = smooth(0.03, 0.012, edge)
+    const plug = Math.hypot(fx - 0.5, fy - 0.12) < 0.018
+    const rust = smooth(0.6, 0.95, stain(u, v)) * smooth(0.1, 0.5, fy) * 0.18
+    const pin = pins(u, v) > 0.85
+    k = k - chamfer * 0.12 - (plug ? 0.1 : 0) - (pin ? 0.12 : 0)
+    const c: Rgb = mixRgb([k * 1.01, k, k * 0.96], [0.55, 0.36, 0.22], rust)
+    return { c, h: 0.7 - chamfer * 0.5 - (plug ? 0.15 : 0) - (pin ? 0.2 : 0), r: 0.62 + (grain(u, v) - 0.5) * 0.1 + (pin ? 0.2 : 0) + rust * 0.3 }
+  }
+}
+
+/** Aluminium cladding: brushed panels with a fine grain running along them, recessed joints, a row of rivets along
+ *  each joint and a dull film of grime where rain runs off. Bare metal throughout. */
+const aluminium = (): Painter => {
+  const brush = fbm2(4, 320, 2, 161), patch = fbm(6, 4, 162), rain = fbm2(24, 2, 4, 163), fine = fbm(256, 2, 164)
+  return (u, v) => {
+    const PU = 2, PV = 1
+    const fx = (u * PU) % 1, fy = (v * PV) % 1
+    const edge = Math.min(fx, 1 - fx, fy, 1 - fy)
+    if (edge < 0.01) return { c: [0.16, 0.16, 0.17], h: 0.02, r: 0.8, m: 0.3 }
+    const rivet = (Math.abs(fx - 0.03) < 0.012 || Math.abs(fx - 0.97) < 0.012) && Math.abs(((fy * 12) % 1) - 0.5) < 0.12
+    const grime = smooth(0.55, 0.9, rain(u, v)) * 0.25
+    const k = 0.66 + (brush(u, v) - 0.5) * 0.08 + (patch(u, v) - 0.5) * 0.08 + (fine(u, v) - 0.5) * 0.03
+    const c: Rgb = scale([k * 0.98, k, k * 1.02], 1 - grime)
+    return { c, h: 0.6 + (rivet ? 0.3 : 0) + (brush(u, v) - 0.5) * 0.04, r: 0.32 + (brush(u, v) - 0.5) * 0.12 + grime * 0.5, m: 1 - grime * 0.5 }
+  }
+}
+
+/** Plaster on studs: painted gypsum board, pale and matte. Boards 1.2 m wide meet in taped and filled seams that show
+ *  only as a faint change of sheen and a slight hollow; the screw heads along every stud (0.6 m apart, a screw every
+ *  0.3 m) are filled and painted over as small dimples; the paint carries a fine roller stipple, soft clouding where
+ *  the coats went on unevenly, and a few faint scuffs. */
+const plaster = (): Painter => {
+  const stipple = fbm(384, 2, 181), cloud = fbm(6, 5, 182), scuff = fbm2(24, 6, 4, 183), fine = fbm(768, 1, 184), filler = fbm(4, 3, 185)
+  return (u, v) => {
+    // A tile is 2.4 m: board seams at u = 0 and 0.5, studs every quarter, a screw every eighth of the height.
+    const su = (u * 4) % 1, sv = (v * 8) % 1
+    const seam = Math.min(u % 0.5, 0.5 - (u % 0.5)) * 2.4    // metres to the nearest seam
+    const tape = smooth(0.06, 0.0, seam) * (0.6 + filler(u, v) * 0.4)
+    const screw = Math.hypot(Math.min(su, 1 - su) * 0.6, Math.min(sv, 1 - sv) * 0.3) < 0.006
+    const sc = smooth(0.7, 0.95, scuff(u, v)) * 0.08
+    let k = 0.8 + (cloud(u, v) - 0.5) * 0.05 + (stipple(u, v) - 0.5) * 0.035 + (fine(u, v) - 0.5) * 0.02 - sc
+    k += tape * 0.012 + (screw ? 0.015 : 0)
+    const c: Rgb = [k * 1.01, k * 0.995, k * 0.96]
+    const h = 0.6 + (stipple(u, v) - 0.5) * 0.05 + (fine(u, v) - 0.5) * 0.02 - tape * 0.025 - (screw ? 0.06 : 0)
+    return { c, h, r: 0.86 + (stipple(u, v) - 0.5) * 0.08 - tape * 0.12 - (screw ? 0.1 : 0) + sc * 0.5 }
+  }
+}
+
+/** Upholstery fabric: a fine plain weave, warp and weft passing over and under each other at every crossing, with
+ *  slubs where the yarn runs thick, a soft nap that catches the light in broad patches, and pilling where it is worn.
+ *  Pale and neutral, so a piece's paint gives it its colour. Never metal, and rough all over. */
+const fabric = (): Painter => {
+  const slubU = fbm2(6, 192, 2, 181), slubV = fbm2(192, 6, 2, 182), nap = fbm(5, 4, 183), fine = fbm(256, 2, 184), pill = fbm(96, 2, 185)
+  return (u, v) => {
+    // 192 threads across the tile each way, offset by half a thread so the tile's edge runs down the middle of one
+    // (along a thread the colour changes smoothly; between threads it jumps, which would show as a line at the edge).
+    const N = 192
+    const tu = u * N + 0.5, tv = v * N + 0.5
+    const fu = tu - Math.floor(tu), fv = tv - Math.floor(tv)
+    // At each crossing one thread lies on top: the warp (running down) on even crossings, the weft on odd ones.
+    const warpOver = ((Math.floor(tu) + Math.floor(tv)) & 1) === 0
+    const across = warpOver ? Math.sin(fu * Math.PI) : Math.sin(fv * Math.PI)
+    const along = warpOver ? Math.sin(fv * Math.PI) : Math.sin(fu * Math.PI)
+    const slub = warpOver ? slubU(u, v) : slubV(u, v)
+    const gap = smooth(0.25, 0.0, across)
+    const worn = smooth(0.8, 0.92, pill(u, v))
+    let k = 0.66 + (slub - 0.5) * 0.14 + (nap(u, v) - 0.5) * 0.1 + (fine(u, v) - 0.5) * 0.04 + along * 0.04 - gap * 0.2 + worn * 0.05
+    const c: Rgb = [k * 1.0, k * 0.98, k * 0.95]
+    return { c, h: 0.35 + across * 0.4 + along * 0.1 + (slub - 0.5) * 0.15 + worn * 0.1, r: 0.88 + gap * 0.08 - (nap(u, v) - 0.5) * 0.06 }
+  }
+}
+
+/** Grit: the fine pits, grains and scratches of a weathered surface, seen from a metre away. Only its normal map is
+ *  used, as the close-up detail layer laid over brick, stone and concrete (piece.gdshader). */
+const grit = (): Painter => {
+  const a = fbm(256, 3, 171), b = fbm(64, 4, 172), c = fbm2(40, 400, 2, 173)
+  return (u, v) => {
+    const pit = a(u, v) > 0.78 ? 0.25 : 0
+    return { c: [0.5, 0.5, 0.5], h: 0.5 + (b(u, v) - 0.5) * 0.5 + (a(u, v) - 0.5) * 0.4 - pit - (Math.abs(c(u, v) - 0.5) < 0.004 ? 0.15 : 0), r: 0.8 }
+  }
+}
+
 /** Window glass: nearly clear, with dust in patches, a few spots and streaks where rain ran down. */
 const glass = (): Painter => {
   const dust = fbm(12, 5, 61), streak = fbm2(60, 2, 3, 62), spots = fbm(64, 2, 63)
@@ -362,19 +512,63 @@ const facade = (): Painter => {
   }
 }
 
+/** Suspended ceiling tiles: 600 mm squares of mineral fibre laid in a white painted steel grid. The tiles sit a little
+ *  above the grid's flanges with a bevelled edge, and their faces carry the fine fissures and pinholes of pressed
+ *  mineral fibre. The grid is painted steel, slightly glossy, and catches a little grime along its joints; each tile
+ *  is its own shade, and here and there one is yellowed or has a faint brown ring where water once came through. */
+const ceilingTile = (): Painter => {
+  const fiss = fbm2(90, 30, 3, 181), pins = fbm(320, 1, 182), fine = fbm(256, 2, 183), blotch = fbm(4, 4, 184), ring = fbm(24, 3, 185)
+  return (u, v) => {
+    const T = 4
+    const fx = (u * T) % 1, fy = (v * T) % 1
+    const tx = Math.floor(u * T), ty = Math.floor(v * T)
+    const id = ((tx * 7 + ty * 13 + tx * ty * 3) % 11) / 11
+    const edge = Math.min(fx, 1 - fx, fy, 1 - fy)
+    // The grid: a flat painted flange 24 mm wide (0.02 of a tile on each side) standing proud of the tiles.
+    if (edge < 0.02) {
+      const k = 0.8 + (fine(u, v) - 0.5) * 0.04 - smooth(0.55, 0.9, blotch(u, v)) * 0.05
+      return { c: [k, k, k * 0.98], h: 0.85, r: 0.38 + (fine(u, v) - 0.5) * 0.06, m: 0.08 }
+    }
+    // The tile's bevelled edge drops into the grid, the face itself is flat with fissures and pinholes in it.
+    const bevel = smooth(0.06, 0.02, edge)
+    const f = fiss(u, v)
+    const crack = Math.abs(f - 0.5) < 0.012 ? 1 : 0
+    const pin = pins(u, v) > 0.86 ? 1 : 0
+    const k = 0.8 + (id - 0.5) * 0.03 + (fine(u, v) - 0.5) * 0.05 - crack * 0.05 - pin * 0.06 - bevel * 0.08
+    let c: Rgb = [k, k * 0.995, k * 0.97]
+    // One tile in eleven yellowed with age, one in nineteen with a faint water ring.
+    if (id > 0.9) c = mixRgb(c, [0.78, 0.72, 0.58], 0.35)
+    if ((tx * 5 + ty * 3) % 19 === 4) {
+      const d = Math.hypot(fx - 0.5, fy - 0.45) + (ring(u, v) - 0.5) * 0.12
+      c = mixRgb(c, [0.6, 0.48, 0.32], smooth(0.22, 0.27, d) * smooth(0.33, 0.27, d) * 0.6 + smooth(0.3, 0, d) * 0.12)
+    }
+    return { c, h: 0.6 - bevel * 0.35 - crack * 0.12 - pin * 0.18 + (fine(u, v) - 0.5) * 0.04, r: 0.92 - bevel * 0.05 }
+  }
+}
+
 const RECIPES: Record<SurfaceName, { size: number; metres: number; bump: number; make: (size: number) => Painter }> = {
-  brick: { size: 1024, metres: 1, bump: 3.5, make: brick },
-  concrete: { size: 1024, metres: 2.4, bump: 2.6, make: concrete },
-  stone: { size: 512, metres: 1.6, bump: 3, make: stone },
-  wood: { size: 512, metres: 1.2, bump: 3, make: wood },
-  steel: { size: 512, metres: 1.5, bump: 2.4, make: steel },
+  brick: { size: 2048, metres: 2, bump: 3.5, make: brick },
+  brick_buff: { size: 2048, metres: 2, bump: 3.5, make: (n) => brick(n, BUFF_BRICK) },
+  brick_dark: { size: 2048, metres: 2, bump: 3, make: (n) => brick(n, DARK_BRICK) },
+  sandstone: { size: 2048, metres: 2.0, bump: 3, make: sandstone },
+  granite: { size: 2048, metres: 2.4, bump: 1.5, make: granite },
+  precast: { size: 2048, metres: 3.0, bump: 2, make: precast },
+  aluminium: { size: 2048, metres: 2.4, bump: 1.5, make: aluminium },
+  concrete: { size: 2048, metres: 2.4, bump: 2.6, make: concrete },
+  stone: { size: 2048, metres: 1.6, bump: 3, make: stone },
+  wood: { size: 1024, metres: 1.2, bump: 3, make: wood },
+  steel: { size: 1024, metres: 1.5, bump: 2.4, make: steel },
   glass: { size: 256, metres: 2, bump: 0, make: glass },
-  asphalt: { size: 1024, metres: 4, bump: 2, make: asphalt },
-  pavers: { size: 512, metres: 2.4, bump: 2, make: pavers },
+  asphalt: { size: 2048, metres: 4, bump: 2, make: asphalt },
+  pavers: { size: 1024, metres: 2.4, bump: 2, make: pavers },
   grass: { size: 512, metres: 3, bump: 2, make: grass },
   leaves: { size: 512, metres: 1.5, bump: 3, make: leaves },
-  bark: { size: 256, metres: 1, bump: 3, make: bark },
+  bark: { size: 512, metres: 1, bump: 3, make: bark },
   facade: { size: 512, metres: 24, bump: 1, make: facade },
+  grit: { size: 1024, metres: 0.25, bump: 2.5, make: grit },
+  plaster: { size: 1024, metres: 2.4, bump: 1.2, make: plaster },
+  ceiling_tile: { size: 1024, metres: 2.4, bump: 1.5, make: ceilingTile },
+  fabric: { size: 1024, metres: 0.6, bump: 1.2, make: fabric },
 }
 
 

@@ -2,12 +2,22 @@ extends Node3D
 ## Block City: Lathe's demolition stress test, in Godot 4. A city block late on a hazy afternoon, every building made of
 ## pieces that Jolt physics can knock down.
 ##
-## Controls: hold the right mouse button and use WASD (Q/E down/up, Shift faster) to fly; left click puts a charge where
-## the cross-hair points (Ctrl+click takes one away); Tab opens the charge panel (kind, group, each group's delay and
-## how far apart its charges go off); B fires; T plays it in slow motion; R builds the block again; G turns the settings beyond the web version
-## (bounced light and volumetric dust) on and off; F1 hides the help.
+## The game opens on the main menu (scripts/ui/: play the classic block, a new random map, or choose one by its seed).
 ##
-## Screenshots without a window: godot --path godot/block-city -- --capture <folder> [--shot hotel|street|close|orbit] [--classic]
+## Controls: hold the right mouse button and use WASD (Q/E down/up, Shift faster) to fly; left click puts a charge where
+## the cross-hair points (Ctrl+click takes one away); I opens the inventory (everything that can be placed: pick what
+## a click places); Tab opens the charge panel (kind, group, each group's delay and how far apart its charges go off);
+## L opens the demolition sequence (every charge on a time axis: group, reorder, time and preview them); B fires; T plays it in slow motion; R builds the block again; G turns the settings beyond the web version
+## (bounced light and volumetric dust) on and off; F2 cycles the quality preset; F1 hides the key hints; Esc pauses
+## (resume, rebuild, change map, main menu, quit).
+##
+## Maps: the classic block, or a map made from a seed (Generator): 1 to 3 buildings of their own, the same every time
+## for that seed. The map picker (main menu, or Change map in the pause menu) shows what a seed makes before building
+## it; N makes a new map, M goes back to the classic block. From the command line: -- --seed <n>.
+##
+## The headless modes (--capture, --bench) skip the menus and hide the UI, and run exactly as they always have.
+##
+## Screenshots without a window: godot --path godot/block-city -- --capture <folder> [--shot hotel|street|close|orbit] [--classic] [--seed <n>]
 
 
 var world: World
@@ -15,9 +25,10 @@ var pieces: PieceWorld
 var fx: Fx
 var fragments: Fragments
 var cables: Cables
+var wiring: Wiring
 var cam: Camera3D
 var grade: ColorRect
-var help: Label
+var ui: GameUi               # the HUD, the charge panel and the menus (scripts/ui/)
 var rig: Charges             # the charges placed in the sandbox, their groups and timing
 var panel: ChargePanel
 var bench_charges: Array = []
@@ -27,8 +38,13 @@ var preset := "high"            # quality preset (see Quality), recorded with ev
 var preset_changed := false     # the preset was changed after the charges went off: the run can't be compared
 var yaw := 0.0
 var pitch := 0.0
+const LOOK_SENSITIVITY := 0.0015
+const LOOK_PITCH_LIMIT := 1.3
 var capture_dir := ""
 var shot := "hotel"
+var seed := 0                # 0: the classic block; any other: a map made from it (Generator)
+var map := {}                # the map in use (Generator.classic or Generator.map)
+var untouched := true        # nothing has gone off on this map since it was built
 var frame := 0
 var detonated_at := -1
 var schedule := {}           # frame -> file name
@@ -48,6 +64,7 @@ func _ready() -> void:
 			"--shot": shot = args[i + 1]
 			"--classic": beyond = false
 			"--detail": detail = int(args[i + 1])
+			"--seed": seed = int(args[i + 1])
 			"--bench": bench = true
 			"--preset":
 				if Quality.valid(args[i + 1]):
@@ -78,8 +95,11 @@ func _ready() -> void:
 		DirAccess.make_dir_recursive_absolute(capture_dir)
 		Engine.max_fps = 0
 		schedule = {40: "before", 40 + 36: "blast-06s", 40 + 72: "collapse-12s", 40 + 150: "collapse-25s", 40 + 300: "settled-5s", 40 + 540: "settled-9s"}
-		help.visible = false
-		panel.visible = false
+	if capture_dir != "" or bench:
+		# No menus and no HUD without a player: the screenshots and timings stay as they were.
+		ui.visible = false
+	else:
+		ui.show_menu()
 
 
 func build() -> void:
@@ -87,11 +107,17 @@ func build() -> void:
 		pieces.queue_free()
 	if cables:
 		cables.queue_free()
+	if wiring:
+		wiring.queue_free()
 	if rig:
 		rig.clear()
 	pieces = PieceWorld.new()
 	add_child(pieces)
-	pieces.build(world, Buildings.layout(detail))
+	untouched = true
+	map = Generator.map(seed, detail) if seed != 0 else Generator.classic(detail)
+	pieces.build(world, map.structures)
+	world.pave(map.lots, map.pits)
+	world.dig(map.pits)
 	pieces.threaded = capture_dir == ""
 	pieces.piece_destroyed.connect(func(_i, pos, size, mat, vel, debris):
 		fx.burst(pos, size, mat, vel, debris)
@@ -118,8 +144,10 @@ func build() -> void:
 	pieces.ignited.connect(func(i): fx.ignite(i))
 	cables = Cables.new()
 	add_child(cables)
-	cables.build(pieces)
-	cables.power_lost.connect(func(k): pieces.go_dark(k))
+	cables.build(pieces, map.power)
+	wiring = Wiring.new()
+	add_child(wiring)
+	wiring.build(pieces, cables)
 	pieces.steel_hit.connect(func(pos, vel): cables.grind(pos, clampi(int(vel.length() * 2.0), 6, 24), vel))
 
 
@@ -159,15 +187,56 @@ func set_preset(name: String, by_player := true) -> void:
 	fx.set_budget(Quality.PRESETS[name].particles)
 	if by_player and detonated_at >= 0:
 		preset_changed = true
-	if help:
-		help.text = _help_text()
+	if ui:
+		ui.hud.set_preset(name)
+		if by_player:
+			ui.hud.toast("Quality: %s" % name)
 
 
-func _help_text() -> String:
-	return "Right mouse + WASD fly · click: charge · Tab: charge panel · B: fire · T: slow motion · R: rebuild · G: beyond-web settings · F2: quality (%s) · F1: hide" % preset
+## Builds the map for a seed (0: the classic block) and puts the camera on it.
+func load_seed(s: int) -> void:
+	seed = maxi(s, 0)
+	build()
+	place_camera("hotel")
+	_show_seed()
+	_toast_map("Built")
+
+
+## Builds the map in use again, where it stands, with the camera left where it is.
+func rebuild() -> void:
+	build()
+	_show_seed()
+	_toast_map("Rebuilt")
+
+
+## The main menu's "Play the classic block": the block already standing untouched behind the menu is used as it is,
+## anything else is built fresh.
+func play_classic() -> void:
+	if seed == 0 and untouched and rig.count() == 0:
+		place_camera("hotel")
+		_toast_map("Playing")
+	else:
+		load_seed(0)
+
+
+func _toast_map(what: String) -> void:
+	if ui:
+		ui.hud.toast("%s the classic block" % what if seed == 0 else "%s map %d: %s" % [what, seed,
+			"one building" if map.buildings.size() == 1 else "%d buildings" % map.buildings.size()])
+
+
+func _show_seed() -> void:
+	if ui == null:
+		return
+	ui.hud.show_map(seed, map.get("buildings", []))
+	ui.picker.remember(seed)
+	ui.set_current_seed(seed)
 
 
 func place_camera(which: String) -> void:
+	if seed != 0:
+		_place_on_map(which)
+		return
 	var H: Vector2 = Buildings.SITES.hotel
 	var at := Vector3(H.x + 15, 13.0, H.y + 38)
 	var look := Vector3(H.x - 1, 9.0, H.y)
@@ -208,19 +277,73 @@ func _make_overlay() -> void:
 	gm.shader = load("res://shaders/grade.gdshader")
 	grade.material = gm
 	layer.add_child(grade)
-	help = Label.new()
-	help.position = Vector2(16, 12)
-	help.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.8))
-	help.text = _help_text()
-	layer.add_child(help)
-	panel = ChargePanel.new()
-	layer.add_child(panel)
-	panel.setup(rig)
-	panel.visible = false
+	ui = GameUi.new()
+	layer.add_child(ui)
+	ui.setup(rig, detail)
+	panel = ui.panel
+	ui.load_map.connect(func(s):
+		if s == 0:
+			play_classic()
+		else:
+			load_seed(s))
+	ui.new_map.connect(func(): load_seed(randi_range(1, 999999)))
+	ui.rebuild.connect(rebuild)
+	ui.quit_game.connect(func(): get_tree().quit())
+	ui.hud.set_preset(preset)
+	_show_seed()
+
+
+## The camera on a seeded map: framed on its tallest building (from across the square, at street level, close to
+## its foot, or orbiting).
+func _place_on_map(which: String) -> void:
+	var c: Vector2 = map.focus.at
+	var sz: Vector3 = map.focus.size
+	# From the square's side of the building, a little to its front, as far back as it needs to fit in the frame but
+	# no further than the edge of the square (short of the trees).
+	var dir := (Vector2(2, 10) - c).normalized()
+	var reach := maxf(sz.y * 1.15, maxf(sz.x, sz.z) * 1.6) + 12.0
+	var room := reach
+	for k in 40:
+		var p := c + dir * room
+		if absf(p.x) <= 36.0 and p.y <= 32.0 and p.y >= -38.0:
+			break
+		room *= 0.95
+	var flat := c + dir * room
+	var at := Vector3(flat.x, 5.0 + sz.y * 0.35 + (reach - room) * 0.35, flat.y)
+	var look := Vector3(c.x, sz.y * 0.42, c.y)
+	if which == "street":
+		var p := c + dir * (maxf(sz.x, sz.z) / 2 + 12)
+		at = Vector3(p.x, 1.7, p.y)
+		look = Vector3(c.x, sz.y * 0.3, c.y)
+	elif which == "close":
+		var p := c + dir * (maxf(sz.x, sz.z) / 2 + 8)
+		at = Vector3(p.x, 2.2, p.y)
+		look = Vector3(c.x, 3.5, c.y)
+	elif which == "orbit":
+		at.y += sz.y * 0.4
+	cam.position = at
+	cam.look_at(look)
+	yaw = cam.rotation.y
+	pitch = cam.rotation.x
+
+
+## The scripted demolition on a seeded map: charges at the foot of every column in the front half of its tallest
+## building, as for the hotel.
+func script_map() -> void:
+	var name: String = map.focus.name
+	var c: Vector2 = map.focus.at
+	var sz: Vector3 = map.focus.size
+	for i in pieces.ground_columns(name, func(p): return p.pos.z > c.y - 0.6, 64):
+		var p: Structure.Piece = pieces.pieces[i]
+		var out := 1.0 if p.pos.z > c.y + sz.z / 2 - 1.2 else -1.0
+		add_charge(Vector3(p.pos.x, p.pos.y, p.pos.z + out * (p.size.z / 2 + 0.3)))
 
 
 ## The scripted hotel demolition: charges at the foot of the front and middle columns.
 func script_hotel() -> void:
+	if seed != 0:
+		script_map()
+		return
 	var H: Vector2 = Buildings.SITES.hotel
 	# The five columns along the front and the three in the middle of the building, as a demolition crew would.
 	var cols := pieces.ground_columns("hotel", func(p): return p.pos.z > H.y + 3, 5)
@@ -287,12 +410,22 @@ func _set_off(due: Array) -> void:
 		fragments.blast(c.at, Charges.reach_for(c.kind, "concrete"))
 	fx.charges(due.map(func(c): return c.at))
 	detonated_at = frame
+	untouched = false
 
 
 func _unhandled_input(e: InputEvent) -> void:
+	if e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_RIGHT:
+		if e.pressed:
+			if not (ui and (ui.blocking() or ui.typing())):
+				Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+		else:
+			Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	# Under a menu, or while typing in a text field, nothing reaches the game.
+	if ui and (ui.blocking() or (e is InputEventKey and ui.typing())):
+		return
 	if e is InputEventMouseMotion and Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT):
-		yaw -= e.relative.x * 0.003
-		pitch = clampf(pitch - e.relative.y * 0.003, -1.5, 1.5)
+		yaw -= e.relative.x * LOOK_SENSITIVITY
+		pitch = clampf(pitch - e.relative.y * LOOK_SENSITIVITY, -LOOK_PITCH_LIMIT, LOOK_PITCH_LIMIT)
 		cam.rotation = Vector3(pitch, yaw, 0)
 	elif e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_LEFT:
 		var from := cam.project_ray_origin(e.position)
@@ -306,14 +439,18 @@ func _unhandled_input(e: InputEvent) -> void:
 	elif e is InputEventKey and e.pressed and not e.echo:
 		match e.keycode:
 			KEY_B: detonate()
-			KEY_R: build()
-			KEY_G: set_beyond(not beyond)
+			KEY_R: rebuild()
+			KEY_N: load_seed(randi_range(1, 999999))
+			KEY_M: load_seed(0)
+			KEY_G:
+				set_beyond(not beyond)
+				ui.hud.toast("Extra graphics on" if beyond else "Extra graphics off")
 			KEY_F2: set_preset(Quality.next(preset))
-			KEY_F1: help.visible = not help.visible
-			KEY_TAB: panel.visible = not panel.visible
+			KEY_F1: ui.hud.toggle_hints()
 			KEY_T:
 				# Slow motion, to watch a collapse come down: a quarter speed, or back to full.
 				Engine.time_scale = 1.0 if Engine.time_scale < 1.0 else 0.25
+				ui.hud.toast("Slow motion on, a quarter speed" if Engine.time_scale < 1.0 else "Slow motion off")
 
 
 var reflections_stale := false   # something has come down since the reflections were last drawn
@@ -333,6 +470,11 @@ func _process(dt: float) -> void:
 	if bench:
 		_bench_step()
 		return
+	if ui.menu.visible:
+		_menu_orbit(dt)
+		return
+	if ui.blocking() or ui.typing():
+		return
 	if Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT):
 		var v := Vector3(
 			float(Input.is_key_pressed(KEY_D)) - float(Input.is_key_pressed(KEY_A)),
@@ -341,6 +483,17 @@ func _process(dt: float) -> void:
 		var speed := 30.0 if Input.is_key_pressed(KEY_SHIFT) else 9.0
 		# The camera flies at full speed in slow motion too.
 		cam.position += cam.global_basis * v * speed * dt / maxf(Engine.time_scale, 0.01)
+
+
+## Behind the main menu the camera drifts slowly round the map's main building.
+func _menu_orbit(dt: float) -> void:
+	var c: Vector2 = map.focus.at
+	var centre := Vector3(c.x, cam.position.y * 0.6, c.y)
+	var off := cam.position - centre
+	cam.position = centre + off.rotated(Vector3.UP, dt * 0.04)
+	cam.look_at(centre)
+	yaw = cam.rotation.y
+	pitch = cam.rotation.x
 
 
 func _capture_step() -> void:

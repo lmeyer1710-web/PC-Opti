@@ -43,6 +43,13 @@ jobs:
           unzip -q t.tpz && rm t.tpz
           mv templates/windows_release_x86_64.exe templates/windows_debug_x86_64.exe templates/version.txt ~/.local/share/godot/export_templates/${GODOT_VERSION}.stable/
           rm -rf templates
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Paint the textures
+        # The surface textures are painted from code (tools/paint_textures.ts) rather than kept in the repository:
+        # at 2048 pixels they come to about 180 MB of PNG, and they are the same on every run.
+        run: node --experimental-strip-types godot/block-city/tools/paint_textures.ts
       - name: Import
         run: ~/godot/godot --headless --path godot/block-city --import
       - name: Check the block builds
@@ -51,6 +58,26 @@ jobs:
         run: ~/godot/godot --headless --path godot/block-city --script res://tests/check_structure.gd
       - name: Check the charge plan goes off in order
         run: ~/godot/godot --headless --path godot/block-city --script res://tests/check_charges.gd
+      - name: Check no two pieces overlap
+        run: ~/godot/godot --headless --path godot/block-city --script res://tests/check_overlap.gd
+      - name: Check the lights follow the wiring
+        run: ~/godot/godot --headless --path godot/block-city --script res://tests/check_wiring.gd
+      - name: Check maps made from seeds stand and repeat
+        run: ~/godot/godot --headless --path godot/block-city --script res://tests/check_seeds.gd
+      - name: Check a basement's floor gives way into the pit
+        run: ~/godot/godot --headless --path godot/block-city --script res://tests/check_basement.gd
+      - name: Check a building's rubble lands in a heap on its footprint
+        run: ~/godot/godot --headless --path godot/block-city --script res://tests/check_rubble.gd
+      - name: Check charges pop with a flash and grey dust, not fire
+        run: ~/godot/godot --headless --path godot/block-city --script res://tests/check_charge_fx.gd
+      - name: Check smashed brick breaks along its mortar
+        run: ~/godot/godot --headless --path godot/block-city --script res://tests/check_brick_chunks.gd
+      - name: Check the menus, the HUD and the charge panel work
+        run: ~/godot/godot --headless --path godot/block-city --script res://tests/check_ui.gd
+      - name: Check the inventory and the demolition sequence plan the charges
+        run: ~/godot/godot --headless --path godot/block-city --script res://tests/check_sequence.gd
+      - name: Check every room is reached through doors and furnished clear of them
+        run: ~/godot/godot --headless --path godot/block-city --script res://tests/check_rooms.gd
       - name: Export for Windows
         run: |
           mkdir -p godot/block-city/build

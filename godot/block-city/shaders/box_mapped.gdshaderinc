@@ -15,6 +15,10 @@ uniform float specular_level = 0.5;
 uniform float detail_strength = 0.0;
 uniform float detail_scale = 14.0;
 uniform float detail_fade = 9.0;
+// With detail_grit, the detail layer is the painted grit map (fine pits, grains and scratches) instead of the surface's
+// own bumps again; detail_scale is then how many grit tiles go across one of the surface's tiles.
+uniform sampler2D detail_tex : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform bool detail_grit = false;
 
 // The surface's normal map with the detail layer laid over it, for a surface seen from `dist` metres.
 vec3 detailed_normal(sampler2D tex, vec2 uv, float dist) {
@@ -24,7 +28,7 @@ vec3 detailed_normal(sampler2D tex, vec2 uv, float dist) {
 		return base;
 	}
 	vec3 a = base * 2.0 - 1.0;
-	vec3 b = texture(tex, uv * detail_scale + vec2(0.37, 0.61)).rgb * 2.0 - 1.0;
+	vec3 b = (detail_grit ? texture(detail_tex, uv * detail_scale + vec2(0.37, 0.61)).rgb : texture(tex, uv * detail_scale + vec2(0.37, 0.61)).rgb) * 2.0 - 1.0;
 	// Whiteout blend: add the slopes, multiply the up components.
 	vec3 n = normalize(vec3(a.xy + b.xy * k, a.z * mix(1.0, b.z, k)));
 	return n * 0.5 + 0.5;

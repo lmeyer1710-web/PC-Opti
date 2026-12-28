@@ -47,25 +47,55 @@ func load_surfaces() -> void:
 			"metres": float(metres[name]),
 		}
 	# Pieces of buildings and scenery boxes, one material each (the web version's PIECE_MATS and decor).
-	for name in ["brick", "concrete", "stone", "wood", "pavers", "grass", "bark", "asphalt"]:
+	for name in ["brick", "concrete", "stone", "wood", "pavers", "grass", "bark", "asphalt", "brick_buff", "brick_dark", "sandstone", "granite", "precast"]:
 		mats[name] = surface_material(name)
+	mats.aluminium = surface_material("aluminium", {"metallic": 0.9, "metal_map": 1.0, "grime_strength": 0.3})
 	mats.steel = surface_material("steel", {"metallic": 0.3, "metal_map": 1.0, "grime_strength": 0.5})
+	# The partitions' painted plaster: indoors, so no weathering, and only a faint large-scale change of tone (fresh
+	# paint is even).
+	mats.plaster = surface_material("plaster", {"macro_strength": 0.04})
+	# Ceiling tiles indoors: an even white grid, so little of the large-scale mottling the outside surfaces get, and the
+	# grid's painted steel only faintly metallic (from the painted metal map).
+	mats.ceiling_tile = surface_material("ceiling_tile", {"macro_strength": 0.03, "metal_map": 1.0})
+	# Upholstery and mattresses: indoors, so no weathering; the weave is the detail.
+	mats.fabric = surface_material("fabric")
 	# Breaking up the repeat (see piece.gdshader): a second copy of the texture where it has no regular pattern,
 	# weathering on what stands outdoors, and parallax where the relief is deep.
-	for k in ["concrete", "stone"]:
+	for k in ["concrete", "stone", "sandstone", "granite"]:
 		mats[k].set_shader_parameter("anti_tile", 1.0)
-	for k in ["brick", "concrete", "stone"]:
+	for k in ["brick", "concrete", "stone", "brick_buff", "brick_dark", "sandstone", "granite", "precast"]:
 		mats[k].set_shader_parameter("grime_strength", 1.0)
+	for k in ["brick_buff", "brick_dark"]:
+		mats[k].set_shader_parameter("parallax_depth", 0.03)
+		mats[k].set_shader_parameter("macro_strength", 0.14)
+		mats[k].set_shader_parameter("mortar_cracks", true)
+	mats.sandstone.set_shader_parameter("parallax_depth", 0.035)
 	mats.wood.set_shader_parameter("grime_strength", 0.6)
 	mats.brick.set_shader_parameter("parallax_depth", 0.03)
 	mats.stone.set_shader_parameter("parallax_depth", 0.035)
 	mats.pavers.set_shader_parameter("parallax_depth", 0.015)
 	mats.brick.set_shader_parameter("macro_strength", 0.14)
 	mats.brick.set_shader_parameter("mortar_cracks", true)
+	# Rounded arrises (see piece.gdshader's bevel_width), in metres: cast stone and concrete worn round by a few
+	# centimetres, brick and timber less, rolled steel and plaster corners barely.
+	for k in ["concrete", "stone", "sandstone", "granite", "precast"]:
+		mats[k].set_shader_parameter("bevel_width", 0.03)
+	for k in ["brick", "brick_buff", "brick_dark"]:
+		mats[k].set_shader_parameter("bevel_width", 0.015)
+	mats.wood.set_shader_parameter("bevel_width", 0.012)
+	mats.pavers.set_shader_parameter("bevel_width", 0.01)
+	mats.steel.set_shader_parameter("bevel_width", 0.006)
+	mats.aluminium.set_shader_parameter("bevel_width", 0.004)
+	mats.plaster.set_shader_parameter("bevel_width", 0.008)
 	# The materials seen close up carry the fine detail layer.
-	for name in ["brick", "concrete", "wood", "stone"]:
+	for name in ["brick", "concrete", "wood", "stone", "brick_buff", "brick_dark", "sandstone", "granite", "precast"]:
 		if mats.has(name):
 			mats[name].set_shader_parameter("detail_strength", 0.6)
+	# Masonry and concrete take the painted grit as their close-up layer: a quarter-metre tile of pits and grains.
+	for name in ["brick", "concrete", "stone", "brick_buff", "brick_dark", "sandstone", "granite", "precast"]:
+		mats[name].set_shader_parameter("detail_tex", surfaces.grit.normal)
+		mats[name].set_shader_parameter("detail_grit", true)
+		mats[name].set_shader_parameter("detail_scale", surfaces[name].metres / surfaces.grit.metres)
 	mats.leaves = surface_material("leaves", {"tint": Color8(0xd8, 0xdc, 0xc0)})
 	mats.facade = surface_material("facade", {"normal_strength": 0.6})
 	var g := ShaderMaterial.new()
@@ -75,6 +105,9 @@ func load_surfaces() -> void:
 	g.set_shader_parameter("metallic", 0.3)
 	g.set_shader_parameter("rough_scale", 0.6)
 	mats.glass = g
+	var f := ShaderMaterial.new()
+	f.shader = load("res://shaders/fixture.gdshader")
+	mats.fixture = f
 
 
 func apply_surface(m: ShaderMaterial, name: String) -> void:
@@ -294,12 +327,70 @@ func make_ground() -> void:
 	cs.shape = WorldBoundaryShape3D.new()
 	body.add_child(cs)
 	add_child(body)
+	ground_body = body
+	ground_mat = gm
+
+
+var ground_body: StaticBody3D
+var ground_mat: ShaderMaterial
+const MAX_PITS := 4
+
+## Digs the map's basement pits (Rect2s, x and z) out of the street: the ground has holes there, drawn and solid, so
+## what breaks through a building's lowest floor drops into its basement. With no pits the street is whole.
+func dig(pits: Array) -> void:
+	for c in ground_body.get_children():
+		c.queue_free()
+	var holes := PackedVector4Array()
+	for k in MAX_PITS:
+		holes.append(Vector4(0, 0, 0, 0) if k >= pits.size() else Vector4(pits[k].position.x, pits[k].position.y, pits[k].end.x, pits[k].end.y))
+	ground_mat.set_shader_parameter("holes", holes)
+	ground_mat.set_shader_parameter("hole_count", mini(pits.size(), MAX_PITS))
+	if pits.is_empty():
+		var cs := CollisionShape3D.new()
+		cs.shape = WorldBoundaryShape3D.new()
+		ground_body.add_child(cs)
+		return
+	# Slabs of ground round the pits, 4 m thick with their tops at street level.
+	for r in Generator.subtract_all([Rect2(-450, -450, 900, 900)], pits.slice(0, MAX_PITS)):
+		var cs := CollisionShape3D.new()
+		var box := BoxShape3D.new()
+		box.size = Vector3(r.size.x, 4.0, r.size.y)
+		cs.shape = box
+		cs.position = Vector3(r.position.x + r.size.x / 2, -2.0, r.position.y + r.size.y / 2)
+		ground_body.add_child(cs)
 
 
 var _ps := 4242
 func pr() -> float:
 	_ps = (_ps * 1664525 + 1013904223) & 0xFFFFFFFF
 	return _ps / 4294967296.0
+
+
+## Paving over the lots the map's buildings stand on (Rect2s on the ground, x and z), and across the square on the
+## classic block. Laid again whenever the map changes.
+var pavement: MultiMeshInstance3D
+
+func pave(lots: Array, pits: Array = []) -> void:
+	if pavement:
+		pavement.queue_free()
+	lots = Generator.subtract_all(lots, pits)
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_colors = true
+	mm.use_custom_data = true
+	mm.mesh = BoxMesh.new()
+	mm.instance_count = lots.size()
+	for i in lots.size():
+		var r: Rect2 = lots[i]
+		var c := Vector3(r.position.x + r.size.x / 2, 0.01 + i * 0.0005, r.position.y + r.size.y / 2)
+		mm.set_instance_transform(i, Transform3D(Basis.from_scale(Vector3(r.size.x, 0.02, r.size.y)), c))
+		mm.set_instance_color(i, Color.WHITE)
+		mm.set_instance_custom_data(i, Color(c.x, c.y, c.z, 0.0))
+	pavement = MultiMeshInstance3D.new()
+	pavement.multimesh = mm
+	pavement.material_override = mats.pavers
+	pavement.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(pavement)
 
 
 func make_scenery() -> void:
@@ -309,11 +400,7 @@ func make_scenery() -> void:
 			decor[s] = []
 		decor[s].append([Vector3(x, y, z), Vector3(sx, sy, sz), rot])
 	var S: Dictionary = Buildings.SITES
-	# Pavement round every big building and across the square; white lines on the roads between.
-	for e in [[S.hotel, 14.4, 10.0], [S.glass, 10.8, 10.8], [S.garage, 16.0, 12.0], [S.warehouse, 15.0, 9.0]]:
-		put.call("pavers", e[0].x, 0.01, e[0].y, e[1] + 6, 0.02, e[2] + 6)
-	put.call("pavers", 2, 0.01, 6, 26, 0.02, 22)
-	put.call("pavers", S.church.x, 0.01, S.church.y - 2.25, 16.5, 0.02, 28.5)
+	# White lines on the roads between the lots (the lots' pavement is laid by pave(), for the map in use).
 	for k in range(-6, 7):
 		put.call("concrete", k * 7, 0.012, -5.5, 3, 0.01, 0.18)
 		put.call("concrete", 14.5, 0.012, k * 7, 0.18, 0.01, 3)
@@ -343,15 +430,8 @@ func make_scenery() -> void:
 			var lw: float = l[1]
 			var w2 := lw * (0.8 + pr() * 0.4)
 			put.call("leaves", lx, l[0], lz, lw, 1.5, w2, pr() * 3)
-	# The city beyond, fading into the haze.
-	for n in 150:
-		var a := pr() * TAU
-		var d := 95 + pr() * 170
-		var h := 12 + pr() * pr() * 70
-		var w := 10 + pr() * 16
-		var sz := 8 + pr() * 14
-		var rot := roundf(pr() * 3) * (PI / 2) + (pr() - 0.5) * 0.3
-		put.call("facade", cos(a) * d, h / 2, sin(a) * d, w, h, sz, rot)
+	# The city beyond, fading into the haze: one merged mesh, outside the play area and out of the physics (Skyline).
+	add_child(Skyline.new(HAZE))
 	var cube := BoxMesh.new()
 	for s in decor.keys():
 		var list: Array = decor[s]

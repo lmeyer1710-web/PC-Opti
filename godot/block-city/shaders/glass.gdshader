@@ -1,13 +1,23 @@
 shader_type spatial;
-// Window glass: nearly clear and tinted, reflecting the sky. Lit rooms (INSTANCE_CUSTOM.w > 0) glow warm behind it,
-// as in the web version where about one window in four has its lights on.
+// Window glass: clear, faintly tinted and dim, so the rooms behind it (their partitions, ceilings, furniture and light
+// fixtures) show through, and reflecting the sky more the more steeply it is seen. A lit room (INSTANCE_CUSTOM.w > 0,
+// set by wiring.gd) is lit by its own fixtures and the real lights among them, not by the pane: close to, the glass
+// only takes a soft warm cast that falls off from the head of the window downwards. Farther off, where the real room
+// is a few pixels, an imagined room behind the pane (interior mapping: walls, floor and ceiling lit from a lamp in the
+// middle of its ceiling) stands in for it, so a lit window still reads as a room and not a flat cream panel.
 render_mode blend_mix, cull_disabled, depth_draw_opaque;
 #include "res://shaders/box_mapped.gdshaderinc"
-uniform float opacity = 0.42;
+uniform float opacity = 0.2;
 uniform vec3 room_light : source_color = vec3(1.0, 0.78, 0.5);
-uniform float room_energy = 1.1;
+uniform float room_energy = 1.6;
+uniform float near_cast = 0.25;            // strength of the warm cast on lit glass seen close to
+uniform float room_from = 18.0;            // m: the imagined room fades in from here...
+uniform float room_full = 45.0;            // ...and has fully taken over here
 
 varying vec2 cuv;
+varying vec3 lpos;      // this point of the pane in its own frame, metres from its centre
+varying vec3 lcam;      // the camera in the same frame
+varying vec3 psize;     // the pane's size, metres
 
 void vertex() {
 	vec3 sz = vec3(length(MODEL_MATRIX[0].xyz), length(MODEL_MATRIX[1].xyz), length(MODEL_MATRIX[2].xyz));
@@ -16,6 +26,9 @@ void vertex() {
 	vec3 b2 = BINORMAL;
 	cuv = box_uv(vec3(0.0), NORMAL, sz, INSTANCE_CUSTOM, t2, b2);
 	glow = INSTANCE_CUSTOM.w;
+	lpos = VERTEX * sz;
+	lcam = (inverse(MODEL_MATRIX) * vec4(CAMERA_POSITION_WORLD, 1.0)).xyz * sz;
+	psize = sz;
 }
 
 float h1(vec2 p) {
@@ -38,18 +51,104 @@ float glass_cracks(vec2 p, float dmg, vec2 seed) {
 	return max(spokes, rings);
 }
 
+// The imagined room behind a pane `w` wide and `h` high: a ray from point p on the pane (x along, y up, z = 0) going
+// d (d.z > 0, into the room). Returns the light reaching the eye from where the ray meets the room's walls, floor or
+// ceiling, lit from a lamp under the middle of its ceiling. seed picks the room's depth, colours and furnishing.
+vec3 room(vec3 p, vec3 d, float w, float h, float seed) {
+	float hw = w * 0.5 + 0.8 + h1(vec2(seed, 1.0)) * 1.2;
+	float fl = -h * 0.5 - 0.9;                    // floor: sills stand about 0.9 m up
+	float ce = h * 0.5 + 0.35;                    // ceiling, a little above the window head
+	float dep = 3.5 + h1(vec2(seed, 2.0)) * 3.0;
+	float tx = ((d.x > 0.0 ? hw : -hw) - p.x) / (abs(d.x) > 1e-4 ? d.x : 1e-4);
+	float ty = ((d.y > 0.0 ? ce : fl) - p.y) / (abs(d.y) > 1e-4 ? d.y : 1e-4);
+	float tz = dep / max(d.z, 1e-4);
+	float t = min(tx, min(ty, tz));
+	vec3 q = p + d * t;
+	vec3 lamp = vec3(0.0, ce - 0.1, dep * 0.45);
+	vec3 wallc = mix(vec3(0.62, 0.57, 0.5), vec3(0.5, 0.52, 0.5), h1(vec2(seed, 3.0)));
+	vec3 c;
+	float face;
+	if (t == ty && d.y > 0.0) {
+		c = vec3(0.7, 0.69, 0.66);                // ceiling tiles: lit only by what the floor throws back
+		face = 0.25;
+	} else if (t == ty) {
+		c = mix(vec3(0.3, 0.22, 0.15), vec3(0.28, 0.28, 0.3), h1(vec2(seed, 4.0)));   // timber floor or carpet
+		face = 1.0;
+	} else if (t == tz) {
+		c = wallc;
+		face = 0.75;
+		// Something standing against the back wall (a cupboard, a sofa, a desk): darker, a band above the floor.
+		float x0 = (h1(vec2(seed, 5.0)) - 0.5) * hw;
+		float top = fl + 0.75 + h1(vec2(seed, 6.0)) * 1.1;
+		if (abs(q.x - x0) < 0.5 + h1(vec2(seed, 7.0)) * 0.9 && q.y < top) {
+			c = mix(vec3(0.2, 0.15, 0.11), vec3(0.32, 0.3, 0.28), h1(vec2(seed, 8.0)));
+		}
+	} else {
+		c = wallc * 0.92;
+		face = 0.6;
+	}
+	float r = length(q - lamp);
+	float light = face / (1.0 + 0.18 * r * r);
+	return c * light;
+}
+
 void fragment() {
+	// No two panes sit exactly in one plane: each is tipped a fraction of a degree its own way (picked from where its
+	// centre stood), so a row of windows reflects the sky and the street in slightly broken pieces instead of as one
+	// mirror.
+	vec2 tip = vec2(h1(cuv * 7.1), h1(cuv * 3.3 + 5.0)) - 0.5;
+	NORMAL = normalize(NORMAL + (TANGENT * tip.x + BINORMAL * tip.y) * 0.035);
 	vec3 a = texture(albedo_tex, buv).rgb * tint.rgb;
 	float r = texture(rough_tex, buv).g;
-	ALBEDO = mix(a, vec3(0.05, 0.045, 0.04), glow > 0.0 ? 0.6 : 0.0);
+	// Dim glass: most of the light that reaches the eye is what comes from the room behind, or the reflection.
+	ALBEDO = a * 0.35;
 	ROUGHNESS = clamp(r * rough_scale, 0.02, 1.0);
 	METALLIC = metallic;
 	SPECULAR = 0.6;
-	// A lit room: warm light with a soft falloff towards the edges of the pane, as if from a lamp inside.
-	vec2 c = fract(buv * metres * 0.5) - 0.5;
-	float lamp = 1.0 - smoothstep(0.1, 0.7, length(c));
-	EMISSION = glow * room_light * room_energy * (0.55 + 0.45 * lamp);
-	ALPHA = glow > 0.0 ? 0.92 : opacity;
+	ALPHA = opacity;
+	float dist = length(lpos - lcam);
+	float far = smoothstep(room_from, room_full, dist);
+	// The pane's own frame: x along it, y up, z through it, away from the eye. Only upright panes look into rooms.
+	vec3 v = normalize(lpos - lcam);
+	vec3 p;
+	vec3 d;
+	vec2 wh;
+	bool upright = psize.y > min(psize.x, psize.z) * 2.0;
+	if (psize.x < psize.z) {
+		p = vec3(lpos.z, lpos.y, 0.0);
+		d = vec3(v.z, v.y, abs(v.x));
+		wh = vec2(psize.z, psize.y);
+	} else {
+		p = vec3(lpos.x, lpos.y, 0.0);
+		d = vec3(v.x, v.y, abs(v.z));
+		wh = vec2(psize.x, psize.y);
+	}
+	float seed = floor(h1(cuv * 1.7 + 0.3) * 997.0);
+	vec3 lit_room = vec3(0.0);
+	if (glow > 0.0) {
+		// Close to: a soft warm cast, strongest under the window head (the ceiling light behind it) and falling off
+		// down the pane and towards its sides, over the real lit room showing through.
+		vec2 pp = vec2(p.x / max(wh.x, 0.1), p.y / max(wh.y, 0.1));
+		float spill = (0.35 + 0.65 * smoothstep(-0.5, 0.5, pp.y)) * (1.0 - smoothstep(0.2, 0.75, abs(pp.x)));
+		lit_room = room_light * spill * near_cast;
+		if (upright && far > 0.0) {
+			lit_room = mix(lit_room, room_light * room(p, normalize(d), wh.x, wh.y, seed) * 2.2, far);
+		}
+		EMISSION = glow * room_energy * lit_room;
+		ALPHA = mix(opacity, 0.9, far);
+	} else if (upright && far > 0.0) {
+		// An unlit room far off, in daylight: dim, darkest at the back. Only a hint, so the facade reads as having
+		// depth behind the glass rather than as flat tinted panels.
+		vec3 day = room(p, normalize(d), wh.x, wh.y, seed) * vec3(0.55, 0.58, 0.62) * 0.35;
+		EMISSION = day * far;
+		ALPHA = mix(opacity, 0.75, far);
+	}
+	// Glass reflects more and shows less of the room behind it the more steeply it is seen (Fresnel), so a street of
+	// windows seen along its length reads as reflections, and one seen face on as the rooms behind.
+	float fres = pow(1.0 - clamp(abs(dot(NORMAL, VIEW)), 0.0, 1.0), 4.0);
+	ALPHA = mix(ALPHA, 0.9, fres * 0.85);
+	SPECULAR = mix(0.6, 1.0, fres);
+	EMISSION *= 1.0 - fres * 0.7;
 	float dmg = 1.0 - COLOR.a;
 	if (dmg > 0.02) {
 		float c = glass_cracks((buv - cuv) * metres, dmg, floor(cuv * 13.0));

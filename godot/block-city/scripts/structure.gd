@@ -12,7 +12,42 @@ const MATERIALS := {
 	"concrete": {"span": 5.0, "density": 2.4, "reach": 0.9, "safe_impact": 3.5},
 	"glass": {"span": 0.0, "density": 2.5, "reach": 2.6, "safe_impact": 1.2},
 	"steel": {"span": 6.0, "density": 4.5, "reach": 0.8, "safe_impact": 8.0},
+	# The seeds' further materials (generator.gd), each with its own strength, weight and texture, and each breaking
+	# the way its family does (see FAMILY).
+	# Yellow stock brick: softer and a little lighter than red brick.
+	"brick_buff": {"span": 1.5, "density": 1.8, "reach": 1.2, "safe_impact": 2.0},
+	# Engineering brick: dense, hard-fired, stronger and heavier.
+	"brick_dark": {"span": 1.5, "density": 2.2, "reach": 1.0, "safe_impact": 3.0},
+	# Sandstone: soft for a stone, weathers and breaks readily.
+	"sandstone": {"span": 1.5, "density": 2.3, "reach": 1.15, "safe_impact": 2.6},
+	# Granite: very hard and heavy.
+	"granite": {"span": 1.8, "density": 2.7, "reach": 0.8, "safe_impact": 4.5},
+	# Precast concrete panels: as cast concrete, made denser and stronger in the factory.
+	"precast": {"span": 5.0, "density": 2.45, "reach": 0.85, "safe_impact": 3.8},
+	# Aluminium cladding: light metal, bends rather than breaks.
+	"aluminium": {"span": 4.0, "density": 2.7, "reach": 0.9, "safe_impact": 5.0},
+	# A light fixture: a thin metal housing and a plastic diffuser, light and easily knocked apart.
+	"fixture": {"span": 0.0, "density": 0.9, "reach": 1.2, "safe_impact": 1.0},
+	# Plaster on studs, the partitions between rooms (interior_walls.gd): gypsum board screwed to light studs, 12 cm
+	# thick. Light, weak and brittle: a blast carries through it easily and a knock breaks it, but its studs
+	# let a panel reach out a little way from the next one when the floor under it goes.
+	"plaster": {"span": 3.0, "density": 0.3, "reach": 1.6, "safe_impact": 1.4},
+	# Suspended ceiling tiles: pressed mineral fibre, a few kilos a square metre, the weakest thing in a building. A
+	# blast carries far through it and the lightest knock brings it down; it breaks into dust, not chunks.
+	"ceiling_tile": {"span": 0.6, "density": 0.3, "reach": 1.8, "safe_impact": 0.8},
+	# Fabric over foam (mattresses, sofas, seat pads): very light, reaches out hardly at all, and torn apart by a
+	# light knock into a puff of fibres rather than chunks.
+	"fabric": {"span": 0.3, "density": 0.15, "reach": 1.3, "safe_impact": 1.5},
 }
+
+## How each material breaks, burns, sparks and throws dust: as its family does (yellow and engineering brick break as
+## brick, sandstone and granite as stone, precast as concrete, aluminium as steel). Plaster is a family of its own: it
+## breaks into flat, pale lumps and white dust, and neither burns nor sparks.
+const FAMILY := {"brick_buff": "brick", "brick_dark": "brick", "sandstone": "stone", "granite": "stone", "precast": "concrete", "aluminium": "steel"}
+
+static func family(m: String) -> String:
+	return FAMILY.get(m, m)
+
 
 ## Weight per cubic metre of a piece that no builder gave a material (the old timber-and-stone buildings), by kind.
 const DENSITY := {"post": 0.7, "board": 0.55, "beam": 0.7, "block": 2.4}
@@ -29,14 +64,20 @@ class Piece:
 	var bearing := false    ## carries the floors above it
 	var paint := -1         ## a painted colour (0xRRGGBB) in place of the material's own, or -1
 	var mass := 0.0         ## size times density
-	var part := ""          ## the part of the building it belongs to (a bell tower against a church), or ""
+	var part := ""          ## the part of the building it belongs to (a bell tower against a church, "furniture"), or ""
 	var trim := false       ## dressing on a face (a band, sill, frame, fascia): held up by what it touches, holds nothing
+	var hangs := false      ## fixed under the piece above it (a light fixture, its rod): held up from above
 	var neighbours: PackedInt32Array = PackedInt32Array()  ## indices of pieces it touches face to face
 
 
 var name: String
 var label: String
 var pieces: Array[Piece] = []
+## The rooms and doors inside it, as InteriorWalls planned them (empty for what has no interior), in the building's
+## own coordinates: origin is where its 0, 0, 0 is in the world.
+var rooms: Array = []
+var doors: Array = []
+var origin := Vector3.ZERO
 
 
 class Builder:
@@ -46,7 +87,10 @@ class Builder:
 	var mat := ""           ## "" keeps the old defaults: stone for blocks, wood for everything else
 	var bearing := false
 	var part := ""          ## the part new pieces belong to, while set
+	var ground := 0.0       ## the height the building stands on: 0, or the floor of its basement pit
 	var pieces: Array[Piece] = []
+	var rooms: Array = []   ## set by InteriorWalls
+	var doors: Array = []
 
 	func _init(at: Vector2, base: int, d := 1) -> void:
 		origin = Vector3(at.x, 0, at.y)
@@ -67,7 +111,7 @@ class Builder:
 		p.size = Vector3(sx, sy, sz)
 		p.pos = origin + Vector3(x + sx / 2, y + sy / 2, z + sz / 2)
 		p.bolted = bolted
-		p.anchored = y < 0.001 or bolted
+		p.anchored = y < ground + 0.001 or bolted
 		p.bearing = bearing
 		p.part = part
 		pieces.append(p)
@@ -98,6 +142,9 @@ class Builder:
 		s.name = n
 		s.label = l
 		s.pieces = pieces
+		s.rooms = rooms
+		s.doors = doors
+		s.origin = origin
 		Structure.connect_pieces(pieces)
 		return s
 

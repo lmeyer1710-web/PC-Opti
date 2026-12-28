@@ -31,6 +31,78 @@ static func column(b: Structure.Builder, x: float, y: float, z: float, sx: float
 		b.box("post", x, y + k * h / segs, z, sx, h / segs, sz)
 
 
+## Light fixtures under the ceiling of each storey: flat panels under the floor slabs ("panel"), or lamps hanging on a
+## rod ("pendant", the rod `drop` metres long), about `spacing` apart. Each is a small piece of its own: it holds nothing
+## up, hangs off the slab it is fixed to, falls with it, and glows while its circuit has power (wiring.gd: the wiring
+## inside the building is not drawn, only followed). Only where there is a clear ceiling with room under it, so none
+## sits in a wall or across a beam, and only under the structure: never under a bed or a shelf of the furniture.
+## Where the storey has a suspended ceiling (interior_ceilings.gd) the panels go in it instead: flush light panels
+## fixed under the ceiling tiles, a little closer together (offices are lit more evenly than a bare soffit), hanging
+## from the ceiling panel and wired through it and its rods. These come first, so the cap never leaves a ceiling dark;
+## a slab over a ceiling gets none, as the ceiling under it leaves it no clear room.
+static func fixtures(b: Structure.Builder, style: String, spacing := 3.2, drop := 0.55, cap := 160) -> void:
+	var mounts: Array[Structure.Piece] = []
+	var ceilings: Array[Structure.Piece] = []
+	for p in b.pieces:
+		if p.mat == "glass" or p.mat == "fixture" or p.trim or p.part == "furniture" or p.size.y > 0.6 or minf(p.size.x, p.size.z) < 0.8:
+			continue
+		if p.pos.y - p.size.y / 2 < 2.4:
+			continue
+		if p.mat == "ceiling_tile":
+			ceilings.append(p)
+		else:
+			mounts.append(p)
+	ceilings.append_array(mounts)
+	var made := 0
+	for p in ceilings:
+		var in_ceiling := p.mat == "ceiling_tile"
+		var gap := spacing * (0.75 if in_ceiling else 1.0)
+		var nx := maxi(1, roundi(p.size.x / gap))
+		var nz := maxi(1, roundi(p.size.z / gap))
+		var under := p.pos.y - p.size.y / 2
+		for i in nx:
+			for j in nz:
+				if made >= cap:
+					return
+				var cx := p.pos.x - p.size.x / 2 + (i + 0.5) * p.size.x / nx
+				var cz := p.pos.z - p.size.z / 2 + (j + 0.5) * p.size.z / nz
+				if style == "panel" or in_ceiling:
+					var thick := 0.03 if in_ceiling else 0.05
+					var sz := Vector3(1.2, thick, 0.6) if p.size.x >= p.size.z else Vector3(0.6, thick, 1.2)
+					var at := Vector3(cx, under - sz.y / 2, cz)
+					if not _clear(b, at - Vector3(0, 0.6, 0), sz + Vector3(0.2, 1.2, 0.2)):
+						continue
+					_fixture(b, at, sz)
+				else:
+					var rod := Vector3(0.04, drop, 0.04)
+					var shade := Vector3(0.44, 0.16, 0.44)
+					var low := under - drop - shade.y
+					if not _clear(b, Vector3(cx, low - 0.4 + (under - low + 0.4) / 2, cz), Vector3(0.8, under - low + 0.4, 0.8)):
+						continue
+					b.with_mat("steel", func():
+						var r := b.box("post", cx - rod.x / 2 - b.origin.x, under - drop, cz - rod.z / 2 - b.origin.z, rod.x, rod.y, rod.z)
+						r.paint = 0x2a2a2a
+						r.hangs = true)
+					_fixture(b, Vector3(cx, low + shade.y / 2, cz), shade)
+				made += 1
+
+
+static func _fixture(b: Structure.Builder, at: Vector3, sz: Vector3) -> void:
+	b.with_mat("fixture", func():
+		var f := b.box("board", at.x - sz.x / 2 - b.origin.x, at.y - sz.y / 2, at.z - sz.z / 2 - b.origin.z, sz.x, sz.y, sz.z)
+		f.trim = true
+		f.hangs = true)
+
+
+## True when nothing already built overlaps the box (centre, size); touching is fine.
+static func _clear(b: Structure.Builder, at: Vector3, sz: Vector3) -> bool:
+	for q in b.pieces:
+		var gap := (sz + q.size) / 2 - (at - q.pos).abs()
+		if gap.x > 0.01 and gap.y > 0.01 and gap.z > 0.01:
+			return false
+	return true
+
+
 ## A concrete footing under a column or along a wall, below the street (bolted: the ground holds it). Columns and walls
 ## stand on it, so it is the bottom of every load path, as in a real building; it is never blown out or moved.
 static func footing(b: Structure.Builder, x: float, z: float, sx: float, sz: float, depth := 0.8) -> void:
@@ -182,6 +254,12 @@ static func hotel(at: Vector2, detail: int, id_base := 20000) -> Structure:
 			p.paint = 0xb3352a
 	hotel_structure(b, xs, zs, col_at, col_at_z, G, H, T, N, WALL, W, D)
 	hotel_dress(b, xs, zs, col_at, col_at_z, G, H, T, N, WALL, W, D, roof)
+	var floors: Array = [{"y0": 0.0, "h": G, "ground": true}]
+	for s in N:
+		floors.append({"y0": G + T + s * (H + T), "h": H, "ground": false})
+	Interiors.fit_out(b, {"kind": "hotel", "W": W, "D": D, "wall": WALL, "xs": xs, "zs": zs, "col": 0.6, "floors": floors,
+		"beam": 0.4, "core": Rect2(), "front": "+z"})
+	fixtures(b, "panel")
 	return b.finish("hotel", "Hotel")
 
 
@@ -365,10 +443,16 @@ static func glass_tower(at: Vector2, detail: int, id_base := 30000) -> Structure
 					if not (absf(x) > 2 or absf(z) > 2):
 						continue
 					column(b, at0.call(x), y0, at0.call(z), C, H, C, 2), true)
-		# The core: four concrete walls round the middle bay.
+		# The core: four concrete walls round the middle bay. The front one has a door into the stair and a pair of lift
+		# doors (see InteriorWalls), each with a lintel over it between the piers either side.
 		b.with_mat("concrete", func():
 			b.box("block", -1.8, y0, -1.8, 3.6, H, 0.4)
-			b.box("block", -1.8, y0, 1.4, 3.6, H, 0.4)
+			var sd := InteriorWalls.TOWER_STAIR_DOOR
+			var ld := InteriorWalls.TOWER_LIFT_DOOR
+			for pier in [[-1.8, sd.x], [sd.y, ld.x], [ld.y, 1.8]]:
+				b.box("block", pier[0], y0, 1.4, pier[1] - pier[0], H, 0.4)
+			for o in [sd, ld]:
+				b.box("block", o.x, y0 + InteriorWalls.DOOR_H, 1.4, o.y - o.x, H - InteriorWalls.DOOR_H, 0.4)
 			b.box("block", -1.8, y0, -1.4, 0.4, H, 2.8)
 			b.box("block", 1.4, y0, -1.4, 0.4, H, 2.8), true)
 		# Glass between the perimeter columns, two panes a bay.
@@ -427,6 +511,12 @@ static func glass_tower(at: Vector2, detail: int, id_base := 30000) -> Structure
 		for u in [[2.2, 2.2], [2.2, -3.4], [-3.6, 2.2]]:
 			b.box("block", u[0], roof, u[1], 1.4, 1.0, 1.1))
 	b.with_mat("concrete", func(): b.box("block", -4.4, roof, -4.4, 2.4, 2.2, 2.4))
+	var tower_floors: Array = []
+	for s in N:
+		tower_floors.append({"y0": s * (H + T), "h": H, "ground": s == 0})
+	Interiors.fit_out(b, {"kind": "office", "W": S, "D": S, "wall": C, "xs": lines, "zs": lines, "col": C, "floors": tower_floors,
+		"beam": 0.0, "core": Rect2(-1.8, -1.8, 3.6, 3.6), "front": "+z"})
+	fixtures(b, "panel")
 	return b.finish("glass tower", "Office tower")
 
 
@@ -483,6 +573,12 @@ static func garage(at: Vector2, detail: int, id_base := 40000) -> Structure:
 	for x in xs:
 		for z in zs:
 			footing(b, pos.call(x, W / 2) - 0.4, pos.call(z, D / 2) - 0.4, C + 0.8, C + 0.8)
+	var deck_floors: Array = []
+	for s in N:
+		deck_floors.append({"y0": s * (H + T), "h": H, "ground": s == 0})
+	Interiors.fit_out(b, {"kind": "car_park", "W": W, "D": D, "wall": C, "xs": xs, "zs": zs, "col": C, "floors": deck_floors,
+		"beam": 0.55, "core": Rect2(), "front": "+z"})
+	fixtures(b, "panel", 4.0)
 	return b.finish("garage", "Car park")
 
 
@@ -572,6 +668,9 @@ static func warehouse(at: Vector2, detail: int, id_base := 50000) -> Structure:
 			trim(b, "+z", D / 2, a, a + L / 3, top, 0.65, 0.06).paint = 0x3a4a3f
 			trim(b, "-z", -D / 2, a, a + L / 3, top, 0.65, 0.06).paint = 0x3a4a3f)
 	b.with_mat("steel", func(): b.box("block", 1.6, top + 0.65, -0.6, 1.2, 0.8, 1.2))
+	Interiors.fit_out(b, {"kind": "warehouse", "W": L, "D": D, "wall": WALL, "xs": [], "zs": [], "col": 0.0,
+		"floors": [{"y0": 0.0, "h": COURSES * COURSE, "ground": true}], "beam": 0.5, "core": Rect2(), "front": "+z"})
+	fixtures(b, "pendant", 3.6)
 	return b.finish("warehouse", "Warehouse")
 
 
@@ -712,6 +811,10 @@ static func church(at: Vector2, detail: int, id_base := 60000) -> Structure:
 	for p in b.pieces:
 		if p.mat == "steel":
 			p.paint = 0x8a6a3a
+	# The church's nave (read church() for where its walls, tower and roof stand: the plan gives only its outline).
+	Interiors.fit_out(b, {"kind": "church", "W": W, "D": L, "wall": T, "xs": [], "zs": [], "col": 0.0,
+		"floors": [{"y0": 0.0, "h": COURSES * BLOCK * 0.6, "ground": true}], "beam": 0.0, "core": Rect2(), "front": "-z"})
+	fixtures(b, "pendant", 4.0, 1.4)
 	return b.finish("church", "Church")
 
 

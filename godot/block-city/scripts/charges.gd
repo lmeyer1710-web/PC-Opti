@@ -16,15 +16,21 @@ const GROUP_COLORS := [Color(0.95, 0.25, 0.2), Color(1.0, 0.7, 0.15), Color(0.3,
 	Color(0.75, 0.4, 1.0), Color(0.95, 0.95, 0.95)]
 
 ## power: how far the push reaches, as a multiple of a standard charge. throw: how hard it throws what it frees.
-## best: materials it breaks more easily (reach multiplier per material).
+## best: materials it breaks more easily (reach multiplier per material). about: what it does, in a line, for the
+## charge panel and the inventory. icon: the symbol the inventory draws for it (see PlaceableIcon). A new kind added
+## here shows up in the charge panel and the inventory by itself.
 const KINDS := {
-	"standard": {"label": "Standard", "power": 1.0, "throw": 1.0, "best": {}, "size": Vector3(0.35, 0.25, 0.2)},
+	"standard": {"label": "Standard", "power": 1.0, "throw": 1.0, "best": {}, "size": Vector3(0.35, 0.25, 0.2),
+		"about": "An even push that breaks every material alike.", "icon": "burst"},
 	"cutter": {"label": "Cutter (small, cuts steel and concrete)", "power": 0.7, "throw": 0.6,
-		"best": {"steel": 2.2, "concrete": 1.4}, "size": Vector3(0.18, 0.4, 0.12)},
+		"best": {"steel": 2.2, "concrete": 1.4}, "size": Vector3(0.18, 0.4, 0.12),
+		"about": "Small and tight: best at cutting steel and concrete columns.", "icon": "cut"},
 	"breaker": {"label": "Breaker (brick and stone walls)", "power": 1.1, "throw": 0.8,
-		"best": {"brick": 1.6, "stone": 1.6}, "size": Vector3(0.4, 0.3, 0.3)},
+		"best": {"brick": 1.6, "stone": 1.6}, "size": Vector3(0.4, 0.3, 0.3),
+		"about": "Best against brick and stone walls.", "icon": "brick"},
 	"shove": {"label": "Shove (wide, throws more than it breaks)", "power": 1.6, "throw": 1.8,
-		"best": {"concrete": 0.6, "steel": 0.5}, "size": Vector3(0.5, 0.35, 0.35)},
+		"best": {"concrete": 0.6, "steel": 0.5}, "size": Vector3(0.5, 0.35, 0.35),
+		"about": "Reaches wide and throws more than it breaks.", "icon": "push"},
 }
 
 class Charge:
@@ -32,6 +38,7 @@ class Charge:
 	var kind := "standard"
 	var group := 0
 	var marker: MeshInstance3D
+	var lit := false             # brightened in the world (picked or being previewed in the sequence view)
 
 var list: Array[Charge] = []
 ## Per group: seconds after firing before its first charge, and seconds between its charges.
@@ -42,7 +49,9 @@ var kind := "standard"           # the kind new charges are
 var clock := -1.0                # seconds since firing, or -1 when nothing is counting down
 var queue: Array = []            # [time, Charge], soonest first
 var history: Array = []           # [time, group, kind] of every charge set off since the last firing (for tests)
+var fired_list: Array = []        # the charges set off since the last firing, in the order they went off (for tests)
 var _mats := {}
+var _lit_mats := {}
 
 
 func add(at: Vector3) -> Charge:
@@ -76,6 +85,147 @@ func remove_near(at: Vector3) -> bool:
 	return true
 
 
+## Takes away one placed charge (the sequence view's Remove).
+func remove(c: Charge) -> bool:
+	if c == null or not list.has(c) or clock >= 0.0:
+		return false
+	c.marker.queue_free()
+	list.erase(c)
+	changed.emit()
+	return true
+
+
+## The kind new charges are, and the group they go in: set through these so every view showing them follows along.
+func select_kind(k: String) -> void:
+	if KINDS.has(k) and k != kind:
+		kind = k
+		changed.emit()
+
+
+func select_group(g: int) -> void:
+	if g >= 0 and g < GROUPS and g != group:
+		group = g
+		changed.emit()
+
+
+## Sets a group's delay (seconds after Fire before its first charge) and spacing (seconds between its charges), for
+## the charge panel and the sequence view alike.
+func set_timing(g: int, d: float, s: float) -> void:
+	d = clampf(d, 0.0, 30.0)
+	s = clampf(s, 0.0, 5.0)
+	if is_equal_approx(delay[g], d) and is_equal_approx(stagger[g], s):
+		return
+	delay[g] = d
+	stagger[g] = s
+	changed.emit()
+
+
+## A group's charges in the order they go off (the order they sit in the list).
+func members(g: int) -> Array[Charge]:
+	var out: Array[Charge] = []
+	for c in list:
+		if c.group == g:
+			out.append(c)
+	return out
+
+
+## Where a charge comes in its group's order, from 0.
+func index_in_group(c: Charge) -> int:
+	return members(c.group).find(c)
+
+
+## When a charge goes off, in seconds after Fire.
+func time_of(c: Charge) -> float:
+	return delay[c.group] + stagger[c.group] * index_in_group(c)
+
+
+## Moves a charge into a group (its own or another) at a place in that group's order (0 is first; past the end puts
+## it last). The rest of the list keeps its order.
+func place_in_group(c: Charge, g: int, at: int) -> void:
+	if not list.has(c) or g < 0 or g >= GROUPS or clock >= 0.0:
+		return
+	list.erase(c)
+	var others := members(g)
+	if at < others.size():
+		list.insert(list.find(others[maxi(at, 0)]), c)
+	elif not others.is_empty():
+		list.insert(list.find(others[others.size() - 1]) + 1, c)
+	else:
+		list.append(c)
+	if c.group != g:
+		c.group = g
+		_restyle(c)
+	changed.emit()
+
+
+## Puts several charges in one group, after the ones already there, keeping their order among themselves.
+func regroup(cs: Array, g: int) -> void:
+	if g < 0 or g >= GROUPS or clock >= 0.0:
+		return
+	var moving: Array = list.filter(func(c): return cs.has(c) and c.group != g)
+	for c in moving:
+		list.erase(c)
+		var others := members(g)
+		if others.is_empty():
+			list.append(c)
+		else:
+			list.insert(list.find(others[others.size() - 1]) + 1, c)
+		c.group = g
+		_restyle(c)
+	if not moving.is_empty():
+		changed.emit()
+
+
+## Moves a charge one place sooner (-1) or later (+1) in its group's order.
+func move_in_group(c: Charge, step: int) -> void:
+	var i := index_in_group(c)
+	if i < 0:
+		return
+	var to := clampi(i + step, 0, members(c.group).size() - 1)
+	if to != i:
+		place_in_group(c, c.group, to)
+
+
+## The groups that have charges, in the order they go off (by delay, then by number).
+func group_order() -> Array[int]:
+	var out: Array[int] = []
+	for g in GROUPS:
+		if count(g) > 0:
+			out.append(g)
+	out.sort_custom(func(a, b): return delay[a] < delay[b] or (delay[a] == delay[b] and a < b))
+	return out
+
+
+## Moves a group one place sooner (-1) or later (+1) in the firing order, by trading delays with the group next to
+## it. Two groups with the same delay go off together, so one of them is moved a quarter of a second to part them.
+func shift_group(g: int, step: int) -> void:
+	var order := group_order()
+	var i := order.find(g)
+	var j := i + step
+	if i < 0 or j < 0 or j >= order.size() or clock >= 0.0:
+		return
+	var other := order[j]
+	if is_equal_approx(delay[g], delay[other]):
+		var later := other if step < 0 else g
+		delay[later] = minf(delay[later] + 0.25, 30.0)
+	else:
+		var d := delay[g]
+		delay[g] = delay[other]
+		delay[other] = d
+	changed.emit()
+
+
+## Brightens these charges' markers in the world and dims every other one back to its group colour.
+func highlight(cs: Array) -> void:
+	for c in list:
+		var on := cs.has(c)
+		if on == c.lit:
+			continue
+		c.lit = on
+		c.marker.material_override = _lit_material(c.group) if on else null
+		c.marker.scale = Vector3.ONE * (1.6 if on else 1.0)
+
+
 func clear(only_group := -1) -> void:
 	if only_group < 0:
 		for e in queue:
@@ -100,16 +250,18 @@ func count(in_group := -1) -> int:
 
 
 ## When each charge goes off, from the moment of firing: its group's delay, plus its group's stagger for every charge
-## of that group placed before it.
+## of that group placed before it. Charges due at the same moment keep their order in the list, so the order shown in
+## the sequence view, its preview and the firing itself always agree.
 func timeline() -> Array:
 	var out: Array = []
 	var seen := PackedInt32Array()
 	seen.resize(GROUPS)
-	for c in list:
-		out.append([delay[c.group] + stagger[c.group] * seen[c.group], c])
+	for i in list.size():
+		var c := list[i]
+		out.append([delay[c.group] + stagger[c.group] * seen[c.group], c, i])
 		seen[c.group] += 1
-	out.sort_custom(func(a, b): return a[0] < b[0])
-	return out
+	out.sort_custom(func(a, b): return a[0] < b[0] or (a[0] == b[0] and a[2] < b[2]))
+	return out.map(func(e): return [e[0], e[1]])
 
 
 ## How long from firing until the last charge goes off.
@@ -121,9 +273,11 @@ func length() -> float:
 func fire() -> void:
 	if list.is_empty() or clock >= 0.0:
 		return
+	highlight([])
 	queue = timeline()
 	list.clear()
 	history.clear()
+	fired_list.clear()
 	clock = 0.0
 	changed.emit()
 
@@ -140,6 +294,7 @@ func step(dt: float) -> Array:
 		c.marker.queue_free()
 		due.append(c)
 		history.append([clock, c.group, c.kind])
+		fired_list.append(c)
 	if queue.is_empty():
 		clock = -1.0
 		changed.emit()
@@ -153,23 +308,50 @@ func counting() -> bool:
 ## How much further a kind's push reaches through a material.
 static func reach_for(k: String, mat: String) -> float:
 	var info: Dictionary = KINDS.get(k, KINDS.standard)
-	return info.power * info.best.get(mat, 1.0)
+	return info.power * info.best.get(Structure.family(mat), 1.0)
 
 
-func _make_marker(c: Charge) -> MeshInstance3D:
-	var key := "%s:%d" % [c.kind, c.group]
-	if not _mats.has(key):
+func _group_material(g: int) -> StandardMaterial3D:
+	if not _mats.has(g):
 		var mat := StandardMaterial3D.new()
-		var col: Color = GROUP_COLORS[c.group]
+		var col: Color = GROUP_COLORS[g]
 		mat.albedo_color = col.darkened(0.3)
 		mat.emission_enabled = true
 		mat.emission = col
 		mat.emission_energy_multiplier = 1.6
-		_mats[key] = mat
+		_mats[g] = mat
+	return _mats[g]
+
+
+## The bright version of a group's colour, for a marker picked or being previewed: it glows much harder and draws on
+## top of what is in front of it, so it can be found inside a building.
+func _lit_material(g: int) -> StandardMaterial3D:
+	if not _lit_mats.has(g):
+		var mat := StandardMaterial3D.new()
+		var col: Color = GROUP_COLORS[g]
+		mat.albedo_color = col.lightened(0.5)
+		mat.emission_enabled = true
+		mat.emission = col.lightened(0.4)
+		mat.emission_energy_multiplier = 6.0
+		mat.no_depth_test = true
+		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		mat.render_priority = 1
+		_lit_mats[g] = mat
+	return _lit_mats[g]
+
+
+## A charge's marker takes its group's colour again after it moves to another group.
+func _restyle(c: Charge) -> void:
+	(c.marker.mesh as BoxMesh).material = _group_material(c.group)
+	if c.lit:
+		c.marker.material_override = _lit_material(c.group)
+
+
+func _make_marker(c: Charge) -> MeshInstance3D:
 	var m := MeshInstance3D.new()
 	var b := BoxMesh.new()
 	b.size = KINDS[c.kind].size
-	b.material = _mats[key]
+	b.material = _group_material(c.group)
 	m.mesh = b
 	m.position = c.at
 	m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF

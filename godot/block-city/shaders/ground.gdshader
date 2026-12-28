@@ -7,6 +7,9 @@ uniform sampler2D rough_tex : hint_roughness_g, filter_linear_mipmap_anisotropic
 uniform sampler2D puddle_noise : filter_linear_mipmap, repeat_enable;
 uniform float metres = 4.0;
 uniform float wetness = 1.0;
+// Basement pits dug out of the street (x0, z0, x1, z1): no ground drawn there.
+uniform vec4 holes[4];
+uniform int hole_count = 0;
 varying vec3 wpos;
 
 void vertex() {
@@ -16,6 +19,12 @@ void vertex() {
 }
 
 void fragment() {
+	for (int k = 0; k < hole_count; k++) {
+		vec4 h = holes[k];
+		if (wpos.x > h.x && wpos.x < h.z && wpos.z > h.y && wpos.z < h.w) {
+			discard;
+		}
+	}
 	vec2 uv = vec2(wpos.x, -wpos.z) / metres;
 	float p = texture(puddle_noise, wpos.xz * 0.22 / 16.0).r * 0.65 + texture(puddle_noise, wpos.xz * 0.9 / 16.0).r * 0.35;
 	float wet = smoothstep(0.64, 0.7, p) * wetness;
