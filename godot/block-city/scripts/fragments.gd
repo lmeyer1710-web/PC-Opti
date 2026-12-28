@@ -11,9 +11,15 @@ extends Node3D
 ## Brick is different: it comes apart along its mortar. Its chunks are whole bricks, short runs of bricks in one course
 ## and small stepped clusters, cut where the joints of the wall's own painted bond are and placed where those bricks
 ## stood, so the texture's mortar lines fall on the chunks' edges and a broken wall reads as bricks coming apart.
+##
+## Each family breaks its own way (BREAKUP): brick and stone flake into many small pieces and crumbs as well as their
+## chunks, concrete into a few big slabs and lumps with bent reinforcing bars sticking out or lying loose, wood into
+## long thin splinters along its grain, glass into thin flat shards and plaster into flat sheets and crumbs. Steel and
+## aluminium don't chip at all: an overloaded member bends at a kink and stays one long bent piece, or tears into two
+## long parts, with a loose plate or two at most. All of them settle and harden like the rest.
 
 const SHAPES := 12
-const MAX_ALIVE := 900            # fragments kept at once; the oldest shrink away past this
+const MAX_ALIVE := 1400           # fragments kept at once; the oldest shrink away past this
 const SETTLE_SPEED := 0.22
 const SETTLE_TIME := 0.7
 const MAX_AGE := 10.0             # a chunk still rocking after this long is made still where it is
@@ -25,6 +31,30 @@ const MATS := ["concrete", "brick", "stone", "wood", "brick_buff", "brick_dark",
 const SPLINTER := Vector3(0.38, 0.38, 2.4)
 ## Plaster board snaps into flat slabs: the same shapes flattened and spread.
 const SLABBY := Vector3(1.3, 0.3, 1.1)
+## Wood splinters: thin and long, laid along the grain (the piece's longest side).
+const SPLINTERS := [Vector3(0.24, 0.24, 3.2), Vector3(0.3, 0.18, 2.6), SPLINTER]
+## How each family breaks up. per_m3: chunks per cubic metre of the broken piece (times its debris), between min and
+## max. crumbs_per_m3 / crumbs_max: small flakes and crumbs besides (0.05 to 0.1 m), drawn with the first CRUMB_SHAPES
+## hulls. Brick's chunks are its whole-brick clusters (_smash_bricks); steel's are its bent members (_smash_steel);
+## glass counts by the pane's area, not its volume.
+const BREAKUP := {
+	"brick": {"per_m3": 14.0, "min": 2, "max": 8, "crumbs_per_m3": 24.0, "crumbs_max": 6},
+	"stone": {"per_m3": 8.0, "min": 2, "max": 5, "crumbs_per_m3": 10.0, "crumbs_max": 3},
+	"concrete": {"per_m3": 6.0, "min": 2, "max": 4, "crumbs_per_m3": 0.0, "crumbs_max": 0},
+	"wood": {"per_m3": 10.0, "min": 2, "max": 6, "crumbs_per_m3": 0.0, "crumbs_max": 0},
+	"plaster": {"per_m3": 8.0, "min": 2, "max": 5, "crumbs_per_m3": 12.0, "crumbs_max": 4},
+	"glass": {"per_m2": 2.5, "min": 2, "max": 6},
+}
+const CRUMB_SHAPES := 3
+const GLASS_SHAPES := 4
+const GLASS_T := 0.022            # a shard's thickness, about a pane's
+## Glass has its own budget per step (a blast breaks a whole street's windows), so it never takes the slots of chunks.
+const GLASS_PER_STEP := 30
+var glass_this_step := 0
+## Members (steel, aluminium) and loose bars are drawn as one or two boxes each, from a unit-box multimesh per material.
+const BAR_POOL := {"steel": 260, "aluminium": 140, "rebar": 180}
+const REBAR_R := 0.016            # a reinforcing bar's half thickness
+var rebar_mat: StandardMaterial3D
 
 var world: World
 var space: RID
@@ -87,6 +117,21 @@ func setup(w: World) -> void:
 	for k in BRICK_SHAPES.size():
 		bricks.append(_make_bricks(BRICK_SHAPES[k]))
 	var per := int(MAX_ALIVE / float(SHAPES)) + 40
+	rebar_mat = _rebar_material()
+	# Crumbs for the families that flake, thin shards for glass, plates for metal, and the unit boxes that members and
+	# loose bars are drawn with.
+	for m in MATS:
+		if Structure.family(m) in ["brick", "stone", "plaster"]:
+			for k in CRUMB_SHAPES:
+				_pool("%s:c%d" % [m, k], hulls[k][1], world.mats[m], 90)
+	for k in GLASS_SHAPES:
+		_pool("glass:%d" % k, hulls[k][1], world.mats["glass"], 80)
+	var unit := BoxMesh.new()
+	unit.size = Vector3.ONE
+	for m in ["steel", "aluminium"]:
+		_pool("%s:p0" % m, hulls[0][1], world.mats[m], 60)
+		_pool("%s:bar" % m, unit, world.mats[m], BAR_POOL[m])
+	_pool("rebar:bar", unit, rebar_mat, BAR_POOL.rebar)
 	for m in MATS:
 		for k in SHAPES:
 			var mm := MultiMesh.new()
@@ -116,9 +161,29 @@ func setup(w: World) -> void:
 					rm.set_instance_transform(i, Transform3D(Basis.from_scale(Vector3.ONE * 0.0001), Vector3(0, -50, 0)))
 				var ri := MultiMeshInstance3D.new()
 				ri.multimesh = rm
-				ri.material_override = _rebar_material()
+				ri.material_override = rebar_mat
 				add_child(ri)
 				rebar_mms["%s:%d" % [m, k]] = rm
+
+
+## One multimesh of `count` instances, all parked out of sight and free.
+func _pool(key: String, mesh: Mesh, mat: Material, count: int) -> void:
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_colors = true
+	mm.use_custom_data = true
+	mm.mesh = mesh
+	mm.instance_count = count
+	var slots := PackedInt32Array()
+	for i in count:
+		mm.set_instance_transform(i, Transform3D(Basis.from_scale(Vector3.ONE * 0.0001), Vector3(0, -50, 0)))
+		slots.append(count - 1 - i)
+	var mi := MultiMeshInstance3D.new()
+	mi.multimesh = mm
+	mi.material_override = mat
+	add_child(mi)
+	mms[key] = mm
+	free_slots[key] = slots
 
 
 ## Two or three thin rods poking out of a chunk at random angles, each with a kink where it bent as the concrete
@@ -254,32 +319,53 @@ func _shape(k: int, s: float, stretch := Vector3.ONE) -> RID:
 
 ## A piece of size `size` at `pos` smashed: breaks it into a few chunks flying off with `vel`.
 func smash(pos: Vector3, size: Vector3, mat: String, vel: Vector3, debris := 1.0) -> void:
-	if not mat in MATS or debris < 0.3:
-		return
-	var volume := size.x * size.y * size.z
-	if volume < 0.02:
+	var fam := Structure.family(mat)
+	if debris < 0.3 or not (mat in MATS or fam in ["steel", "glass"]):
 		return
 	var step := Engine.get_physics_frames()
 	if step != spawned_step:
 		spawned_step = step
 		spawned_this_step = 0
-	if spawned_this_step >= SPAWN_PER_STEP:
-		return
+		glass_this_step = 0
 	# The insides break into boards, studs and panels instead (interior_debris.gd).
 	if pw and is_instance_valid(pw) and pw.breaking_interior:
 		return
-	var fam := Structure.family(mat)
+	if fam == "glass":
+		_smash_glass(pos, size, vel, debris)
+		return
+	var volume := size.x * size.y * size.z
+	if volume < 0.02 or spawned_this_step >= SPAWN_PER_STEP:
+		return
+	if fam == "steel":
+		_smash_steel(pos, size, mat, vel, debris)
+		return
 	if fam == "brick":
 		_smash_bricks(pos, size, mat, vel, debris)
+		_crumbs(pos, size, mat, vel, debris)
 		return
-	var n := clampi(int(volume * 6 * debris), 1 if debris < 1.0 else 2, 4)
+	var prof: Dictionary = BREAKUP.get(fam, BREAKUP.stone)
+	var n := clampi(int(volume * prof.per_m3 * debris), 1 if debris < 1.0 else int(prof.min), int(prof.max))
 	spawned_this_step += n
 	var s0 := clampf(pow(volume / n, 1.0 / 3.0) * 1.15, 0.12, 0.9)
+	# The grain of wood runs along the piece's longest side.
+	var grain := 0
+	for a in 3:
+		if size[a] > size[grain]:
+			grain = a
 	for c in n:
 		var s := s0
-		var stretch := SPLINTER if mat == "wood" else (SLABBY if mat == "plaster" else Vector3.ONE)
+		var stretch := SLABBY if fam == "plaster" else Vector3.ONE
 		var k := rng.randi_range(0, SHAPES - 1)
-		if fam == "concrete":
+		var basis := Basis(Vector3(rng.randf(), rng.randf(), rng.randf()).normalized(), rng.randf() * TAU)
+		if fam == "wood":
+			# Long thin splinters along the grain, as long as the piece allows, a little askew.
+			stretch = SPLINTERS[rng.randi_range(0, SPLINTERS.size() - 1)]
+			s = clampf(minf(pow(volume / n / (stretch.x * stretch.y * stretch.z * 0.6), 1.0 / 3.0), size[grain] * 0.7 / stretch.z), 0.08, 0.6)
+			var along := Vector3.ZERO
+			along[grain] = 1.0
+			basis = Basis.looking_at(along.rotated(Vector3(rng.randf(), rng.randf(), rng.randf()).normalized(), rng.randf_range(-0.25, 0.25)), Vector3.UP if grain != 1 else Vector3.RIGHT)
+			basis = basis.rotated(basis.z, rng.randf() * TAU)
+		elif fam == "concrete":
 			# Concrete cracks into slabs held together by their bars, and spalls in thin flakes off the faces.
 			var roll := rng.randf()
 			if roll < 0.35:
@@ -290,11 +376,145 @@ func smash(pos: Vector3, size: Vector3, mat: String, vel: Vector3, debris := 1.0
 				s = clampf(s0 * 0.6, 0.12, 0.4)
 				k = rng.randi_range(REBAR_SHAPES, SHAPES - 1)     # a flake has none
 		var at := pos + Vector3(rng.randf_range(-0.4, 0.4) * size.x, rng.randf_range(-0.4, 0.4) * size.y, rng.randf_range(-0.4, 0.4) * size.z)
-		var basis := Basis(Vector3(rng.randf(), rng.randf(), rng.randf()).normalized(), rng.randf() * TAU)
 		# Weight from the material: a hull fills about 0.6 of its box. Tonnes, kept in a range the solver handles.
 		var heft := clampf(Structure.MATERIALS[mat].density * 0.6 * s * s * s * stretch.x * stretch.y * stretch.z, 0.08, 6.0)
 		var shapes := [[_shape(k, s, stretch), Transform3D.IDENTITY]]
-		_spawn(mat, k, shapes, Transform3D(basis, at), at, heft, s, stretch, vel, rng.randf_range(0.45, 0.8), s < 0.3)
+		_spawn("%s:%d" % [mat, k], shapes, Transform3D(basis, at), at, heft, s, stretch, vel, rng.randf_range(0.45, 0.8), s < 0.3)
+	if fam == "concrete":
+		_loose_bars(pos, size, vel, debris)
+	_crumbs(pos, size, mat, vel, debris)
+
+
+## Small flakes and crumbs off a brick, stone or plaster piece (BREAKUP's crumbs), besides its chunks: 5 to 10 cm, some
+## flat. They only take what is left of the step's budget, report no hits and are too light to hurt anything.
+func _crumbs(pos: Vector3, size: Vector3, mat: String, vel: Vector3, debris: float) -> void:
+	var prof: Dictionary = BREAKUP.get(Structure.family(mat), {})
+	if prof.is_empty() or prof.crumbs_max == 0:
+		return
+	var n := mini(clampi(int(size.x * size.y * size.z * prof.crumbs_per_m3 * debris), 1, int(prof.crumbs_max)), SPAWN_PER_STEP + 20 - spawned_this_step)
+	for c in n:
+		var k := rng.randi_range(0, CRUMB_SHAPES - 1)
+		var s := 0.05 if rng.randf() < 0.55 else 0.1
+		var stretch := Vector3.ONE if rng.randf() < 0.6 else Vector3(1.2, 0.4, 1.0)
+		var at := pos + Vector3(rng.randf_range(-0.45, 0.45) * size.x, rng.randf_range(-0.45, 0.45) * size.y, rng.randf_range(-0.45, 0.45) * size.z)
+		var basis := Basis(Vector3(rng.randf(), rng.randf(), rng.randf()).normalized(), rng.randf() * TAU)
+		var heft := clampf(Structure.MATERIALS[mat].density * 0.6 * s * s * s * stretch.x * stretch.y * stretch.z, 0.02, 0.2)
+		var f := _spawn("%s:c%d" % [mat, k], [[_shape(k, s, stretch), Transform3D.IDENTITY]], Transform3D(basis, at), at, heft, s, stretch, vel * 1.2, rng.randf_range(0.5, 0.9), true, false)
+		if not f.is_empty():
+			f["crumb"] = true
+			spawned_this_step += 1
+
+
+## A pane bursting: a few thin flat shards as well as the glittering particles the effects throw (fx.gd). Counted by the
+## pane's area, on glass's own budget.
+func _smash_glass(pos: Vector3, size: Vector3, vel: Vector3, debris: float) -> void:
+	var dims := [size.x, size.y, size.z]
+	dims.sort()
+	var area: float = dims[1] * dims[2]
+	if area < 0.05 or glass_this_step >= GLASS_PER_STEP:
+		return
+	var prof: Dictionary = BREAKUP.glass
+	var n := mini(clampi(int(area * prof.per_m2 * debris), int(prof.min), int(prof.max)), GLASS_PER_STEP - glass_this_step)
+	glass_this_step += n
+	var thin := 0
+	for a in 3:
+		if size[a] < size[thin]:
+			thin = a
+	for c in n:
+		var k := rng.randi_range(0, GLASS_SHAPES - 1)
+		var s: float = roundi(clampf(sqrt(area / n) * rng.randf_range(0.5, 0.9), 0.1, 0.45) * 20) / 20.0
+		var stretch := Vector3(1.0, GLASS_T / s, rng.randf_range(0.5, 1.0))
+		stretch.z = roundf(stretch.z * 4.0) / 4.0
+		var at := pos + Vector3(rng.randf_range(-0.4, 0.4) * size.x, rng.randf_range(-0.4, 0.4) * size.y, rng.randf_range(-0.4, 0.4) * size.z)
+		# Lying in the pane's plane as it broke, turned a little.
+		var nrm := Vector3.ZERO
+		nrm[thin] = 1.0
+		var basis := Basis.looking_at(nrm.cross(Vector3.UP if thin != 1 else Vector3.RIGHT), nrm).rotated(nrm, rng.randf() * TAU)
+		basis = basis.rotated(Vector3(rng.randf(), rng.randf(), rng.randf()).normalized(), rng.randf_range(-0.3, 0.3))
+		var heft := clampf(2.5 * 0.6 * s * s * s * stretch.x * stretch.y * stretch.z, 0.01, 0.2)
+		var f := _spawn("glass:%d" % k, [[_shape(k, s, stretch), Transform3D.IDENTITY]], Transform3D(basis, at), at, heft, s, stretch, vel, 0.0, true, false)
+		if not f.is_empty():
+			f["shard"] = true
+
+
+## Steel and aluminium bend rather than break: the member kinks where it was overloaded (where the blast or the knock
+## pushed it, `vel`'s side) and stays one long piece, its two arms trailing back from the kink. A hard blow (debris over
+## 1) can tear it in two at the kink, two long straight parts, and throw off a plate or two. Never chips.
+func _smash_steel(pos: Vector3, size: Vector3, mat: String, vel: Vector3, debris: float) -> void:
+	var ax := 0
+	for a in 3:
+		if size[a] > size[ax]:
+			ax = a
+	var u := Vector3.ZERO
+	u[ax] = 1.0
+	var length := size[ax]
+	if length < 0.4:
+		return
+	# The side it was pushed to: the blow's direction square to the member, or any side if it came along it.
+	var push := vel - u * vel.dot(u)
+	if push.length() < 0.5:
+		push = u.cross(Vector3(rng.randf_range(-1, 1), rng.randf_range(-1, 1), rng.randf_range(-1, 1))).normalized()
+	var pn := push.normalized()
+	var hinge := u.cross(pn).normalized()
+	var t := rng.randf_range(0.3, 0.7)
+	var kink := pos + u * (t - 0.5) * length
+	var a_len := t * length
+	var b_len := (1.0 - t) * length
+	# The cross-section, measured across the push and along the hinge.
+	var c1 := maxf(absf(pn.x) * size.x + absf(pn.y) * size.y + absf(pn.z) * size.z, 0.04)
+	var c2 := maxf(absf(hinge.x) * size.x + absf(hinge.y) * size.y + absf(hinge.z) * size.z, 0.04)
+	var dens: float = Structure.MATERIALS[mat].density
+	var key := "%s:bar" % mat
+	if debris > 1.0 and rng.randf() < 0.35:
+		# Torn in two: each part straight, thrown its own way.
+		for side in [-1.0, 1.0]:
+			var l: float = a_len if side < 0 else b_len
+			var mid: Vector3 = kink + u * side * l * 0.5
+			var seg := [Transform3D(Basis(u, pn, hinge), Vector3.ZERO), Vector3(l, c1, c2)]
+			_spawn_member(key, mat, [seg], mid, clampf(dens * l * c1 * c2 * 0.35, 0.1, 6.0), vel + u * side * 1.5)
+		spawned_this_step += 2
+	else:
+		var bend := clampf(rng.randf_range(0.3, 0.75) * debris, 0.2, 1.3)
+		var segs: Array = []
+		for side in [-1.0, 1.0]:
+			var l: float = a_len if side < 0 else b_len
+			var d: Vector3 = (u * side * cos(bend * 0.5) - pn * sin(bend * 0.5)).normalized()
+			var basis := Basis(d, hinge.cross(d), hinge)
+			segs.append([Transform3D(basis, d * l * 0.5), Vector3(l, c1, c2)])
+		# Hollow sections and I-beams weigh about a third of a solid bar their size.
+		_spawn_member(key, mat, segs, kink, clampf(dens * length * c1 * c2 * 0.35, 0.1, 6.0), vel)
+		spawned_this_step += 1
+	if debris >= 1.0:
+		for p in rng.randi_range(0, 2):
+			var at := kink + Vector3(rng.randf_range(-0.2, 0.2), rng.randf_range(-0.2, 0.2), rng.randf_range(-0.2, 0.2))
+			var stretch := Vector3(1.0, 0.2, 0.8)
+			var f := _spawn("%s:p0" % mat, [[_shape(0, 0.15, stretch), Transform3D.IDENTITY]], Transform3D(Basis.IDENTITY, at), at, 0.02, 0.15, stretch, vel, 0.2, true, false)
+			if not f.is_empty():
+				f["plate"] = true
+
+
+## The bars of a broken concrete piece: one bent bar lying loose for a sizeable piece, sometimes two, as long as the
+## piece allows, kinked where the concrete broke off it.
+func _loose_bars(pos: Vector3, size: Vector3, vel: Vector3, debris: float) -> void:
+	if size.x * size.y * size.z < 0.3 or debris < 1.0:
+		return
+	var longest := maxf(size.x, maxf(size.y, size.z))
+	for n in (2 if rng.randf() < 0.3 else 1):
+		var length := clampf(longest * rng.randf_range(0.5, 0.8), 0.4, 2.0)
+		var t := rng.randf_range(0.3, 0.7)
+		var bend := rng.randf_range(0.5, 1.4)
+		var u := Vector3(rng.randf_range(-1, 1), rng.randf_range(-0.3, 0.3), rng.randf_range(-1, 1)).normalized()
+		var pn := u.cross(Vector3.UP).normalized()
+		var hinge := u.cross(pn).normalized()
+		var segs: Array = []
+		for side in [-1.0, 1.0]:
+			var l: float = length * (t if side < 0 else 1.0 - t)
+			var d: Vector3 = (u * side * cos(bend * 0.5) - pn * sin(bend * 0.5)).normalized()
+			segs.append([Transform3D(Basis(d, hinge.cross(d), hinge), d * l * 0.5), Vector3(l, REBAR_R * 2.0, REBAR_R * 2.0)])
+		var at := pos + Vector3(rng.randf_range(-0.3, 0.3) * size.x, rng.randf_range(-0.3, 0.3) * size.y, rng.randf_range(-0.3, 0.3) * size.z)
+		var f := _spawn_member("rebar:bar", "", segs, at, 0.03, vel)
+		if not f.is_empty():
+			f["rod"] = true
 
 
 ## Brick breaks along its mortar into more, smaller chunks than concrete: loose bricks, runs of a few in one course and
@@ -389,28 +609,104 @@ func _smash_bricks(pos: Vector3, size: Vector3, mat: String, vel: Vector3, debri
 			custom = Vector3(at.z, at.y, at.x)
 		var heft := clampf(Structure.MATERIALS[mat].density * tb.volume, 0.08, 6.0)
 		# Whole bricks with sound faces: only a little cracking drawn on them (more would hide the bond).
-		var f := _spawn(mat, k, tb.shapes, Transform3D(basis, at), custom, heft, 1.0, Vector3.ONE, vel, rng.randf_range(0.12, 0.35), true)
+		var f := _spawn("%s:%d" % [mat, k], tb.shapes, Transform3D(basis, at), custom, heft, 1.0, Vector3.ONE, vel, rng.randf_range(0.12, 0.35), true)
 		if not f.is_empty():
 			f["bricks"] = {"along": along, "course": c0, "start": h0, "rows": tb.rows}
 			made += 1
 
 
-## One chunk: takes a free slot in the multimesh for mat and shape k (retiring the oldest chunk if the pool is full),
+## One chunk: takes a free slot in the multimesh `key` (retiring the oldest chunk if the pool is full),
 ## makes its body from `shapes` ([shape RID, local transform]) at `xform`, throws it off with about `vel`, and draws
 ## it with the texture laid as if it still stood at `custom`. `damage` is how cracked its faces look; `ccd` turns on
 ## continuous collision for chunks small enough to pass through a floor in one step. Returns the chunk's entry, or an
-## empty one if no slot could be had.
-func _spawn(mat: String, k: int, shapes: Array, xform: Transform3D, custom: Vector3, heft: float, s: float, stretch: Vector3, vel: Vector3, damage: float, ccd: bool) -> Dictionary:
-	var key := "%s:%d" % [mat, k]
+## empty one if no slot could be had. `hits`: whether it reports what it strikes (crumbs and shards are too light to).
+func _spawn(key: String, shapes: Array, xform: Transform3D, custom: Vector3, heft: float, s: float, stretch: Vector3, vel: Vector3, damage: float, ccd: bool, hits := true) -> Dictionary:
+	var got := _take_slots(key, 1)
+	if got.is_empty():
+		return {}
+	var slot := got[0]
+	var b := _body(shapes, xform, heft, ccd)
+	var v0 := _throw(b, vel)
+	var mm: MultiMesh = mms[key]
+	var shade := rng.randf_range(0.8, 1.0)
+	# Broken surfaces: cracked and spalled (the piece shader draws damage from the colour's alpha).
+	mm.set_instance_color(slot, Color(shade, shade, shade, 1.0 - damage))
+	mm.set_instance_custom_data(slot, Color(custom.x, custom.y, custom.z, 0.0))
+	var f := {"body": b, "key": key, "slot": slot, "scale": s, "stretch": stretch, "hitting": hits, "mass": heft, "calm": 0.0, "still": false, "age": 0.0, "drawn": false, "custom": custom}
+	if not hits:
+		PhysicsServer3D.body_set_max_contacts_reported(b, 0)
+	live.append(f)
+	awake_list.append(f)
+	stats.spawned += 1
+	if v0.length() > FLING_SPEED and hits:
+		flung.emit(f, key.get_slice(":", 0))
+	return f
+
+
+## A bent or straight member (steel, aluminium, a loose bar): one body of a box per arm, `segs` being [local
+## transform, size] each, the body at `at` square to the world. Each arm is drawn as one instance of the unit box in
+## `key`'s multimesh. Its entry's stretch is the box round it, for the checks that it isn't left hanging.
+func _spawn_member(key: String, mat: String, segs: Array, at: Vector3, heft: float, vel: Vector3) -> Dictionary:
+	var got := _take_slots(key, segs.size())
+	if got.is_empty():
+		return {}
+	var shapes: Array = []
+	var bound := AABB()
+	for n in segs.size():
+		var lt: Transform3D = segs[n][0]
+		var sz: Vector3 = segs[n][1]
+		shapes.append([_box(sz * 0.5), lt])
+		var corners := AABB(-sz * 0.5, sz)
+		var wb: AABB = lt * corners
+		bound = wb if n == 0 else bound.merge(wb)
+	var b := _body(shapes, Transform3D(Basis.IDENTITY, at), heft, true)
+	var v0 := _throw(b, vel * 0.7)
+	var mm: MultiMesh = mms[key]
+	var draw: Array = []
+	for n in segs.size():
+		mm.set_instance_color(got[n], Color(1, 1, 1, 0.75))
+		mm.set_instance_custom_data(got[n], Color(at.x, at.y, at.z, 0.0))
+		draw.append([got[n], segs[n][0], segs[n][1]])
+	var f := {"body": b, "key": key, "slot": got[0], "segs": draw, "scale": 1.0, "stretch": bound.size, "hitting": mat != "", "mass": heft, "calm": 0.0, "still": false, "age": 0.0, "drawn": false, "custom": at}
+	if mat == "":
+		PhysicsServer3D.body_set_max_contacts_reported(b, 0)
+	live.append(f)
+	awake_list.append(f)
+	stats.spawned += 1
+	if v0.length() > FLING_SPEED and mat != "":
+		flung.emit(f, mat)
+	return f
+
+
+## `count` free instances of `key`'s multimesh, retiring the oldest chunks to make room; empty if there aren't enough.
+func _take_slots(key: String, count: int) -> PackedInt32Array:
 	var slots: PackedInt32Array = free_slots[key]
-	if slots.is_empty() or live.size() >= MAX_ALIVE:
+	var tries := 0
+	while (slots.size() < count or live.size() >= MAX_ALIVE) and tries < 8 and not live.is_empty():
 		_retire_oldest()
 		slots = free_slots[key]
-		if slots.is_empty():
-			return {}
-	var slot := slots[slots.size() - 1]
-	slots.resize(slots.size() - 1)
+		tries += 1
+	if slots.size() < count:
+		return PackedInt32Array()
+	var got := slots.slice(slots.size() - count)
+	slots.resize(slots.size() - count)
 	free_slots[key] = slots
+	return got
+
+
+## A box shape of these half extents (to the centimetre, at least 2 cm), made once.
+func _box(half: Vector3) -> RID:
+	var h := Vector3(maxf(snappedf(half.x, 0.01), 0.02), maxf(snappedf(half.y, 0.01), 0.02), maxf(snappedf(half.z, 0.01), 0.02))
+	var key := "box:%s" % h
+	if shape_cache.has(key):
+		return shape_cache[key]
+	var rid := PhysicsServer3D.box_shape_create()
+	PhysicsServer3D.shape_set_data(rid, h * 0.97)
+	shape_cache[key] = rid
+	return rid
+
+
+func _body(shapes: Array, xform: Transform3D, heft: float, ccd: bool) -> RID:
 	var b := PhysicsServer3D.body_create()
 	PhysicsServer3D.body_set_mode(b, PhysicsServer3D.BODY_MODE_RIGID)
 	for sh in shapes:
@@ -424,21 +720,15 @@ func _spawn(mat: String, k: int, shapes: Array, xform: Transform3D, custom: Vect
 	PhysicsServer3D.body_set_max_contacts_reported(b, 2)
 	PhysicsServer3D.body_set_space(b, space)
 	PhysicsServer3D.body_set_state(b, PhysicsServer3D.BODY_STATE_TRANSFORM, xform)
+	return b
+
+
+## Throws a new body off with about `vel`, spinning; returns the speed it was given.
+func _throw(b: RID, vel: Vector3) -> Vector3:
 	var v0 := vel * rng.randf_range(0.4, 1.0) + Vector3(rng.randf_range(-2, 2), rng.randf_range(0, 3), rng.randf_range(-2, 2))
 	PhysicsServer3D.body_set_state(b, PhysicsServer3D.BODY_STATE_LINEAR_VELOCITY, v0)
 	PhysicsServer3D.body_set_state(b, PhysicsServer3D.BODY_STATE_ANGULAR_VELOCITY, Vector3(rng.randf_range(-6, 6), rng.randf_range(-6, 6), rng.randf_range(-6, 6)))
-	var mm: MultiMesh = mms[key]
-	var shade := rng.randf_range(0.8, 1.0)
-	# Broken surfaces: cracked and spalled (the piece shader draws damage from the colour's alpha).
-	mm.set_instance_color(slot, Color(shade, shade, shade, 1.0 - damage))
-	mm.set_instance_custom_data(slot, Color(custom.x, custom.y, custom.z, 0.0))
-	var f := {"body": b, "key": key, "slot": slot, "scale": s, "stretch": stretch, "hitting": true, "mass": heft, "calm": 0.0, "still": false, "age": 0.0, "drawn": false, "custom": custom}
-	live.append(f)
-	awake_list.append(f)
-	stats.spawned += 1
-	if v0.length() > FLING_SPEED:
-		flung.emit(f, mat)
-	return f
+	return v0
 
 
 ## A chunk thrown fast (by a charge, mostly): the effects may draw a streak of dust behind it.
@@ -464,11 +754,17 @@ func _retire(f: Dictionary, on_live := true) -> void:
 	f.still = true
 	f.body = RID()
 	var mm: MultiMesh = mms[f.key]
-	mm.set_instance_transform(f.slot, Transform3D(Basis.from_scale(Vector3.ONE * 0.0001), Vector3(0, -50, 0)))
-	if rebar_mms.has(f.key):
-		rebar_mms[f.key].set_instance_transform(f.slot, Transform3D(Basis.from_scale(Vector3.ONE * 0.0001), Vector3(0, -50, 0)))
+	var parked := Transform3D(Basis.from_scale(Vector3.ONE * 0.0001), Vector3(0, -50, 0))
 	var slots: PackedInt32Array = free_slots[f.key]
-	slots.append(f.slot)
+	if f.has("segs"):
+		for sg in f.segs:
+			mm.set_instance_transform(sg[0], parked)
+			slots.append(sg[0])
+	else:
+		mm.set_instance_transform(f.slot, parked)
+		slots.append(f.slot)
+	if rebar_mms.has(f.key):
+		rebar_mms[f.key].set_instance_transform(f.slot, parked)
 	free_slots[f.key] = slots
 
 
@@ -538,12 +834,7 @@ func _process(_dt: float) -> void:
 			var t: Transform3D = PhysicsServer3D.body_get_state(f.body, PhysicsServer3D.BODY_STATE_TRANSFORM)
 			f["prev"] = f.get("cur", t)
 			f["cur"] = t
-		var tt: Transform3D = (f.prev as Transform3D).interpolate_with(f.cur, frac)
-		var mm: MultiMesh = mms[f.key]
-		var q: float = roundi(f.scale * 20) / 20.0
-		mm.set_instance_transform(f.slot, Transform3D(tt.basis.scaled_local(f.stretch * q), tt.origin))
-		if rebar_mms.has(f.key):
-			rebar_mms[f.key].set_instance_transform(f.slot, Transform3D(tt.basis.scaled_local(Vector3.ONE * q), tt.origin))
+		_place(f, (f.prev as Transform3D).interpolate_with(f.cur, frac))
 	# Chunks that went still since the last frame are drawn once more where they came to rest.
 	for f in _just_still:
 		_draw_one(f)
@@ -555,8 +846,17 @@ var _just_still: Array = []
 func _draw_one(f: Dictionary) -> void:
 	if not f.body.is_valid():
 		return
-	var t: Transform3D = PhysicsServer3D.body_get_state(f.body, PhysicsServer3D.BODY_STATE_TRANSFORM)
+	_place(f, PhysicsServer3D.body_get_state(f.body, PhysicsServer3D.BODY_STATE_TRANSFORM))
+
+
+## Draws a chunk where its body is (`t`): one instance scaled to its shape, or one unit box per arm of a member.
+func _place(f: Dictionary, t: Transform3D) -> void:
 	var mm: MultiMesh = mms[f.key]
+	if f.has("segs"):
+		for sg in f.segs:
+			var lt: Transform3D = t * (sg[1] as Transform3D)
+			mm.set_instance_transform(sg[0], Transform3D(lt.basis.scaled_local(sg[2]), lt.origin))
+		return
 	var q: float = roundi(f.scale * 20) / 20.0
 	mm.set_instance_transform(f.slot, Transform3D(t.basis.scaled_local(f.stretch * q), t.origin))
 	if rebar_mms.has(f.key):

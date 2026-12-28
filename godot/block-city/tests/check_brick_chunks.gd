@@ -73,7 +73,19 @@ func _process(_d: float) -> bool:
 func _check_bricks(pos: Vector3, size: Vector3, mat: String, along: int) -> void:
 	var before := frags.live.size()
 	frags.smash(pos, size, mat, Vector3.ZERO, 1.0)
-	var made: Array = frags.live.slice(before)
+	# Besides its whole-brick chunks a brick piece flakes into a few crumbs (check_breakup measures them): here they
+	# must be small, few and inside the piece, and the chunks are checked on their own.
+	var crumbs: Array = frags.live.slice(before).filter(func(e): return e.has("crumb"))
+	var made: Array = frags.live.slice(before).filter(func(e): return not e.has("crumb"))
+	if crumbs.size() > Fragments.BREAKUP.brick.crumbs_max:
+		_fail("%s at %s: %d crumbs" % [mat, pos, crumbs.size()])
+	for e in crumbs:
+		if not (e.key as String).begins_with(mat + ":c") or e.scale > 0.1 + EPS:
+			_fail("%s crumb drawn as %s at scale %.3f" % [mat, e.key, e.scale])
+		var at: Vector3 = (PhysicsServer3D.body_get_state(e.body, PhysicsServer3D.BODY_STATE_TRANSFORM) as Transform3D).origin
+		var off := (at - pos).abs()
+		if off.x > size.x * 0.45 + EPS or off.y > size.y * 0.45 + EPS or off.z > size.z * 0.45 + EPS:
+			_fail("%s crumb placed outside its piece" % mat)
 	var want := clampi(int(size.x * size.y * size.z * 14), 2, 8)
 	if made.size() < 2 or made.size() > want:
 		_fail("%s at %s: %d chunks, expected 2 to %d" % [mat, pos, made.size(), want])
@@ -153,7 +165,10 @@ func _check_bricks(pos: Vector3, size: Vector3, mat: String, along: int) -> void
 func _check_concrete(pos: Vector3, size: Vector3) -> void:
 	var before := frags.live.size()
 	frags.smash(pos, size, "concrete", Vector3.ZERO, 1.0)
-	var made: Array = frags.live.slice(before)
+	# Its loose reinforcing bars are checked in check_breakup; the chunks here.
+	var made: Array = frags.live.slice(before).filter(func(e): return not e.has("rod"))
+	if frags.live.size() - before - made.size() > 2:
+		_fail("concrete: %d loose bars" % (frags.live.size() - before - made.size()))
 	var want := clampi(int(size.x * size.y * size.z * 6), 2, 4)
 	if made.size() != want:
 		_fail("concrete: %d chunks, expected %d" % [made.size(), want])
