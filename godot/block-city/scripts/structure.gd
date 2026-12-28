@@ -28,10 +28,15 @@ const MATERIALS := {
 	"aluminium": {"span": 4.0, "density": 2.7, "reach": 0.9, "safe_impact": 5.0},
 	# A light fixture: a thin metal housing and a plastic diffuser, light and easily knocked apart.
 	"fixture": {"span": 0.0, "density": 0.9, "reach": 1.2, "safe_impact": 1.0},
+	# Plaster on studs, the partitions between rooms (interior_walls.gd): gypsum board screwed to light studs, 12 cm
+	# thick. Light, weak and brittle: a blast carries through it easily and a knock breaks it, but its studs
+	# let a panel reach out a little way from the next one when the floor under it goes.
+	"plaster": {"span": 3.0, "density": 0.3, "reach": 1.6, "safe_impact": 1.4},
 }
 
 ## How each material breaks, burns, sparks and throws dust: as its family does (yellow and engineering brick break as
-## brick, sandstone and granite as stone, precast as concrete, aluminium as steel).
+## brick, sandstone and granite as stone, precast as concrete, aluminium as steel). Plaster is a family of its own: it
+## breaks into flat, pale lumps and white dust, and neither burns nor sparks.
 const FAMILY := {"brick_buff": "brick", "brick_dark": "brick", "sandstone": "stone", "granite": "stone", "precast": "concrete", "aluminium": "steel"}
 
 static func family(m: String) -> String:

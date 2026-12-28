@@ -370,6 +370,27 @@ const aluminium = (): Painter => {
   }
 }
 
+/** Plaster on studs: painted gypsum board, pale and matte. Boards 1.2 m wide meet in taped and filled seams that show
+ *  only as a faint change of sheen and a slight hollow; the screw heads along every stud (0.6 m apart, a screw every
+ *  0.3 m) are filled and painted over as small dimples; the paint carries a fine roller stipple, soft clouding where
+ *  the coats went on unevenly, and a few faint scuffs. */
+const plaster = (): Painter => {
+  const stipple = fbm(384, 2, 181), cloud = fbm(6, 5, 182), scuff = fbm2(24, 6, 4, 183), fine = fbm(768, 1, 184), filler = fbm(4, 3, 185)
+  return (u, v) => {
+    // A tile is 2.4 m: board seams at u = 0 and 0.5, studs every quarter, a screw every eighth of the height.
+    const su = (u * 4) % 1, sv = (v * 8) % 1
+    const seam = Math.min(u % 0.5, 0.5 - (u % 0.5)) * 2.4    // metres to the nearest seam
+    const tape = smooth(0.06, 0.0, seam) * (0.6 + filler(u, v) * 0.4)
+    const screw = Math.hypot(Math.min(su, 1 - su) * 0.6, Math.min(sv, 1 - sv) * 0.3) < 0.006
+    const sc = smooth(0.7, 0.95, scuff(u, v)) * 0.08
+    let k = 0.8 + (cloud(u, v) - 0.5) * 0.05 + (stipple(u, v) - 0.5) * 0.035 + (fine(u, v) - 0.5) * 0.02 - sc
+    k += tape * 0.012 + (screw ? 0.015 : 0)
+    const c: Rgb = [k * 1.01, k * 0.995, k * 0.96]
+    const h = 0.6 + (stipple(u, v) - 0.5) * 0.05 + (fine(u, v) - 0.5) * 0.02 - tape * 0.025 - (screw ? 0.06 : 0)
+    return { c, h, r: 0.86 + (stipple(u, v) - 0.5) * 0.08 - tape * 0.12 - (screw ? 0.1 : 0) + sc * 0.5 }
+  }
+}
+
 /** Grit: the fine pits, grains and scratches of a weathered surface, seen from a metre away. Only its normal map is
  *  used, as the close-up detail layer laid over brick, stone and concrete (piece.gdshader). */
 const grit = (): Painter => {
@@ -487,6 +508,7 @@ const RECIPES: Record<SurfaceName, { size: number; metres: number; bump: number;
   bark: { size: 512, metres: 1, bump: 3, make: bark },
   facade: { size: 512, metres: 24, bump: 1, make: facade },
   grit: { size: 1024, metres: 0.25, bump: 2.5, make: grit },
+  plaster: { size: 1024, metres: 2.4, bump: 1.2, make: plaster },
 }
 
 

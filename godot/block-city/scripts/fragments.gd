@@ -20,9 +20,11 @@ const MAX_AGE := 10.0             # a chunk still rocking after this long is mad
 ## The most chunks made in one physics step. A hundred charges at once smash a thousand pieces; past this the rest
 ## turn to dust and chips only, which costs nothing on the processor.
 const SPAWN_PER_STEP := 90
-const MATS := ["concrete", "brick", "stone", "wood", "brick_buff", "brick_dark", "sandstone", "granite", "precast"]
+const MATS := ["concrete", "brick", "stone", "wood", "brick_buff", "brick_dark", "sandstone", "granite", "precast", "plaster"]
 ## Wood breaks across the grain into long splinters: the same chunk shapes stretched along one axis.
 const SPLINTER := Vector3(0.38, 0.38, 2.4)
+## Plaster board snaps into flat slabs: the same shapes flattened and spread.
+const SLABBY := Vector3(1.3, 0.3, 1.1)
 
 var world: World
 var space: RID
@@ -272,7 +274,7 @@ func smash(pos: Vector3, size: Vector3, mat: String, vel: Vector3, debris := 1.0
 	var s0 := clampf(pow(volume / n, 1.0 / 3.0) * 1.15, 0.12, 0.9)
 	for c in n:
 		var s := s0
-		var stretch := SPLINTER if mat == "wood" else Vector3.ONE
+		var stretch := SPLINTER if mat == "wood" else (SLABBY if mat == "plaster" else Vector3.ONE)
 		var k := rng.randi_range(0, SHAPES - 1)
 		if fam == "concrete":
 			# Concrete cracks into slabs held together by their bars, and spalls in thin flakes off the faces.

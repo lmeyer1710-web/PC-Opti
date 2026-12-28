@@ -937,7 +937,7 @@ func _physics_process(_dt: float) -> void:
 			thudded.emit(st.transform.origin, pieces[i].mass * speed)
 			thuds += 1
 		# Brittle pieces that land very hard break into chunks.
-		if speed > SMASH_SPEED and st.get_contact_count() > 0 and Structure.family(pieces[i].mat) in ["brick", "concrete", "stone"] and smashed < MAX_SMASH_PER_STEP:
+		if speed > SMASH_SPEED and st.get_contact_count() > 0 and Structure.family(pieces[i].mat) in ["brick", "concrete", "stone", "plaster"] and smashed < MAX_SMASH_PER_STEP:
 			destroy(i, v * 0.4)
 			smashed += 1
 			continue
