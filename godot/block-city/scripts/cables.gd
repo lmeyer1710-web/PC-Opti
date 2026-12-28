@@ -94,8 +94,12 @@ var _live_check := 0.0
 signal power_lost(building: int)
 
 
-## Strings the cables for a newly built block.
-func build(world: PieceWorld) -> void:
+## Strings the cables for a newly built block. plan, for a seeded map (generator.gd), gives its spans, service drops
+## and which pole carries the transformer; empty, the classic block's.
+var transformer_pole := Buildings.TRANSFORMER_POLE
+var transformer_at := Buildings.POLES[Buildings.TRANSFORMER_POLE]
+
+func build(world: PieceWorld, plan := {}) -> void:
 	pw = world
 	rng.seed = 11
 	cables.clear()
@@ -120,16 +124,22 @@ func build(world: PieceWorld) -> void:
 			if p.kind == "beam":
 				return _tie(poles[k].pieces, p.pos + Vector3(along, p.size.y / 2 + 0.02, 0))
 		return null
-	for sp in SPANS:
+	var spans: Array = plan.get("spans", SPANS)
+	var drops: Array = plan.get("drops", DROPS)
+	transformer_pole = plan.get("transformer", Buildings.TRANSFORMER_POLE)
+	var pole_at: Array = plan.get("poles", Buildings.POLES)
+	if transformer_pole < pole_at.size():
+		transformer_at = pole_at[transformer_pole]
+	for sp in spans:
 		for along in [-0.95, 0.0, 0.95]:
 			_add(arm.call(sp[0], along), arm.call(sp[1], along), 1.03, 0.022, "span")
-	for d in DROPS:
+	for d in drops:
 		var end: End = _tie(all, d.at)
 		var drop := _add(arm.call(d.pole, 0.5), end, 1.06, 0.03, "drop")
 		if drop:
 			drop.building = pw.owner_of[end.i]
-	if Buildings.TRANSFORMER_POLE < poles.size():
-		for p in poles[Buildings.TRANSFORMER_POLE].pieces:
+	if transformer_pole < poles.size():
+		for p in poles[transformer_pole].pieces:
 			if p.mat == "steel":
 				transformer = pw.index_of_id[p.id]
 				break
@@ -433,7 +443,7 @@ func _watch_transformer() -> void:
 		return
 	var at := Vector3.ZERO
 	if not pw.alive[transformer]:
-		var P: Vector2 = Buildings.POLES[Buildings.TRANSFORMER_POLE]
+		var P: Vector2 = transformer_at
 		at = Vector3(P.x, ARM_Y - 1.2, P.y)
 	elif pw.moving[transformer]:
 		at = pw.transform_of(transformer).origin

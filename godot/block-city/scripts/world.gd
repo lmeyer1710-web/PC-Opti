@@ -305,6 +305,32 @@ func pr() -> float:
 	return _ps / 4294967296.0
 
 
+## Paving over the lots the map's buildings stand on (Rect2s on the ground, x and z), and across the square on the
+## classic block. Laid again whenever the map changes.
+var pavement: MultiMeshInstance3D
+
+func pave(lots: Array) -> void:
+	if pavement:
+		pavement.queue_free()
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_colors = true
+	mm.use_custom_data = true
+	mm.mesh = BoxMesh.new()
+	mm.instance_count = lots.size()
+	for i in lots.size():
+		var r: Rect2 = lots[i]
+		var c := Vector3(r.position.x + r.size.x / 2, 0.01 + i * 0.0005, r.position.y + r.size.y / 2)
+		mm.set_instance_transform(i, Transform3D(Basis.from_scale(Vector3(r.size.x, 0.02, r.size.y)), c))
+		mm.set_instance_color(i, Color.WHITE)
+		mm.set_instance_custom_data(i, Color(c.x, c.y, c.z, 0.0))
+	pavement = MultiMeshInstance3D.new()
+	pavement.multimesh = mm
+	pavement.material_override = mats.pavers
+	pavement.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(pavement)
+
+
 func make_scenery() -> void:
 	var decor := {}
 	var put := func(s: String, x: float, y: float, z: float, sx: float, sy: float, sz: float, rot := 0.0):
@@ -312,11 +338,7 @@ func make_scenery() -> void:
 			decor[s] = []
 		decor[s].append([Vector3(x, y, z), Vector3(sx, sy, sz), rot])
 	var S: Dictionary = Buildings.SITES
-	# Pavement round every big building and across the square; white lines on the roads between.
-	for e in [[S.hotel, 14.4, 10.0], [S.glass, 10.8, 10.8], [S.garage, 16.0, 12.0], [S.warehouse, 15.0, 9.0]]:
-		put.call("pavers", e[0].x, 0.01, e[0].y, e[1] + 6, 0.02, e[2] + 6)
-	put.call("pavers", 2, 0.01, 6, 26, 0.02, 22)
-	put.call("pavers", S.church.x, 0.01, S.church.y - 2.25, 16.5, 0.02, 28.5)
+	# White lines on the roads between the lots (the lots' pavement is laid by pave(), for the map in use).
 	for k in range(-6, 7):
 		put.call("concrete", k * 7, 0.012, -5.5, 3, 0.01, 0.18)
 		put.call("concrete", 14.5, 0.012, k * 7, 0.18, 0.01, 3)

@@ -7,7 +7,11 @@ extends Node3D
 ## how far apart its charges go off); B fires; T plays it in slow motion; R builds the block again; G turns the settings beyond the web version
 ## (bounced light and volumetric dust) on and off; F1 hides the help.
 ##
-## Screenshots without a window: godot --path godot/block-city -- --capture <folder> [--shot hotel|street|close|orbit] [--classic]
+## Maps: the classic block, or a map made from a seed (Generator): 1 to 3 buildings of their own, the same every time
+## for that seed. The seed shows top right; type one there and press Enter, N makes a new map, M goes back to the
+## classic block. From the command line: -- --seed <n>.
+##
+## Screenshots without a window: godot --path godot/block-city -- --capture <folder> [--shot hotel|street|close|orbit] [--classic] [--seed <n>]
 
 
 var world: World
@@ -30,6 +34,9 @@ var yaw := 0.0
 var pitch := 0.0
 var capture_dir := ""
 var shot := "hotel"
+var seed := 0                # 0: the classic block; any other: a map made from it (Generator)
+var map := {}                # the map in use (Generator.classic or Generator.map)
+var seed_box: LineEdit
 var frame := 0
 var detonated_at := -1
 var schedule := {}           # frame -> file name
@@ -49,6 +56,7 @@ func _ready() -> void:
 			"--shot": shot = args[i + 1]
 			"--classic": beyond = false
 			"--detail": detail = int(args[i + 1])
+			"--seed": seed = int(args[i + 1])
 			"--bench": bench = true
 			"--preset":
 				if Quality.valid(args[i + 1]):
@@ -94,7 +102,9 @@ func build() -> void:
 		rig.clear()
 	pieces = PieceWorld.new()
 	add_child(pieces)
-	pieces.build(world, Buildings.layout(detail))
+	map = Generator.map(seed, detail) if seed != 0 else Generator.classic(detail)
+	pieces.build(world, map.structures)
+	world.pave(map.lots)
 	pieces.threaded = capture_dir == ""
 	pieces.piece_destroyed.connect(func(_i, pos, size, mat, vel, debris):
 		fx.burst(pos, size, mat, vel, debris)
@@ -121,7 +131,7 @@ func build() -> void:
 	pieces.ignited.connect(func(i): fx.ignite(i))
 	cables = Cables.new()
 	add_child(cables)
-	cables.build(pieces)
+	cables.build(pieces, map.power)
 	wiring = Wiring.new()
 	add_child(wiring)
 	wiring.build(pieces, cables)
@@ -169,10 +179,29 @@ func set_preset(name: String, by_player := true) -> void:
 
 
 func _help_text() -> String:
-	return "Right mouse + WASD fly · click: charge · Tab: charge panel · B: fire · T: slow motion · R: rebuild · G: beyond-web settings · F2: quality (%s) · F1: hide" % preset
+	return "Right mouse + WASD fly · click: charge · Tab: charge panel · B: fire · T: slow motion · R: rebuild · N: new map · M: classic block · G: beyond-web settings · F2: quality (%s) · F1: hide" % preset
+
+
+## Builds the map for a seed (0: the classic block) and puts the camera on it.
+func load_seed(s: int) -> void:
+	seed = maxi(s, 0)
+	build()
+	place_camera("hotel")
+	_show_seed()
+
+
+func _show_seed() -> void:
+	if seed_box == null:
+		return
+	seed_box.text = str(seed)
+	var names: Array = map.get("buildings", []).map(func(b): return "%s, %d storeys" % [b.label, b.storeys])
+	seed_box.tooltip_text = "Classic block" if seed == 0 else " · ".join(names)
 
 
 func place_camera(which: String) -> void:
+	if seed != 0:
+		_place_on_map(which)
+		return
 	var H: Vector2 = Buildings.SITES.hotel
 	var at := Vector3(H.x + 15, 13.0, H.y + 38)
 	var look := Vector3(H.x - 1, 9.0, H.y)
@@ -218,14 +247,82 @@ func _make_overlay() -> void:
 	help.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.8))
 	help.text = _help_text()
 	layer.add_child(help)
+	# The map's seed, top right: type a number and press Enter for its map (0 for the classic block).
+	var box := HBoxContainer.new()
+	box.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	box.position = Vector2(-236, 10)
+	box.custom_minimum_size = Vector2(220, 0)
+	var tag := Label.new()
+	tag.text = "Seed"
+	tag.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.8))
+	box.add_child(tag)
+	seed_box = LineEdit.new()
+	seed_box.custom_minimum_size = Vector2(170, 0)
+	seed_box.placeholder_text = "0 = classic block"
+	seed_box.text_submitted.connect(func(t):
+		seed_box.release_focus()
+		if t.strip_edges().is_valid_int():
+			load_seed(int(t.strip_edges())))
+	box.add_child(seed_box)
+	layer.add_child(box)
+	_show_seed()
 	panel = ChargePanel.new()
 	layer.add_child(panel)
 	panel.setup(rig)
 	panel.visible = false
 
 
+## The camera on a seeded map: framed on its tallest building (from across the square, at street level, close to
+## its foot, or orbiting).
+func _place_on_map(which: String) -> void:
+	var c: Vector2 = map.focus.at
+	var sz: Vector3 = map.focus.size
+	# From the square's side of the building, a little to its front, as far back as it needs to fit in the frame but
+	# no further than the edge of the square (short of the trees).
+	var dir := (Vector2(2, 10) - c).normalized()
+	var reach := maxf(sz.y * 1.15, maxf(sz.x, sz.z) * 1.6) + 12.0
+	var room := reach
+	for k in 40:
+		var p := c + dir * room
+		if absf(p.x) <= 36.0 and p.y <= 32.0 and p.y >= -38.0:
+			break
+		room *= 0.95
+	var flat := c + dir * room
+	var at := Vector3(flat.x, 5.0 + sz.y * 0.35 + (reach - room) * 0.35, flat.y)
+	var look := Vector3(c.x, sz.y * 0.42, c.y)
+	if which == "street":
+		var p := c + dir * (maxf(sz.x, sz.z) / 2 + 12)
+		at = Vector3(p.x, 1.7, p.y)
+		look = Vector3(c.x, sz.y * 0.3, c.y)
+	elif which == "close":
+		var p := c + dir * (maxf(sz.x, sz.z) / 2 + 8)
+		at = Vector3(p.x, 2.2, p.y)
+		look = Vector3(c.x, 3.5, c.y)
+	elif which == "orbit":
+		at.y += sz.y * 0.4
+	cam.position = at
+	cam.look_at(look)
+	yaw = cam.rotation.y
+	pitch = cam.rotation.x
+
+
+## The scripted demolition on a seeded map: charges at the foot of every column in the front half of its tallest
+## building, as for the hotel.
+func script_map() -> void:
+	var name: String = map.focus.name
+	var c: Vector2 = map.focus.at
+	var sz: Vector3 = map.focus.size
+	for i in pieces.ground_columns(name, func(p): return p.pos.z > c.y - 0.6, 64):
+		var p: Structure.Piece = pieces.pieces[i]
+		var out := 1.0 if p.pos.z > c.y + sz.z / 2 - 1.2 else -1.0
+		add_charge(Vector3(p.pos.x, p.pos.y, p.pos.z + out * (p.size.z / 2 + 0.3)))
+
+
 ## The scripted hotel demolition: charges at the foot of the front and middle columns.
 func script_hotel() -> void:
+	if seed != 0:
+		script_map()
+		return
 	var H: Vector2 = Buildings.SITES.hotel
 	# The five columns along the front and the three in the middle of the building, as a demolition crew would.
 	var cols := pieces.ground_columns("hotel", func(p): return p.pos.z > H.y + 3, 5)
@@ -312,6 +409,8 @@ func _unhandled_input(e: InputEvent) -> void:
 		match e.keycode:
 			KEY_B: detonate()
 			KEY_R: build()
+			KEY_N: load_seed(randi_range(1, 999999))
+			KEY_M: load_seed(0)
 			KEY_G: set_beyond(not beyond)
 			KEY_F2: set_preset(Quality.next(preset))
 			KEY_F1: help.visible = not help.visible
