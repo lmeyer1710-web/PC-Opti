@@ -430,15 +430,8 @@ func make_scenery() -> void:
 			var lw: float = l[1]
 			var w2 := lw * (0.8 + pr() * 0.4)
 			put.call("leaves", lx, l[0], lz, lw, 1.5, w2, pr() * 3)
-	# The city beyond, fading into the haze.
-	for n in 150:
-		var a := pr() * TAU
-		var d := 95 + pr() * 170
-		var h := 12 + pr() * pr() * 70
-		var w := 10 + pr() * 16
-		var sz := 8 + pr() * 14
-		var rot := roundf(pr() * 3) * (PI / 2) + (pr() - 0.5) * 0.3
-		put.call("facade", cos(a) * d, h / 2, sin(a) * d, w, h, sz, rot)
+	# The city beyond, fading into the haze: one merged mesh, outside the play area and out of the physics (Skyline).
+	add_child(Skyline.new(HAZE))
 	var cube := BoxMesh.new()
 	for s in decor.keys():
 		var list: Array = decor[s]
