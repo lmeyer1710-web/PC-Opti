@@ -10,6 +10,7 @@ var dust: GPUParticles3D
 var chips: GPUParticles3D
 var shards: GPUParticles3D
 var fire: GPUParticles3D
+var pop: GPUParticles3D        # the brief white-yellow sparkle at a charge, gone in a fifth of a second
 var flashes: Array = []        # [OmniLight3D, age]
 var clouds: Array = []         # [FogVolume, FogMaterial, age, grow, start, push, flat]
 var recent_landings: Array = []  # [where, strength, age]: what has hit the ground in the last moment
@@ -59,7 +60,7 @@ const DUST_COLORS := {
 ## Particle budget (from the quality preset): the most live particles there can be, shared out between the systems in
 ## proportion to what each was made with. While frames run long the effects emit fewer (60 % past 20 ms a frame,
 ## 30 % past 33 ms), never none, so a collapse always throws its dust.
-const BASE := {"dust": 1600, "chips": 4000, "shards": 8000, "fire": 400}
+const BASE := {"dust": 1600, "chips": 4000, "shards": 8000, "fire": 400, "pop": 160}
 var budget := 5000
 var throttle := 1.0
 var _frame_ms := 16.0
@@ -144,6 +145,7 @@ func setup(w: World) -> void:
 	# Broken glass lies glittering on the street for a good while (a long life, and enough of it for a whole block).
 	shards = _system(8000, 25.0, _shard_process(), _shard_mesh())
 	fire = _system(400, 0.9, _fire_process(), _fire_mesh())
+	pop = _system(160, 0.18, _pop_process(), _pop_mesh())
 	# The dust clouds' texture is made a few times when the game starts and shared, never in the middle of a blast.
 	for k in 4:
 		var noise := FastNoiseLite.new()
@@ -321,6 +323,41 @@ func _fire_mesh() -> Mesh:
 	return q
 
 
+## The sparkle at a charge: a few small, hot white-yellow dots that barely move and shrink away almost at once, so
+## the charge reads as a sharp pop of light rather than a ball of flame.
+func _pop_process() -> ParticleProcessMaterial:
+	var pm := ParticleProcessMaterial.new()
+	pm.gravity = Vector3.ZERO
+	pm.damping_min = 12.0
+	pm.damping_max = 18.0
+	pm.scale_min = 0.7
+	pm.scale_max = 1.3
+	pm.scale_curve = _curve([Vector2(0, 1.0), Vector2(0.35, 0.8), Vector2(1, 0.1)])
+	var g := Gradient.new()
+	g.set_color(0, Color(1, 1, 1, 1))
+	g.add_point(0.3, Color(1, 0.95, 0.75, 0.9))
+	g.set_color(g.get_point_count() - 1, Color(1, 0.9, 0.65, 0.0))
+	var gt := GradientTexture1D.new()
+	gt.gradient = g
+	pm.color_ramp = gt
+	return pm
+
+
+func _pop_mesh() -> Mesh:
+	var q := QuadMesh.new()
+	q.size = Vector2(1.1, 1.1)
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	m.vertex_color_use_as_albedo = true
+	m.albedo_texture = _soft_dot()
+	m.albedo_color = Color(2.4, 2.25, 1.9)
+	q.material = m
+	return q
+
+
 func _soft_dot() -> GradientTexture2D:
 	var g := Gradient.new()
 	g.set_color(0, Color(1, 1, 1, 1))
@@ -335,9 +372,14 @@ func _soft_dot() -> GradientTexture2D:
 	return t
 
 
+## How many particles each system has been given since the game started (by system), so the checks can tell what an
+## effect threw without a graphics card to look at.
+var emitted := {}
+
 func _emit(p: GPUParticles3D, at: Vector3, vel: Vector3, color: Color) -> void:
 	if throttle < 1.0 and rng.randf() > throttle:
 		return
+	emitted[p] = emitted.get(p, 0) + 1
 	var b := Basis(Vector3(rng.randf(), rng.randf(), rng.randf()).normalized(), rng.randf() * TAU)
 	p.emit_particle(Transform3D(b, at), vel, color, Color(), GPUParticles3D.EMIT_FLAG_POSITION | GPUParticles3D.EMIT_FLAG_ROTATION_SCALE | GPUParticles3D.EMIT_FLAG_VELOCITY | GPUParticles3D.EMIT_FLAG_COLOR)
 
@@ -489,6 +531,7 @@ func _burn(dt: float) -> void:
 		if rng.randf() < 0.5 * dying:
 			var sc := rng.randf_range(0.18, 0.38) * dying
 			var basis := Basis(Vector3.BACK, rng.randf() * TAU).scaled(Vector3.ONE * sc)
+			emitted[fire] = emitted.get(fire, 0) + 1
 			fire.emit_particle(Transform3D(basis, top + _jitter(size) * Vector3(1, 0, 1)), Vector3(0, rng.randf_range(0.4, 1.2), 0), Color.WHITE, Color(),
 				GPUParticles3D.EMIT_FLAG_POSITION | GPUParticles3D.EMIT_FLAG_ROTATION_SCALE | GPUParticles3D.EMIT_FLAG_VELOCITY)
 		if rng.randf() < 0.12:
@@ -558,6 +601,7 @@ func reset_hydrants() -> void:
 		e[0].queue_free()
 	scorches.clear()
 	trickles.clear()
+	late_puffs.clear()
 	for p in pockets:
 		p[0].queue_free()
 	pockets.clear()
@@ -783,14 +827,15 @@ func _chunk_dust() -> void:
 		_emit(dust, tr.origin, -v * 0.08 + Vector3(0, 0.25, 0), base)
 
 
-## Charges going off together: each one throws its own fireball and ring of dust, and every group of charges close
-## together gets one flash that lights the street and one billowing cloud.
+## Charges going off together: each one gives a sharp white-yellow pop and throws a ring of dust and grey puffs out
+## round the foot of what it stands against, and every group of charges close together gets one brief flash of light
+## on the street and one billowing cloud. No flame: a charge is over in a blink, and what stays is the dust.
 func charges(list: Array) -> void:
 	quiet_until = clock + 1.2
 	var groups: Array = []   # [centre, count]
 	var marks := 0
 	for at in list:
-		_fireball(at)
+		_pop(at)
 		hit_hydrants(at, 5.0)
 		if marks < MAX_SCORCH:
 			scorch_mark(at, 1)
@@ -823,8 +868,9 @@ func _flash(at: Vector3, count: int, shadow: bool) -> void:
 		var old: Array = flashes.pop_front()
 		old[0].queue_free()
 	var l := OmniLight3D.new()
-	l.light_color = Color(1.0, 0.7, 0.4)
-	l.light_energy = 16.0 * sqrt(float(count))
+	# White with a touch of yellow, and very bright for its moment: it lights the street for a blink, not a glow.
+	l.light_color = Color(1.0, 0.93, 0.78)
+	l.light_energy = 22.0 * sqrt(float(count))
 	l.omni_range = 24.0 + 4.0 * sqrt(float(count - 1))
 	l.omni_attenuation = 1.4
 	l.shadow_enabled = shadow
@@ -834,15 +880,51 @@ func _flash(at: Vector3, count: int, shadow: bool) -> void:
 	flashes.append([l, 0.0, l.light_energy])
 
 
-func _fireball(at: Vector3) -> void:
-	for k in 6:
-		var v := Vector3(rng.randf_range(-1, 1), rng.randf_range(0.2, 1.2), rng.randf_range(-1, 1)).normalized() * rng.randf_range(2, 6)
-		_emit(fire, at, v, Color.WHITE)
-	for k in 26:
-		var a := float(k) / 26.0 * TAU + rng.randf() * 0.2
-		_emit(dust, at + Vector3(0, 0.4, 0), Vector3(cos(a), rng.randf_range(0.1, 0.6), sin(a)) * rng.randf_range(5, 11), Color(0.78, 0.72, 0.64))
-	for k in 10:
-		_emit(dust, at + Vector3(0, 1, 0), Vector3(rng.randf_range(-2, 2), rng.randf_range(3, 8), rng.randf_range(-2, 2)), Color(0.75, 0.7, 0.62))
+## What one charge throws: a few hot dots of light that are gone in a fifth of a second, the fast ring of dust
+## skimming out along the ground, and grey puffs bursting out low round the base. A moment later a second, slower
+## round of darker grey puffs rolls out after them (PUFF_DELAY), so the pop is followed by smoke that billows and
+## drifts rather than all of it appearing in one frame.
+const POP_DOTS := 5
+const RING_PUFFS := 26
+const LOW_PUFFS := 8
+const LATE_PUFFS := 6
+const PUFF_DELAY := 0.12
+const MAX_LATE := 96
+var late_puffs: Array = []       # [where, seconds until it rolls out]
+
+func _pop(at: Vector3) -> void:
+	for k in POP_DOTS:
+		var v := Vector3(rng.randf_range(-1, 1), rng.randf_range(-0.2, 0.8), rng.randf_range(-1, 1)) * rng.randf_range(0.5, 2.0)
+		_emit(pop, at + _jitter(Vector3(0.4, 0.3, 0.4)), v, Color.WHITE)
+	for k in RING_PUFFS:
+		var a := float(k) / RING_PUFFS * TAU + rng.randf() * 0.2
+		_emit(dust, at + Vector3(0, 0.4, 0), Vector3(cos(a), rng.randf_range(0.1, 0.6), sin(a)) * rng.randf_range(5, 11), Color(0.76, 0.73, 0.68))
+	var foot := Vector3(at.x, maxf(at.y - 0.3, 0.3), at.z)
+	for k in LOW_PUFFS:
+		var a := rng.randf() * TAU
+		_emit(dust, foot + Vector3(cos(a), 0.0, sin(a)) * rng.randf_range(0.2, 0.7),
+			Vector3(cos(a), rng.randf_range(0.1, 0.45), sin(a)) * rng.randf_range(1.8, 4.0), _grey(0.68, 0.8))
+	if late_puffs.size() < MAX_LATE:
+		late_puffs.append([foot, PUFF_DELAY])
+
+
+## A dust grey somewhere between pale grey and grey-brown, as bright as light..dark allows.
+func _grey(dark: float, light: float) -> Color:
+	var v := rng.randf_range(dark, light)
+	var brown := rng.randf()
+	return Color(v, v * lerpf(0.99, 0.93, brown), v * lerpf(0.97, 0.84, brown))
+
+
+func _step_late_puffs(dt: float) -> void:
+	for e in late_puffs:
+		e[1] -= dt
+		if e[1] > 0.0:
+			continue
+		for k in LATE_PUFFS:
+			var a := rng.randf() * TAU
+			_emit(dust, (e[0] as Vector3) + Vector3(cos(a), 0.2, sin(a)) * rng.randf_range(0.3, 1.0),
+				Vector3(cos(a) * rng.randf_range(0.8, 2.0), rng.randf_range(0.4, 1.3), sin(a) * rng.randf_range(0.8, 2.0)), _grey(0.5, 0.66))
+	late_puffs = late_puffs.filter(func(e): return e[1] > 0.0)
 
 
 ## Dust drifts on a light breeze along the street.
@@ -880,6 +962,8 @@ func _process(dt: float) -> void:
 	if not recent_landings.is_empty() or not surges.is_empty():
 		_check_surge(dt)
 	_step_trails(dt)
+	if not late_puffs.is_empty():
+		_step_late_puffs(dt)
 	_grains_left = POCKET_GRAINS
 	if not pockets.is_empty():
 		_step_pockets(dt)
@@ -912,8 +996,9 @@ func _process(dt: float) -> void:
 	for f in flashes.duplicate():
 		f[1] += dt
 		var l: OmniLight3D = f[0]
-		l.light_energy = f[2] * exp(-f[1] * 9.0)
-		if f[1] > 0.8:
+		# Gone in about a quarter of a second: bright for a blink, then nothing.
+		l.light_energy = f[2] * exp(-f[1] * 18.0)
+		if f[1] > 0.3:
 			l.queue_free()
 			flashes.erase(f)
 	for c in clouds.duplicate():
