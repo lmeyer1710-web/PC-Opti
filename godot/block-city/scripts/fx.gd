@@ -143,7 +143,9 @@ func _step_trails(dt: float) -> void:
 func setup(w: World) -> void:
 	world = w
 	rng.seed = 7
-	dust = _system(1600, 12.0, _dust_process(), _dust_mesh())
+	# Fewer, much bigger billows that live longer (DUST_LIFE): the cap is BASE.dust shared out by the quality preset
+	# (about 900 on High, 560 on Medium, 230 on Low), so every place below throws only a few.
+	dust = _system(1600, DUST_LIFE, _dust_process(), _dust_mesh())
 	chips = _system(4000, 7.0, _chip_process(), _chip_mesh())
 	# Broken glass lies glittering on the street for a good while (a long life, and enough of it for a whole block).
 	shards = _system(8000, 25.0, _shard_process(), _shard_mesh())
@@ -206,30 +208,39 @@ func _curve(points: Array) -> CurveTexture:
 	return t
 
 
+## How long a billow of dust hangs about, slowly spreading and thinning (s).
+const DUST_LIFE := 16.0
+## How wide a billow starts (m), before the scale curve grows it to a few times that.
+const DUST_SIZE := 5.0
+
 func _dust_process() -> ParticleProcessMaterial:
 	var pm := ParticleProcessMaterial.new()
-	pm.gravity = Vector3(0, 0.18, 0)
-	pm.damping_min = 1.6
-	pm.damping_max = 2.6
+	# Barely any lift: fine dust hangs and rolls along the ground rather than rising like steam.
+	pm.gravity = Vector3(0, 0.05, 0)
+	pm.damping_min = 1.0
+	pm.damping_max = 1.8
 	# Dust rolls over the rubble and along the street instead of sinking into them (the height field below).
 	pm.collision_mode = ParticleProcessMaterial.COLLISION_RIGID
 	pm.collision_friction = 0.6
 	pm.collision_bounce = 0.0
 	pm.scale_min = 0.8
-	pm.scale_max = 1.4
-	pm.scale_curve = _curve([Vector2(0, 0.25), Vector2(0.25, 0.8), Vector2(1, 1.9)])
+	pm.scale_max = 1.3
+	# Starts small where it is thrown and keeps spreading all its life, so the cloud grows and swallows the base.
+	pm.scale_curve = _curve([Vector2(0, 0.3), Vector2(0.2, 0.9), Vector2(1, 2.6)])
+	# Thick soon after it is thrown, then a long, slow thinning (the shader opens gaps in it as it ages too).
 	var g := Gradient.new()
 	g.set_color(0, Color(1, 1, 1, 0.0))
-	g.add_point(0.04, Color(1, 1, 1, 0.75))
-	g.add_point(0.45, Color(1, 1, 1, 0.45))
+	g.add_point(0.05, Color(1, 1, 1, 0.7))
+	g.add_point(0.3, Color(1, 1, 1, 0.55))
+	g.add_point(0.7, Color(1, 1, 1, 0.25))
 	g.set_color(g.get_point_count() - 1, Color(1, 1, 1, 0.0))
 	var gt := GradientTexture1D.new()
 	gt.gradient = g
 	pm.color_ramp = gt
 	pm.angle_min = 0
 	pm.angle_max = 360
-	pm.angular_velocity_min = -12
-	pm.angular_velocity_max = 12
+	pm.angular_velocity_min = -6
+	pm.angular_velocity_max = 6
 	pm.turbulence_enabled = true
 	pm.turbulence_noise_strength = 0.6
 	pm.turbulence_noise_scale = 6.0
@@ -240,7 +251,7 @@ func _dust_process() -> ParticleProcessMaterial:
 
 func _dust_mesh() -> Mesh:
 	var q := QuadMesh.new()
-	q.size = Vector2(3.2, 3.2)
+	q.size = Vector2(DUST_SIZE, DUST_SIZE)
 	var m := ShaderMaterial.new()
 	m.shader = load("res://shaders/dust.gdshader")
 	q.material = m
@@ -409,9 +420,9 @@ func burst(pos: Vector3, size: Vector3, mat: String, vel: Vector3, debris := 1.0
 		var v := vel * rng.randf_range(0.3, 1.0) + Vector3(rng.randf_range(-3, 3), rng.randf_range(0, 5), rng.randf_range(-3, 3))
 		var shade := rng.randf_range(0.75, 1.05)
 		_emit(chips, pos + _jitter(size), v, Color(base.r * shade * 0.9, base.g * shade * 0.85, base.b * shade * 0.8))
-	var d := clampi(int(volume * 8), 2, 10)
+	var d := clampi(int(volume * 3), 1, 4)
 	for k in d:
-		var v := vel * 0.25 + Vector3(rng.randf_range(-2, 2), rng.randf_range(0.3, 2.5), rng.randf_range(-2, 2))
+		var v := vel * 0.25 + Vector3(rng.randf_range(-2, 2), rng.randf_range(0.0, 1.0), rng.randf_range(-2, 2))
 		_emit(dust, pos + _jitter(size), v, base)
 	_pocket(pos, clampf(volume * 0.8, 0.2, 0.9), base)
 
@@ -419,20 +430,20 @@ func burst(pos: Vector3, size: Vector3, mat: String, vel: Vector3, debris := 1.0
 ## Dust kicked up where falling rubble lands.
 func impact(pos: Vector3, mat: String, strength: float) -> void:
 	var base: Color = DUST_COLORS.get(mat, Color(0.7, 0.68, 0.64))
-	for k in clampi(int(strength * 2), 1, 6):
+	for k in clampi(int(strength), 1, 3):
 		var a := rng.randf() * TAU
-		_emit(dust, pos + Vector3(0, 0.3, 0), Vector3(cos(a), 0.25, sin(a)) * rng.randf_range(1.5, 4.0) * minf(strength, 3.0), base)
+		_emit(dust, pos + Vector3(0, 0.3, 0), Vector3(cos(a), 0.08, sin(a)) * rng.randf_range(1.5, 4.0) * minf(strength, 3.0), base)
 
 
 ## A falling section landing hard: a ring of dust rolling out along the ground and, for a big one, a cloud that
 ## billows up and is pushed out across the street by the falling mass.
 func landing(pos: Vector3, mass: float, speed: float) -> void:
 	var strength := clampf(mass * speed / 40.0, 0.5, 6.0)
-	var base := Color(0.78, 0.74, 0.68)
 	var ground := Vector3(pos.x, maxf(pos.y - 1.0, 0.3), pos.z)
-	for k in int(8 + strength * 4):
+	# A ring that rolls out low along the ground, a darker grey-brown than the pale puffs higher up.
+	for k in int(4 + strength * 2):
 		var a := rng.randf() * TAU
-		_emit(dust, ground, Vector3(cos(a), rng.randf_range(0.05, 0.4), sin(a)) * rng.randf_range(3.0, 6.0) * sqrt(strength), base)
+		_emit(dust, ground, Vector3(cos(a), rng.randf_range(0.02, 0.12), sin(a)) * rng.randf_range(3.0, 6.5) * sqrt(strength), _grey(0.58, 0.7))
 	world.dust_haze = minf(world.dust_haze + 0.004 * strength, 1.0)
 	hit_hydrants(pos, 1.5 + strength * 0.5)
 	_dust_decal(ground, strength)
@@ -459,6 +470,7 @@ const SURGE_AT := 22.0          # this much landing within SURGE_REACH, inside S
 const SURGE_REACH := 12.0
 const SURGE_TIME := 1.5
 const SURGE_CLOUDS := 7
+const SURGE_PUFFS := 28
 
 func _check_surge(dt: float) -> void:
 	for l in recent_landings:
@@ -467,7 +479,7 @@ func _check_surge(dt: float) -> void:
 	for s in surges:
 		s[1] += dt
 	surges = surges.filter(func(s): return s[1] < 8.0)
-	if recent_landings.size() < 4 or not volumes:
+	if recent_landings.size() < 4:
 		return
 	var newest: Array = recent_landings[-1]
 	var at := Vector2((newest[0] as Vector3).x, (newest[0] as Vector3).z)
@@ -487,10 +499,18 @@ func _check_surge(dt: float) -> void:
 	surges.append([centre, 0.0])
 	var power := sqrt(total / SURGE_AT)
 	var turn := rng.randf() * TAU
-	for k in SURGE_CLOUDS:
-		var a := turn + TAU * k / SURGE_CLOUDS + rng.randf_range(-0.2, 0.2)
+	if volumes:
+		for k in SURGE_CLOUDS:
+			var a := turn + TAU * k / SURGE_CLOUDS + rng.randf_range(-0.2, 0.2)
+			var out := Vector3(cos(a), 0.0, sin(a))
+			_cloud(centre + out * 3.0, 6, out * rng.randf_range(4.5, 6.5) * power, 0.45)
+	# The billows the surge carries: a ring of big, dark-based dust rolling out low in every direction, the part
+	# that swallows the foot of the building (drawn with or without the fog volumes).
+	for k in SURGE_PUFFS:
+		var a := turn + TAU * k / SURGE_PUFFS + rng.randf_range(-0.15, 0.15)
 		var out := Vector3(cos(a), 0.0, sin(a))
-		_cloud(centre + out * 3.0, 6, out * rng.randf_range(4.5, 6.5) * power, 0.45)
+		_emit(dust, centre + out * rng.randf_range(2.0, 5.0) + Vector3(0, 0.6, 0),
+			out * rng.randf_range(4.0, 8.0) * power + Vector3(0, rng.randf_range(0.05, 0.3), 0), _grey(0.52, 0.66))
 	world.dust_haze = minf(world.dust_haze + 0.05 * power, 1.0)
 	busy = maxf(busy, 4.0)
 
@@ -728,7 +748,8 @@ func _step_scorch(dt: float) -> void:
 ## Dust and grit trailing off a falling section.
 func trail(pos: Vector3, mat: String, vel: Vector3) -> void:
 	var base: Color = DUST_COLORS.get(mat, Color(0.7, 0.68, 0.64))
-	_emit(dust, pos, vel * 0.25 + Vector3(rng.randf_range(-0.6, 0.6), 0.4, rng.randf_range(-0.6, 0.6)), base)
+	if rng.randf() < 0.4:
+		_emit(dust, pos, vel * 0.25 + Vector3(rng.randf_range(-0.6, 0.6), 0.2, rng.randf_range(-0.6, 0.6)), base)
 	if rng.randf() < 0.5:
 		_emit(chips, pos, vel * 0.6 + Vector3(rng.randf_range(-1.5, 1.5), rng.randf_range(0, 1.5), rng.randf_range(-1.5, 1.5)), base * 0.85)
 
@@ -736,7 +757,7 @@ func trail(pos: Vector3, mat: String, vel: Vector3) -> void:
 ## A piece cracking under too much load: a little dust and grit falling from underneath it.
 func crack(pos: Vector3, mat: String) -> void:
 	var base: Color = DUST_COLORS.get(mat, Color(0.7, 0.68, 0.64))
-	for k in 3:
+	for k in 1:
 		_emit(dust, pos + Vector3(rng.randf_range(-0.6, 0.6), 0, rng.randf_range(-0.6, 0.6)), Vector3(rng.randf_range(-0.3, 0.3), -0.4, rng.randf_range(-0.3, 0.3)), base)
 	for k in 4:
 		_emit(chips, pos + Vector3(rng.randf_range(-0.5, 0.5), 0, rng.randf_range(-0.5, 0.5)), Vector3(rng.randf_range(-0.5, 0.5), -1.0, rng.randf_range(-0.5, 0.5)), base * 0.85)
@@ -764,9 +785,9 @@ func break_face(pos: Vector3, size: Vector3, mat: String) -> void:
 	var base: Color = DUST_COLORS.get(mat, Color(0.7, 0.68, 0.64))
 	if _grains_left > 0:
 		_grains_left -= 1
-		for k in 3:
+		if rng.randf() < 0.5:
 			var a := rng.randf() * TAU
-			_emit(dust, pos + _jitter(size) * 0.8, Vector3(cos(a) * 0.6, rng.randf_range(-0.2, 0.4), sin(a) * 0.6), base.lightened(0.1))
+			_emit(dust, pos + _jitter(size) * 0.8, Vector3(cos(a) * 0.6, rng.randf_range(-0.2, 0.2), sin(a) * 0.6), base)
 		for k in 2:
 			_emit(chips, pos + _jitter(size), Vector3(rng.randf_range(-0.4, 0.4), -0.6, rng.randf_range(-0.4, 0.4)), base * 0.85)
 	_pocket(pos, clampf(0.3 + size.x * size.y * size.z * 0.5, 0.3, 0.8), base)
@@ -819,7 +840,7 @@ func _chunk_dust() -> void:
 	var awake: Array = frags.awake_list
 	if awake.is_empty():
 		return
-	for n in mini(6, awake.size()):
+	for n in mini(3, awake.size()):
 		var f: Dictionary = awake[rng.randi() % awake.size()]
 		# A chunk retired to make room for new ones (Fragments.MAX_ALIVE) stays in the list until the next physics
 		# step, with no body.
@@ -892,8 +913,8 @@ func _flash(at: Vector3, count: int, shadow: bool) -> void:
 ## round of darker grey puffs rolls out after them (PUFF_DELAY), so the pop is followed by smoke that billows and
 ## drifts rather than all of it appearing in one frame.
 const POP_DOTS := 5
-const RING_PUFFS := 26
-const LOW_PUFFS := 8
+const RING_PUFFS := 16
+const LOW_PUFFS := 6
 const LATE_PUFFS := 6
 const PUFF_DELAY := 0.12
 const MAX_LATE := 96
@@ -905,7 +926,7 @@ func _pop(at: Vector3) -> void:
 		_emit(pop, at + _jitter(Vector3(0.4, 0.3, 0.4)), v, Color.WHITE)
 	for k in RING_PUFFS:
 		var a := float(k) / RING_PUFFS * TAU + rng.randf() * 0.2
-		_emit(dust, at + Vector3(0, 0.4, 0), Vector3(cos(a), rng.randf_range(0.1, 0.6), sin(a)) * rng.randf_range(5, 11), Color(0.76, 0.73, 0.68))
+		_emit(dust, at + Vector3(0, 0.4, 0), Vector3(cos(a), rng.randf_range(0.02, 0.15), sin(a)) * rng.randf_range(5, 11), _grey(0.62, 0.74))
 	var foot := Vector3(at.x, maxf(at.y - 0.3, 0.3), at.z)
 	for k in LOW_PUFFS:
 		var a := rng.randf() * TAU
@@ -980,10 +1001,11 @@ func _process(dt: float) -> void:
 		_step_scorch(dt)
 	for t in trickles:
 		t[2] -= dt
-		if rng.randf() < 0.5 * t[2]:
+		# A few billows a second, not one a frame: each is big, and the cap is shared with everything else.
+		if rng.randf() < 0.1 * t[2]:
 			var a := rng.randf() * TAU
 			_emit(dust, t[0] + Vector3(cos(a), 0.0, sin(a)) * rng.randf_range(0.3, 1.5) * sqrt(t[1]),
-				Vector3(cos(a) * 0.4, rng.randf_range(0.1, 0.5), sin(a) * 0.4), Color(0.78, 0.74, 0.68))
+				Vector3(cos(a) * 0.4, rng.randf_range(0.05, 0.25), sin(a) * 0.4), _grey(0.62, 0.74))
 	if not trickles.is_empty():
 		trickles = trickles.filter(func(t): return t[2] > 0.0)
 	for d in dust_decals:
