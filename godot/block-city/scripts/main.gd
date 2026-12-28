@@ -5,8 +5,9 @@ extends Node3D
 ## The game opens on the main menu (scripts/ui/: play the classic block, a new random map, or choose one by its seed).
 ##
 ## Controls: hold the right mouse button and use WASD (Q/E down/up, Shift faster) to fly; left click puts a charge where
-## the cross-hair points (Ctrl+click takes one away); Tab opens the charge panel (kind, group, each group's delay and
-## how far apart its charges go off); B fires; T plays it in slow motion; R builds the block again; G turns the settings beyond the web version
+## the cross-hair points (Ctrl+click takes one away); I opens the inventory (everything that can be placed: pick what
+## a click places); Tab opens the charge panel (kind, group, each group's delay and how far apart its charges go off);
+## L opens the demolition sequence (every charge on a time axis: group, reorder, time and preview them); B fires; T plays it in slow motion; R builds the block again; G turns the settings beyond the web version
 ## (bounced light and volumetric dust) on and off; F2 cycles the quality preset; F1 hides the key hints; Esc pauses
 ## (resume, rebuild, change map, main menu, quit).
 ##

@@ -1,12 +1,16 @@
 class_name Hud
 extends Control
 ## The in-game heads-up display: the map in use top left (classic block, or the seed and its buildings), the charges
-## placed in each group top right, a strip of key hints along the bottom (F1 hides it), and a short toast in the
-## middle of the bottom edge when something happens (a map built, charges fired, slow motion on or off).
-## Nothing here takes the mouse, so clicks go straight through to the block.
+## placed in each group top right with what a click places and buttons for the inventory and the demolition sequence,
+## a strip of key hints along the bottom (F1 hides it; it wraps onto a second row on a narrow screen), and a short
+## toast in the middle of the bottom edge when something happens (a map built, charges fired, slow motion on or off).
+## Nothing here takes the mouse but those two buttons, so clicks go straight through to the block.
 
-const HINTS := [["Right mouse + WASD", "fly"], ["Click", "place a charge"], ["Ctrl+click", "remove"],
-	["Tab", "charge panel"], ["B", "fire"], ["T", "slow motion"], ["R", "rebuild"], ["N", "new map"],
+signal inventory_pressed
+signal sequence_pressed
+
+const HINTS := [["Right mouse + WASD", "fly"], ["Click", "place"], ["Ctrl+click", "remove"],
+	["I", "inventory"], ["Tab", "charge panel"], ["L", "sequence"], ["B", "fire"], ["T", "slow motion"], ["R", "rebuild"], ["N", "new map"],
 	["M", "classic block"], ["G", "extra graphics"], ["F2", "quality"], ["Esc", "menu"], ["F1", "hide hints"]]
 const TOAST_SECONDS := 2.4
 
@@ -18,6 +22,13 @@ var charge_card: PanelContainer
 var group_counts: Array[Label] = []
 var charge_status: Label
 var hints: PanelContainer
+var hint_strip: HFlowContainer
+var place_icon: PlaceableIcon
+var place_label: Label
+var inventory_button: Button
+var sequence_button: Button
+var _hints_wanted := true      # F1's choice, kept while the sequence view covers the hints
+var _docked := false
 var quality_hint: Label
 var toast_panel: PanelContainer
 var toast_label: Label
@@ -72,6 +83,27 @@ func _init() -> void:
 	charge_status = UiTheme.label("", "DimLabel")
 	cc.add_child(charge_status)
 
+	# What a click places, with the buttons that open the inventory and the sequence.
+	var pc := HBoxContainer.new()
+	pc.add_theme_constant_override("separation", 8)
+	pc.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	cc.add_child(pc)
+	place_icon = PlaceableIcon.new("burst", 26)
+	place_icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	pc.add_child(place_icon)
+	place_label = UiTheme.label("")
+	place_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	place_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	pc.add_child(place_label)
+	inventory_button = UiTheme.button("Inventory  I", func(): inventory_pressed.emit(), "SmallButton")
+	inventory_button.tooltip_text = "Everything you can place"
+	inventory_button.focus_mode = Control.FOCUS_NONE
+	pc.add_child(inventory_button)
+	sequence_button = UiTheme.button("Sequence  L", func(): sequence_pressed.emit(), "SmallButton")
+	sequence_button.tooltip_text = "Plan the order the charges go off in"
+	sequence_button.focus_mode = Control.FOCUS_NONE
+	pc.add_child(sequence_button)
+
 	# The key hints, along the bottom.
 	hints = _card()
 	hints.anchor_left = 0.5
@@ -83,10 +115,13 @@ func _init() -> void:
 	hints.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	hints.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	add_child(hints)
-	var strip := HBoxContainer.new()
-	strip.add_theme_constant_override("separation", 12)
+	var strip := HFlowContainer.new()
+	strip.add_theme_constant_override("h_separation", 12)
+	strip.add_theme_constant_override("v_separation", 4)
+	strip.alignment = FlowContainer.ALIGNMENT_CENTER
 	strip.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hints.add_child(strip)
+	hint_strip = strip
 	for h in HINTS:
 		var pair := HBoxContainer.new()
 		pair.add_theme_constant_override("separation", 4)
@@ -123,6 +158,22 @@ func _init() -> void:
 	toast_panel.add_child(toast_label)
 
 
+func _ready() -> void:
+	resized.connect(_fit_hints)
+	_fit_hints()
+
+
+## The hint strip is one row when the screen is wide enough and wraps onto more when it isn't: the card is as wide as
+## the hints in a row, but no wider than the screen less its margins.
+func _fit_hints() -> void:
+	var w := 0.0
+	for pair in hint_strip.get_children():
+		w += (pair as Control).get_combined_minimum_size().x + 12.0
+	var room := get_viewport_rect().size.x - 24.0 - 24.0 if is_inside_tree() else w
+	hints.custom_minimum_size.x = minf(w, room)
+	hints.reset_size()
+
+
 func _card() -> PanelContainer:
 	var p := PanelContainer.new()
 	p.theme_type_variation = "CardPanel"
@@ -152,7 +203,17 @@ func set_preset(preset_name: String) -> void:
 
 
 func toggle_hints() -> void:
-	hints.visible = not hints.visible
+	_hints_wanted = not _hints_wanted
+	hints.visible = _hints_wanted and not _docked
+
+
+## The sequence view takes the bottom of the screen: the key hints step aside while it is open, and the toast shows
+## just above it.
+func set_docked(open: bool, height := 0.0) -> void:
+	_docked = open
+	hints.visible = _hints_wanted and not open
+	toast_panel.offset_top = -(height + 24.0) if open else -64.0
+	toast_panel.offset_bottom = toast_panel.offset_top
 
 
 ## The charge card shows nothing the charge panel doesn't, so it steps aside while the panel is open.
@@ -180,6 +241,10 @@ func toast(text: String) -> void:
 func refresh() -> void:
 	if rig == null:
 		return
+	var it := Placeables.find(Placeables.active(rig))
+	place_icon.shape = it.get("icon", "burst")
+	place_icon.color = Charges.GROUP_COLORS[rig.group]
+	place_label.text = "Placing: %s, group %d" % [it.get("name", "nothing"), rig.group + 1]
 	for g in Charges.GROUPS:
 		var n := rig.count(g)
 		var col: Color = Charges.GROUP_COLORS[g]
