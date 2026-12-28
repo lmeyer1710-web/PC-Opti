@@ -22,6 +22,7 @@ var max_lean := 0.0
 var max_south := 0.0
 var lean_at_cut := 0.0
 var t0 := 0
+var trace := OS.get_environment("TOPPLE_TRACE") != ""
 
 
 func _init() -> void:
@@ -60,6 +61,8 @@ func _physics_process(dt: float) -> bool:
 	var lean := tr.basis.y.angle_to(Vector3.UP)
 	max_lean = maxf(max_lean, lean)
 	max_south = maxf(max_south, _com().z - start_com.z)
+	if trace and int(t / 0.25) != int((t - dt) / 0.25):
+		print("t %.2f lean %.1f deg, centre moved %.2f m, masses %d, struck %d, crushed %d, reach %.1f" % [t, rad_to_deg(lean), _com().z - start_com.z, pw.stats.toppled, pw.stats.struck, pw.stats.crushed, _reach()])
 	if stage == 1 and t >= SECOND_CUT:
 		lean_at_cut = max_lean
 		_cut(func(p: Structure.Piece): return true)
@@ -90,6 +93,14 @@ func _physics_process(dt: float) -> bool:
 		ok = false
 	quit(0 if ok else 1)
 	return true
+
+
+func _reach() -> float:
+	var reach := -INF
+	for i in upper:
+		if pw.alive[i]:
+			reach = maxf(reach, pw.transform_of(i).origin.z)
+	return reach
 
 
 static func _flat(p: Structure.Piece) -> bool:

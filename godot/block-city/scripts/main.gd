@@ -17,7 +17,7 @@ extends Node3D
 ##
 ## The headless modes (--capture, --bench) skip the menus and hide the UI, and run exactly as they always have.
 ##
-## Screenshots without a window: godot --path godot/block-city -- --capture <folder> [--shot hotel|street|close|orbit] [--classic] [--seed <n>]
+## Screenshots without a window: godot --path godot/block-city -- --capture <folder> [--shot hotel|street|close|orbit] [--classic] [--seed <n>] [--topple]
 
 
 var world: World
@@ -345,6 +345,13 @@ func script_hotel() -> void:
 		script_map()
 		return
 	var H: Vector2 = Buildings.SITES.hotel
+	if OS.get_cmdline_user_args().has("--topple"):
+		# Topple it toward the warehouse across the square: every ground column but the back row (as check_topple cuts),
+		# so the storeys above lean south over the back row and go over as one mass.
+		for i in pieces.ground_columns("hotel", func(p): return p.pos.z > H.y - 2.2, 10):
+			var p: Structure.Piece = pieces.pieces[i]
+			add_charge(Vector3(p.pos.x, p.pos.y, p.pos.z + p.size.z / 2 + 0.3))
+		return
 	# The five columns along the front and the three in the middle of the building, as a demolition crew would.
 	var cols := pieces.ground_columns("hotel", func(p): return p.pos.z > H.y + 3, 5)
 	cols += pieces.ground_columns("hotel", func(p): return absf(p.pos.z - H.y) < 1 and absf(p.pos.x - H.x) < 5, 3)
