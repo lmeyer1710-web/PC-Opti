@@ -3,9 +3,9 @@ extends SceneTree
 ## on its south side first (the front and middle rows of columns, toward the warehouse across the square) and on its
 ## north side 1.5 s later. The storeys above must go over as one mass toward the cut side (the roof leaning well over,
 ## its centre of mass moving south) and turn on over the edge its base lands on. How far it reaches toward the warehouse
-## and what damage the warehouse takes are printed: the warehouse stands about 17 m off the hotel's front, at the very
-## edge of the hotel's reach, and the toppled storeys get there in about one run in three (furthest piece z 3.7 to 9.5,
-## the wall at z 8.5). Exits with an error code if the hotel does not topple.
+## and what damage the warehouse takes are printed: the warehouse stands about 17 m off the hotel's front, and the
+## toppled storeys come down on it (furthest piece z 18 to 23, the wall at z 8.5), so some of its pieces must be freed
+## or damaged. Exits with an error code if the hotel does not topple or the warehouse comes through untouched.
 
 const G := 4.2   # the hotel's ground storey (buildings.gd)
 const SECOND_CUT := 1.5
@@ -91,6 +91,9 @@ func _physics_process(dt: float) -> bool:
 		ok = false
 	if max_lean < deg_to_rad(45.0) or max_south < 4.0:
 		push_error("the hotel's upper storeys did not topple toward the cut side")
+		ok = false
+	if freed + hurt < 1:
+		push_error("the toppled hotel did not damage the warehouse beside it")
 		ok = false
 	quit(0 if ok else 1)
 	return true

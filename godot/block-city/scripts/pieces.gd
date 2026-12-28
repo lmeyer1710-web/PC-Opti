@@ -1724,10 +1724,13 @@ func _step_clusters(dt: float) -> void:
 ## step (see _step_clusters).
 const TOPPLE_LAND := 1.0
 ## Off its hinge, how much of each step's measured turning and motion a toppling mass's storey joints feel (the rest
-## carried from the steps before): a joint feels a knock over a few hundredths of a second, not the physics engine's
-## one-step contact spikes.
-const TOPPLE_SMOOTH := 0.15
+## carried from the steps before): a joint feels the knocks of a mass grinding down onto its crushed storey averaged
+## over a few tenths of a second, not the physics engine's one-step contact spikes against the storey landed below it
+## (at 0.15 those spikes split the hotel storey by storey at 14 degrees of lean, and it sank instead of going over).
+const TOPPLE_SMOOTH := 0.05
 const TOPPLE_RELEASE := 0.95       # radians of lean at which the hinge lets go
+## How far (m, along the lean) from the pivot's line the stumps that share the hinge's load stand.
+const HINGE_ROW := 1.0
 const TOPPLE_MAX_TIME := 8.0
 ## How much of a storey joint's strength resists the bending of a toppling mass: shear strength (the pull a joint
 ## takes) times each wall's and column's cross-section times its distance from the joint's middle line.
@@ -1769,6 +1772,19 @@ func _make_topple(members: PackedInt32Array, pivot: Vector3, dir: Vector2) -> in
 			if d < near:
 				near = d
 				stump = i
+	# The hinge stands for the whole row of stumps along the edge it turns on, not the one it is pinned to: every still
+	# wall and column of the same building whose top is at the pivot and that stands within HINGE_ROW of the pivot's
+	# line (across the lean) shares its load.
+	var row := PackedInt32Array()
+	for i in range(ranges[own][0], ranges[own][0] + ranges[own][1]):
+		var q := pieces[i]
+		if not _still(i) or interior[i] or q.mat == "glass" or _flat(q):
+			continue
+		var d3 := q.pos - pivot
+		if absf(q.pos.y + q.size.y / 2 - pivot.y) < 0.6 and absf(d3.x * out.x + d3.z * out.z) < HINGE_ROW:
+			row.append(i)
+	if stump >= 0 and not row.has(stump):
+		row.append(stump)
 	var t: Transform3D = PhysicsServer3D.body_get_state(c.body, PhysicsServer3D.BODY_STATE_TRANSFORM)
 	if stump >= 0 and near < 3.0:
 		var basis := Basis(axis.cross(Vector3.UP), Vector3.UP, axis).orthonormalized()
@@ -1781,6 +1797,7 @@ func _make_topple(members: PackedInt32Array, pivot: Vector3, dir: Vector2) -> in
 	c.topple = true
 	c.stump = own
 	c.stump_piece = stump
+	c.hinge_row = row
 	c.pivot_y = pivot.y
 	c.pivot_local = pivot - t.origin
 	c.out = out
@@ -1900,10 +1917,16 @@ func _topple_press(c: Dictionary, st: PhysicsDirectBodyState3D, dt: float) -> vo
 	c.hinge_load = lerpf(c.get("hinge_load", 0.0), hinge, 0.3)
 	var sp: int = c.stump_piece
 	# The first steps, before the contacts beside it have taken up their share, say nothing of the hinge's own load.
+	# The row of stumps carries it together; past their joint strength, the one it is pinned to gives first.
 	if c.age > 0.1 and sp >= 0 and _still(sp):
-		var q := pieces[sp]
-		var cap: float = solver.crush_of[solver.mat[sp]] * q.size.x * q.size.z * solver._strength(sp)
+		var cap := 0.0
+		for j in c.get("hinge_row", PackedInt32Array([sp])):
+			if _still(j):
+				var q := pieces[j]
+				cap += solver.crush_of[solver.mat[j]] * q.size.x * q.size.z * solver._strength(j)
 		if c.hinge_load > cap:
+			if solver.debug_tip:
+				print("topple hinge row crushed: load %.0f t, row %d pieces hold %.0f t" % [c.hinge_load, c.hinge_row.size(), cap])
 			stats.crushed += 1
 			free_piece(sp, Vector3(0, -1, 0))
 	if toe and c.hinge_load < 0.0:
