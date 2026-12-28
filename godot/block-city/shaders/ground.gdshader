@@ -33,10 +33,10 @@ void fragment() {
 	// puddle's rim is ragged at the scale of the aggregate, not a smooth blob, and round each one is a darker ring of
 	// wet road that has not dried yet.
 	float low = texture(puddle_noise, wpos.xz * 0.07 / 16.0 + vec2(0.31, 0.17)).r;
-	float p = texture(puddle_noise, wpos.xz * 0.35 / 16.0).r * 0.7 + texture(puddle_noise, wpos.xz * 1.3 / 16.0).r * 0.3;
-	p += (low - 0.55) * 0.5 + (rs.a - 0.5) * 0.06;
-	float wet = smoothstep(0.735, 0.75, p) * wetness;
-	float rim = smoothstep(0.66, 0.735, p) * wetness;
+	float p = texture(puddle_noise, wpos.xz * 0.45 / 16.0).r * 0.85 + texture(puddle_noise, wpos.xz * 1.6 / 16.0).r * 0.15;
+	p += (low - 0.6) * 0.3 + (rs.a - 0.5) * 0.05;
+	float wet = smoothstep(0.765, 0.775, p) * wetness;
+	float rim = smoothstep(0.72, 0.765, p) * wetness;
 	float damp = 0.3 * wetness;
 	// Wet asphalt goes darker and a little more saturated; standing water darker still, but the road shows through it.
 	vec3 dampened = a * (1.0 - damp * 0.3);

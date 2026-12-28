@@ -52,7 +52,7 @@ func _grow(kind: String, rng: RandomNumberGenerator) -> Dictionary:
 	var r0: float = k.girth * rng.randf_range(0.9, 1.15)
 	# The trunk: from a little below the ground (so it never shows a gap where the verge is raised) up most of the
 	# height, bending a little as it goes.
-	var trunk_top := _branch(Vector3(0, -0.15, 0), lean, h * 0.78, r0, r0 * 0.45, 9, 7, rng, 0.06)
+	var trunk_top := _branch(Vector3(0, -0.15, 0), lean, h * 0.78, r0, r0 * 0.45, 8, 8, rng, 0.06)
 	# Limbs from the upper part of the trunk, spread round it, each forking into smaller branches.
 	var limbs := rng.randi_range(k.limbs[0], k.limbs[1])
 	var turn := rng.randf() * TAU
@@ -89,7 +89,11 @@ func _grow(kind: String, rng: RandomNumberGenerator) -> Dictionary:
 ## A limb and its branches: it bends towards the light as it goes, and forks `fork` times, each fork thinner and
 ## shorter, the last ones ending in clumps of leaves.
 func _limb(at: Vector3, dir: Vector3, len: float, r: float, fork: int, rng: RandomNumberGenerator, k: Dictionary) -> void:
-	var b := _branch(at - dir * r, dir, len, r, r * 0.55, 6, 5, rng, 0.14)
+	# Thin branches get fewer sides and rings: they are a few pixels wide on screen, and most of a tree's triangles
+	# would otherwise go on twigs.
+	var segs := 5 if r > 0.06 else (3 if r > 0.03 else 2)
+	var sides := 5 if r > 0.05 else (4 if r > 0.025 else 3)
+	var b := _branch(at - dir * r, dir, len, r, r * 0.55, segs, sides, rng, 0.14)
 	var pts: Array = b.points
 	if fork <= 0 or r < 0.025:
 		_tips.append([pts[-1], k.clump * rng.randf_range(0.8, 1.15)])
