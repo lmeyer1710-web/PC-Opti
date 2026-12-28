@@ -68,10 +68,8 @@ func _process(_d: float) -> bool:
 				print("  b ", p.mat, " ", (p.pos - Vector3(H.x, 0, H.y)).snapped(Vector3.ONE * 0.1), " ", p.size.snapped(Vector3.ONE * 0.1), " int ", b.interior[i])
 	print("(b) one column left under the east half: ", left_b, " of ", over_b, " pieces out over the empty storey still stand (",
 		snappedf((Time.get_ticks_usec() - t0) / 1000.0, 0.1), " ms)")
-	# Up to a fifth may stay for now: the top storey and the roof, whose 0.4 m concrete slabs and roof beams still
-	# carry themselves about 6 m out from the west half (the bending strength of concrete joints was tuned for spans
-	# between supports, and an overhang's root is held the same way). Before the moment and tip-over checks about
-	# half stayed, whole storeys included.
+	# Under 5% may stay. Before the moment and tip-over checks about half stayed, whole storeys included; before the
+	# weaker cantilever roots the top storey and roof still reached about 6 m out on their concrete slabs.
 	if left_b > over_b * 0.05:
 		push_error("the storeys left on one thin column still stand out over empty space")
 		ok = false
