@@ -613,6 +613,24 @@ func reset_hydrants() -> void:
 	for h in hydrants:
 		h[2] = -1.0
 		h[1].visible = true
+	for f in flashes:
+		f[0].queue_free()
+	flashes.clear()
+	for e in trails:
+		(e[0] as Trail3D).emitting = false
+		e[1] = null
+		e[2] = 0.0
+	for b in burning:
+		if b[2] != null:
+			b[2].queue_free()
+	burning.clear()
+	busy = 0.0
+	# What is still in the air (dust, chips, shards, flames, water) goes at once.
+	for p in [dust, chips, shards, fire, pop, water]:
+		if p != null:
+			var on: bool = p.emitting
+			p.restart()
+			p.emitting = on
 
 
 ## Breaks any hydrant within `reach` of a point: it goes and the water main sprays.
