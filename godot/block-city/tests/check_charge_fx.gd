@@ -40,10 +40,10 @@ func _process(_d: float) -> bool:
 	f += 1
 	if f == 2:
 		fire_before = _count(fx.fire)
-		dust_before = _count(fx.dust)
+		dust_before = (_count(fx.dust) + _count(fx.roll))
 		fx.charges(SPOTS)
 		fired_at = fx.clock
-		dust_at_once = _count(fx.dust) - dust_before
+		dust_at_once = (_count(fx.dust) + _count(fx.roll)) - dust_before
 		for e in fx.flashes:
 			lights.append(e[0])
 		var pops := _count(fx.pop)
@@ -60,7 +60,7 @@ func _process(_d: float) -> bool:
 		return false
 	if f < 3 or fx.clock - fired_at < 0.55:
 		return false
-	var dust_later := _count(fx.dust) - dust_before - dust_at_once
+	var dust_later := (_count(fx.dust) + _count(fx.roll)) - dust_before - dust_at_once
 	var fire_used := _count(fx.fire) - fire_before
 	var left := 0
 	for l in lights:
