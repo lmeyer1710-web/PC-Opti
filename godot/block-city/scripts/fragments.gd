@@ -16,7 +16,7 @@ const MAX_AGE := 10.0             # a chunk still rocking after this long is mad
 ## The most chunks made in one physics step. A hundred charges at once smash a thousand pieces; past this the rest
 ## turn to dust and chips only, which costs nothing on the processor.
 const SPAWN_PER_STEP := 90
-const MATS := ["concrete", "brick", "stone", "wood"]
+const MATS := ["concrete", "brick", "stone", "wood", "brick_buff", "brick_dark", "sandstone", "granite", "precast"]
 ## Wood breaks across the grain into long splinters: the same chunk shapes stretched along one axis.
 const SPLINTER := Vector3(0.38, 0.38, 2.4)
 
@@ -45,7 +45,7 @@ const HIT_STOP := 3.0
 ## Brick comes apart along its mortar: whole bricks and small clusters of them, nearly square-edged (only their
 ## corners chipped). These hulls follow the jagged ones in `hulls`.
 func hull_of(mat: String, k: int) -> int:
-	return k + SHAPES if mat == "brick" else k
+	return k + SHAPES if Structure.family(mat) == "brick" else k
 
 
 func setup(w: World) -> void:
@@ -77,7 +77,7 @@ func setup(w: World) -> void:
 			free_slots["%s:%d" % [m, k]] = slots
 			# Broken concrete shows its reinforcing bars: some of the chunk shapes have a few bent steel rods
 			# sticking out, drawn in their own multimesh that follows the chunks.
-			if m == "concrete" and k < REBAR_SHAPES:
+			if Structure.family(m) == "concrete" and k < REBAR_SHAPES:
 				var rm := MultiMesh.new()
 				rm.transform_format = MultiMesh.TRANSFORM_3D
 				rm.mesh = _make_rebar()
@@ -198,7 +198,8 @@ func smash(pos: Vector3, size: Vector3, mat: String, vel: Vector3, debris := 1.0
 		return
 	var n := clampi(int(volume * 6 * debris), 1 if debris < 1.0 else 2, 4)
 	# Brick breaks into more, smaller pieces than concrete: bricks and clusters of a few.
-	if mat == "brick":
+	var fam := Structure.family(mat)
+	if fam == "brick":
 		n = clampi(int(volume * 10 * debris), 2, 6)
 	spawned_this_step += n
 	var s0 := clampf(pow(volume / n, 1.0 / 3.0) * 1.15, 0.12, 0.9)
@@ -206,11 +207,11 @@ func smash(pos: Vector3, size: Vector3, mat: String, vel: Vector3, debris := 1.0
 		var s := s0
 		var stretch := SPLINTER if mat == "wood" else Vector3.ONE
 		var k := rng.randi_range(0, SHAPES - 1)
-		if mat == "brick":
+		if fam == "brick":
 			# A run of bricks in one course, two courses, or a short stack: brick-shaped, about a brick deep.
 			stretch = [Vector3(1.6, 0.45, 0.7), Vector3(1.3, 0.8, 0.65), Vector3(0.9, 0.9, 0.6)][rng.randi_range(0, 2)]
 			s = clampf(s0, 0.2, 0.55)
-		elif mat == "concrete":
+		elif fam == "concrete":
 			# Concrete cracks into slabs held together by their bars, and spalls in thin flakes off the faces.
 			var roll := rng.randf()
 			if roll < 0.35:

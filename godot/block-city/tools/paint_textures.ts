@@ -154,11 +154,19 @@ function normals(p: Painted, strength: number): Uint8ClampedArray {
 
 /** Bricks in a running bond with recessed mortar, each brick its own shade, with chipped edges, pits, soot and rain
  *  streaks. A few bricks are burnt dark and a few have a pale bloom of salt. */
-const brick = (size: number): Painter => {
+interface BrickKind { palette: Rgb[]; mortar: Rgb; rough: number; chip: number; seed: number }
+const RED_BRICK: BrickKind = { palette: [[0.5, 0.25, 0.17], [0.56, 0.3, 0.2], [0.45, 0.23, 0.16], [0.6, 0.36, 0.24], [0.42, 0.21, 0.15], [0.53, 0.33, 0.24], [0.38, 0.2, 0.15]], mortar: [1, 0.93, 0.82], rough: 0, chip: 1, seed: 0 }
+/** Yellow stock brick: buff and sandy, softer, with dark flecks from the clinker in the clay. */
+const BUFF_BRICK: BrickKind = { palette: [[0.72, 0.6, 0.4], [0.66, 0.54, 0.35], [0.76, 0.65, 0.45], [0.6, 0.5, 0.34], [0.7, 0.57, 0.36], [0.64, 0.56, 0.42]], mortar: [0.95, 0.92, 0.86], rough: 0.04, chip: 1.3, seed: 300 }
+/** Engineering brick: dense blue-black, hard-fired with a faint sheen, crisp edges, thin dark mortar. */
+const DARK_BRICK: BrickKind = { palette: [[0.2, 0.2, 0.23], [0.24, 0.22, 0.25], [0.17, 0.17, 0.2], [0.27, 0.24, 0.26], [0.22, 0.2, 0.21]], mortar: [0.72, 0.72, 0.72], rough: -0.3, chip: 0.4, seed: 600 }
+
+const brick = (size: number, kind: BrickKind = RED_BRICK): Painter => {
   const ROWS = 16, PER = 4
-  const speck = fbm(128, 5, 11), blotch = fbm(8, 6, 12), streak = fbm2(16, 3, 5, 13), chip = fbm(64, 5, 14), fine = fbm(384, 3, 15)
-  const damp = fbm2(12, 2, 4, 16)
-  const palette: Rgb[] = [[0.5, 0.25, 0.17], [0.56, 0.3, 0.2], [0.45, 0.23, 0.16], [0.6, 0.36, 0.24], [0.42, 0.21, 0.15], [0.53, 0.33, 0.24], [0.38, 0.2, 0.15]]
+  const q = kind.seed
+  const speck = fbm(128, 5, 11 + q), blotch = fbm(8, 6, 12 + q), streak = fbm2(16, 3, 5, 13 + q), chip = fbm(64, 5, 14 + q), fine = fbm(384, 3, 15 + q)
+  const damp = fbm2(12, 2, 4, 16 + q)
+  const palette = kind.palette
   const mortar = 2.4 / size * ROWS
   return (u, v) => {
     const row = Math.floor(v * ROWS), fy = v * ROWS - row
@@ -168,13 +176,13 @@ const brick = (size: number): Painter => {
     const s = Math.sin(row * 12.9898 + wrapped * 78.233) * 43758.5453
     const id = s - Math.floor(s)
     const edge = Math.min(fx * PER / ROWS * 4, (1 - fx) * PER / ROWS * 4, fy, 1 - fy)
-    const ragged = mortar * (0.55 + chip(u, v) * 1.2)
+    const ragged = mortar * (0.55 + chip(u, v) * 1.2 * kind.chip)
     // Soot and rain run down the wall in streaks; damp shows as darker, smoother patches. Both tile.
     const soot = smooth(0.35, 0.92, streak(u, v)) * 0.35
     const wet = smooth(0.55, 0.9, damp(u, v)) * 0.12
     if (edge < ragged) {
       const m = 0.52 + speck(u, v) * 0.22
-      return { c: scale([m, m * 0.93, m * 0.82], 1 - soot * 0.65 - wet), h: 0.06 + speck(u, v) * 0.14, r: 0.98 }
+      return { c: scale([m * kind.mortar[0], m * kind.mortar[1], m * kind.mortar[2]], 1 - soot * 0.65 - wet), h: 0.06 + speck(u, v) * 0.14, r: 0.98 }
     }
     let c = palette[Math.floor(id * palette.length)]
     c = scale(c, 0.8 + speck(u * 5, v * 5) * 0.38 + (blotch(u, v) - 0.5) * 0.3 + (fine(u, v) - 0.5) * 0.1)
@@ -183,8 +191,9 @@ const brick = (size: number): Painter => {
     c = scale(c, 1 - soot)
     const pit = fine(u * 6, v * 6) > 0.86 ? 0.18 : 0
     // Corners and edges chipped back into the brick.
-    const chipAmt = smooth(ragged * 1.8, ragged * 0.4, edge) * 0.3
-    return { c: scale(c, 1 - chipAmt - wet), h: 0.8 + speck(u * 3, v * 3) * 0.2 - pit - chipAmt * 0.45, r: 0.75 + speck(u, v) * 0.2 + chipAmt * 0.18 - wet * 0.25 }
+    const chipAmt = smooth(ragged * 1.8, ragged * 0.4, edge) * 0.3 * kind.chip
+    if (kind === BUFF_BRICK && fine(u * 3, v * 3) > 0.8) c = scale(c, 0.55)     // clinker flecks
+    return { c: scale(c, 1 - chipAmt - wet), h: 0.8 + speck(u * 3, v * 3) * 0.2 - pit - chipAmt * 0.45, r: 0.75 + kind.rough + speck(u, v) * 0.2 + chipAmt * 0.18 - wet * 0.25 }
   }
 }
 
@@ -272,6 +281,89 @@ const steel = (): Painter => {
     // with worn edges rather than one even metal.
     const m = sc ? 0.9 : smooth(0.55, 0.62, chip(u, v)) * (1 - rustAmt) * 0.85 + 0.05
     return { c, h: 0.48 + (rivet ? 0.45 : 0) - rustAmt * 0.18 + (fine(u, v) - 0.5) * 0.05, r: mix(0.4, 0.92, rustAmt) - (sc ? 0.25 : 0) + micro(u, v) * 0.08, m }
+  }
+}
+
+/** Sandstone ashlar: warm red-brown blocks laid in courses, the stone's bedding showing as fine layers across each
+ *  block, soft eroded edges and arrises, and darker weathering where water sits on the joints. */
+const sandstone = (): Painter => {
+  const grain = fbm(128, 4, 131), blotch = fbm(6, 5, 132), erode = fbm(40, 5, 133), beds = fbm2(3, 48, 4, 134), dirt = fbm(10, 4, 135), fine = fbm(320, 2, 136)
+  return (u, v) => {
+    const ROWS = 5, PER = 2
+    const row = Math.floor(v * ROWS), fy = v * ROWS - row
+    const bx = u * PER + (row % 2 ? 0.5 : 0), col = Math.floor(bx), fx = bx - col
+    const id = ((row * 29 + (((col % PER) + PER) % PER) * 13) % 11) / 11
+    const edge = Math.min(fx / 2.5, (1 - fx) / 2.5, fy * 0.2, (1 - fy) * 0.2)
+    const joint = edge < 0.012 + erode(u, v) * 0.016
+    let c: Rgb = mixRgb([0.62, 0.38, 0.27], [0.7, 0.5, 0.36], id)
+    const bed = Math.sin((v * ROWS * 14 + beds(u, v) * 6) * Math.PI) * 0.5 + 0.5
+    c = scale(c, 0.86 + (grain(u, v) - 0.5) * 0.22 + (blotch(u, v) - 0.5) * 0.2 + bed * 0.08 + (fine(u, v) - 0.5) * 0.06)
+    if (joint) return { c: scale(c, 0.45), h: 0.06, r: 0.97 }
+    const grime = smooth(0.3, 0, fy) * 0.35 * dirt(u, v)
+    // Sandstone wears soft: the arrises round off and the face pits where softer beds have weathered out.
+    const wear = smooth(0.07, 0.0, edge) * 0.5
+    const scoop = smooth(0.62, 0.8, erode(u * 2, v * 2)) * 0.25
+    return { c: scale(c, 1 - grime - wear * 0.25 - scoop * 0.3), h: 0.7 + (bed - 0.5) * 0.08 + (grain(u, v) - 0.5) * 0.2 - wear - scoop, r: 0.9 + fine(u, v) * 0.08 }
+  }
+}
+
+/** Granite: polished grey blocks flecked with black mica, pale quartz and pink feldspar, with fine tight joints. Hard
+ *  and smooth: the light catches it. */
+const granite = (): Painter => {
+  const crystal = fbm(220, 2, 141), grain = fbm(90, 3, 142), cloud = fbm(5, 5, 143), mica = fbm(300, 1, 144), dirt = fbm(12, 4, 145)
+  return (u, v) => {
+    const ROWS = 3, PER = 2
+    const row = Math.floor(v * ROWS), fy = v * ROWS - row
+    const bx = u * PER + (row % 2 ? 0.5 : 0), col = Math.floor(bx), fx = bx - col
+    const id = ((row * 17 + (((col % PER) + PER) % PER) * 23) % 7) / 7
+    const edge = Math.min(fx / 2, (1 - fx) / 2, fy / 3, (1 - fy) / 3)
+    if (edge < 0.005) return { c: [0.3, 0.3, 0.3], h: 0.1, r: 0.9 }
+    const x = crystal(u, v)
+    let c: Rgb = scale([0.55, 0.54, 0.55], 0.85 + (cloud(u, v) - 0.5) * 0.15 + id * 0.08)
+    if (x > 0.66) c = mixRgb(c, [0.7, 0.55, 0.52], smooth(0.66, 0.76, x))          // feldspar
+    if (x < 0.34) c = mixRgb(c, [0.84, 0.83, 0.8], smooth(0.34, 0.26, x))          // quartz
+    const m = mica(u, v)
+    if (m > 0.78) c = scale(c, 0.25)                                               // mica
+    c = scale(c, 1 - smooth(0.25, 0, fy) * 0.15 * dirt(u, v))
+    return { c, h: 0.75 + (grain(u, v) - 0.5) * 0.06, r: 0.32 + (grain(u, v) - 0.5) * 0.12 + smooth(0.6, 0.9, dirt(u, v)) * 0.25, m: m > 0.78 ? 0.25 : 0 }
+  }
+}
+
+/** Precast concrete panels: smooth and pale, cast in a factory mould, with chamfered joints between panels, fine
+ *  pinholes, lifting-anchor plugs and faint rust stains running down from the fixings. */
+const precast = (): Painter => {
+  const grain = fbm(256, 3, 151), blotch = fbm(5, 6, 152), pins = fbm(200, 2, 153), stain = fbm2(20, 2, 4, 154), fine = fbm(512, 2, 155)
+  return (u, v) => {
+    const PU = 2, PV = 2
+    const fx = (u * PU) % 1, fy = (v * PV) % 1
+    const id = ((Math.floor(u * PU) * 7 + Math.floor(v * PV) * 3) % 5) / 5
+    const edge = Math.min(fx, 1 - fx, fy, 1 - fy)
+    let k = 0.7 + (id - 0.5) * 0.04 + (blotch(u, v) - 0.5) * 0.1 + (grain(u, v) - 0.5) * 0.06 + (fine(u, v) - 0.5) * 0.03
+    if (edge < 0.012) return { c: [0.28, 0.27, 0.26], h: 0.05, r: 1 }
+    const chamfer = smooth(0.03, 0.012, edge)
+    const plug = Math.hypot(fx - 0.5, fy - 0.12) < 0.018
+    const rust = smooth(0.6, 0.95, stain(u, v)) * smooth(0.1, 0.5, fy) * 0.18
+    const pin = pins(u, v) > 0.85
+    k = k - chamfer * 0.12 - (plug ? 0.1 : 0) - (pin ? 0.12 : 0)
+    const c: Rgb = mixRgb([k * 1.01, k, k * 0.96], [0.55, 0.36, 0.22], rust)
+    return { c, h: 0.7 - chamfer * 0.5 - (plug ? 0.15 : 0) - (pin ? 0.2 : 0), r: 0.62 + (grain(u, v) - 0.5) * 0.1 + (pin ? 0.2 : 0) + rust * 0.3 }
+  }
+}
+
+/** Aluminium cladding: brushed panels with a fine grain running along them, recessed joints, a row of rivets along
+ *  each joint and a dull film of grime where rain runs off. Bare metal throughout. */
+const aluminium = (): Painter => {
+  const brush = fbm2(4, 320, 2, 161), patch = fbm(6, 4, 162), rain = fbm2(24, 2, 4, 163), fine = fbm(256, 2, 164)
+  return (u, v) => {
+    const PU = 2, PV = 1
+    const fx = (u * PU) % 1, fy = (v * PV) % 1
+    const edge = Math.min(fx, 1 - fx, fy, 1 - fy)
+    if (edge < 0.01) return { c: [0.16, 0.16, 0.17], h: 0.02, r: 0.8, m: 0.3 }
+    const rivet = (Math.abs(fx - 0.03) < 0.012 || Math.abs(fx - 0.97) < 0.012) && Math.abs(((fy * 12) % 1) - 0.5) < 0.12
+    const grime = smooth(0.55, 0.9, rain(u, v)) * 0.25
+    const k = 0.66 + (brush(u, v) - 0.5) * 0.08 + (patch(u, v) - 0.5) * 0.08 + (fine(u, v) - 0.5) * 0.03
+    const c: Rgb = scale([k * 0.98, k, k * 1.02], 1 - grime)
+    return { c, h: 0.6 + (rivet ? 0.3 : 0) + (brush(u, v) - 0.5) * 0.04, r: 0.32 + (brush(u, v) - 0.5) * 0.12 + grime * 0.5, m: 1 - grime * 0.5 }
   }
 }
 
@@ -364,6 +456,12 @@ const facade = (): Painter => {
 
 const RECIPES: Record<SurfaceName, { size: number; metres: number; bump: number; make: (size: number) => Painter }> = {
   brick: { size: 1024, metres: 1, bump: 3.5, make: brick },
+  brick_buff: { size: 1024, metres: 1, bump: 3.5, make: (n) => brick(n, BUFF_BRICK) },
+  brick_dark: { size: 1024, metres: 1, bump: 3, make: (n) => brick(n, DARK_BRICK) },
+  sandstone: { size: 1024, metres: 2.0, bump: 3, make: sandstone },
+  granite: { size: 1024, metres: 2.4, bump: 1.5, make: granite },
+  precast: { size: 1024, metres: 3.0, bump: 2, make: precast },
+  aluminium: { size: 1024, metres: 2.4, bump: 1.5, make: aluminium },
   concrete: { size: 1024, metres: 2.4, bump: 2.6, make: concrete },
   stone: { size: 512, metres: 1.6, bump: 3, make: stone },
   wood: { size: 512, metres: 1.2, bump: 3, make: wood },

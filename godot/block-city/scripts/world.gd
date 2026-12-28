@@ -47,15 +47,21 @@ func load_surfaces() -> void:
 			"metres": float(metres[name]),
 		}
 	# Pieces of buildings and scenery boxes, one material each (the web version's PIECE_MATS and decor).
-	for name in ["brick", "concrete", "stone", "wood", "pavers", "grass", "bark", "asphalt"]:
+	for name in ["brick", "concrete", "stone", "wood", "pavers", "grass", "bark", "asphalt", "brick_buff", "brick_dark", "sandstone", "granite", "precast"]:
 		mats[name] = surface_material(name)
+	mats.aluminium = surface_material("aluminium", {"metallic": 0.9, "metal_map": 1.0, "grime_strength": 0.3})
 	mats.steel = surface_material("steel", {"metallic": 0.3, "metal_map": 1.0, "grime_strength": 0.5})
 	# Breaking up the repeat (see piece.gdshader): a second copy of the texture where it has no regular pattern,
 	# weathering on what stands outdoors, and parallax where the relief is deep.
-	for k in ["concrete", "stone"]:
+	for k in ["concrete", "stone", "sandstone", "granite"]:
 		mats[k].set_shader_parameter("anti_tile", 1.0)
-	for k in ["brick", "concrete", "stone"]:
+	for k in ["brick", "concrete", "stone", "brick_buff", "brick_dark", "sandstone", "granite", "precast"]:
 		mats[k].set_shader_parameter("grime_strength", 1.0)
+	for k in ["brick_buff", "brick_dark"]:
+		mats[k].set_shader_parameter("parallax_depth", 0.03)
+		mats[k].set_shader_parameter("macro_strength", 0.14)
+		mats[k].set_shader_parameter("mortar_cracks", true)
+	mats.sandstone.set_shader_parameter("parallax_depth", 0.035)
 	mats.wood.set_shader_parameter("grime_strength", 0.6)
 	mats.brick.set_shader_parameter("parallax_depth", 0.03)
 	mats.stone.set_shader_parameter("parallax_depth", 0.035)
@@ -63,7 +69,7 @@ func load_surfaces() -> void:
 	mats.brick.set_shader_parameter("macro_strength", 0.14)
 	mats.brick.set_shader_parameter("mortar_cracks", true)
 	# The materials seen close up carry the fine detail layer.
-	for name in ["brick", "concrete", "wood", "stone"]:
+	for name in ["brick", "concrete", "wood", "stone", "brick_buff", "brick_dark", "sandstone", "granite", "precast"]:
 		if mats.has(name):
 			mats[name].set_shader_parameter("detail_strength", 0.6)
 	mats.leaves = surface_material("leaves", {"tint": Color8(0xd8, 0xdc, 0xc0)})

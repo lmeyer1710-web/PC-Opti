@@ -51,6 +51,8 @@ const DUST_COLORS := {
 	"brick": Color(0.72, 0.55, 0.45), "concrete": Color(0.78, 0.75, 0.7), "stone": Color(0.82, 0.77, 0.68),
 	"wood": Color(0.6, 0.5, 0.4), "steel": Color(0.5, 0.5, 0.5), "glass": Color(0.85, 0.88, 0.9),
 	"fixture": Color(0.8, 0.8, 0.78),
+	"brick_buff": Color(0.78, 0.68, 0.5), "brick_dark": Color(0.45, 0.43, 0.44), "sandstone": Color(0.72, 0.52, 0.4),
+	"granite": Color(0.66, 0.64, 0.63), "precast": Color(0.8, 0.79, 0.76), "aluminium": Color(0.6, 0.6, 0.62),
 }
 
 
@@ -102,7 +104,7 @@ func _make_trails() -> void:
 
 
 func streak(f: Dictionary, mat: String) -> void:
-	if mat == "glass" or mat == "steel":
+	if mat == "glass" or Structure.family(mat) == "steel":
 		return
 	for e in trails:
 		if e[1] == null and e[2] <= 0.0:
@@ -710,7 +712,7 @@ var frags: Fragments               # set by main.gd, for dust off tumbling chunk
 
 
 func break_face(pos: Vector3, size: Vector3, mat: String) -> void:
-	if mat == "glass" or mat == "steel":
+	if mat == "glass" or Structure.family(mat) == "steel":
 		return
 	var base: Color = DUST_COLORS.get(mat, Color(0.7, 0.68, 0.64))
 	if _grains_left > 0:

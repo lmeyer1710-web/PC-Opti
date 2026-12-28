@@ -12,9 +12,31 @@ const MATERIALS := {
 	"concrete": {"span": 5.0, "density": 2.4, "reach": 0.9, "safe_impact": 3.5},
 	"glass": {"span": 0.0, "density": 2.5, "reach": 2.6, "safe_impact": 1.2},
 	"steel": {"span": 6.0, "density": 4.5, "reach": 0.8, "safe_impact": 8.0},
+	# The seeds' further materials (generator.gd), each with its own strength, weight and texture, and each breaking
+	# the way its family does (see FAMILY).
+	# Yellow stock brick: softer and a little lighter than red brick.
+	"brick_buff": {"span": 1.5, "density": 1.8, "reach": 1.2, "safe_impact": 2.0},
+	# Engineering brick: dense, hard-fired, stronger and heavier.
+	"brick_dark": {"span": 1.5, "density": 2.2, "reach": 1.0, "safe_impact": 3.0},
+	# Sandstone: soft for a stone, weathers and breaks readily.
+	"sandstone": {"span": 1.5, "density": 2.3, "reach": 1.15, "safe_impact": 2.6},
+	# Granite: very hard and heavy.
+	"granite": {"span": 1.8, "density": 2.7, "reach": 0.8, "safe_impact": 4.5},
+	# Precast concrete panels: as cast concrete, made denser and stronger in the factory.
+	"precast": {"span": 5.0, "density": 2.45, "reach": 0.85, "safe_impact": 3.8},
+	# Aluminium cladding: light metal, bends rather than breaks.
+	"aluminium": {"span": 4.0, "density": 2.7, "reach": 0.9, "safe_impact": 5.0},
 	# A light fixture: a thin metal housing and a plastic diffuser, light and easily knocked apart.
 	"fixture": {"span": 0.0, "density": 0.9, "reach": 1.2, "safe_impact": 1.0},
 }
+
+## How each material breaks, burns, sparks and throws dust: as its family does (yellow and engineering brick break as
+## brick, sandstone and granite as stone, precast as concrete, aluminium as steel).
+const FAMILY := {"brick_buff": "brick", "brick_dark": "brick", "sandstone": "stone", "granite": "stone", "precast": "concrete", "aluminium": "steel"}
+
+static func family(m: String) -> String:
+	return FAMILY.get(m, m)
+
 
 ## Weight per cubic metre of a piece that no builder gave a material (the old timber-and-stone buildings), by kind.
 const DENSITY := {"post": 0.7, "board": 0.55, "beam": 0.7, "block": 2.4}

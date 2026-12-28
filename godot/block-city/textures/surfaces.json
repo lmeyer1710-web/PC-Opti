@@ -1,5 +1,11 @@
 {
   "brick": 1,
+  "brick_buff": 1,
+  "brick_dark": 1,
+  "sandstone": 2.0,
+  "granite": 2.4,
+  "precast": 3.0,
+  "aluminium": 2.4,
   "concrete": 2.4,
   "stone": 1.6,
   "wood": 1.2,

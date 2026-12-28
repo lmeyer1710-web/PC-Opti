@@ -359,7 +359,7 @@ func blast(at: Vector3, power := 1.0, kind := "standard") -> void:
 			var k := 1.0 - d / (2.4 * reach)
 			var push := (dir + Vector3(0, 0.35, 0)).normalized() * (3.0 + 11.0 * k) * throw / sqrt(maxf(p.mass, 0.3))
 			_hurt(i, 0.5 + 0.5 * k)
-			if p.mat == "wood" and rng.randf() < 0.35 * k + 0.1:
+			if Structure.family(p.mat) == "wood" and rng.randf() < 0.35 * k + 0.1:
 				ignited.emit(i)
 			free_piece(i, push, Vector3(rng.randf_range(-1, 1), rng.randf_range(-1, 1), rng.randf_range(-1, 1)) * 4.0 * k)
 		elif p.mat == "glass" and d < 7.0 * reach / Structure.MATERIALS.glass.reach * (1.0 + 0.5 * damage[i]):
@@ -903,7 +903,7 @@ func _physics_process(_dt: float) -> void:
 			_report(i, true)
 			continue
 		# Steel striking something hard throws sparks.
-		if pieces[i].mat == "steel" and speed > 5.0 and st.get_contact_count() > 0 and sparked < 6:
+		if Structure.family(pieces[i].mat) == "steel" and speed > 5.0 and st.get_contact_count() > 0 and sparked < 6:
 			steel_hit.emit(st.get_contact_local_position(0), v)
 			sparked += 1
 		# Heavy pieces striking the ground: what adds up to a collapse's dust surge.
@@ -911,7 +911,7 @@ func _physics_process(_dt: float) -> void:
 			thudded.emit(st.transform.origin, pieces[i].mass * speed)
 			thuds += 1
 		# Brittle pieces that land very hard break into chunks.
-		if speed > SMASH_SPEED and st.get_contact_count() > 0 and pieces[i].mat in ["brick", "concrete", "stone"] and smashed < MAX_SMASH_PER_STEP:
+		if speed > SMASH_SPEED and st.get_contact_count() > 0 and Structure.family(pieces[i].mat) in ["brick", "concrete", "stone"] and smashed < MAX_SMASH_PER_STEP:
 			destroy(i, v * 0.4)
 			smashed += 1
 			continue

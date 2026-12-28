@@ -238,8 +238,13 @@ static func masonry(at: Vector2, lot: Vector2, detail: int, id_base: int, rng: R
 	const WALL := 0.5
 	const CW := 0.8
 	const PIER := 0.9
-	var walls: String = _pick(rng, ["brick", "brick", "brick", "stone", "concrete"])
+	var walls: String = _pick(rng, ["brick", "brick", "brick_buff", "brick_dark", "stone", "sandstone", "concrete", "precast"])
 	var render: int = _pick(rng, RENDER) if walls == "concrete" else -1
+	# The dressing's own materials: cast or precast bands and cornice (they need concrete's reach), stone of one kind
+	# or another for the sills, bases, parapet and coping, and sometimes a granite ground floor.
+	var band_mat: String = _pick(rng, ["concrete", "precast"])
+	var dress: String = _pick(rng, ["stone", "sandstone", "granite"])
+	var ground_mat: String = "granite" if rng.randf() < 0.25 else walls
 	var frame_paint: int = _pick(rng, FRAMES)
 	var shops := rng.randf() < 0.7
 	var awnings := shops and rng.randf() < 0.6
@@ -281,17 +286,17 @@ static func masonry(at: Vector2, lot: Vector2, detail: int, id_base: int, rng: R
 		if shops:
 			b.with_mat("glass", func(): b.box("board", x0, 0, D / 2 - 0.5, x1 - x0, G, 0.12))
 		else:
-			_ground_wall(b, walls, x0, x1, D / 2 - WALL - 0.15, G, WALL, true, false)
+			_ground_wall(b, ground_mat, x0, x1, D / 2 - WALL - 0.15, G, WALL, true, false)
 	# The sides and the back: solid walls with windows; the back has none.
 	for j in nz:
 		var z0: float = col_at_z.call(zs[j], CW) + CW
 		var z1: float = col_at_z.call(zs[j + 1], CW)
-		_ground_wall(b, walls, z0, z1, -W / 2 + 0.15, G, WALL, false, true)
-		_ground_wall(b, walls, z0, z1, W / 2 - WALL - 0.15, G, WALL, false, true)
+		_ground_wall(b, ground_mat, z0, z1, -W / 2 + 0.15, G, WALL, false, true)
+		_ground_wall(b, ground_mat, z0, z1, W / 2 - WALL - 0.15, G, WALL, false, true)
 	for i in nx:
 		var x0: float = col_at.call(xs[i], CW) + CW
 		var x1: float = col_at.call(xs[i + 1], CW)
-		_ground_wall(b, walls, x0, x1, -D / 2 + 0.15, G, WALL, true, false, false)
+		_ground_wall(b, ground_mat, x0, x1, -D / 2 + 0.15, G, WALL, true, false, false)
 	Buildings.slab(b, -W / 2, -D / 2, W, D, G, T, nx * n, nz * n)
 
 	for s in N:
@@ -328,7 +333,7 @@ static func masonry(at: Vector2, lot: Vector2, detail: int, id_base: int, rng: R
 		Buildings.slab(b, -W / 2, -D / 2, W, D, y0 + H, T, nx * n, nz * n)
 	var roof := G + T + N * (H + T)
 	# A parapet round the roof.
-	var parapet: String = "stone" if walls != "brick" or rng.randf() < 0.5 else "brick"
+	var parapet: String = dress if walls.begins_with("brick") == false or rng.randf() < 0.5 else walls
 	b.with_mat(parapet, func():
 		for i in nx * 2:
 			b.box("block", -W / 2 + i * W / (nx * 2), roof, D / 2 - 0.6, W / (nx * 2), 0.9, 0.6)
@@ -381,11 +386,11 @@ static func masonry(at: Vector2, lot: Vector2, detail: int, id_base: int, rng: R
 
 	# Dressing.
 	var first := b.pieces.size()
-	b.with_mat("stone", func():
+	b.with_mat(dress, func():
 		for x in xs:
 			var cx: float = col_at.call(x, CW)
 			Buildings.trim(b, "+z", D / 2, cx, cx + CW, 0, 0.75, 0.1))
-	b.with_mat("concrete", func():
+	b.with_mat(band_mat, func():
 		for s in N + 1:
 			var top := s == N
 			if s == 0 or (not top and not bands):
@@ -404,7 +409,7 @@ static func masonry(at: Vector2, lot: Vector2, detail: int, id_base: int, rng: R
 			for j in nz:
 				Buildings.trim(b, "-x", -W / 2, zs[j], zs[j + 1], y, h, out)
 				Buildings.trim(b, "+x", W / 2, zs[j], zs[j + 1], y, h, out))
-	b.with_mat("stone", func():
+	b.with_mat(dress, func():
 		for i in nx * 2:
 			b.box("board", -W / 2 + i * W / (nx * 2), roof + 0.9, D / 2 - 0.6, W / (nx * 2), 0.12, 0.72).trim = true
 			b.box("board", -W / 2 + i * W / (nx * 2), roof + 0.9, -D / 2 - 0.12, W / (nx * 2), 0.12, 0.72).trim = true)
@@ -413,10 +418,10 @@ static func masonry(at: Vector2, lot: Vector2, detail: int, id_base: int, rng: R
 		for i in nx:
 			var x0: float = col_at.call(xs[i], PIER) + PIER
 			var x1: float = col_at.call(xs[i + 1], PIER)
-			var jamb := (x1 - x0) * (1.0 - window) / 2
+			var jamb := _jamb(x1 - x0, window)
 			var g0 := x0 + jamb
 			var g1 := x1 - jamb
-			b.with_mat("stone", func():
+			b.with_mat(dress, func():
 				Buildings.trim(b, "+z", D / 2, g0 - 0.08, g1 + 0.08, y0 + 0.86, 0.14, 0.12)
 				Buildings.trim(b, "-z", -D / 2, g0 - 0.08, g1 + 0.08, y0 + 0.86, 0.14, 0.12))
 			b.with_mat("wood", func():
@@ -460,7 +465,8 @@ static func masonry(at: Vector2, lot: Vector2, detail: int, id_base: int, rng: R
 			if p.mat == "concrete" and p.pos.y > 0.0 and not p.trim and p.kind == "block":
 				p.paint = render
 	Buildings.fixtures(b, "panel")
-	var label := "Apartments" if balconies != "none" else ("Shops and flats" if shops else "Brick building")
+	var WALL_NAMES := {"brick": "Red brick", "brick_buff": "Yellow brick", "brick_dark": "Dark brick", "stone": "Limestone", "sandstone": "Sandstone", "concrete": "Rendered", "precast": "Precast"}
+	var label: String = WALL_NAMES[walls] + (" apartments" if balconies != "none" else (" shops and flats" if shops else " building"))
 	return {"structure": b.finish(name, label), "size": Vector3(W, roof + 0.9, D), "drop_y": G + T + 1.6,
 		"kind": "masonry", "storeys": N + 1, "basement": levels}
 
@@ -504,13 +510,20 @@ static func _ground_wall(b: Structure.Builder, walls: String, u0: float, u1: flo
 				b.box("board", plane + 0.2, 1.0, g0, 0.12, G - 1.75, g1 - g0))
 
 
+## How wide the brick jambs narrowing a window are, in a bay w wide with `window` of it glazed: none rather than a
+## sliver too thin to carry the lintel over it.
+static func _jamb(w: float, window: float) -> float:
+	var j := w * (1.0 - window) / 2
+	return j if j >= 0.25 else 0.0
+
+
 ## One window bay of an upper storey between two piers (u0 to u1 along x, or along z on a side): a sill wall, brick
 ## jambs narrowing the window to `window` of the bay, a steel lintel carrying the wall above, and two panes.
 static func _bay(b: Structure.Builder, walls: String, along_x: bool, plane: float, u0: float, u1: float, y0: float, H: float, WALL: float, window: float, outer: bool) -> void:
 	var w := u1 - u0
 	if w < 0.3:
 		return
-	var jamb := w * (1.0 - window) / 2
+	var jamb := _jamb(w, window)
 	var g0 := u0 + jamb
 	var g1 := u1 - jamb
 	var put := func(a: float, y: float, len: float, h: float):
@@ -522,7 +535,7 @@ static func _bay(b: Structure.Builder, walls: String, along_x: bool, plane: floa
 		for c in 3:
 			put.call(u0 + c * w / 3, y0, w / 3, 1.0)
 			put.call(u0 + c * w / 3, y0 + H - 0.4, w / 3, 0.4)
-		if jamb > 0.05:
+		if jamb > 0.0:
 			for r in 2:
 				put.call(u0, y0 + 1.0 + r * (H - 1.55) / 2, jamb, (H - 1.55) / 2)
 				put.call(g1, y0 + 1.0 + r * (H - 1.55) / 2, jamb, (H - 1.55) / 2))
@@ -597,6 +610,9 @@ static func office(at: Vector2, lot: Vector2, detail: int, id_base: int, rng: Ra
 	const CW := 0.5
 	const BD := 0.45          # beam depth
 	var spandrel: int = _pick(rng, SPANDREL)
+	# Bands, fins and canopy in painted steel or bare aluminium; the roof upstand cast or precast.
+	var clad: String = _pick(rng, ["steel", "aluminium"])
+	var upstand: String = _pick(rng, ["concrete", "precast"])
 	var fins := rng.randf() < 0.5
 	var panes := rng.randi_range(2, 3)
 	var xs: Array = []
@@ -641,7 +657,7 @@ static func office(at: Vector2, lot: Vector2, detail: int, id_base: int, rng: Ra
 		_slab_grid(b, W, D, top, T, cxs, czs, CW, n)
 	var roof: float = storey.call(N + 1)
 	# A low concrete upstand round the roof, and the plant on it.
-	b.with_mat("concrete", func():
+	b.with_mat(upstand, func():
 		for i in nx * 2:
 			b.box("block", -W / 2 + i * W / (nx * 2), roof, D / 2 - 0.3, W / (nx * 2), 0.7, 0.3)
 			b.box("block", -W / 2 + i * W / (nx * 2), roof, -D / 2, W / (nx * 2), 0.7, 0.3)
@@ -659,7 +675,7 @@ static func office(at: Vector2, lot: Vector2, detail: int, id_base: int, rng: Ra
 			Buildings.footing(b, col_at.call(x, CW) - 0.4, col_at_z.call(z, CW) - 0.4, CW + 0.8, CW + 0.8)
 	# The bands over each floor's edge and beam, all round; fins up the front on the column lines.
 	var first := b.pieces.size()
-	b.with_mat("steel", func():
+	b.with_mat(clad, func():
 		for s in range(1, N + 2):
 			var yb: float = storey.call(s) - T - BD
 			Buildings.trim(b, "+z", D / 2, -W / 2, W / 2, yb, BD + T, 0.06)
@@ -672,15 +688,17 @@ static func office(at: Vector2, lot: Vector2, detail: int, id_base: int, rng: Ra
 				var h: float = height.call(s)
 				for i in xs.size():
 					Buildings.trim(b, "+z", D / 2, cxs[i] - 0.06, cxs[i] + 0.06, y0, h - BD, 0.45))
-	for p in b.pieces.slice(first):
-		p.paint = spandrel
+	if clad == "steel":
+		for p in b.pieces.slice(first):
+			p.paint = spandrel
 	# A canopy over the entrance, fixed to the two middle columns' faces.
 	var mid := nx / 2
-	b.with_mat("steel", func():
+	b.with_mat(clad, func():
 		var c := Buildings.trim(b, "+z", D / 2, cxs[mid] - CW / 2 - (bay - CW) / 2, cxs[mid] + CW / 2, 3.3, 0.18, 2.2)
-		c.paint = spandrel)
+		if clad == "steel":
+			c.paint = spandrel)
 	Buildings.fixtures(b, "panel")
-	return {"structure": b.finish(name, "Offices"), "size": Vector3(W, roof + 0.7, D), "drop_y": G + T + 1.2,
+	return {"structure": b.finish(name, ("Aluminium-clad" if clad == "aluminium" else "Steel and glass") + " offices"), "size": Vector3(W, roof + 0.7, D), "drop_y": G + T + 1.2,
 		"kind": "office", "storeys": N + 1, "basement": levels}
 
 

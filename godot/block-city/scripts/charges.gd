@@ -153,7 +153,7 @@ func counting() -> bool:
 ## How much further a kind's push reaches through a material.
 static func reach_for(k: String, mat: String) -> float:
 	var info: Dictionary = KINDS.get(k, KINDS.standard)
-	return info.power * info.best.get(mat, 1.0)
+	return info.power * info.best.get(Structure.family(mat), 1.0)
 
 
 func _make_marker(c: Charge) -> MeshInstance3D:
