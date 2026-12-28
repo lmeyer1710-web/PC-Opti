@@ -68,6 +68,15 @@ class Piece:
 	var trim := false       ## dressing on a face (a band, sill, frame, fascia): held up by what it touches, holds nothing
 	var hangs := false      ## fixed under the piece above it (a light fixture, its rod): held up from above
 	var neighbours: PackedInt32Array = PackedInt32Array()  ## indices of pieces it touches face to face
+	## The structural member it is part of, as Members builds them: its role ("column", "girder", "beam", "joist",
+	## "deck", "brace", "shear_wall", "infill", "bearing_wall", "stud", "sheathing", "footing", "pile_cap"), or ""
+	## for what is not a member (glass, trim, the insides, the old timber buildings).
+	var role := ""
+	var member := -1        ## which member (its pieces share the number), or -1
+	var joint := ""         ## how this member is fixed to the next ("bolted", "welded"...), or "" for its role's usual
+	## The connection at each joint, one per neighbour in the same order (an index into Members.JOINT_NAMES): how the
+	## two pieces are fixed together, which sets what that joint holds before it lets go (StructureSolver).
+	var joints: PackedByteArray = PackedByteArray()
 
 
 var name: String
@@ -88,6 +97,10 @@ class Builder:
 	var bearing := false
 	var part := ""          ## the part new pieces belong to, while set
 	var ground := 0.0       ## the height the building stands on: 0, or the floor of its basement pit
+	var role := ""          ## the role new pieces take, while Members builds a member
+	var member := -1        ## the member new pieces belong to, while set
+	var joint := ""         ## the connection new pieces are fixed with, while set
+	var members := 0        ## members made so far
 	var pieces: Array[Piece] = []
 	var rooms: Array = []   ## set by InteriorWalls
 	var doors: Array = []
@@ -114,6 +127,9 @@ class Builder:
 		p.anchored = y < ground + 0.001 or bolted
 		p.bearing = bearing
 		p.part = part
+		p.role = role
+		p.member = member
+		p.joint = joint
 		pieces.append(p)
 		return p
 
@@ -146,6 +162,7 @@ class Builder:
 		s.doors = doors
 		s.origin = origin
 		Structure.connect_pieces(pieces)
+		Members.connect_joints(pieces)
 		return s
 
 
