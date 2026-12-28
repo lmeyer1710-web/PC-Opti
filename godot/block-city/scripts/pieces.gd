@@ -23,6 +23,7 @@ var alive: PackedByteArray
 var moving: PackedByteArray        # 1 while a piece is a rigid body
 var hardened: PackedByteArray      # 1 once fallen rubble has settled and turned back into a still body
 var calm: PackedFloat32Array       # seconds a moving piece has been nearly still
+var landed_on: PackedByteArray     # 1 once a loose piece has come down on something (see RUBBLE_DRAG)
 var damage: PackedFloat32Array     # 0 to 1: what a piece has taken (blasts near it, hard knocks); weakens it for good
 var drawn_damage: PackedFloat32Array   # what its surface shows: its damage, or how hard it is working, whichever is more
 var base_color: PackedColorArray
@@ -49,6 +50,19 @@ const SETTLE_SPEED := 0.12
 const SETTLE_TIME := 1.2
 ## The most rigid bodies awake at once; past this the slowest are hardened first.
 const AWAKE_BUDGET := 2200
+## Rubble that has landed settles sooner than a piece still up in the air: low down and nearly still for this long, it
+## hardens where it lies, so a heap stops spreading once it has come to rest instead of creeping outwards for seconds.
+const SETTLE_TIME_LOW := 0.75
+## Rubble keeps to a heap. Real rubble is jagged: broken slabs and bricks catch on each other and on the ground, and a
+## heap of them barely slides, where smooth boxes would skate and topple outwards across the square. So once a loose
+## piece (or a falling section) has come down on something, its sideways speed is taken off at this rate (per second)
+## and kept below RUBBLE_SIDE_MAX (m/s), while its fall is left alone. It still tumbles and slumps, but stays close to
+## where it came down.
+const RUBBLE_DRAG := 2.5
+const RUBBLE_SIDE_MAX := 3.0
+## A falling section breaking up on a hard landing spends most of its sideways motion and spin in the impact: its
+## pieces keep this much of them, rather than flying on as if the section had never hit anything.
+const SHATTER_KEEP := 0.5
 ## How often the structural check may run while things are falling (seconds).
 const SUPPORT_EVERY := 0.1
 var solver: StructureSolver
@@ -95,6 +109,7 @@ func build(w: World, list: Array[Structure]) -> void:
 	hardened.resize(n)
 	hardened.fill(0)
 	calm.resize(n)
+	landed_on.resize(n)
 	reporting.resize(n)
 	damage.resize(n)
 	drawn_damage.resize(n)
@@ -229,6 +244,7 @@ func free_piece(i: int, vel := Vector3.ZERO, spin := Vector3.ZERO) -> void:
 		return
 	hardened[i] = 0
 	calm[i] = 0.0
+	landed_on[i] = 0
 	if p.mat == "glass":
 		destroy(i, vel)
 		return
@@ -897,6 +913,16 @@ func _physics_process(_dt: float) -> void:
 			_note_resting(i, st, pieces[i].mass)
 		elif rest_from.has(i):
 			_rest(i, {})
+		# Landed rubble loses its sideways speed (see RUBBLE_DRAG). Landing means touching something below it, not a
+		# glancing knock from another piece in the air.
+		if not landed_on[i]:
+			for e in st.get_contact_count():
+				if st.get_contact_local_position(e).y < st.transform.origin.y - 0.05:
+					landed_on[i] = 1
+					break
+		if landed_on[i]:
+			var side := _rubble_side(Vector2(v.x, v.z), _dt * 2.0)    # looked at every other step
+			st.linear_velocity = Vector3(side.x, v.y, side.y)
 		if speed < 1.0:
 			continue
 		if not reporting[i]:
@@ -952,6 +978,11 @@ func _physics_process(_dt: float) -> void:
 		settle_timer = 0.0
 
 
+## Landed rubble's sideways velocity after dt seconds of RUBBLE_DRAG, kept below RUBBLE_SIDE_MAX.
+static func _rubble_side(side: Vector2, dt: float) -> Vector2:
+	return (side * exp(-RUBBLE_DRAG * dt)).limit_length(RUBBLE_SIDE_MAX)
+
+
 ## Hardens pieces that have come to rest, and keeps the number awake within the budget.
 func _settle(dt: float) -> void:
 	var keep := PackedInt32Array()
@@ -974,6 +1005,10 @@ func _settle(dt: float) -> void:
 		else:
 			calm[i] = 0.0
 		var pos: Vector3 = (PhysicsServer3D.body_get_state(b, PhysicsServer3D.BODY_STATE_TRANSFORM) as Transform3D).origin
+		# Rubble that has landed low down hardens sooner (see SETTLE_TIME_LOW).
+		if landed_on[i] and pos.y < 6.0 and calm[i] >= SETTLE_TIME_LOW:
+			_harden(i)
+			continue
 		# Only rubble lying low (on the ground or on other rubble) hardens: a piece still up in a building keeps going.
 		if calm[i] >= SETTLE_TIME and (sleeping or pos.y < 6.0 or calm[i] >= SETTLE_TIME * 4):
 			_harden(i)
@@ -1481,8 +1516,14 @@ func _step_clusters(dt: float) -> void:
 			_note_resting(-1 - k, st, total)
 		if hit and c.last_speed > SHATTER_SPEED and not c.joint.is_valid():
 			landed.emit(st.transform.origin, c.mass, c.last_speed)
-			_shatter(k)
+			_shatter(k, true)
 			continue
+		# A section (or a clump of rubble) that has come down on something without breaking up slides and slumps no
+		# further than loose rubble would (see RUBBLE_DRAG). One still swinging on its hinge is left to swing.
+		if hit and not c.joint.is_valid():
+			var lv := st.linear_velocity
+			var side := _rubble_side(Vector2(lv.x, lv.z), dt)
+			st.linear_velocity = Vector3(side.x, lv.y, side.y)
 		if speed < 0.2:
 			c.calm += dt
 			if c.calm > 0.6:
@@ -1508,8 +1549,9 @@ signal landed(pos: Vector3, mass: float, speed: float)
 ## A loose piece hitting the ground hard (momentum, mass times speed).
 signal thudded(pos: Vector3, momentum: float)
 
-## Breaks a cluster into its pieces, each moving as the cluster was.
-func _shatter(k: int) -> void:
+## Breaks a cluster into its pieces, each moving as the cluster was. Broken up by a hard landing, its pieces keep only
+## part of its sideways motion and spin (see SHATTER_KEEP), and count as landed rubble from the start.
+func _shatter(k: int, landing := false) -> void:
 	var c: Dictionary = clusters[k]
 	if not c.body.is_valid():
 		return
@@ -1517,6 +1559,9 @@ func _shatter(k: int) -> void:
 	var t: Transform3D = st.transform
 	var v := st.linear_velocity
 	var w := st.angular_velocity
+	if landing:
+		v = Vector3(v.x * SHATTER_KEEP, v.y, v.z * SHATTER_KEEP)
+		w *= SHATTER_KEEP
 	if c.joint.is_valid():
 		PhysicsServer3D.free_rid(c.joint)
 	for n in c.members.size():
@@ -1530,6 +1575,8 @@ func _shatter(k: int) -> void:
 		PhysicsServer3D.body_set_space(b, space)
 		moving[i] = 0
 		free_piece(i, v + w.cross(pt.origin - t.origin), w)
+		if landing:
+			landed_on[i] = 1
 		stats.freed -= 1
 	_unlink(k)
 	rid_to_cluster.erase(c.body)
