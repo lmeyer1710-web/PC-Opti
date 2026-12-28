@@ -92,6 +92,23 @@ var over := {}
 ## to the ground fail straight away (and whatever then loses its way down with them).
 var delayed := false
 
+## For the overlays (overlays.gd): what each piece went through in the last run, kept beside util. They are only read
+## back and decide nothing. load_of: tonnes passing through the piece (its own weight and all it holds up). crush_r,
+## bend_r, shear_r: the weight on it against its crushing strength, the worst bending at a joint (off-centre on what it
+## rests on, or hanging off a neighbour) against what that joint holds, and the worst weight passed sideways through a
+## joint face against what that face holds: 1 is at the limit, like util, which is the largest of the three. holder: the
+## piece that takes the largest share of its weight (-1 for the ground, or nothing).
+var load_of := PackedFloat32Array()
+var crush_r := PackedFloat32Array()
+var bend_r := PackedFloat32Array()
+var shear_r := PackedFloat32Array()
+var holder := PackedInt32Array()
+## How many runs have finished, and a copy of the arrays above as they stood at the end of the last one (see shown()),
+## so the drawing can read them on the main thread while the next run is already going on another core.
+var runs := 0
+var _shown := {}
+var _shown_lock := Mutex.new()
+
 ## How strong each material is, in game units tuned so the buildings stand with room to spare and fail the way real
 ## ones do. crush: tonnes per square metre of cross-section a piece carries straight down. bend: how hard a sideways
 ## joint resists bending, per unit of its section (width times depth squared over six, as for a real beam), so a deep
@@ -151,6 +168,8 @@ func _init(p: Array[Structure.Piece], r: Array, inside := PackedByteArray()) -> 
 			jt.append_array(z)
 	nb_start[n] = nb.size()
 	util.resize(n)
+	load_of.resize(n); crush_r.resize(n); bend_r.resize(n); shear_r.resize(n); holder.resize(n)
+	holder.fill(-1)
 	_find_hosts()
 	for m in MAT_NAMES:
 		span_of.append(Structure.MATERIALS[m].span * SPAN_K)
@@ -220,6 +239,7 @@ func failures(which: Array, mask: PackedByteArray) -> PackedInt32Array:
 	for k in which:
 		for i in range(ranges[k][0], ranges[k][0] + ranges[k][1]):
 			util[i] = 0.0
+			load_of[i] = 0.0; crush_r[i] = 0.0; bend_r[i] = 0.0; shear_r[i] = 0.0; holder[i] = -1
 	for pass_n in 8:
 		var failed := PackedInt32Array()
 		_over_now.clear()
@@ -235,7 +255,27 @@ func failures(which: Array, mask: PackedByteArray) -> PackedInt32Array:
 				mask[i] = 0
 				all.append(i)
 	last_ms = (Time.get_ticks_usec() - t0) / 1000.0
+	_publish(all)
 	return all
+
+
+## Keeps a copy of what the last run found per piece, for the overlays (a few array copies: well under a millisecond).
+func _publish(failed: PackedInt32Array) -> void:
+	var d := {"runs": runs + 1, "util": util.duplicate(), "load": load_of.duplicate(), "crush": crush_r.duplicate(),
+		"bend": bend_r.duplicate(), "shear": shear_r.duplicate(), "holder": holder.duplicate(), "over": over.duplicate(),
+		"failed": failed.duplicate()}
+	_shown_lock.lock()
+	_shown = d
+	runs += 1
+	_shown_lock.unlock()
+
+
+## What the last finished run found per piece (see _publish): empty until the first run has finished.
+func shown() -> Dictionary:
+	_shown_lock.lock()
+	var d := _shown
+	_shown_lock.unlock()
+	return d
 
 
 var _over_now := {}
@@ -378,6 +418,8 @@ func _support_pass(first: int, count: int, mask: PackedByteArray) -> PackedInt32
 			seq.append(i)
 			continue
 		var h := host[i]
+		load_of[i] = mass[i]
+		holder[i] = h
 		if h >= 0 and done[h]:
 			load[h] += mass[i]
 			carried[h] += mass[i]
@@ -409,6 +451,7 @@ func _support_pass(first: int, count: int, mask: PackedByteArray) -> PackedInt32
 			carried[i] += impact[i]
 			mx[i] += impact[i] * pos[i].x
 			mz[i] += impact[i] * pos[i].z
+		load_of[i] = load[i]
 		if grounded[i] or hangs[i]:
 			continue   # standing on the ground: the ground takes it (a hanging light's few kilos go uncounted)
 		var bp := pos[i]
@@ -492,6 +535,7 @@ func _support_pass(first: int, count: int, mask: PackedByteArray) -> PackedInt32
 		if only_square:
 			total = square_total
 		var worst := 0.0
+		var top_part := 0.0
 		var cx := mx[i] / maxf(load[i], 1e-9)
 		var cz := mz[i] / maxf(load[i], 1e-9)
 		for u in holders:
@@ -499,6 +543,9 @@ func _support_pass(first: int, count: int, mask: PackedByteArray) -> PackedInt32
 				continue
 			var j: int = u[0]
 			var part: float = load[i] * u[1] / total
+			if part > top_part:
+				top_part = part
+				holder[i] = j
 			load[j] += part
 			mx[j] += part * cx
 			mz[j] += part * cz
@@ -515,6 +562,7 @@ func _support_pass(first: int, count: int, mask: PackedByteArray) -> PackedInt32
 				# holds only so much before it slides off.
 				var shear := shear_of[mat[i]] * _face_area(j, i) * _strength(i)
 				var sr := part / maxf(shear, 1e-6)
+				shear_r[i] = maxf(shear_r[i], sr)
 				if sr > worst:
 					worst = sr
 				# The connection itself: bolts, welds, a seat or nails pass only so much sideways before they let go,
@@ -561,6 +609,7 @@ func _support_pass(first: int, count: int, mask: PackedByteArray) -> PackedInt32
 				var t2: int = jt[u[3]]
 				if j_moment[t2] < 1.0 and ratio > 0.05 and ratio > j_moment[t2]:
 					_break(i, j, t2)
+			bend_r[i] = maxf(bend_r[i], ratio)
 			if ratio > worst:
 				worst = ratio
 			if ratio > 1.0 and debug_support:
@@ -571,6 +620,7 @@ func _support_pass(first: int, count: int, mask: PackedByteArray) -> PackedInt32
 		if mat[i] == GLASS or inner[i] or carried[i] <= 0.0:
 			continue
 		var crush := crush_of[mat[i]] * size[i].x * size[i].z * _strength(i)
+		crush_r[i] = maxf(crush_r[i], carried[i] / crush)
 		_strain(i, carried[i] / crush, failed)
 		if carried[i] > crush and debug_support: print("crush ", MAT_NAMES[mat[i]], " load ", carried[i], " cap ", crush, " at ", pos[i])
 	return failed

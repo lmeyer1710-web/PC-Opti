@@ -29,6 +29,7 @@ var pieces: PieceWorld
 var fx: Fx
 var fragments: Fragments
 var debris: InteriorDebris
+var overlays: Overlays          # stress, load, load paths and the rest drawn over the block (scripts/overlays.gd)
 var cables: Cables
 var wiring: Wiring
 var cam: Camera3D
@@ -91,6 +92,8 @@ func _ready() -> void:
 	fx.frags = fragments
 	rig = Charges.new()
 	add_child(rig)
+	overlays = Overlays.new()
+	add_child(overlays)
 	build()
 	cam = Camera3D.new()
 	cam.fov = 55
@@ -136,6 +139,8 @@ func build() -> void:
 		debris.clear()
 	map = Generator.map(seed, detail) if seed != 0 else Generator.classic(detail)
 	pieces.build(world, map.structures)
+	if overlays:
+		overlays.set_world(pieces)
 	world.pave(map.lots, map.pits)
 	world.dig(map.pits)
 	world.furnish(map.structures, map.pits, map.power.get("poles", Buildings.POLES))
@@ -218,11 +223,22 @@ func do_action(id: String) -> void:
 			set_beyond(not beyond)
 			ui.hud.toast("Extra graphics on" if beyond else "Extra graphics off")
 		"quality": set_preset(Quality.next(preset))
+		"overlay", "overlay_back": show_overlay(overlays.cycle(id == "overlay_back"))
+		_ when id.begins_with("overlay:"):
+			overlays.set_mode(id.trim_prefix("overlay:"))
+			show_overlay(overlays.mode)
 		"slow":
 			# Slow motion, to watch a collapse come down: a quarter speed, or back to full.
 			Engine.time_scale = 1.0 if Engine.time_scale < 1.0 else 0.25
 			ui.hud.set_toggle("slow", Engine.time_scale < 1.0)
 			ui.hud.toast("Slow motion on, a quarter speed" if Engine.time_scale < 1.0 else "Slow motion off")
+
+
+## Says which overlay is on, on the toolbar and its card.
+func show_overlay(mode: String) -> void:
+	if ui:
+		ui.hud.set_overlay(mode)
+		ui.hud.toast("Overlay off" if mode == "off" else "Overlay: %s" % Overlays.NAMES[mode])
 
 
 ## The charge whose marker or badge is under this point of the screen (within a small radius), nearest first, or null.
@@ -540,6 +556,7 @@ func _unhandled_input(e: InputEvent) -> void:
 			KEY_F2: do_action("quality")
 			KEY_F1: ui.hud.toggle_hints()
 			KEY_T: do_action("slow")
+			KEY_O: do_action("overlay_back" if e.shift_pressed else "overlay")
 
 
 var reflections_stale := false   # something has come down since the reflections were last drawn
