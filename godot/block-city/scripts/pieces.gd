@@ -13,6 +13,8 @@ const IMPACT_K := 1.35
 const MAX_KNOCKS_PER_STEP := 40
 ## A brittle piece landing faster than this (m/s) breaks into jagged chunks.
 const SMASH_SPEED := 11.0
+## A ceiling tile landing faster than this (m/s) crumbles to dust: mineral fibre has next to no strength.
+const TILE_SMASH_SPEED := 4.0
 const MAX_SMASH_PER_STEP := 8
 
 var world: World
@@ -937,7 +939,10 @@ func _physics_process(_dt: float) -> void:
 			thudded.emit(st.transform.origin, pieces[i].mass * speed)
 			thuds += 1
 		# Brittle pieces that land very hard break into chunks.
-		if speed > SMASH_SPEED and st.get_contact_count() > 0 and Structure.family(pieces[i].mat) in ["brick", "concrete", "stone", "plaster"] and smashed < MAX_SMASH_PER_STEP:
+		# Ceiling tiles crumble at a far gentler knock, and leave only dust (fragments.gd makes no chunks of them).
+		var brittle := Structure.family(pieces[i].mat) in ["brick", "concrete", "stone", "plaster"]
+		var tile := pieces[i].mat == "ceiling_tile"
+		if ((brittle and speed > SMASH_SPEED) or (tile and speed > TILE_SMASH_SPEED)) and st.get_contact_count() > 0 and smashed < MAX_SMASH_PER_STEP:
 			destroy(i, v * 0.4)
 			smashed += 1
 			continue

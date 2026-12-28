@@ -16,7 +16,7 @@ const STACK_RELIEF := 0.8
 
 ## Every piece, copied into flat arrays when the block is built: reading objects from a worker thread is slow in
 ## GDScript, plain arrays are not.
-const MAT_NAMES := ["concrete", "steel", "wood", "brick", "stone", "glass", "fixture", "brick_buff", "brick_dark", "sandstone", "granite", "precast", "aluminium", "plaster"]
+const MAT_NAMES := ["concrete", "steel", "wood", "brick", "stone", "glass", "fixture", "brick_buff", "brick_dark", "sandstone", "granite", "precast", "aluminium", "plaster", "ceiling_tile"]
 const GLASS := 5
 var n := 0
 var pos := PackedVector3Array()
@@ -69,6 +69,7 @@ const STRENGTH := {
 	# Partitions carry nothing but themselves and the wall over a door, so they need little strength, and they have
 	# little.
 	"plaster": {"crush": 120.0, "bend": 60.0},
+	"ceiling_tile": {"crush": 8.0, "bend": 1.5},
 }
 
 
@@ -205,12 +206,16 @@ func _support_pass(first: int, count: int, mask: PackedByteArray) -> PackedInt32
 			var bp := pos[j]
 			var bsz := size[j]
 			# A light fixed under a ceiling hangs from it, straight down: it reaches no further than the ceiling does.
+			# What hangs is worked through at once, with whatever hangs under it, rather than put on the heap: it
+			# holds nothing else up, and that way the number of lamps, rods and ceilings in a building can't change
+			# the order in which pieces of equal cost come off the heap (standing on something takes reach back, so
+			# that order matters at the margin: a window sill elsewhere in the building could lose its support).
 			if hangs[j] and absf(bp.y + bsz.y / 2 - (ap.y - asz.y / 2)) < 0.04:
-				if cost < best[j] - 1e-6:
-					best[j] = cost
-					if debug_support:
-						parent[j] = i
-					_push(cost, j)
+				_hang_down(j, i, cost, best, done, order, parent, mask)
+				continue
+			# What hangs holds up only what hangs under it: a ceiling's rod can't prop up the floor it hangs from, and a
+			# rod standing on its ceiling panel must not carry a way down from one slab, through the ceiling, to another.
+			if hangs[i]:
 				continue
 			# Nothing is held up by what rests on top of it: a floor can't hang from the wall standing on it.
 			if bp.y + bsz.y / 2 <= ap.y - asz.y / 2 + 0.03:
@@ -340,6 +345,37 @@ func _support_pass(first: int, count: int, mask: PackedByteArray) -> PackedInt32
 		_strain(i, carried[i] / crush, failed)
 		if carried[i] > crush and debug_support: print("crush ", MAT_NAMES[mat[i]], " load ", carried[i], " cap ", crush, " at ", pos[i])
 	return failed
+
+
+## Marks piece j, hanging from `from` at `cost`, as held, and with it everything that hangs under it in turn (a rod,
+## the ceiling panel on it, the lights under that).
+func _hang_down(j: int, from: int, cost: float, best: PackedFloat64Array, done: PackedByteArray, order: PackedInt32Array, parent: PackedInt32Array, mask: PackedByteArray) -> void:
+	var stack := PackedInt32Array([j])
+	var up := PackedInt32Array([from])
+	while not stack.is_empty():
+		var x := stack[-1]
+		var u := up[-1]
+		stack.resize(stack.size() - 1)
+		up.resize(up.size() - 1)
+		if done[x] or cost >= best[x] - 1e-6:
+			continue
+		best[x] = cost
+		done[x] = 1
+		order.append(x)
+		if debug_support:
+			parent[x] = u
+		if not holds[x]:
+			continue
+		var low := pos[x].y - size[x].y / 2
+		for e in range(nb_start[x], nb_start[x + 1]):
+			var y := nb[e]
+			if done[y] or not mask[y] or not hangs[y]:
+				continue
+			if not torn.is_empty() and torn.has(mini(x, y) * 1000003 + maxi(x, y)):
+				continue
+			if absf(pos[y].y + size[y].y / 2 - low) < 0.04:
+				stack.append(y)
+				up.append(x)
 
 
 ## Whether piece b stands on piece a: resting on its top face, with b's centre over it (give or take 25 cm).

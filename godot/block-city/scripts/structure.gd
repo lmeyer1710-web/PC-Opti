@@ -32,6 +32,9 @@ const MATERIALS := {
 	# thick. Light, weak and brittle: a blast carries through it easily and a knock breaks it, but its studs
 	# let a panel reach out a little way from the next one when the floor under it goes.
 	"plaster": {"span": 3.0, "density": 0.3, "reach": 1.6, "safe_impact": 1.4},
+	# Suspended ceiling tiles: pressed mineral fibre, a few kilos a square metre, the weakest thing in a building. A
+	# blast carries far through it and the lightest knock brings it down; it breaks into dust, not chunks.
+	"ceiling_tile": {"span": 0.6, "density": 0.3, "reach": 1.8, "safe_impact": 0.8},
 }
 
 ## How each material breaks, burns, sparks and throws dust: as its family does (yellow and engineering brick break as

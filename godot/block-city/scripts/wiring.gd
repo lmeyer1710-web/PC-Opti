@@ -84,7 +84,9 @@ func build(world: PieceWorld, c: Cables) -> void:
 				if not f.on:
 					continue
 				var q: Structure.Piece = pw.pieces[f.i]
-				if q.pos.y > top - 0.2 and q.pos.y < top + 1.6 and Vector2(q.pos.x - p.pos.x, q.pos.z - p.pos.z).length() < WINDOW_REACH:
+				# Above the middle of the pane and not far over its head: the lights of its own storey, whether
+				# they hang under the slab or sit in a suspended ceiling below the window's head.
+				if q.pos.y > p.pos.y and q.pos.y < top + 1.6 and Vector2(q.pos.x - p.pos.x, q.pos.z - p.pos.z).length() < WINDOW_REACH:
 					feeds.append(f)
 			var lit := not feeds.is_empty()
 			windows.append({"i": i, "feeds": feeds, "lit": lit})

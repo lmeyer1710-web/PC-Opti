@@ -36,18 +36,29 @@ static func column(b: Structure.Builder, x: float, y: float, z: float, sx: float
 ## up, hangs off the slab it is fixed to, falls with it, and glows while its circuit has power (wiring.gd: the wiring
 ## inside the building is not drawn, only followed). Only where there is a clear ceiling with room under it, so none
 ## sits in a wall or across a beam.
+## Where the storey has a suspended ceiling (interior_ceilings.gd) the panels go in it instead: flush light panels
+## fixed under the ceiling tiles, a little closer together (offices are lit more evenly than a bare soffit), hanging
+## from the ceiling panel and wired through it and its rods. These come first, so the cap never leaves a ceiling dark;
+## a slab over a ceiling gets none, as the ceiling under it leaves it no clear room.
 static func fixtures(b: Structure.Builder, style: String, spacing := 3.2, drop := 0.55, cap := 160) -> void:
 	var mounts: Array[Structure.Piece] = []
+	var ceilings: Array[Structure.Piece] = []
 	for p in b.pieces:
 		if p.mat == "glass" or p.mat == "fixture" or p.trim or p.size.y > 0.6 or minf(p.size.x, p.size.z) < 0.8:
 			continue
 		if p.pos.y - p.size.y / 2 < 2.4:
 			continue
-		mounts.append(p)
+		if p.mat == "ceiling_tile":
+			ceilings.append(p)
+		else:
+			mounts.append(p)
+	ceilings.append_array(mounts)
 	var made := 0
-	for p in mounts:
-		var nx := maxi(1, roundi(p.size.x / spacing))
-		var nz := maxi(1, roundi(p.size.z / spacing))
+	for p in ceilings:
+		var in_ceiling := p.mat == "ceiling_tile"
+		var gap := spacing * (0.75 if in_ceiling else 1.0)
+		var nx := maxi(1, roundi(p.size.x / gap))
+		var nz := maxi(1, roundi(p.size.z / gap))
 		var under := p.pos.y - p.size.y / 2
 		for i in nx:
 			for j in nz:
@@ -55,8 +66,9 @@ static func fixtures(b: Structure.Builder, style: String, spacing := 3.2, drop :
 					return
 				var cx := p.pos.x - p.size.x / 2 + (i + 0.5) * p.size.x / nx
 				var cz := p.pos.z - p.size.z / 2 + (j + 0.5) * p.size.z / nz
-				if style == "panel":
-					var sz := Vector3(1.2, 0.05, 0.6) if p.size.x >= p.size.z else Vector3(0.6, 0.05, 1.2)
+				if style == "panel" or in_ceiling:
+					var thick := 0.03 if in_ceiling else 0.05
+					var sz := Vector3(1.2, thick, 0.6) if p.size.x >= p.size.z else Vector3(0.6, thick, 1.2)
 					var at := Vector3(cx, under - sz.y / 2, cz)
 					if not _clear(b, at - Vector3(0, 0.6, 0), sz + Vector3(0.2, 1.2, 0.2)):
 						continue
