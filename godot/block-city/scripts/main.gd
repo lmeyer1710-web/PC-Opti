@@ -103,14 +103,18 @@ func _ready() -> void:
 
 
 func build() -> void:
-	if pieces:
-		pieces.queue_free()
-	if cables:
-		cables.queue_free()
-	if wiring:
-		wiring.queue_free()
+	# What was there goes now, not at the end of the frame: taken out of the tree at once, the old block frees its bodies
+	# (waiting for any structural check still running on another core, whose result is dropped) and runs no more steps,
+	# so nothing it does after this lands on the new map, and its rubble never shares a physics step with it.
+	for old in [pieces, cables, wiring]:
+		if old != null and is_instance_valid(old):
+			if old.get_parent() == self:
+				remove_child(old)
+			old.queue_free()
 	if rig:
 		rig.clear()
+	if fragments:
+		fragments.clear()
 	pieces = PieceWorld.new()
 	add_child(pieces)
 	untouched = true
