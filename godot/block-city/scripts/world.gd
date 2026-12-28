@@ -404,32 +404,10 @@ func make_scenery() -> void:
 	for k in range(-6, 7):
 		put.call("concrete", k * 7, 0.012, -5.5, 3, 0.01, 0.18)
 		put.call("concrete", 14.5, 0.012, k * 7, 0.18, 0.01, 3)
-	# Grass verges outside the block, trees along them.
+	# Grass verges outside the block; the trees on them and the street furniture round the block are street_props.gd's.
 	for v in [[-46, 0, 14, 90], [48, 0, 14, 90], [-23.5, 40, 33, 12], [25.5, 40, 29, 12], [0, -46, 80, 12]]:
 		put.call("grass", v[0], 0.015, v[1], v[2], 0.03, v[3])
-	for n in 46:
-		var side := n % 4
-		var t := (pr() - 0.5) * 80
-		var x := 0.0
-		var z := 0.0
-		if side == 0:
-			x = -44 + pr() * 6; z = t
-		elif side == 1:
-			x = 45 + pr() * 6; z = t
-		elif side == 2:
-			x = t; z = 38 + pr() * 6
-		else:
-			x = t; z = -44 - pr() * 6
-		var h := 3.5 + pr() * 3
-		if absf(x - S.church.x - 2) < 10 and z > 20:
-			continue
-		put.call("bark", x, h / 2, z, 0.45, h, 0.45)
-		for l in [[h - 0.3, 3.6], [h + 0.9, 2.8], [h + 2, 1.8]]:
-			var lx := x + (pr() - 0.5) * 0.6
-			var lz := z + (pr() - 0.5) * 0.6
-			var lw: float = l[1]
-			var w2 := lw * (0.8 + pr() * 0.4)
-			put.call("leaves", lx, l[0], lz, lw, 1.5, w2, pr() * 3)
+	StreetProps.build(self)
 	# The city beyond, fading into the haze: one merged mesh, outside the play area and out of the physics (Skyline).
 	add_child(Skyline.new(HAZE))
 	var cube := BoxMesh.new()

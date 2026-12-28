@@ -347,12 +347,143 @@ func _restyle(c: Charge) -> void:
 		c.marker.material_override = _lit_material(c.group)
 
 
+## A charge's marker, a game item that reads at a glance: a dark casing with bevelled edges, a band of its group's
+## colour round the middle (the marker's own mesh, so a picked marker's glow and a regrouped marker's colour go on
+## the band), a pale top plate and a status light on it that blinks.
 func _make_marker(c: Charge) -> MeshInstance3D:
+	var size: Vector3 = KINDS[c.kind].size
 	var m := MeshInstance3D.new()
 	var b := BoxMesh.new()
-	b.size = KINDS[c.kind].size
+	b.size = Vector3(size.x + 0.025, size.y * 0.28, size.z + 0.025)
 	b.material = _group_material(c.group)
 	m.mesh = b
 	m.position = c.at
 	m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var body := MeshInstance3D.new()
+	body.mesh = _casing(size)
+	body.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	m.add_child(body)
+	var plate := MeshInstance3D.new()
+	var pb := BoxMesh.new()
+	pb.size = Vector3(size.x * 0.6, 0.012, size.z * 0.6)
+	pb.material = _marker_part("plate")
+	plate.mesh = pb
+	plate.position = Vector3(0, size.y / 2, 0)
+	plate.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	m.add_child(plate)
+	var lamp := MeshInstance3D.new()
+	var sm := SphereMesh.new()
+	sm.radius = 0.028
+	sm.height = 0.04
+	sm.radial_segments = 10
+	sm.rings = 5
+	sm.material = _marker_part("lamp")
+	lamp.mesh = sm
+	lamp.position = Vector3(size.x * 0.2, size.y / 2 + 0.01, 0)
+	lamp.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	m.add_child(lamp)
 	return m
+
+
+static var _casings := {}
+static var _parts := {}
+
+## A marker's casing: a box of the kind's size with its edges and corners cut back at 45 degrees, in dark graphite.
+## One mesh per size, shared by every marker of that kind.
+static func _casing(size: Vector3) -> ArrayMesh:
+	if _casings.has(size):
+		return _casings[size]
+	var h := size / 2
+	var bv := minf(minf(size.x, size.y), size.z) * 0.18
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	# A point on the casing for the corner (sx, sy, sz), pulled in from it by the bevel on every axis but `face`.
+	var pt := func(sx: float, sy: float, sz: float, face: int) -> Vector3:
+		var v := Vector3(sx * (h.x - bv), sy * (h.y - bv), sz * (h.z - bv))
+		v[face] = [sx, sy, sz][face] * h[face]
+		return v
+	var tri := func(p: Array) -> void:
+		var n: Vector3 = (p[1] - p[0]).cross(p[2] - p[0]).normalized()
+		var mid: Vector3 = (p[0] + p[1] + p[2]) / 3.0
+		if n.dot(mid) < 0:
+			p = [p[0], p[2], p[1]]
+			n = -n
+		# Godot's front faces wind clockwise: add them the other way round.
+		for k in [0, 2, 1]:
+			st.set_normal(n)
+			st.add_vertex(p[k])
+	var quad := func(p: Array) -> void:
+		tri.call([p[0], p[1], p[2]])
+		tri.call([p[0], p[2], p[3]])
+	for sx in [-1.0, 1.0]:
+		for sy in [-1.0, 1.0]:
+			for sz in [-1.0, 1.0]:
+				# The corner's small triangle.
+				tri.call([pt.call(sx, sy, sz, 0), pt.call(sx, sy, sz, 1), pt.call(sx, sy, sz, 2)])
+	for f in 3:
+		for s in [-1.0, 1.0]:
+			# The flat face, inset by the bevel.
+			var a := (f + 1) % 3
+			var c := (f + 2) % 3
+			var corners := []
+			for e in [[-1, -1], [1, -1], [1, 1], [-1, 1]]:
+				var sg := Vector3.ZERO
+				sg[f] = s
+				sg[a] = e[0]
+				sg[c] = e[1]
+				corners.append(pt.call(sg.x, sg.y, sg.z, f))
+			quad.call(corners)
+	# The bevels along the twelve edges, each between two faces.
+	for f in 3:
+		var a := (f + 1) % 3
+		var c := (f + 2) % 3
+		for sa in [-1.0, 1.0]:
+			for sc in [-1.0, 1.0]:
+				# The edge runs along axis f, where faces a (side sa) and c (side sc) meet.
+				var p := []
+				for e in [[-1.0, a], [1.0, a], [1.0, c], [-1.0, c]]:
+					var sg := Vector3.ZERO
+					sg[f] = e[0]
+					sg[a] = sa
+					sg[c] = sc
+					p.append(pt.call(sg.x, sg.y, sg.z, e[1]))
+				quad.call(p)
+	var mesh := st.commit()
+	mesh.surface_set_material(0, _marker_part("casing"))
+	_casings[size] = mesh
+	return mesh
+
+
+## The materials a marker is made of besides its band: the casing, the top plate and the blinking status light.
+static func _marker_part(name: String) -> Material:
+	if _parts.has(name):
+		return _parts[name]
+	var mat: Material
+	if name == "casing":
+		var sm := StandardMaterial3D.new()
+		sm.albedo_color = Color(0.13, 0.14, 0.15)
+		sm.roughness = 0.45
+		sm.metallic = 0.3
+		mat = sm
+	elif name == "plate":
+		var sm := StandardMaterial3D.new()
+		sm.albedo_color = Color(0.62, 0.64, 0.62)
+		sm.roughness = 0.5
+		mat = sm
+	else:
+		var sh := Shader.new()
+		sh.code = """shader_type spatial;
+render_mode unshaded;
+// A charge marker's status light: blinks about once a second, each marker in its own time.
+void fragment() {
+	vec3 p = NODE_POSITION_WORLD;
+	float t = fract(TIME * 1.1 + fract(sin(dot(p, vec3(12.9, 78.2, 37.7))) * 43758.5));
+	float on = 1.0 - smoothstep(0.12, 0.2, t);
+	ALBEDO = mix(vec3(0.05, 0.12, 0.05), vec3(0.6, 1.0, 0.45) * 4.0, on);
+}
+"""
+		var shm := ShaderMaterial.new()
+		shm.shader = sh
+		mat = shm
+	_parts[name] = mat
+	return mat
