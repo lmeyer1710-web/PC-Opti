@@ -43,7 +43,7 @@ jobs:
           releaseBody: |
             **Lathe v0.10.0 (preview)**
 
-            This preview is all Block City: the game now comes in the same release as Lathe, and it gains seeded maps, real interiors and a proper set of menus. Lathe itself is unchanged from 0.9.9.
+            This preview adds Block City to the same release as Lathe, with seeded maps, real interiors and a proper set of menus. The Fans page also lets you play Block City without starting a fan test.
 
             - **Block City download:** BlockCity.exe is attached to this release next to the installers, with its SHA-256 and build provenance. It is one file; run it from anywhere.
             - **Maps from seeds:** each seed builds one to three buildings of its own (brick, stone or precast flats and shops, steel and glass or clad offices), some over a basement with retaining walls and piles that the collapse falls into. Six new materials, each with its own weight and way of breaking, and sharper textures.
@@ -52,6 +52,7 @@ jobs:
             - **Looks:** corners and sills catch the light, walls weather with water stains and street soot, windows reflect along the street and show the rooms behind, fair-weather clouds, and a skyline with depth.
             - **Menus and planning:** a main menu, a map picker by seed, a cleaner HUD and charge panel, a pause menu, an inventory of everything you can place, and a demolition sequence view to group charges, set their order and delays on a time line, preview the order and fire.
             - **Camera controls:** smoother right-mouse flying with captured mouse input, lower sensitivity and a safer pitch limit.
+            - **Fan test:** CPU and GPU target inputs span 0–100 °C; the existing emergency temperature and hardware-throttle stops stay active. Play Block City from Fans without running the fan test or changing fan control.
 
             Block City is a test toy, not a benchmark, and its frame rate has only been measured on a cloud machine without a graphics card.
 

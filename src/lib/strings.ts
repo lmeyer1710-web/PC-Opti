@@ -166,6 +166,12 @@ export const S = {
     theRestOfLathe: "The rest of Lathe still works. Nothing on your PC was changed by this.",
     tryAgain: "Try again",
   },
+  fans: {
+    playBlockCity: "Play Block City",
+    playBlockCityExplanation: "Opens the game without starting a fan test or changing existing fan control.",
+    blockCityOpenedWithoutFanTest: "Block City opened without starting a fan test.",
+    targetGuidance: "Targets guide the fan plan; low targets can make fans run at 100%. The test's emergency temperature and hardware-throttle stops remain active.",
+  },
   gameDriveSection: {
     latheCouldNotRead: "Lathe could not read the drive for this game.",
     lookingAtTheDrive: "Looking at the drive",
