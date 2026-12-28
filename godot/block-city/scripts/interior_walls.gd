@@ -697,7 +697,8 @@ static func _build(c: Ctx, s: Storey) -> void:
 ## inside the walls, "rect": the box round them, "doors": [{"door": id, "to": the room on the other side, "wall":
 ## "x0", "x1", "z0" or "z1" (the side of the room it is in), "at": Vector2}], "unit", "items": filled by the furniture}.
 ## Each door: {"id", "storey", "kind", "rooms": [a, b], "ax", "p", "t", "o0", "o1" (the wall's line, thickness and the
-## opening along it; for an open side, the whole of it), "at": Vector2, "y0", "h", "into", "leaves": piece ids}.
+## opening along it; for an open side, the whole of it), "at": Vector2, "y0", "h", "into", "leaves": piece ids, "swing":
+## [hinge (along the wall), which way from it the leaf lies (+1 or -1), which side it opens to (+1 or -1)], or []}.
 ## Positions are in the building's own coordinates (Structure.origin is where its 0, 0 is).
 static func _record(c: Ctx, s: Storey, built: Array, lines: Dictionary) -> void:
 	var out := {}
@@ -730,8 +731,18 @@ static func _record(c: Ctx, s: Storey, built: Array, lines: Dictionary) -> void:
 		var l: Dictionary = d.link
 		var mid: float = (d.o0 + d.o1) / 2
 		var at := Vector2(mid, d.p) if d.ax else Vector2(d.p, mid)
+		# Which way the leaf swings: a wooden door is hinged at its o0 end and opens into the room it opens into, its
+		# edge sweeping a quarter circle as wide as the opening; a lift's doors slide and a bare doorway has none.
+		var swing := []
+		if l.kind == "door" and not d.leaves.is_empty():
+			var side := -1.0
+			var probe := Vector2(mid, d.p + d.t / 2 + 0.2) if d.ax else Vector2(d.p + d.t / 2 + 0.2, mid)
+			for q: Rect2 in out[l.into].rects:
+				if q.grow(0.01).has_point(probe):
+					side = 1.0
+			swing = [d.o0, 1.0, side]
 		var rec := {"id": c.doors.size(), "storey": s.k, "kind": l.kind, "rooms": [l.a, l.b], "ax": d.ax, "p": d.p, "t": d.t,
-			"o0": d.o0, "o1": d.o1, "at": at, "y0": s.y0, "h": d.h, "into": l.into, "leaves": d.leaves}
+			"o0": d.o0, "o1": d.o1, "at": at, "y0": s.y0, "h": d.h, "into": l.into, "leaves": d.leaves, "swing": swing}
 		c.doors.append(rec)
 		for pair in [[l.a, l.b], [l.b, l.a]]:
 			var room: Dictionary = out[pair[0]]

@@ -27,6 +27,8 @@ const EDGE := 0.07
 const LIMIT := 440
 ## The tallest an item may be (m); on a low storey less, leaving the top of the storey clear for the ceiling lights.
 const TALL := 1.95
+## The floor kept clear either side of a door's opening, to step through (m).
+const STEP := 0.65
 
 const WOODS := [0x8a6038, 0xb08a5a, 0x5a3d28, 0xc8a878, 0x6e4a30]
 const CABINETS := [0xe8e6e0, 0x55606b, 0x8a6038, 0x2f3a33, 0xc9c2b4, 0x6b4f3a]
@@ -55,7 +57,7 @@ static func add(b: Structure.Builder, plan: Dictionary) -> void:
 			if r.doors.size() >= 2 and not r.type in PASSAGES:
 				f.keep_route(r)
 		# The fittings every washroom must have go in first, then the rest of each room in turn, most needed first,
-		# so when the building runs short of pieces every bedroom still has its bed.
+		# so when the building runs short of pieces every bedroom still has its bed and every open-plan floor its desks.
 		here.sort_custom(func(p, q): return _rank(p.type) < _rank(q.type))
 		for step in 4:
 			for r in here:
@@ -72,7 +74,7 @@ static func _rank(type: String) -> int:
 		return 0
 	if type in ["bedroom", "guest_room"]:
 		return 1
-	if type == "studio":
+	if type == "studio" or type == "open_plan":
 		return 1
 	return 2
 
@@ -201,28 +203,106 @@ static func _lobby(f: Fitter) -> void:
 	f.scatter(func(): return _sofa(f, 0.85, false, colour), [0, 2, 1, 3], 2.0, 3, f.inner, 0.3)
 
 
-## An office floor: rows of desks set out in pairs facing each other, each place with a screen and a chair and a
-## divider down the middle; a meeting table with chairs; filing cabinets along the outside walls. Floors take turns
-## at whether the meeting table or more desks come first.
+## An office floor, set out the way open-plan offices are: first a walkway 1.4 m wide kept clear from each door of the
+## room straight across it (so the core's doors and stair always open onto a clear way); where the storey has no
+## meeting room, a meeting table at one end (the end taking turns floor by floor); a row of desks along each window
+## wall, each place with its back to the glass and its chair on the room side; then, across the middle, rows of desks in facing pairs running the long way of the
+## floor, with an aisle between rows and a cross aisle every fourth pair; filing cabinets along the walls left over.
 static func _office_floor(f: Fitter, k: int) -> void:
 	var area := f.room
 	var seat: int = f.pick(FABRICS)
 	var top: int = f.pick([0xd8d2c4, 0xe8e6e0, 0xb08a5a, 0x8a6038])
-	var pods := func(n: int): f.scatter(func(): return _pod(2.4, top, seat), [0, 1], 3.0, n, area)
-	var meeting := func(): f.scatter(func(): return _table_set(2.0, top, [0.5, 1.5], "fabric", seat), [0, 1], 2.6, 1, area)
-	if k % 2 == 0:
-		pods.call(1)
-		meeting.call()
-		pods.call(3)
+	var along_x := area.size.x >= area.size.y
+	# The walkways from the doors.
+	if not f.rec.is_empty():
+		for rd in f.rec.doors:
+			var at: Vector2 = rd.at
+			if rd.wall in ["z0", "z1"]:
+				f.reserved.append([Vector3(at.x - 0.7, f.y0, area.position.y), Vector3(at.x + 0.7, f.y0 + 2.2, area.end.y)])
+			else:
+				f.reserved.append([Vector3(area.position.x, f.y0, at.y - 0.7), Vector3(area.end.x, f.y0 + 2.2, at.y + 0.7)])
+	# The meeting table, in the end quarter of the floor.
+	var q := 0.28
+	var end_box := Rect2(area.position, Vector2(area.size.x * q, area.size.y)) if along_x else Rect2(area.position, Vector2(area.size.x, area.size.y * q))
+	if k % 2 == 1:
+		end_box.position += (Vector2(area.size.x * (1 - q), 0) if along_x else Vector2(0, area.size.y * (1 - q)))
+	var has_meeting := false
+	for r in f.plan.get("rooms", []):
+		if r.storey == f.rec.get("storey", -1) and r.type == "meeting":
+			has_meeting = true
+	if not has_meeting:
+		f.scatter(func(): return _table_set(2.0, top, [0.5, 1.5], "fabric", seat), [0, 1] if along_x else [1, 0], 1.0, 1, end_box)
+	# The desks along the windows: the room's edges that are the inside of an outer wall.
+	var windows := {"z0": absf(area.position.y - f.inner.position.y) < 0.4, "z1": absf(area.end.y - f.inner.end.y) < 0.4,
+		"x0": absf(area.position.x - f.inner.position.x) < 0.4, "x1": absf(area.end.x - f.inner.end.x) < 0.4}
+	var bench := 2.4
+	for e in ["z0", "z1", "x0", "x1"]:
+		if not windows[e]:
+			continue
+		var length: float = area.size.x if e in ["z0", "z1"] else area.size.y
+		var n := int((length - 2 * EDGE) / (bench + 0.2))
+		for i in n:
+			var t := 0.5 if n == 1 else float(i) / (n - 1)
+			f.against(_bench(bench, top, seat), e, [t], 0.0, 0.0, [0.0, 0.12])
+	# The facing pairs across the middle, clear of the window rows and the walkway behind their chairs.
+	var lo := Vector2(area.position)
+	var hi := Vector2(area.end)
+	var behind := 1.3 + 1.1
+	if along_x:
+		lo.y += behind if windows.z0 else 0.6
+		hi.y -= behind if windows.z1 else 0.6
 	else:
-		pods.call(4)
-		meeting.call()
+		lo.x += behind if windows.x0 else 0.6
+		hi.x -= behind if windows.x1 else 0.6
+	var pod_w := 2.4
+	var pod_d := 2.6
+	var aisle := 1.2
+	var across := (hi.y - lo.y) if along_x else (hi.x - lo.x)
+	var length2 := (hi.x - lo.x) if along_x else (hi.y - lo.y)
+	var rows := int((across + aisle) / (pod_d + aisle))
+	var per := int(length2 / (pod_w + 0.1))
+	if rows > 0 and per > 0:
+		# Centre the block of rows across the floor, and the pairs along it.
+		var c0 := (across - (rows * pod_d + (rows - 1) * aisle)) / 2
+		var slots := []
+		var u := 0.0
+		var run := 0
+		while u + pod_w <= length2 + 0.001:
+			slots.append(u + pod_w / 2)
+			run += 1
+			u += pod_w + 0.1
+			if run == 4:
+				u += 1.2
+				run = 0
+		var last: float = slots.back() if not slots.is_empty() else 0.0
+		var spare := (length2 - (last + pod_w / 2)) / 2
+		for row in rows:
+			var c := c0 + row * (pod_d + aisle) + pod_d / 2
+			for sl in slots:
+				var at := Vector2(lo.x + spare + sl, lo.y + c) if along_x else Vector2(lo.x + c, lo.y + spare + sl)
+				f.put(_pod(pod_w, top, seat), at.x, at.y, 0 if along_x else 1)
 	var grey: int = f.pick([0x8a8f94, 0x5a6068, 0xcfcfc9])
 	var placed := 0
 	for e in ["z0", "x0", "x1", "z1"]:
+		if windows[e]:
+			continue
 		for t in [0.08, 0.92, 0.5]:
 			if placed < 3 and f.against(_box_item("steel", 0.47, minf(1.32, f.cap), 0.62, grey, 0.3), e, [t], 0.6):
 				placed += 1
+
+
+## A bench of desks for two along a window: a top on two steel end panels, a low screen along
+## the top's back edge, and a chair at each place on the room side, the sitter facing the window.
+static func _bench(w: float, top: int, seat: int) -> Item:
+	var it := Item.new(w, 1.3)
+	it.kind = "desks"
+	it.add("steel", "board", 0.05, 0, 0.05, 0.07, 0.71, 0.7, FRAME, 0.5)
+	it.add("steel", "board", w - 0.12, 0, 0.05, 0.07, 0.71, 0.7, FRAME, 0.5)
+	it.add("wood", "board", 0, 0.71, 0, w, 0.04, 0.8, top)
+	it.add("fabric", "board", 0.05, 0.75, 0.02, w - 0.1, 0.36, 0.04, seat)
+	for x in [w / 4, w * 3 / 4]:
+		_chair(it, x - 0.24, 0.82, false, "fabric", seat)
+	return it
 
 
 ## A car park deck: a row of parked cars down each side of the aisle, one in each bay between the column lines, about
@@ -410,8 +490,8 @@ static func _reception(f: Fitter, w: float) -> Item:
 	return it
 
 
-## Two pairs of desks facing each other: one long top on two end panels, a divider along its middle, and a screen
-## and a chair at each of the four places.
+## Two pairs of desks facing each other: one long top on two end panels, a fabric divider along its middle that
+## stands as a screen between the facing places, and a chair at each of the four places.
 static func _pod(w: float, top: int, seat: int) -> Item:
 	var it := Item.new(w, 2.6)
 	it.kind = "desks"
@@ -420,8 +500,6 @@ static func _pod(w: float, top: int, seat: int) -> Item:
 	it.add("wood", "board", 0, 0.71, 0.6, w, 0.04, 1.4, top)
 	it.add("fabric", "board", 0.05, 0.75, 1.26, w - 0.1, 0.4, 0.08, seat)
 	for x in [w / 4, w * 3 / 4]:
-		it.add("aluminium", "board", x - 0.275, 0.75, 1.1, 0.55, 0.36, 0.08, SCREEN, 0.5)
-		it.add("aluminium", "board", x - 0.275, 0.75, 1.42, 0.55, 0.36, 0.08, SCREEN, 0.5)
 		_chair(it, x - 0.24, 0.05, true, "fabric", seat)
 		_chair(it, x - 0.24, 2.07, false, "fabric", seat)
 	return it
@@ -685,16 +763,42 @@ class Fitter:
 		reserved.clear()
 		room = inner
 
-	## Keeps clear the floor in a door's opening and 75 cm either side of it (where the leaf swings and a person steps
-	## through), or 40 cm either side of an open side, for everything placed on this storey after it.
+	## Keeps clear the floor a door needs, for everything placed on this storey after it: 65 cm either side of its
+	## opening (room to step through), and on the side its leaf opens to, the quarter circle the leaf's edge sweeps
+	## from its hinge, in three strips that follow the arc (deepest by the hinge, shallowest at the latch side); 40 cm
+	## either side of an open side.
 	func keep_door(d: Dictionary) -> void:
-		var depth: float = 0.4 if d.kind == "open" else d.t / 2 + 0.75
-		var along := 0.0 if d.kind == "open" else 0.1
 		var p: float = d.p
-		var a: float = d.o0 - along
-		var e: float = d.o1 + along
-		var lo3 := Vector3(a, y0, p - depth) if d.ax else Vector3(p - depth, y0, a)
-		var hi3 := Vector3(e, y0 + 2.2, p + depth) if d.ax else Vector3(p + depth, y0 + 2.2, e)
+		var half: float = d.t / 2
+		if d.kind == "open":
+			_keep(d.ax, p - 0.4, p + 0.4, d.o0, d.o1)
+			return
+		var a: float = d.o0 - 0.1
+		var e: float = d.o1 + 0.1
+		_keep(d.ax, p - half - Furniture.STEP, p + half + Furniture.STEP, a, e)
+		var sw: Array = d.get("swing", [])
+		if sw.is_empty():
+			return
+		var r: float = d.o1 - d.o0 + 0.05
+		var hinge: float = sw[0]
+		var dir: float = sw[1]
+		var side: float = sw[2]
+		for k in 3:
+			# The arc's depth at this strip's edge nearer the latch: r at the hinge, falling to nothing at r along.
+			var u0 := hinge + dir * (r * k / 3.0)
+			var u1 := hinge + dir * (r * (k + 1) / 3.0)
+			var deep := r * sqrt(1.0 - pow(k / 3.0, 2))
+			if deep <= Furniture.STEP:
+				continue
+			var lo_u := minf(u0, u1) - (0.1 if k == 0 else 0.0)
+			var hi_u := maxf(u0, u1)
+			var c1 := p + side * (half + deep)
+			_keep(d.ax, minf(p, c1), maxf(p, c1), lo_u, hi_u)
+
+	## Keeps clear a box across a wall line (c0..c1) and along it (u0..u1), floor to 2.2 m; ax: the wall runs along x.
+	func _keep(ax: bool, c0: float, c1: float, u0: float, u1: float) -> void:
+		var lo3 := Vector3(u0, y0, c0) if ax else Vector3(c0, y0, u0)
+		var hi3 := Vector3(u1, y0 + 2.2, c1) if ax else Vector3(c1, y0 + 2.2, u1)
 		reserved.append([lo3, hi3])
 
 	## Keeps clear a way 70 cm wide between a room's doors, inside the room: from its first door straight in, then
