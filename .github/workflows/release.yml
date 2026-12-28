@@ -51,6 +51,7 @@ jobs:
             - **How things come down:** an upper building whose supports are gone falls as one block; rubble lands in a compact heap on the footprint; charges pop with a flash and grey dust; brick breaks along its mortar. Interiors cost almost nothing until something hits them.
             - **Looks:** corners and sills catch the light, walls weather with water stains and street soot, windows reflect along the street and show the rooms behind, fair-weather clouds, and a skyline with depth.
             - **Menus and planning:** a main menu, a map picker by seed, a cleaner HUD and charge panel, a pause menu, an inventory of everything you can place, and a demolition sequence view to group charges, set their order and delays on a time line, preview the order and fire.
+            - **Camera controls:** smoother right-mouse flying with captured mouse input, lower sensitivity and a safer pitch limit.
 
             Block City is a test toy, not a benchmark, and its frame rate has only been measured on a cloud machine without a graphics card.
 

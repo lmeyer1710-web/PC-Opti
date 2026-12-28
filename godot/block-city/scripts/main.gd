@@ -38,6 +38,8 @@ var preset := "high"            # quality preset (see Quality), recorded with ev
 var preset_changed := false     # the preset was changed after the charges went off: the run can't be compared
 var yaw := 0.0
 var pitch := 0.0
+const LOOK_SENSITIVITY := 0.0015
+const LOOK_PITCH_LIMIT := 1.3
 var capture_dir := ""
 var shot := "hotel"
 var seed := 0                # 0: the classic block; any other: a map made from it (Generator)
@@ -412,12 +414,18 @@ func _set_off(due: Array) -> void:
 
 
 func _unhandled_input(e: InputEvent) -> void:
+	if e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_RIGHT:
+		if e.pressed:
+			if not (ui and (ui.blocking() or ui.typing())):
+				Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+		else:
+			Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	# Under a menu, or while typing in a text field, nothing reaches the game.
 	if ui and (ui.blocking() or (e is InputEventKey and ui.typing())):
 		return
 	if e is InputEventMouseMotion and Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT):
-		yaw -= e.relative.x * 0.003
-		pitch = clampf(pitch - e.relative.y * 0.003, -1.5, 1.5)
+		yaw -= e.relative.x * LOOK_SENSITIVITY
+		pitch = clampf(pitch - e.relative.y * LOOK_SENSITIVITY, -LOOK_PITCH_LIMIT, LOOK_PITCH_LIMIT)
 		cam.rotation = Vector3(pitch, yaw, 0)
 	elif e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_LEFT:
 		var from := cam.project_ray_origin(e.position)

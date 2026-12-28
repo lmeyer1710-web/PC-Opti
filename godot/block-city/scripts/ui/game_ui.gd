@@ -118,6 +118,7 @@ func set_current_seed(s: int) -> void:
 
 ## Opens the pause menu (and pauses the game).
 func open_pause() -> void:
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	pause.open()
 
 
