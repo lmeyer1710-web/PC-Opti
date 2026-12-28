@@ -7,6 +7,10 @@ extends Node3D
 ## The shapes are made once when the game starts (pre-fractured, so breaking costs nothing at the time): a box with
 ## a handful of random flat cuts taken off it, the way concrete spalls. Each shape is drawn with one multimesh per
 ## material and uses the same painted textures as the pieces.
+##
+## Brick is different: it comes apart along its mortar. Its chunks are whole bricks, short runs of bricks in one course
+## and small stepped clusters, cut where the joints of the wall's own painted bond are and placed where those bricks
+## stood, so the texture's mortar lines fall on the chunks' edges and a broken wall reads as bricks coming apart.
 
 const SHAPES := 12
 const MAX_ALIVE := 900            # fragments kept at once; the oldest shrink away past this
@@ -42,10 +46,34 @@ const HIT_SPEED := 5.0
 const HIT_STOP := 3.0
 
 
-## Brick comes apart along its mortar: whole bricks and small clusters of them, nearly square-edged (only their
-## corners chipped). These hulls follow the jagged ones in `hulls`.
-func hull_of(mat: String, k: int) -> int:
-	return k + SHAPES if Structure.family(mat) == "brick" else k
+## The brick bond as painted (tools/paint_textures.ts): a course every 0.0625 m, bricks 0.25 m long, every other
+## course shifted by half a brick. The joints sit on a grid fixed in the world (pieces are textured from where they
+## stood), so a chunk cut on that grid shows whole bricks edged with mortar. BRICK_D is one brick deep, about a real
+## brick's width.
+const BRICK_L := 0.25
+const COURSE := 0.0625
+const BRICK_D := 0.11
+## The brick chunks, one per shape slot (SHAPES of them): rows of [course above the lowest, start in half bricks,
+## bricks long]. In a running bond each course starts half a brick along from the one below, so a cluster of two or
+## three courses steps in at its ends the way a wall breaks along its joints. The single bricks and pairs come twice,
+## chipped differently, as they are the commonest.
+const BRICK_SHAPES := [
+	[[0, 0, 1]], [[0, 0, 2]], [[0, 0, 3]], [[0, 0, 4]], [[0, 0, 1]], [[0, 0, 2]],
+	[[0, 0, 2], [1, 1, 1]], [[0, 0, 1], [1, 1, 1]], [[0, 0, 2], [1, 1, 2]], [[0, 0, 3], [1, 1, 2]],
+	[[0, 0, 3], [1, 1, 2], [2, 2, 1]], [[0, 0, 2], [1, 1, 2], [2, 2, 1]],
+]
+## How often each is picked: loose bricks and short runs mostly, stepped clusters now and then.
+const BRICK_ODDS := [3.0, 3.0, 2.0, 1.0, 3.0, 3.0, 2.0, 2.0, 1.5, 1.0, 0.7, 0.7]
+## Built in setup, one per entry of BRICK_SHAPES: {mesh, shapes: [[box RID, Transform3D]], x0, x1, mid: Vector3,
+## volume, rows}. x0 and x1 are where the cluster begins and ends along its courses, measured from the start of its lowest
+## course; mid is the middle of its bounds from there, which is where the body and the mesh are centred.
+var bricks: Array = []
+
+
+## The along-the-wall position of the first joint in course c (any joint: they repeat every brick). Courses with even
+## numbers are the shifted ones in the painted bond.
+static func brick_joint(c: int) -> float:
+	return BRICK_L * 0.5 if c % 2 == 0 else 0.0
 
 
 func setup(w: World) -> void:
@@ -54,8 +82,8 @@ func setup(w: World) -> void:
 	rng.seed = 1234
 	for k in SHAPES:
 		hulls.append(_make_hull())
-	for k in SHAPES:
-		hulls.append(_make_hull(true))
+	for k in BRICK_SHAPES.size():
+		bricks.append(_make_bricks(BRICK_SHAPES[k]))
 	var per := int(MAX_ALIVE / float(SHAPES)) + 40
 	for m in MATS:
 		for k in SHAPES:
@@ -63,7 +91,7 @@ func setup(w: World) -> void:
 			mm.transform_format = MultiMesh.TRANSFORM_3D
 			mm.use_colors = true
 			mm.use_custom_data = true
-			mm.mesh = hulls[hull_of(m, k)][1]
+			mm.mesh = bricks[k].mesh if Structure.family(m) == "brick" else hulls[k][1]
 			mm.instance_count = per
 			var slots := PackedInt32Array()
 			for i in per:
@@ -129,28 +157,30 @@ func _rebar_material() -> StandardMaterial3D:
 
 
 ## A unit box with 4 to 7 random cuts: the planes of the box plus cutting planes facing out at random, then the corners
-## of what is left, and a mesh of its faces (each face's corners sorted round its middle and fanned into triangles).
-func _make_hull(squared := false) -> Array:
+## of what is left, and a mesh of its faces.
+func _make_hull() -> Array:
 	var planes: Array[Plane] = []
 	for ax in [Vector3.RIGHT, Vector3.UP, Vector3.BACK]:
 		planes.append(Plane(ax, 0.5))
 		planes.append(Plane(-ax, 0.5))
-	if squared:
-		# A brick or a cluster of bricks: the box with two or three corners knocked off.
-		for c in rng.randi_range(2, 3):
-			var nrm := Vector3(rng.randf_range(0.5, 1) * (1 if rng.randf() < 0.5 else -1), rng.randf_range(0.5, 1) * (1 if rng.randf() < 0.5 else -1), rng.randf_range(0.5, 1) * (1 if rng.randf() < 0.5 else -1)).normalized()
-			planes.append(Plane(nrm, rng.randf_range(0.62, 0.74)))
-	else:
-		for c in rng.randi_range(4, 7):
-			var nrm := Vector3(rng.randf_range(-1, 1), rng.randf_range(-1, 1), rng.randf_range(-1, 1)).normalized()
-			planes.append(Plane(nrm, rng.randf_range(0.22, 0.42)))
+	for c in rng.randi_range(4, 7):
+		var nrm := Vector3(rng.randf_range(-1, 1), rng.randf_range(-1, 1), rng.randf_range(-1, 1)).normalized()
+		planes.append(Plane(nrm, rng.randf_range(0.22, 0.42)))
 	var pts := Geometry3D.compute_convex_mesh_points(planes)
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	_add_faces(st, planes, pts, Vector3.ZERO, 0.002)
+	var mesh := st.commit()
+	return [pts, mesh]
+
+
+## The faces of a convex solid given by its planes and corners, moved by `offset`: each face's corners (those within
+## `near` of its plane) sorted round its middle and fanned into triangles.
+func _add_faces(st: SurfaceTool, planes: Array[Plane], pts: PackedVector3Array, offset: Vector3, near: float) -> void:
 	for pl in planes:
 		var on: Array = []
 		for p in pts:
-			if absf(pl.distance_to(p)) < 0.002:
+			if absf(pl.distance_to(p)) < near:
 				on.append(p)
 		if on.size() < 3:
 			continue
@@ -164,13 +194,50 @@ func _make_hull(squared := false) -> Array:
 		for t in range(1, on.size() - 1):
 			for p in [on[0], on[t + 1], on[t]]:
 				st.set_normal(pl.normal)
-				st.add_vertex(p)
-	var mesh := st.commit()
-	return [pts, mesh]
+				st.add_vertex(p + offset)
+
+
+## One brick chunk, in metres (drawn at scale 1, so the shader's box mapping reads the mesh as it is): a box per
+## course, each a whole number of bricks long and one course high, with two or three of its corners chipped off by a
+## few millimetres. The bricks run along local x, the courses up local y, and the depth is local z. The body gets one
+## box shape per course, exact and cheaper than a hull; the chips are too small to matter to how it rolls.
+func _make_bricks(rows: Array) -> Dictionary:
+	var x0 := INF
+	var x1 := -INF
+	var volume := 0.0
+	for r in rows:
+		x0 = minf(x0, r[1] * BRICK_L * 0.5)
+		x1 = maxf(x1, r[1] * BRICK_L * 0.5 + r[2] * BRICK_L)
+		volume += r[2] * BRICK_L * COURSE * BRICK_D
+	var mid := Vector3((x0 + x1) * 0.5, rows.size() * COURSE * 0.5, 0.0)
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var shapes: Array = []
+	for r in rows:
+		var half := Vector3(r[2] * BRICK_L, COURSE, BRICK_D) * 0.5
+		var centre := Vector3(r[1] * BRICK_L * 0.5 + half.x, (r[0] + 0.5) * COURSE, 0.0) - mid
+		var planes: Array[Plane] = []
+		for ax in [Vector3.RIGHT, Vector3.UP, Vector3.BACK]:
+			planes.append(Plane(ax, half.dot(ax)))
+			planes.append(Plane(-ax, half.dot(ax)))
+		var corners: Array = []
+		for c in rng.randi_range(2, 3):
+			var corner := Vector3(1 if rng.randf() < 0.5 else -1, 1 if rng.randf() < 0.5 else -1, 1 if rng.randf() < 0.5 else -1)
+			if corner in corners:
+				continue
+			corners.append(corner)
+			var nrm := (corner * Vector3(rng.randf_range(0.6, 1), rng.randf_range(0.6, 1), rng.randf_range(0.6, 1))).normalized()
+			planes.append(Plane(nrm, nrm.dot(corner * half) - rng.randf_range(0.005, 0.01)))
+		var pts := Geometry3D.compute_convex_mesh_points(planes)
+		_add_faces(st, planes, pts, centre, 0.0005)
+		var box := PhysicsServer3D.box_shape_create()
+		PhysicsServer3D.shape_set_data(box, half * 0.97)
+		shapes.append([box, Transform3D(Basis.IDENTITY, centre)])
+	return {"mesh": st.commit(), "shapes": shapes, "x0": x0, "x1": x1, "mid": mid, "volume": volume, "rows": rows}
 
 
 func _shape(k: int, s: float, stretch := Vector3.ONE) -> RID:
-	# k is an index into hulls (see hull_of).
+	# k is an index into hulls.
 	var key := "%d:%d:%s" % [k, roundi(s * 20), stretch]
 	if shape_cache.has(key):
 		return shape_cache[key]
@@ -196,22 +263,18 @@ func smash(pos: Vector3, size: Vector3, mat: String, vel: Vector3, debris := 1.0
 		spawned_this_step = 0
 	if spawned_this_step >= SPAWN_PER_STEP:
 		return
-	var n := clampi(int(volume * 6 * debris), 1 if debris < 1.0 else 2, 4)
-	# Brick breaks into more, smaller pieces than concrete: bricks and clusters of a few.
 	var fam := Structure.family(mat)
 	if fam == "brick":
-		n = clampi(int(volume * 10 * debris), 2, 6)
+		_smash_bricks(pos, size, mat, vel, debris)
+		return
+	var n := clampi(int(volume * 6 * debris), 1 if debris < 1.0 else 2, 4)
 	spawned_this_step += n
 	var s0 := clampf(pow(volume / n, 1.0 / 3.0) * 1.15, 0.12, 0.9)
 	for c in n:
 		var s := s0
 		var stretch := SPLINTER if mat == "wood" else Vector3.ONE
 		var k := rng.randi_range(0, SHAPES - 1)
-		if fam == "brick":
-			# A run of bricks in one course, two courses, or a short stack: brick-shaped, about a brick deep.
-			stretch = [Vector3(1.6, 0.45, 0.7), Vector3(1.3, 0.8, 0.65), Vector3(0.9, 0.9, 0.6)][rng.randi_range(0, 2)]
-			s = clampf(s0, 0.2, 0.55)
-		elif fam == "concrete":
+		if fam == "concrete":
 			# Concrete cracks into slabs held together by their bars, and spalls in thin flakes off the faces.
 			var roll := rng.randf()
 			if roll < 0.35:
@@ -221,46 +284,156 @@ func smash(pos: Vector3, size: Vector3, mat: String, vel: Vector3, debris := 1.0
 				stretch = Vector3(1.0, 0.22, 0.9)
 				s = clampf(s0 * 0.6, 0.12, 0.4)
 				k = rng.randi_range(REBAR_SHAPES, SHAPES - 1)     # a flake has none
-		var key := "%s:%d" % [mat, k]
-		var slots: PackedInt32Array = free_slots[key]
-		if slots.is_empty() or live.size() >= MAX_ALIVE:
-			_retire_oldest()
-			slots = free_slots[key]
-			if slots.is_empty():
-				continue
-		var slot := slots[slots.size() - 1]
-		slots.resize(slots.size() - 1)
-		free_slots[key] = slots
 		var at := pos + Vector3(rng.randf_range(-0.4, 0.4) * size.x, rng.randf_range(-0.4, 0.4) * size.y, rng.randf_range(-0.4, 0.4) * size.z)
-		var b := PhysicsServer3D.body_create()
-		PhysicsServer3D.body_set_mode(b, PhysicsServer3D.BODY_MODE_RIGID)
-		PhysicsServer3D.body_add_shape(b, _shape(hull_of(mat, k), s, stretch))
+		var basis := Basis(Vector3(rng.randf(), rng.randf(), rng.randf()).normalized(), rng.randf() * TAU)
 		# Weight from the material: a hull fills about 0.6 of its box. Tonnes, kept in a range the solver handles.
 		var heft := clampf(Structure.MATERIALS[mat].density * 0.6 * s * s * s * stretch.x * stretch.y * stretch.z, 0.08, 6.0)
-		PhysicsServer3D.body_set_param(b, PhysicsServer3D.BODY_PARAM_MASS, heft)
-		PhysicsServer3D.body_set_param(b, PhysicsServer3D.BODY_PARAM_FRICTION, 0.9)
-		PhysicsServer3D.body_set_param(b, PhysicsServer3D.BODY_PARAM_BOUNCE, 0.0)
-		PhysicsServer3D.body_set_param(b, PhysicsServer3D.BODY_PARAM_ANGULAR_DAMP, 0.4)
-		PhysicsServer3D.body_set_param(b, PhysicsServer3D.BODY_PARAM_LINEAR_DAMP, 0.06)
-		PhysicsServer3D.body_set_enable_continuous_collision_detection(b, s < 0.3)
-		PhysicsServer3D.body_set_max_contacts_reported(b, 2)
-		PhysicsServer3D.body_set_space(b, space)
-		var basis := Basis(Vector3(rng.randf(), rng.randf(), rng.randf()).normalized(), rng.randf() * TAU)
-		PhysicsServer3D.body_set_state(b, PhysicsServer3D.BODY_STATE_TRANSFORM, Transform3D(basis, at))
-		var v0 := vel * rng.randf_range(0.4, 1.0) + Vector3(rng.randf_range(-2, 2), rng.randf_range(0, 3), rng.randf_range(-2, 2))
-		PhysicsServer3D.body_set_state(b, PhysicsServer3D.BODY_STATE_LINEAR_VELOCITY, v0)
-		PhysicsServer3D.body_set_state(b, PhysicsServer3D.BODY_STATE_ANGULAR_VELOCITY, Vector3(rng.randf_range(-6, 6), rng.randf_range(-6, 6), rng.randf_range(-6, 6)))
-		var mm: MultiMesh = mms[key]
-		var shade := rng.randf_range(0.8, 1.0)
-		# Broken surfaces: cracked and spalled (the piece shader draws damage from the colour's alpha).
-		mm.set_instance_color(slot, Color(shade, shade, shade, 1.0 - rng.randf_range(0.45, 0.8)))
-		mm.set_instance_custom_data(slot, Color(at.x, at.y, at.z, 0.0))
-		var f := {"body": b, "key": key, "slot": slot, "scale": s, "stretch": stretch, "hitting": true, "mass": heft, "calm": 0.0, "still": false, "age": 0.0, "drawn": false}
-		live.append(f)
-		awake_list.append(f)
-		stats.spawned += 1
-		if v0.length() > FLING_SPEED:
-			flung.emit(f, mat)
+		var shapes := [[_shape(k, s, stretch), Transform3D.IDENTITY]]
+		_spawn(mat, k, shapes, Transform3D(basis, at), at, heft, s, stretch, vel, rng.randf_range(0.45, 0.8), s < 0.3)
+
+
+## Brick breaks along its mortar into more, smaller chunks than concrete: loose bricks, runs of a few in one course and
+## small stepped clusters (BRICK_SHAPES), each one cut on the joints of the painted bond and put where those bricks
+## stood in the smashed piece, square to the world as the wall was, so their edges are the wall's own mortar lines.
+func _smash_bricks(pos: Vector3, size: Vector3, mat: String, vel: Vector3, debris: float) -> void:
+	var n := clampi(int(size.x * size.y * size.z * 14 * debris), 2, 8)
+	spawned_this_step += n
+	# The bricks run along the wall's longer side; the shorter one is its thickness.
+	var along := 0 if size.x >= size.z else 2
+	var deep := 2 - along
+	var lo := pos - size * 0.5
+	var hi := pos + size * 0.5
+	# The courses lying wholly inside the piece (or, in one thinner than a course, the one at its middle).
+	var c_lo := ceili(lo.y / COURSE - 0.01)
+	var c_hi := floori(hi.y / COURSE + 0.01) - 1
+	if c_hi < c_lo:
+		c_lo = floori(pos.y / COURSE)
+		c_hi = c_lo
+	# One brick deep: the thickness holds this many layers of bricks side by side, evenly spread through it.
+	var layers := maxi(1, floori(size[deep] / BRICK_D + 0.01))
+	var total := 0.0
+	for w in BRICK_ODDS:
+		total += w
+	var taken := {}         # "layer:course:half brick" -> true, so no two chunks start inside each other
+	var made := 0
+	for c in n:
+		var k := -1
+		var c0 := 0
+		var h0 := 0.0
+		var layer := 0
+		for attempt in 6:
+			# Later tries take a single brick or a pair, which fit where a bigger cluster would not.
+			var pick := rng.randf() * total
+			var kk := 0
+			while kk < BRICK_ODDS.size() - 1 and pick > BRICK_ODDS[kk]:
+				pick -= BRICK_ODDS[kk]
+				kk += 1
+			if attempt >= 3:
+				kk = [0, 1, 4, 5][rng.randi_range(0, 3)]
+			var t: Dictionary = bricks[kk]
+			var rows: Array = t.rows
+			if c_hi - c_lo + 1 < rows.size():
+				continue
+			var cc := rng.randi_range(c_lo, c_hi - rows.size() + 1)
+			var joint := brick_joint(cc)
+			var j_min := ceili((lo[along] - joint - t.x0) / BRICK_L - 0.01)
+			var j_max := floori((hi[along] - joint - t.x1) / BRICK_L + 0.01)
+			if j_max < j_min:
+				continue
+			var hh := joint + rng.randi_range(j_min, j_max) * BRICK_L
+			var ll := rng.randi_range(0, layers - 1)
+			var cells: Array = []
+			for r in rows:
+				var first := roundi(hh / (BRICK_L * 0.5)) + int(r[1])
+				for q in int(r[2]) * 2:
+					cells.append("%d:%d:%d" % [ll, cc + int(r[0]), first + q])
+			var free := true
+			for key in cells:
+				if taken.has(key):
+					free = false
+					break
+			if not free:
+				continue
+			for key in cells:
+				taken[key] = true
+			k = kk
+			c0 = cc
+			h0 = hh
+			layer = ll
+			break
+		if k < 0:
+			if made > 0:
+				continue
+			# Too small for a whole brick: one brick on the grid nearest the middle, sticking out a little.
+			k = 0
+			c0 = clampi(floori(pos.y / COURSE), c_lo, c_hi)
+			var joint0 := brick_joint(c0)
+			h0 = joint0 + roundi((pos[along] - joint0 - BRICK_L * 0.5) / BRICK_L) * BRICK_L
+		var tb: Dictionary = bricks[k]
+		var mid: Vector3 = tb.mid
+		var across := pos[deep] if layers == 1 else lo[deep] + BRICK_D * 0.5 + layer * (size[deep] - BRICK_D) / (layers - 1)
+		var at := Vector3(h0 + mid.x, c0 * COURSE + mid.y, across)
+		var basis := Basis.IDENTITY
+		var custom := at
+		if along == 2:
+			# Bricks running along z: the chunk turned a quarter round so its local x (the bricks' length) points
+			# along world z. The box mapping adds the local vertex to the custom position, so the custom's x carries
+			# the world z the bricks were at, and the texture's joints still land on the chunk's edges.
+			at = Vector3(across, c0 * COURSE + mid.y, h0 + mid.x)
+			basis = Basis(Vector3.BACK, Vector3.UP, Vector3.LEFT)
+			custom = Vector3(at.z, at.y, at.x)
+		var heft := clampf(Structure.MATERIALS[mat].density * tb.volume, 0.08, 6.0)
+		# Whole bricks with sound faces: only a little cracking drawn on them (more would hide the bond).
+		var f := _spawn(mat, k, tb.shapes, Transform3D(basis, at), custom, heft, 1.0, Vector3.ONE, vel, rng.randf_range(0.12, 0.35), true)
+		if not f.is_empty():
+			f["bricks"] = {"along": along, "course": c0, "start": h0, "rows": tb.rows}
+			made += 1
+
+
+## One chunk: takes a free slot in the multimesh for mat and shape k (retiring the oldest chunk if the pool is full),
+## makes its body from `shapes` ([shape RID, local transform]) at `xform`, throws it off with about `vel`, and draws
+## it with the texture laid as if it still stood at `custom`. `damage` is how cracked its faces look; `ccd` turns on
+## continuous collision for chunks small enough to pass through a floor in one step. Returns the chunk's entry, or an
+## empty one if no slot could be had.
+func _spawn(mat: String, k: int, shapes: Array, xform: Transform3D, custom: Vector3, heft: float, s: float, stretch: Vector3, vel: Vector3, damage: float, ccd: bool) -> Dictionary:
+	var key := "%s:%d" % [mat, k]
+	var slots: PackedInt32Array = free_slots[key]
+	if slots.is_empty() or live.size() >= MAX_ALIVE:
+		_retire_oldest()
+		slots = free_slots[key]
+		if slots.is_empty():
+			return {}
+	var slot := slots[slots.size() - 1]
+	slots.resize(slots.size() - 1)
+	free_slots[key] = slots
+	var b := PhysicsServer3D.body_create()
+	PhysicsServer3D.body_set_mode(b, PhysicsServer3D.BODY_MODE_RIGID)
+	for sh in shapes:
+		PhysicsServer3D.body_add_shape(b, sh[0], sh[1])
+	PhysicsServer3D.body_set_param(b, PhysicsServer3D.BODY_PARAM_MASS, heft)
+	PhysicsServer3D.body_set_param(b, PhysicsServer3D.BODY_PARAM_FRICTION, 0.9)
+	PhysicsServer3D.body_set_param(b, PhysicsServer3D.BODY_PARAM_BOUNCE, 0.0)
+	PhysicsServer3D.body_set_param(b, PhysicsServer3D.BODY_PARAM_ANGULAR_DAMP, 0.4)
+	PhysicsServer3D.body_set_param(b, PhysicsServer3D.BODY_PARAM_LINEAR_DAMP, 0.06)
+	PhysicsServer3D.body_set_enable_continuous_collision_detection(b, ccd)
+	PhysicsServer3D.body_set_max_contacts_reported(b, 2)
+	PhysicsServer3D.body_set_space(b, space)
+	PhysicsServer3D.body_set_state(b, PhysicsServer3D.BODY_STATE_TRANSFORM, xform)
+	var v0 := vel * rng.randf_range(0.4, 1.0) + Vector3(rng.randf_range(-2, 2), rng.randf_range(0, 3), rng.randf_range(-2, 2))
+	PhysicsServer3D.body_set_state(b, PhysicsServer3D.BODY_STATE_LINEAR_VELOCITY, v0)
+	PhysicsServer3D.body_set_state(b, PhysicsServer3D.BODY_STATE_ANGULAR_VELOCITY, Vector3(rng.randf_range(-6, 6), rng.randf_range(-6, 6), rng.randf_range(-6, 6)))
+	var mm: MultiMesh = mms[key]
+	var shade := rng.randf_range(0.8, 1.0)
+	# Broken surfaces: cracked and spalled (the piece shader draws damage from the colour's alpha).
+	mm.set_instance_color(slot, Color(shade, shade, shade, 1.0 - damage))
+	mm.set_instance_custom_data(slot, Color(custom.x, custom.y, custom.z, 0.0))
+	var f := {"body": b, "key": key, "slot": slot, "scale": s, "stretch": stretch, "hitting": true, "mass": heft, "calm": 0.0, "still": false, "age": 0.0, "drawn": false, "custom": custom}
+	live.append(f)
+	awake_list.append(f)
+	stats.spawned += 1
+	if v0.length() > FLING_SPEED:
+		flung.emit(f, mat)
+	return f
 
 
 ## A chunk thrown fast (by a charge, mostly): the effects may draw a streak of dust behind it.
@@ -394,3 +567,6 @@ func _exit_tree() -> void:
 		PhysicsServer3D.free_rid(f.body)
 	for r in shape_cache.values():
 		PhysicsServer3D.free_rid(r)
+	for t in bricks:
+		for sh in t.shapes:
+			PhysicsServer3D.free_rid(sh[0])
