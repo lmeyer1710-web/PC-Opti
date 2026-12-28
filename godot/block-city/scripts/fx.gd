@@ -181,6 +181,9 @@ func setup(w: World) -> void:
 	height.position = Vector3(0, 24, 0)
 	height.resolution = GPUParticlesCollisionHeightField3D.RESOLUTION_512
 	height.update_mode = GPUParticlesCollisionHeightField3D.UPDATE_MODE_WHEN_MOVED
+	# Only what lies on the ground counts: rubble, chunks, the street. A standing building seen from above is its roof,
+	# and a chip or a shard of glass breaking inside it would take that for the ground and stop in mid-air.
+	height.heightfield_mask = 0xFFFFF & ~PieceWorld.STANDING_LAYER
 	add_child(height)
 
 
@@ -791,7 +794,7 @@ func _dust_decal(at: Vector3, strength: float) -> void:
 	d.albedo_mix = 0.0
 	d.upper_fade = 0.2
 	d.lower_fade = 0.6
-	d.cull_mask = 1
+	d.cull_mask = 1 | PieceWorld.STANDING_LAYER
 	add_child(d)
 	dust_decals.append([d, 0.0, clampf(strength / 4.0, 0.3, 1.0)])
 
