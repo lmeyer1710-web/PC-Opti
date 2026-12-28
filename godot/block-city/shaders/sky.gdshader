@@ -40,7 +40,9 @@ void sky() {
 	// Pale only in a band just over the horizon, then blue quickly, as the real sky thins out with height.
 	vec3 c = mix(haze, top, pow(up, 0.4));
 	float s = max(0.0, dot(d, LIGHT0_DIRECTION));
-	c = mix(c, glow, pow(s, 24.0) * 0.8 + pow(s, 4.0) * 0.12);
+	// A tight bright glow round the sun and only a faint wide one, so the start view, which looks towards the sun,
+	// still shows blue sky rather than a pale wash.
+	c = mix(c, glow, pow(s, 48.0) * 0.75 + pow(s, 6.0) * 0.1);
 	if (d.y > 0.0 && cloud_cover > 0.0) {
 		// Where this ray meets the cloud layer, stretched a little along the wind so the patches lie in streets.
 		vec2 p = d.xz / (d.y + 0.06) * vec2(1.1, 1.7);

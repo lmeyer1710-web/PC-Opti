@@ -9,6 +9,8 @@ extends Node3D
 ## The thin air in the distance: a pale, cool blue-grey, as clear air looks over a few hundred metres (it was a thick
 ## orange-gold until Dec 28, which washed every surface the same brown).
 const HAZE := Color8(0xc6, 0xd2, 0xde)
+## The sky just over the horizon: a little bluer than the air, so the band behind the far city still reads as sky.
+const SKY_HORIZON := Color8(0xa8, 0xc0, 0xdc)
 ## The sky straight overhead: a deeper blue, running pale towards the horizon (HAZE).
 const SKY_TOP := Color8(0x3e, 0x6e, 0xb4)
 ## Points at the sun (x east, y up, z south). A little higher than the web version's sunDir, so the light is late
@@ -31,7 +33,7 @@ const HAZE_FOG_BEYOND := 0.0006     # with volumetric fog doing part of the work
 var volume_density := 0.015
 var quality := "medium"
 ## The sun's strength before dust in the air dims it (1.3 through the old thick haze; clear air lets more through).
-const SUN_ENERGY := 1.75
+const SUN_ENERGY := 2.0
 ## Fill from the sky: without, and with, bounced light (SDFGI), which adds its own.
 const AMBIENT := 0.45
 const AMBIENT_BEYOND := 0.2
@@ -164,13 +166,13 @@ func make_light_and_air() -> void:
 	# Screen-space contact shadows (Godot 4.8): the thin shadow where a brick or slab meets the ground, which the
 	# shadow map is too coarse to draw, so rubble sits on the street instead of hovering over it.
 	sun.shadow_contact_shadows_allow = true
-	sun.light_volumetric_fog_energy = 1.4
+	sun.light_volumetric_fog_energy = 0.8   # thinner air, fainter shafts: enough to read, not a glare
 	add_child(sun)
 	sun.look_at_from_position(dir, Vector3.ZERO, Vector3.UP)
 
 	var sky_mat := ShaderMaterial.new()
 	sky_mat.shader = load("res://shaders/sky.gdshader")
-	sky_mat.set_shader_parameter("haze", HAZE)
+	sky_mat.set_shader_parameter("haze", SKY_HORIZON)
 	sky_mat.set_shader_parameter("top", SKY_TOP)
 	sky_mat.set_shader_parameter("glow", Color8(0xff, 0xf0, 0xd6))
 	var sky := Sky.new()
@@ -284,7 +286,7 @@ func set_beyond(on: bool) -> void:
 	env.volumetric_fog_albedo = Color(0.9, 0.93, 0.96)
 	env.volumetric_fog_emission = Color(0.012, 0.014, 0.018)  # barely any glow of its own: shafts still read in shadow
 	env.volumetric_fog_emission_energy = 1.0
-	env.volumetric_fog_anisotropy = 0.65
+	env.volumetric_fog_anisotropy = 0.3   # 0.65 threw a bright veil over everything when looking towards the sun
 	env.volumetric_fog_length = 120   # the spec's 64 m cuts the haze off short of the far buildings
 	env.volumetric_fog_detail_spread = 1.8
 	env.volumetric_fog_gi_inject = 0.4
