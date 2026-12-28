@@ -96,7 +96,22 @@ func load_surfaces() -> void:
 		mats[name].set_shader_parameter("detail_tex", surfaces.grit.normal)
 		mats[name].set_shader_parameter("detail_grit", true)
 		mats[name].set_shader_parameter("detail_scale", surfaces[name].metres / surfaces.grit.metres)
+	# Timber: the painted grain runs along each post and beam, not round it (see piece.gdshader's grain_long).
+	mats.wood.set_shader_parameter("grain_long", true)
+	# A power pole: one weathered log, drawn on its square physics box with edges rounded so far that it reads round.
+	mats.pole = surface_material("pole", {"grain_long": true, "bevel_width": 0.14, "grime_strength": 0.5, "macro_strength": 0.05})
 	mats.leaves = surface_material("leaves", {"tint": Color8(0xd8, 0xdc, 0xc0)})
+	# The street trees (trees.gd): bark on the wood, leaf shapes cut out of the clumps' cards.
+	var bk := ShaderMaterial.new()
+	bk.shader = load("res://shaders/tree_bark.gdshader")
+	bk.set_shader_parameter("albedo_tex", surfaces.bark.albedo)
+	bk.set_shader_parameter("normal_tex", surfaces.bark.normal)
+	bk.set_shader_parameter("rough_tex", surfaces.bark.rough)
+	mats.tree_bark = bk
+	var lv := ShaderMaterial.new()
+	lv.shader = load("res://shaders/tree_leaves.gdshader")
+	lv.set_shader_parameter("leaf_tex", surfaces.leaves.albedo)
+	mats.tree_leaves = lv
 	mats.facade = surface_material("facade", {"normal_strength": 0.6})
 	var g := ShaderMaterial.new()
 	g.shader = glass_shader
@@ -393,6 +408,33 @@ func pave(lots: Array, pits: Array = []) -> void:
 	add_child(pavement)
 
 
+var trees: Trees
+var tree_spots: Array = []
+var props: StreetProps
+
+
+## Puts the street furniture out for a map (see StreetProps.furnish): clear of the buildings, the basement pits, the
+## power poles, the hydrants and the trees.
+func furnish(structures: Array, pits: Array, poles: Array) -> int:
+	var keep_out: Array = pits.duplicate()
+	for s in structures:
+		if s.name == "pole":
+			continue
+		var lo := Vector2(INF, INF)
+		var hi := Vector2(-INF, -INF)
+		for p in s.pieces:
+			lo = lo.min(Vector2(p.pos.x - p.size.x / 2, p.pos.z - p.size.z / 2))
+			hi = hi.max(Vector2(p.pos.x + p.size.x / 2, p.pos.z + p.size.z / 2))
+		if lo.x < INF:
+			keep_out.append(Rect2(lo, hi - lo).grow(1.2))
+	var points: Array = poles.duplicate()
+	for h in Fx.HYDRANTS:
+		points.append(Vector2(h.x, h.z))
+	for t in tree_spots:
+		points.append(Vector2(t[0].x, t[0].z))
+	return props.furnish(keep_out, points)
+
+
 func make_scenery() -> void:
 	var decor := {}
 	var put := func(s: String, x: float, y: float, z: float, sx: float, sy: float, sz: float, rot := 0.0):
@@ -404,10 +446,54 @@ func make_scenery() -> void:
 	for k in range(-6, 7):
 		put.call("concrete", k * 7, 0.012, -5.5, 3, 0.01, 0.18)
 		put.call("concrete", 14.5, 0.012, k * 7, 0.18, 0.01, 3)
-	# Grass verges outside the block; the trees on them and the street furniture round the block are street_props.gd's.
+	# Grass verges outside the block, trees along them.
 	for v in [[-46, 0, 14, 90], [48, 0, 14, 90], [-23.5, 40, 33, 12], [25.5, 40, 29, 12], [0, -46, 80, 12]]:
 		put.call("grass", v[0], 0.015, v[1], v[2], 0.03, v[3])
-	StreetProps.build(self)
+	# Street trees in rows along the verges, about ten metres apart, the rows staggered on the wide verges (trees.gd).
+	var spots: Array = []
+	var row := func(a: Vector2, b: Vector2, gap: float, phase: float):
+		var len := a.distance_to(b)
+		var n := int(len / gap)
+		for k in n + 1:
+			var t := (k + phase) / maxf(1.0, n + phase)
+			if t > 1.0:
+				break
+			var p := a.lerp(b, t) + Vector2(pr() - 0.5, pr() - 0.5) * 1.6
+			if absf(p.x - S.church.x - 2) < 10 and p.y > 20:
+				continue
+			spots.append([Vector3(p.x, 0.0, p.y), int(pr() * 64), 0.85 + pr() * 0.35, pr() * TAU])
+	row.call(Vector2(-42.6, -40), Vector2(-42.6, 40), 10.0, 0.0)
+	row.call(Vector2(-49.5, -40), Vector2(-49.5, 40), 10.0, 0.5)
+	row.call(Vector2(44.6, -40), Vector2(44.6, 40), 10.0, 0.0)
+	row.call(Vector2(51.5, -40), Vector2(51.5, 40), 10.0, 0.5)
+	row.call(Vector2(-40, 39.5), Vector2(40, 39.5), 10.0, 0.25)
+	row.call(Vector2(-36, -45), Vector2(36, -45), 10.0, 0.0)
+	row.call(Vector2(-36, -49.5), Vector2(36, -49.5), 10.0, 0.5)
+	trees = Trees.new()
+	# The broad and narrow kinds in runs along a verge, as a street is usually planted, with the odd other one.
+	for s2 in spots:
+		var p: Vector3 = s2[0]
+		var kind := 0 if fposmod(p.x * 0.05 + p.z * 0.031, 1.0) < 0.6 else 1
+		if pr() < 0.15:
+			kind = 1 - kind
+		s2[1] = kind * Trees.VARIANTS + (s2[1] % Trees.VARIANTS)
+	for node in trees.plant(spots, mats.tree_bark, mats.tree_leaves):
+		add_child(node)
+	# A thin static trunk for each, so rubble lands against a tree instead of passing through it.
+	var tb := StaticBody3D.new()
+	for s2 in spots:
+		var cs := CollisionShape3D.new()
+		var cyl := CylinderShape3D.new()
+		cyl.radius = trees.shapes[s2[1]].girth * s2[2]
+		cyl.height = 4.0
+		cs.shape = cyl
+		cs.position = s2[0] + Vector3(0, 2.0, 0)
+		tb.add_child(cs)
+	add_child(tb)
+	tree_spots = spots
+	props = StreetProps.new()
+	props.setup(mats)
+	add_child(props)
 	# The city beyond, fading into the haze: one merged mesh, outside the play area and out of the physics (Skyline).
 	add_child(Skyline.new(HAZE))
 	var cube := BoxMesh.new()

@@ -665,25 +665,22 @@ func _hide(s: int) -> void:
 		buf[i + k] = 0.0
 
 
-## The poles' posts drawn in their own material: weathered timber with its grain running up the pole at the size it
-## has on a real pole (about a metre a tile), where the building timber's boards would run across a post and show a
-## few huge, stretched planks. The posts' slots move to a MultiMesh of their own; everything that moves or tints a
-## piece goes through slot_mm and slot_i, so the posts fall and break just as before.
-static var _pole_mat: ShaderMaterial
-
+## The poles drawn in their own material: one weathered round log (the painted "pole" surface, World.mats.pole), with
+## its grain running up the post and its edges rounded so far that the square physics box reads round, where the
+## building timber's boards would run across a post and show a few huge, stretched planks. The poles' slots move to a
+## MultiMesh of their own; everything that moves or tints a piece goes through slot_mm and slot_i, so the poles fall
+## and break just as before.
 func _dress_poles(poles: Array[Structure]) -> void:
-	if pw.world == null or not pw.world.surfaces.has("bark"):
+	if pw.world == null or not pw.world.mats.has("pole"):
 		return
 	var idx := PackedInt32Array()
 	for s in poles:
 		for p in s.pieces:
 			var i: int = pw.index_of_id.get(p.id, -1)
-			if i >= 0 and p.kind == "post" and pw.slot_mm[i] != null:
+			if i >= 0 and p.mat == "wood" and pw.slot_mm[i] != null:
 				idx.append(i)
 	if idx.is_empty():
 		return
-	if _pole_mat == null:
-		_pole_mat = pw.world.surface_material("bark", {"tint": Color(0.86, 0.74, 0.62), "metres": 0.9, "piece_tone": 0.0})
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
 	mm.use_colors = true
@@ -708,5 +705,5 @@ func _dress_poles(poles: Array[Structure]) -> void:
 	var mi := MultiMeshInstance3D.new()
 	mi.name = "PolePosts"
 	mi.multimesh = mm
-	mi.material_override = _pole_mat
+	mi.material_override = pw.world.mats.pole
 	pw.add_child(mi)
