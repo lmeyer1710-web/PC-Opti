@@ -58,6 +58,8 @@ jobs:
         run: ~/godot/godot --headless --path godot/block-city --script res://tests/check_structure.gd
       - name: Check the charge plan goes off in order
         run: ~/godot/godot --headless --path godot/block-city --script res://tests/check_charges.gd
+      - name: Check every charge kind does what it says
+        run: ~/godot/godot --headless --path godot/block-city --script res://tests/check_charge_kinds.gd
       - name: Check no two pieces overlap
         run: ~/godot/godot --headless --path godot/block-city --script res://tests/check_overlap.gd
       - name: Check the lights follow the wiring

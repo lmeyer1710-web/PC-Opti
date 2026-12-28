@@ -18,6 +18,8 @@ extends Node3D
 ## The headless modes (--capture, --bench) skip the menus and hide the UI, and run exactly as they always have.
 ##
 ## Screenshots without a window: godot --path godot/block-city -- --capture <folder> [--shot hotel|street|close|orbit] [--classic] [--seed <n>]
+## [--kind <charge kind>] [--short]. --kind makes the scripted demolition's charges that kind; --short saves four frames
+## (before, 0.6 s, 2.5 s and 7 s after firing) instead of six, for a quick look at one kind.
 
 
 var world: World
@@ -42,6 +44,8 @@ const LOOK_SENSITIVITY := 0.0015
 const LOOK_PITCH_LIMIT := 1.3
 var capture_dir := ""
 var shot := "hotel"
+var capture_kind := ""          # --kind: the charge kind the scripted demolitions use in a capture
+var short_capture := false      # --short: four frames instead of six
 var seed := 0                # 0: the classic block; any other: a map made from it (Generator)
 var map := {}                # the map in use (Generator.classic or Generator.map)
 var untouched := true        # nothing has gone off on this map since it was built
@@ -66,6 +70,8 @@ func _ready() -> void:
 			"--detail": detail = int(args[i + 1])
 			"--seed": seed = int(args[i + 1])
 			"--bench": bench = true
+			"--kind": capture_kind = args[i + 1]
+			"--short": short_capture = true
 			"--preset":
 				if Quality.valid(args[i + 1]):
 					preset = args[i + 1]
@@ -95,6 +101,8 @@ func _ready() -> void:
 		DirAccess.make_dir_recursive_absolute(capture_dir)
 		Engine.max_fps = 0
 		schedule = {40: "before", 40 + 36: "blast-06s", 40 + 72: "collapse-12s", 40 + 150: "collapse-25s", 40 + 300: "settled-5s", 40 + 540: "settled-9s"}
+		if short_capture:
+			schedule = {40: "before", 40 + 36: "blast-06s", 40 + 150: "collapse-25s", 40 + 420: "late-7s"}
 	if capture_dir != "" or bench:
 		# No menus and no HUD without a player: the screenshots and timings stay as they were.
 		ui.visible = false
@@ -123,6 +131,7 @@ func build() -> void:
 		fx.burst(pos, size, mat, vel, debris)
 		fragments.smash(pos, size, mat, vel, debris))
 	pieces.thudded.connect(fx.thud)
+	pieces.weakening_tick.connect(fx.crack)
 	pieces.piece_freed.connect(func(i):
 		var q: Structure.Piece = pieces.pieces[i]
 		fx.break_face(q.pos, q.size, q.mat))
@@ -403,12 +412,23 @@ func _set_off(due: Array) -> void:
 	if due.is_empty():
 		return
 	reflections_stale = true
+	# A weakener makes no blast at all (it works quietly for a few seconds, see pieces.gd), and a crack field only a
+	# small one: neither throws fragments, and a weakener gives no flash or pop.
+	var loud: Array = []
 	for c in due:
-		_shake(c.at, 60.0)
+		var mode := Charges.mode_of(c.kind)
+		if mode != "weaken":
+			_shake(c.at, 25.0 if mode == "crack" else 60.0 * (0.6 if c.echo else 1.0))
+			loud.append(c.at)
 	for c in due:
+		var mode := Charges.mode_of(c.kind)
 		pieces.queue_blast(c.at, 1.0, c.kind)
-		fragments.blast(c.at, Charges.reach_for(c.kind, "concrete"))
-	fx.charges(due.map(func(c): return c.at))
+		if mode != "weaken" and mode != "crack":
+			fragments.blast(c.at, Charges.reach_for(c.kind, "concrete"))
+		elif mode == "weaken":
+			fx.crack(c.at, "concrete")
+	if not loud.is_empty():
+		fx.charges(loud)
 	detonated_at = frame
 	untouched = false
 
@@ -497,6 +517,8 @@ func _menu_orbit(dt: float) -> void:
 
 
 func _capture_step() -> void:
+	if frame == 30 and Charges.KINDS.has(capture_kind):
+		rig.kind = capture_kind
 	if frame == 30:
 		if shot == "tower":
 			script_tower()
