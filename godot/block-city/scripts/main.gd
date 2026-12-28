@@ -18,8 +18,8 @@ extends Node3D
 ## The headless modes (--capture, --bench) skip the menus and hide the UI, and run exactly as they always have.
 ##
 ## Screenshots without a window: godot --path godot/block-city -- --capture <folder> [--shot hotel|street|close|orbit] [--classic] [--seed <n>]
-## [--kind <charge kind>] [--short]. --kind makes the scripted demolition's charges that kind; --short saves four frames
-## (before, 0.6 s, 2.5 s and 7 s after firing) instead of six, for a quick look at one kind.
+## [--kind <charge kind>] [--short]. --kind makes the scripted demolition's charges that kind; --short saves three frames
+## (before, 0.6 s and 2.5 s after firing; a weakener also 7 s) instead of six, for a quick look at one kind.
 
 
 var world: World
@@ -45,7 +45,7 @@ const LOOK_PITCH_LIMIT := 1.3
 var capture_dir := ""
 var shot := "hotel"
 var capture_kind := ""          # --kind: the charge kind the scripted demolitions use in a capture
-var short_capture := false      # --short: four frames instead of six
+var short_capture := false      # --short: three frames instead of six
 var seed := 0                # 0: the classic block; any other: a map made from it (Generator)
 var map := {}                # the map in use (Generator.classic or Generator.map)
 var untouched := true        # nothing has gone off on this map since it was built
@@ -102,7 +102,9 @@ func _ready() -> void:
 		Engine.max_fps = 0
 		schedule = {40: "before", 40 + 36: "blast-06s", 40 + 72: "collapse-12s", 40 + 150: "collapse-25s", 40 + 300: "settled-5s", 40 + 540: "settled-9s"}
 		if short_capture:
-			schedule = {40: "before", 40 + 36: "blast-06s", 40 + 150: "collapse-25s", 40 + 420: "late-7s"}
+			schedule = {40: "before", 40 + 36: "blast-06s", 40 + 150: "collapse-25s"}
+			if Charges.mode_of(capture_kind) == "weaken":
+				schedule[40 + 420] = "late-7s"   # a weakener only gives way after a few seconds
 	if capture_dir != "" or bench:
 		# No menus and no HUD without a player: the screenshots and timings stay as they were.
 		ui.visible = false
