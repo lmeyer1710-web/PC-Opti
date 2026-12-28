@@ -1,8 +1,9 @@
 shader_type sky;
-// The sky of the web version: haze at the horizon running to a pale warm blue overhead, with the low sun's glow in it.
-uniform vec3 haze : source_color = vec3(0.788, 0.678, 0.525);
-uniform vec3 top : source_color = vec3(0.498, 0.576, 0.651);
-uniform vec3 glow : source_color = vec3(1.0, 0.886, 0.69);
+// A clear afternoon sky: pale blue-white at the horizon running to a deep blue overhead, with the low sun's glow in it.
+// (Dec 28: was the web version's warm tan haze and pale grey-blue top.)
+uniform vec3 haze : source_color = vec3(0.643, 0.737, 0.847);
+uniform vec3 top : source_color = vec3(0.173, 0.373, 0.706);
+uniform vec3 glow : source_color = vec3(1.0, 0.933, 0.824);
 uniform float energy = 1.0;
 uniform float sun_energy = 14.0;
 // Fair-weather cloud: broken patches on a flat layer high over the city, lit warm on the side towards the low sun and
@@ -36,9 +37,10 @@ float sky_fbm(vec2 p) {
 void sky() {
 	vec3 d = EYEDIR;
 	float up = max(0.0, d.y);
-	vec3 c = mix(haze, top, pow(up, 0.55));
+	vec3 c = mix(haze, top, pow(up, 0.35));
 	float s = max(0.0, dot(d, LIGHT0_DIRECTION));
-	c = mix(c, glow, pow(s, 12.0) * 0.9 + pow(s, 3.0) * 0.15);
+	// A tight bright glow round the sun and a faint wide one, so looking towards it still shows blue (Dec 28: was much wider).
+	c = mix(c, glow, pow(s, 48.0) * 0.75 + pow(s, 6.0) * 0.1);
 	if (d.y > 0.0 && cloud_cover > 0.0) {
 		// Where this ray meets the cloud layer, stretched a little along the wind so the patches lie in streets.
 		vec2 p = d.xz / (d.y + 0.06) * vec2(1.1, 1.7);

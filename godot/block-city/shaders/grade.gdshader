@@ -1,5 +1,5 @@
 shader_type canvas_item;
-// The web version's finishing grade, run on the final picture: pulls the orange haze back a little, cools the shadows
+// The web version's finishing grade, run on the final picture: takes a little colour out, cools the shadows
 // against it and warms only the brightest light, adds a little contrast, darkens the corners and lays a fine grain.
 uniform sampler2D screen : hint_screen_texture, filter_linear;
 uniform float amount = 1.0;
@@ -10,7 +10,7 @@ void fragment() {
 	vec3 c0 = texture(screen, SCREEN_UV).rgb;
 	vec3 c = c0;
 	float l = dot(c, vec3(0.299, 0.587, 0.114));
-	c = mix(vec3(l), c, 0.9);
+	c = mix(vec3(l), c, 0.95);
 	float sh = (1.0 - l) * (1.0 - l);
 	c *= mix(vec3(1.0), vec3(0.93, 0.99, 1.06), sh);
 	c *= mix(vec3(1.0), vec3(1.04, 1.0, 0.95), smoothstep(0.6, 1.0, l));

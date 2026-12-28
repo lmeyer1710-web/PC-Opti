@@ -2,7 +2,7 @@ shader_type spatial;
 // The city beyond the block (scripts/skyline.gd): plain walls with rows of windows painted on, a few of them lit, and
 // everything fading towards the haze the farther off it stands. UV is where on the wall a point is in metres (along,
 // up from the box's foot), UV2 the building's storey height and window spacing, COLOR's alpha 1 on walls with windows.
-uniform vec3 haze : source_color = vec3(0.79, 0.68, 0.53);
+uniform vec3 haze : source_color = vec3(0.722, 0.784, 0.855);
 uniform float fade_near = 90.0;
 uniform float fade_far = 320.0;
 uniform float lit_share = 0.1;          // windows with their lights on
@@ -56,7 +56,7 @@ void fragment() {
 	}
 	// The air between: the farther the building, the more of it is haze, and the less of its detail shows.
 	float k = smoothstep(fade_near, fade_far, dist);
-	ALBEDO = mix(col, haze, k * 0.7);
+	ALBEDO = mix(col, haze, k * 0.5);   // clearer air (Dec 28; was 0.7)
 	ROUGHNESS = rough;
 	SPECULAR = spec * (1.0 - k);
 	EMISSION = emit * (1.0 - k * 0.6);
