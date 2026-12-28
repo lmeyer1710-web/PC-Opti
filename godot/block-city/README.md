@@ -29,6 +29,13 @@ switches the extra graphics on and off, F2 cycles the quality preset and F1 hide
 menu or quit. The HUD shows the map in use top left, the charges in each group top right, and a short note at the
 bottom when something happens. Keys typed into a text field stay in the field.
 
+O steps through the overlays (Shift+O steps back), which show what the structural check sees, over the block as it
+stands and as it comes down: Stress (how hard each piece works, green to red at 100% of its capacity: the worst of
+crushing, bending and shear), Load carried (the tonnes each piece holds up, on a log scale), Load paths (a line from
+each piece to the one taking most of its weight, down to the ground, thicker for more), Supports (held, at risk, giving
+or falling), and Shear and Bending on their own. The Overlay button on the toolbar does the same, and while one is on a
+card on the left has a button for each with its colour scale.
+
 Tab opens the charge panel: pick the kind of charge a click places and the group it goes in (six groups, each its own
 colour). Each group has a delay (how long after Fire it goes off) and a spacing (how far apart its charges go off, in
 the order you placed them), so a building can come down in stages. The kinds are game pieces: Standard; Cutter, small
