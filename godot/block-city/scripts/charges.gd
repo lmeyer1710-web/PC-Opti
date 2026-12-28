@@ -342,17 +342,105 @@ func _lit_material(g: int) -> StandardMaterial3D:
 
 ## A charge's marker takes its group's colour again after it moves to another group.
 func _restyle(c: Charge) -> void:
-	(c.marker.mesh as BoxMesh).material = _group_material(c.group)
+	c.marker.set_surface_override_material(BAND, _group_material(c.group))
+	c.marker.set_surface_override_material(LAMP, _group_material(c.group))
 	if c.lit:
 		c.marker.material_override = _lit_material(c.group)
 
 
+## The material that shows a charge's group on its marker (the band round it and its lamp).
+func band_material(c: Charge) -> Material:
+	return c.marker.get_surface_override_material(BAND)
+
+
+## The surfaces of a marker's mesh: its casing, the band in its group's colour, the clamp that holds it to what it
+## is on, and the small lamp on top.
+const CASING := 0
+const BAND := 1
+const CLAMP := 2
+const LAMP := 3
+var _shapes := {}         # kind -> ArrayMesh
+var _casing_mat: StandardMaterial3D
+var _clamp_mat: StandardMaterial3D
+
+
+## A charge as it sits on the building: a game piece, not a real device. A squat casing of the kind's size (dark,
+## matte, its edges chamfered so it reads as a made thing), a band round its middle in its group's colour, a pair of
+## steel straps over it and a small lamp on top in the group's colour, so a charge can be told by its group from
+## across the street without glowing like a light.
 func _make_marker(c: Charge) -> MeshInstance3D:
 	var m := MeshInstance3D.new()
-	var b := BoxMesh.new()
-	b.size = KINDS[c.kind].size
-	b.material = _group_material(c.group)
-	m.mesh = b
+	m.mesh = _marker_mesh(c.kind)
 	m.position = c.at
-	m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	if _casing_mat == null:
+		_casing_mat = StandardMaterial3D.new()
+		_casing_mat.albedo_color = Color8(0x3a, 0x3d, 0x36)
+		_casing_mat.roughness = 0.8
+		_clamp_mat = StandardMaterial3D.new()
+		_clamp_mat.albedo_color = Color8(0x8f, 0x92, 0x93)
+		_clamp_mat.metallic = 0.8
+		_clamp_mat.roughness = 0.4
+	m.set_surface_override_material(CASING, _casing_mat)
+	m.set_surface_override_material(CLAMP, _clamp_mat)
+	m.set_surface_override_material(BAND, _group_material(c.group))
+	m.set_surface_override_material(LAMP, _group_material(c.group))
 	return m
+
+
+func _marker_mesh(k: String) -> ArrayMesh:
+	if _shapes.has(k):
+		return _shapes[k]
+	var size: Vector3 = KINDS[k].size
+	var mesh := ArrayMesh.new()
+	var h := size * 0.5
+	# The casing: a box with its vertical edges chamfered (an octagon in plan).
+	var ch := minf(h.x, h.z) * 0.3
+	var ring := [Vector2(h.x - ch, h.z), Vector2(h.x, h.z - ch), Vector2(h.x, -h.z + ch), Vector2(h.x - ch, -h.z),
+		Vector2(-h.x + ch, -h.z), Vector2(-h.x, -h.z + ch), Vector2(-h.x, h.z - ch), Vector2(-h.x + ch, h.z)]
+	_add_prism(mesh, ring, -h.y, h.y, 1.0)
+	# The band: a slightly larger ring round the middle fifth.
+	_add_prism(mesh, ring, -h.y * 0.2, h.y * 0.2, 1.06)
+	# Two straps over the top and down the sides.
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for x in [-h.x * 0.55, h.x * 0.55]:
+		_box_into(st, Vector3(x, 0, 0), Vector3(0.025, size.y + 0.02, size.z + 0.02))
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, st.commit_to_arrays())
+	# The lamp on top.
+	var lamp := SurfaceTool.new()
+	lamp.begin(Mesh.PRIMITIVE_TRIANGLES)
+	_box_into(lamp, Vector3(0, h.y + 0.015, 0), Vector3(0.035, 0.03, 0.035))
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, lamp.commit_to_arrays())
+	_shapes[k] = mesh
+	return mesh
+
+
+## A prism from a ring of points in plan (x, z), between y0 and y1, the ring scaled by grow; sides, top and bottom.
+func _add_prism(mesh: ArrayMesh, ring: Array, y0: float, y1: float, grow: float) -> void:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var n := ring.size()
+	for i in n:
+		var a: Vector2 = ring[i] * grow
+		var b: Vector2 = ring[(i + 1) % n] * grow
+		var mid := (a + b) * 0.5
+		var side := Vector3(mid.x, 0, mid.y).normalized()
+		MeshUtil.tri(st, [Vector3(a.x, y0, a.y), Vector3(a.x, y1, a.y), Vector3(b.x, y1, b.y)], [side, side, side])
+		MeshUtil.tri(st, [Vector3(a.x, y0, a.y), Vector3(b.x, y1, b.y), Vector3(b.x, y0, b.y)], [side, side, side])
+		for e in [[y1, Vector3.UP], [y0, Vector3.DOWN]]:
+			var nn: Vector3 = e[1]
+			MeshUtil.tri(st, [Vector3(0, e[0], 0), Vector3(b.x, e[0], b.y), Vector3(a.x, e[0], a.y)], [nn, nn, nn])
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, st.commit_to_arrays())
+
+
+func _box_into(st: SurfaceTool, c: Vector3, size: Vector3) -> void:
+	var b := BoxMesh.new()
+	b.size = size
+	var arr := b.get_mesh_arrays()
+	var verts: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+	var norms: PackedVector3Array = arr[Mesh.ARRAY_NORMAL]
+	var idx: PackedInt32Array = arr[Mesh.ARRAY_INDEX]
+	for i in idx:
+		st.set_normal(norms[i])
+		st.add_vertex(verts[i] + c)

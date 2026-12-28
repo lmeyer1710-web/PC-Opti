@@ -35,6 +35,11 @@ uniform float soot_strength = 1.0;
 // exactly. Works on outdoor surfaces only (those with grime).
 uniform float piece_tone = 0.03;
 
+// grain_long: the texture's u runs along the length of each side face (timber, whose painted grain runs along u), so
+// a post's grain runs up it instead of round it. gswap is 1 on a side face that was turned that way.
+uniform bool grain_long = false;
+varying float gswap;
+
 varying vec3 rest_pos;
 varying vec3 rest_n;
 varying float vsign;
@@ -46,6 +51,15 @@ varying float piece_hash;
 void vertex() {
 	vec3 sz = vec3(length(MODEL_MATRIX[0].xyz), length(MODEL_MATRIX[1].xyz), length(MODEL_MATRIX[2].xyz));
 	buv = box_uv(VERTEX, NORMAL, sz, INSTANCE_CUSTOM, TANGENT, BINORMAL);
+	gswap = 0.0;
+	if (grain_long && abs(NORMAL.y) <= 0.5 && sz.y > (abs(NORMAL.x) > 0.5 ? sz.z : sz.x)) {
+		// Swap the face's two directions: u now runs up the face and v across it, the same way round as before.
+		buv = vec2(-buv.y, -buv.x);
+		vec3 t = TANGENT;
+		TANGENT = BINORMAL;
+		BINORMAL = t;
+		gswap = 1.0;
+	}
 	glow = INSTANCE_CUSTOM.w;
 	rest_pos = VERTEX * sz + INSTANCE_CUSTOM.xyz;
 	rest_n = NORMAL;
@@ -168,6 +182,10 @@ void fragment() {
 		} else {
 			p2 = box_p.xy;
 			h2 = box_half.xy;
+		}
+		if (gswap > 0.5) {
+			p2 = p2.yx;
+			h2 = h2.yx;
 		}
 		float w = min(bevel_width, min(h2.x, h2.y) * 0.5);
 		float px = length(fwidth(p2));

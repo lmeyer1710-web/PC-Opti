@@ -86,6 +86,8 @@ jobs:
         run: ~/godot/godot --headless --path godot/block-city --script res://tests/check_base_first.gd
       - name: Check rebuilding or a new seed leaves nothing of the run before
         run: ~/godot/godot --headless --path godot/block-city --script res://tests/check_reset.gd
+      - name: Check the street furniture and trees stand clear of buildings, poles and trees on every map
+        run: ~/godot/godot --headless --path godot/block-city --script res://tests/check_street.gd
       - name: Export for Windows
         run: |
           mkdir -p godot/block-city/build
