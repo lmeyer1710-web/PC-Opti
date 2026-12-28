@@ -1,10 +1,11 @@
 class_name World
 extends Node3D
 ## Light, air, sky and everything round the block that doesn't get knocked down: the street, pavements, grass, trees and
-## the city fading into the haze. Matches the web version (src/stress/demo.ts): late afternoon through haze, a low warm
-## sun behind the buildings from where you start, warm fill from the sky, and thick golden air.
+## the city fading into the haze. A clear late afternoon: a low, strong sun behind the buildings from where you start,
+## a blue sky with fair-weather cloud, cool fill from the sky and light blue-grey air (Dec 28; the web version's warm
+## golden haze, src/stress/demo.ts, was kept until then).
 
-const HAZE := Color8(0xc9, 0xad, 0x86)
+const HAZE := Color8(0xb8, 0xc8, 0xda)   # pale blue-grey (was warm tan #c9ad86; Dec 28 Louis: blue sky, less haze)
 ## Points at the sun (x east, y up, z south), as the web version's sunDir.
 const SUN_DIR := Vector3(-0.35, 0.36, -0.86)
 
@@ -18,13 +19,13 @@ var mats := {}           # material name -> ShaderMaterial for pieces and scener
 ## minute. The effects add to it as things break and land.
 var dust_haze := 0.0
 var beyond := true
-const HAZE_FOG := 0.0031            # classic haze density (halved Dec 27: Louis asked for less haze)
-const HAZE_FOG_BEYOND := 0.0016     # with volumetric fog doing part of the work (halved Dec 27: less haze)
+const HAZE_FOG := 0.0016            # classic haze density (halved Dec 27, about halved again Dec 28: clearer air)
+const HAZE_FOG_BEYOND := 0.0008     # with volumetric fog doing part of the work (halved Dec 27 and Dec 28)
 ## Thickness of the lit haze (volumetric fog), set by the quality preset.
 var volume_density := 0.015
 var quality := "medium"
 ## The sun's strength before dust in the air dims it.
-const SUN_ENERGY := 1.3
+const SUN_ENERGY := 2.1   # stronger sun (Dec 28), with the ambient fill cut so shadows read
 
 
 func _ready() -> void:
@@ -131,7 +132,7 @@ func surface_material(name: String, extra := {}) -> ShaderMaterial:
 func make_light_and_air() -> void:
 	var dir := SUN_DIR.normalized()
 	sun = DirectionalLight3D.new()
-	sun.light_color = Color8(0xff, 0xcf, 0x96)
+	sun.light_color = Color8(0xff, 0xe6, 0xc8)   # still afternoon-warm, but white enough for a clear day
 	# The web version's 4.1 (three.js, physical units) is about 1.3 here: Godot folds the 1/pi of a matte surface into it.
 	sun.light_energy = SUN_ENERGY
 	sun.shadow_enabled = true
@@ -143,20 +144,20 @@ func make_light_and_air() -> void:
 	sun.directional_shadow_blend_splits = true
 	sun.shadow_bias = 0.03
 	sun.shadow_normal_bias = 1.2
-	sun.shadow_blur = 1.0
-	sun.light_angular_distance = 0.5    # soft shadow edges that widen with distance, as from the real sun
+	sun.shadow_blur = 0.6
+	sun.light_angular_distance = 0.3    # the real sun is ~0.5 deg; a little less keeps edges crisp up close
 	# Screen-space contact shadows (Godot 4.8): the thin shadow where a brick or slab meets the ground, which the
 	# shadow map is too coarse to draw, so rubble sits on the street instead of hovering over it.
 	sun.shadow_contact_shadows_allow = true
-	sun.light_volumetric_fog_energy = 1.4
+	sun.light_volumetric_fog_energy = 0.7
 	add_child(sun)
 	sun.look_at_from_position(dir, Vector3.ZERO, Vector3.UP)
 
 	var sky_mat := ShaderMaterial.new()
 	sky_mat.shader = load("res://shaders/sky.gdshader")
-	sky_mat.set_shader_parameter("haze", HAZE)
-	sky_mat.set_shader_parameter("top", Color8(0x7f, 0x93, 0xa6))
-	sky_mat.set_shader_parameter("glow", Color8(0xff, 0xe2, 0xb0))
+	sky_mat.set_shader_parameter("haze", Color8(0xa4, 0xbc, 0xd8))   # the sky's horizon, a touch bluer than the air
+	sky_mat.set_shader_parameter("top", Color8(0x2c, 0x5f, 0xb4))
+	sky_mat.set_shader_parameter("glow", Color8(0xff, 0xee, 0xd2))
 	var sky := Sky.new()
 	sky.sky_material = sky_mat
 	sky.radiance_size = Sky.RADIANCE_SIZE_256
@@ -164,10 +165,10 @@ func make_light_and_air() -> void:
 	env = Environment.new()
 	env.background_mode = Environment.BG_SKY
 	env.sky = sky
-	# Warm fill from the sky and brown bounce from the ground, as the web version's hemisphere light.
+	# Cool fill from a clear blue sky (Dec 28; was the web version's warm hemisphere light).
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color8(0xb4, 0x96, 0x72)
-	env.ambient_light_energy = 0.42
+	env.ambient_light_color = Color8(0x9c, 0xae, 0xc6)   # blue fill from a clear sky
+	env.ambient_light_energy = 0.34
 	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
 	# AgX keeps bright highlights from clipping to flat white and rolls colour off the way film does.
 	env.tonemap_mode = Environment.TONE_MAPPER_AGX
@@ -204,12 +205,12 @@ func make_light_and_air() -> void:
 	env.fog_mode = Environment.FOG_MODE_EXPONENTIAL
 	env.fog_light_color = HAZE
 	env.fog_light_energy = 1.0
-	env.fog_sun_scatter = 0.35
+	env.fog_sun_scatter = 0.2
 	env.fog_density = HAZE_FOG
-	env.fog_aerial_perspective = 0.25
+	env.fog_aerial_perspective = 0.6   # far things take the sky colour behind them, so distance reads blue
 	env.fog_sky_affect = 0.0
 	env.fog_height = 6.0
-	env.fog_height_density = 0.012
+	env.fog_height_density = 0.006
 	var we := WorldEnvironment.new()
 	we.environment = env
 	add_child(we)
@@ -250,18 +251,18 @@ func set_beyond(on: bool) -> void:
 		env.sdfgi_y_scale = Environment.SDFGI_Y_SCALE_75_PERCENT
 		env.sdfgi_energy = 1.0
 		env.sdfgi_bounce_feedback = 0.5
-		env.ambient_light_energy = 0.18
+		env.ambient_light_energy = 0.15
 		env.ssil_intensity = 0.5
 	else:
-		env.ambient_light_energy = 0.42
+		env.ambient_light_energy = 0.34
 		env.ssil_intensity = 0.8
 	env.volumetric_fog_enabled = on
 	env.volumetric_fog_density = volume_density
-	# The haze's own colour stays the block's warm gold (the spec's warm grey turns the whole scene grey).
-	env.volumetric_fog_albedo = HAZE.lightened(0.2)
-	env.volumetric_fog_emission = Color(0.06, 0.045, 0.03)    # a faint warm glow of its own, so shafts read in shadow
+	# The haze's own colour follows the pale blue-grey air (Dec 28; it was the block's warm gold).
+	env.volumetric_fog_albedo = HAZE.lightened(0.3)
+	env.volumetric_fog_emission = Color(0.02, 0.022, 0.026)   # a faint glow of its own, so shafts read in shadow
 	env.volumetric_fog_emission_energy = 1.0
-	env.volumetric_fog_anisotropy = 0.65
+	env.volumetric_fog_anisotropy = 0.3   # less glare when looking towards the sun (Dec 28)
 	env.volumetric_fog_length = 120   # the spec's 64 m cuts the haze off short of the far buildings
 	env.volumetric_fog_detail_spread = 1.8
 	env.volumetric_fog_gi_inject = 0.6

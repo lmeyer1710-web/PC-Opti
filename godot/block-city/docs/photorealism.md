@@ -30,10 +30,10 @@ Jolt. Everything runs at the spec's High values for now; the Low and Medium pres
 ## Where the game differs from the spec, and why
 
 - **Haze density, colour and length.** The spec's lit-haze density (0.02 at High), warm-grey colour and 64 m length
-  turned this already-hazy block grey and flat, so the game keeps its own (about 0.005, warm gold, 120 m). Compare in
-  block-city-godot/photoreal-1/look-variants.jpg.
-- **Sun colour and sky.** The spec's near-white sun and physical sky lose the late-afternoon look the block is built
-  around; the warm sun and the painted sky stay.
+  turned this already-hazy block grey and flat, so the game keeps its own. Since Dec 28 that is thinner and
+  clearer still (0.0014 at High, pale blue-grey, 120 m). Compare in block-city-godot/photoreal-1/look-variants.jpg.
+- **Sun colour and sky.** The painted sky stays (it keeps the clouds), but since Dec 28 it is a clear blue with a
+  tight glow round the sun, and the sun is stronger and whiter, with crisper shadows.
 - **Exposure and saturation.** AgX sits darker and washes warm light out compared with the old tone curve. The spec
   says to tune against it: exposure 1.2 and saturation 1.08 bring the look back.
 - **Glow 0.25 rather than 0.12** at High, for the same reason.

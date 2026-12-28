@@ -6,8 +6,8 @@ class_name Quality
 ## Pick one with --preset low|medium|high on the command line, or cycle with F2 while playing.
 ##
 ## Where this differs from the spec, on purpose: lit-haze density. The spec's 0.008 / 0.015 / 0.02 turn this
-## already-hazy block grey and flat (see block-city-godot/photoreal-1/look-variants.jpg); the values here keep
-## today's thickness at High and thin it on the lower presets.
+## already-hazy block grey and flat (see block-city-godot/photoreal-1/look-variants.jpg); the values here are
+## thinner still since Dec 28 (clearer air, blue sky), and thinnest on Low.
 
 const ORDER := ["low", "medium", "high"]
 
@@ -22,7 +22,7 @@ const PRESETS := {
 		"ssil": false,
 		"ssr": false,
 		"ssr_steps": 32,
-		"volume_density": 0.002,
+		"volume_density": 0.0012,
 		"glow": 0.04,
 		"particles": 2000,
 		"sdfgi_cell": 0.3,
@@ -37,7 +37,7 @@ const PRESETS := {
 		"ssil": true,
 		"ssr": true,
 		"ssr_steps": 64,
-		"volume_density": 0.0025,
+		"volume_density": 0.0014,
 		"glow": 0.08,
 		"particles": 5000,
 		"sdfgi_cell": 0.2,
@@ -52,7 +52,7 @@ const PRESETS := {
 		"ssil": true,
 		"ssr": true,
 		"ssr_steps": 128,
-		"volume_density": 0.0025,
+		"volume_density": 0.0014,
 		"glow": 0.25,
 		"particles": 8000,
 		"sdfgi_cell": 0.15,
