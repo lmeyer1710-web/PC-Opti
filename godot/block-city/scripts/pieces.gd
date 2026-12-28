@@ -86,19 +86,28 @@ var cluster_of: PackedInt32Array
 ## The insides: partitions, ceiling tiles and what they hang from, furniture and light fixtures. They hold nothing of
 ## the structure up, so they stay still bodies, drawn but not simulated, until something hits them or what holds them
 ## goes. Loose, they don't collide with each other (they sit on their own collision layer and only look for the
-## structure, the ground and the rubble), they come to rest quickly, and when they break they go mostly to dust.
+## structure, the ground and the rubble; furniture also looks for the other insides, so a table top lands on its legs
+## and not through them), they come to rest quickly and harden where they lie, and they stay as debris: furniture,
+## fittings and door leaves fall whole, partitions and ceilings break into a few broken sheets and tiles (fragments.gd),
+## with only a little dust.
 var interior: PackedByteArray
 const INTERIOR_LAYER := 2
 ## An interior piece knocked loose lies still for this long (s) before it hardens, far sooner than structural rubble.
 const INTERIOR_SETTLE := 0.3
-## The most interior pieces a physics step breaks with dust and chunks; past this they vanish under the dust already
-## thrown up, which costs nothing.
-const INTERIOR_DUST_PER_STEP := 24
-var _dust_step := -1
-var _dust_left := 0
-## True while destroy() reports an interior piece breaking, so the chunks it leaves are few, small and short-lived
-## (fragments.gd reads it).
+## The most interior pieces a physics step lets go of. The rest wait their turn a step or two, drawn where they were,
+## so a whole storey's insides coming loose at once is spread over a few steps instead of landing in one.
+const INTERIOR_PER_STEP := 40
+## Of those, the most that break into parts (each part a new body); one let go whole costs less.
+const INTERIOR_BREAK_PER_STEP := 24
+var _loose: Array = []             # [piece, Transform3D where it is, velocity, smashed] waiting to be let go
+var _queued: PackedByteArray
+var _breaking_now := false
+## While destroy() reports an interior piece breaking: breaking_interior is true, so fragments.gd breaks it into its
+## parts (sheets, tiles, lengths) instead of chunks, turned as the piece was (breaking_basis) and painted as it was
+## (breaking_color).
 var breaking_interior := false
+var breaking_basis := Basis()
+var breaking_color := Color.WHITE
 
 
 static func is_interior(p: Structure.Piece) -> bool:
@@ -157,6 +166,9 @@ func build(w: World, list: Array[Structure]) -> void:
 			also.append(i)
 	for i in also:
 		interior[i] = 1
+	_queued.resize(n)
+	_queued.fill(0)
+	_loose.clear()
 	slot_i.resize(n)
 	slot_mm.resize(n)
 	bodies.resize(n)
@@ -333,6 +345,12 @@ func free_piece(i: int, vel := Vector3.ZERO, spin := Vector3.ZERO) -> void:
 func destroy(i: int, vel := Vector3.ZERO, debris := 1.0, where: Variant = null) -> void:
 	if not alive[i]:
 		return
+	# The insides wait their turn (INTERIOR_PER_STEP) and then break into their parts.
+	if interior[i] and not _breaking_now:
+		if cluster_of[i] >= 0 and where == null:
+			_shatter(cluster_of[i])
+		_let_go(i, where if where != null else transform_of(i), vel, true)
+		return
 	if cluster_of[i] >= 0 and where == null:
 		_shatter(cluster_of[i])
 	var t: Transform3D = where if where != null else transform_of(i)
@@ -355,19 +373,81 @@ func destroy(i: int, vel := Vector3.ZERO, debris := 1.0, where: Variant = null) 
 	support_dirty = true
 	dirty[owner_of[i]] = true
 	if interior[i]:
-		# The insides break mostly into dust: a light puff and a chunk or two, and only for so many in one step.
-		var step := Engine.get_physics_frames()
-		if step != _dust_step:
-			_dust_step = step
-			_dust_left = INTERIOR_DUST_PER_STEP
-		if _dust_left <= 0:
-			return
-		_dust_left -= 1
+		# The insides break into the parts fragments.gd makes, with a little dust over them.
 		breaking_interior = true
-		piece_destroyed.emit(i, t.origin, pieces[i].size, pieces[i].mat, vel, minf(debris, 0.45))
+		breaking_basis = t.basis.orthonormalized()
+		breaking_color = base_color[i]
+		piece_destroyed.emit(i, t.origin, pieces[i].size, pieces[i].mat, vel, minf(debris, 0.15))
 		breaking_interior = false
 		return
 	piece_destroyed.emit(i, t.origin, pieces[i].size, pieces[i].mat, vel, debris)
+
+
+## Lets go of an interior piece standing at t: it joins the queue, and _let_go_queued drops it whole or breaks it into
+## parts in a step or two. Meanwhile it is drawn where it is (a section breaking up has already taken its body away).
+func _let_go(i: int, t: Transform3D, vel: Vector3, smashed: bool) -> void:
+	if not alive[i] or _queued[i]:
+		return
+	_queued[i] = 1
+	_loose.append([i, t, vel, smashed])
+	(slot_mm[i] as MultiMesh).set_instance_transform(slot_i[i], Transform3D(t.basis.scaled_local(pieces[i].size), t.origin))
+
+
+## Whether an interior piece breaks into parts rather than falling whole: anything smashed (by a charge or hard
+## debris), large boards of plaster or ceiling (a partition, a ceiling bay), and long timbers that aren't furniture (a
+## door leaf, a stud). Furniture, light fittings and what they hang from fall whole.
+func _breaks_up(i: int, smashed: bool) -> bool:
+	var p := pieces[i]
+	var sz := p.size
+	var a := sz.x * sz.y + sz.y * sz.z + sz.x * sz.z - minf(sz.x * sz.y, minf(sz.y * sz.z, sz.x * sz.z))
+	if smashed:
+		return a > 0.3
+	if p.part == "furniture" or p.hangs:
+		return false
+	if p.mat == "plaster" or p.mat == "ceiling_tile":
+		return a > 1.0
+	if p.mat == "wood":
+		return maxf(sz.x, maxf(sz.y, sz.z)) > 1.5
+	return false
+
+
+## Lets go of the queued insides, INTERIOR_PER_STEP a step (INTERIOR_BREAK_PER_STEP of them breaking into parts).
+func _let_go_queued() -> void:
+	var all := 0
+	var broke := 0
+	var rest: Array = []
+	for e in _loose:
+		var i: int = e[0]
+		if not alive[i]:
+			_queued[i] = 0
+			continue
+		var brk := _breaks_up(i, e[3])
+		if all >= INTERIOR_PER_STEP or (brk and broke >= INTERIOR_BREAK_PER_STEP):
+			rest.append(e)
+			continue
+		all += 1
+		_queued[i] = 0
+		if brk:
+			broke += 1
+			_breaking_now = true
+			destroy(i, e[2], 0.15, e[1])
+			_breaking_now = false
+		else:
+			_drop_whole(i, e[1], e[2])
+	_loose = rest
+
+
+## An interior piece falling whole: back into the world where it was, as a loose body (see free_piece).
+func _drop_whole(i: int, t: Transform3D, vel: Vector3) -> void:
+	var b := bodies[i]
+	cluster_of[i] = -1
+	moving[i] = 0
+	PhysicsServer3D.body_set_state(b, PhysicsServer3D.BODY_STATE_TRANSFORM, t)
+	PhysicsServer3D.body_set_space(b, space)
+	if pieces[i].part == "furniture":
+		PhysicsServer3D.body_set_collision_mask(b, 1 | INTERIOR_LAYER)
+	var spin := Vector3(randf_range(-0.6, 0.6), randf_range(-0.6, 0.6), randf_range(-0.6, 0.6))
+	free_piece(i, vel * 0.6, spin)
 
 
 ## A charge going off at `at`. Pieces right next to it are destroyed, pieces near it are thrown, and glass further out
@@ -931,15 +1011,15 @@ func _fall(failed: PackedInt32Array) -> void:
 			var part: PackedInt32Array = cells[cell]
 			if bare.has(cell):
 				# Insides with nothing of the structure falling with them (a ceiling whose slab went, furniture
-				# on a floor that broke up): they break where they are, mostly into dust.
+				# on a floor that broke up): they come loose where they are, whole or in parts.
 				for a in part:
-					destroy(a, Vector3(0, -1, 0), 0.4)
+					_let_go(a, transform_of(a), Vector3(0, -1, 0), false)
 			elif part.size() >= CLUSTER_MIN:
 				made[cell] = _make_cluster(part)
 			else:
 				for a in part:
 					if interior[a]:
-						destroy(a, Vector3(0, -1, 0), 0.4)
+						_let_go(a, transform_of(a), Vector3(0, -1, 0), false)
 					else:
 						free_piece(a, Vector3(0, -0.3, 0))
 		_link_sections(made)
@@ -962,6 +1042,8 @@ func _still(i: int) -> bool:
 func _physics_process(_dt: float) -> void:
 	if not blast_queue.is_empty():
 		_run_blasts()
+	if not _loose.is_empty():
+		_let_go_queued()
 	# Hard knocks from moving rubble free (or, for glass, shatter) the still pieces they hit.
 	var knocked := 0
 	var smashed := 0
@@ -1662,10 +1744,10 @@ func _shatter(k: int, landing := false) -> void:
 			continue
 		var pt: Transform3D = t * c.offsets[n]
 		if interior[i]:
-			# The insides of a section breaking up go to dust where they are, rather than becoming bodies.
+			# The insides of a section breaking up come loose where they are, whole or in parts.
 			moving[i] = 0
 			stats.freed -= 1
-			destroy(i, v * 0.5, 0.4, pt)
+			_let_go(i, pt, v + w.cross(pt.origin - t.origin), false)
 			continue
 		var b := bodies[i]
 		PhysicsServer3D.body_set_state(b, PhysicsServer3D.BODY_STATE_TRANSFORM, pt)
@@ -1815,7 +1897,7 @@ func _count(building: String) -> int:
 
 ## Rigid bodies still awake (pieces and falling sections), for the frame timer.
 func awake_count() -> int:
-	var n := 0
+	var n := _loose.size()
 	for k in active:
 		if clusters[k].body.is_valid():
 			n += 1

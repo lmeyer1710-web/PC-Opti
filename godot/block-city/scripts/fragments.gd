@@ -119,6 +119,7 @@ func setup(w: World) -> void:
 				ri.material_override = _rebar_material()
 				add_child(ri)
 				rebar_mms["%s:%d" % [m, k]] = rm
+	_make_panel_pools()
 
 
 ## Two or three thin rods poking out of a chunk at random angles, each with a kink where it bent as the concrete
@@ -254,6 +255,11 @@ func _shape(k: int, s: float, stretch := Vector3.ONE) -> RID:
 
 ## A piece of size `size` at `pos` smashed: breaks it into a few chunks flying off with `vel`.
 func smash(pos: Vector3, size: Vector3, mat: String, vel: Vector3, debris := 1.0) -> void:
+	# The insides break into their parts whatever the dust (PieceWorld keeps that light for them, and holds them to a
+	# few a step: INTERIOR_BREAK_PER_STEP).
+	if pw and is_instance_valid(pw) and pw.breaking_interior:
+		_smash_interior(pos, size, mat, vel)
+		return
 	if not mat in MATS or debris < 0.3:
 		return
 	var volume := size.x * size.y * size.z
@@ -264,9 +270,6 @@ func smash(pos: Vector3, size: Vector3, mat: String, vel: Vector3, debris := 1.0
 		spawned_step = step
 		spawned_this_step = 0
 	if spawned_this_step >= SPAWN_PER_STEP:
-		return
-	if pw and is_instance_valid(pw) and pw.breaking_interior:
-		_smash_interior(pos, size, mat, vel)
 		return
 	var fam := Structure.family(mat)
 	if fam == "brick":
@@ -297,31 +300,134 @@ func smash(pos: Vector3, size: Vector3, mat: String, vel: Vector3, debris := 1.0
 		_spawn(mat, k, shapes, Transform3D(basis, at), at, heft, s, stretch, vel, rng.randf_range(0.45, 0.8), s < 0.3)
 
 
-## The insides (a partition, a wardrobe, a desk) break mostly into dust (fx.gd): here only a small chunk or two, light,
-## knocking nothing loose, passing through other insides, and gone after INTERIOR_LIFE seconds instead of lying as
-## rubble.
-const INTERIOR_LIFE := 1.6
+## The insides break into debris that stays: a partition into a few flat broken sheets of board, a ceiling into loose
+## tiles, a long timber into lengths, a smashed cupboard into its panels. Each part is a plain box (drawn as the piece
+## was, a unit box scaled), light, passing through the other insides (they sit on PieceWorld.INTERIOR_LAYER and only
+## look for the structure, the ground and the rubble), heavily damped so it lies still within a second, and then hardens
+## into a still body that stays where it fell. They are kept apart from the chunks (never retired for space), in pools
+## big enough for every inside of the classic block; if a pool runs dry, the part is left out (only the dust shows).
+const PANEL_MATS := ["plaster", "ceiling_tile", "wood", "fabric", "steel", "aluminium", "stone", "granite", "fixture"]
+const PANEL_POOL := {"plaster": 3000, "ceiling_tile": 3000, "wood": 2000}
+const PANEL_POOL_OTHER := 600
+## A loose part lying still for this long (s) hardens, as PieceWorld.INTERIOR_SETTLE does for whole insides.
+const PANEL_SETTLE := 0.35
+## Parts are cut no smaller than this along a side (m): a ceiling breaks into tiles about this size, a partition into
+## sheets about twice it.
+const TILE := 0.75
+const SHEET := 1.1
+## The thinnest a part's collision box is made (m), so a thin sheet falling fast still lands on a slab.
+const PANEL_MIN_THICK := 0.07
+var panels: Array = []            # every interior part made (for freeing at exit)
+var panel_stats := {"made": 0, "short": 0}
+
+
+func _make_panel_pools() -> void:
+	var box := BoxMesh.new()
+	box.size = Vector3.ONE
+	for m in PANEL_MATS:
+		if not world.mats.has(m):
+			continue
+		var per: int = PANEL_POOL.get(m, PANEL_POOL_OTHER)
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.use_colors = true
+		mm.use_custom_data = true
+		mm.mesh = box
+		mm.instance_count = per
+		var slots := PackedInt32Array()
+		for i in per:
+			mm.set_instance_transform(i, Transform3D(Basis.from_scale(Vector3.ONE * 0.0001), Vector3(0, -50, 0)))
+			slots.append(per - 1 - i)
+		var mi := MultiMeshInstance3D.new()
+		mi.multimesh = mm
+		mi.material_override = world.mats[m]
+		add_child(mi)
+		mms["panel:" + m] = mm
+		free_slots["panel:" + m] = slots
+
+
+## Breaks one interior piece (centre pos, size, turned by PieceWorld.breaking_basis) into its parts. Each side longer
+## than the part size for its kind is cut into two or three at uneven places; the thinnest side is never cut, so a
+## board stays a board. At most six parts.
 func _smash_interior(pos: Vector3, size: Vector3, mat: String, vel: Vector3) -> void:
-	var n := 1 if rng.randf() < 0.7 else 2
-	spawned_this_step += n
-	var stretch := SPLINTER if mat == "wood" else (SLABBY if mat == "plaster" else Vector3.ONE)
-	var s := clampf(pow(size.x * size.y * size.z, 1.0 / 3.0) * 0.35, 0.08, 0.22)
-	for c in n:
-		var k := rng.randi_range(0, SHAPES - 1)
-		if Structure.family(mat) == "brick":
+	if not mms.has("panel:" + mat):
+		return
+	var basis: Basis = pw.breaking_basis
+	var color: Color = pw.breaking_color
+	var thin := 0
+	for a in 3:
+		if size[a] < size[thin]:
+			thin = a
+	var step := TILE if mat == "ceiling_tile" else SHEET
+	var cuts := [PackedFloat32Array([0.0, 1.0]), PackedFloat32Array([0.0, 1.0]), PackedFloat32Array([0.0, 1.0])]
+	var total := 1
+	for a in 3:
+		if a == thin:
 			continue
-		var at := pos + Vector3(rng.randf_range(-0.4, 0.4) * size.x, rng.randf_range(-0.4, 0.4) * size.y, rng.randf_range(-0.4, 0.4) * size.z)
-		var basis := Basis(Vector3(rng.randf(), rng.randf(), rng.randf()).normalized(), rng.randf() * TAU)
-		var f := _spawn(mat, k, [[_shape(k, s, stretch), Transform3D.IDENTITY]], Transform3D(basis, at), at, 0.08, s, stretch, vel * 0.5, 0.6, false)
-		if f.is_empty():
-			continue
-		f.hitting = false
-		f.short = true
-		PhysicsServer3D.body_set_max_contacts_reported(f.body, 0)
-		PhysicsServer3D.body_set_collision_layer(f.body, PieceWorld.INTERIOR_LAYER)
-		PhysicsServer3D.body_set_collision_mask(f.body, 1)
-		PhysicsServer3D.body_set_param(f.body, PhysicsServer3D.BODY_PARAM_LINEAR_DAMP, 0.6)
-		PhysicsServer3D.body_set_param(f.body, PhysicsServer3D.BODY_PARAM_ANGULAR_DAMP, 2.0)
+		var n := clampi(int(size[a] / step + 0.5), 1, 3)
+		if total * n > 6:
+			n = maxi(1, 6 / total)
+		total *= n
+		var c := PackedFloat32Array([0.0])
+		for k in range(1, n):
+			c.append((k + rng.randf_range(-0.25, 0.25)) / n)
+		c.append(1.0)
+		cuts[a] = c
+	for ix in cuts[0].size() - 1:
+		for iy in cuts[1].size() - 1:
+			for iz in cuts[2].size() - 1:
+				var lo := Vector3(cuts[0][ix], cuts[1][iy], cuts[2][iz])
+				var hi := Vector3(cuts[0][ix + 1], cuts[1][iy + 1], cuts[2][iz + 1])
+				var part := (hi - lo) * size
+				# Broken edges: each part a little short of its share, the thin side as it was.
+				for a in 3:
+					if a != thin:
+						part[a] *= rng.randf_range(0.86, 0.96)
+				var at := pos + basis * (((lo + hi) * 0.5 - Vector3(0.5, 0.5, 0.5)) * size)
+				_spawn_panel(mat, part, Transform3D(basis, at), vel, color)
+
+
+func _spawn_panel(mat: String, part: Vector3, xform: Transform3D, vel: Vector3, color: Color) -> void:
+	var key := "panel:" + mat
+	var slots: PackedInt32Array = free_slots[key]
+	if slots.is_empty():
+		panel_stats.short += 1
+		return
+	var slot := slots[slots.size() - 1]
+	slots.resize(slots.size() - 1)
+	free_slots[key] = slots
+	var col := Vector3(maxf(part.x, PANEL_MIN_THICK), maxf(part.y, PANEL_MIN_THICK), maxf(part.z, PANEL_MIN_THICK))
+	var q := (col * 20.0).round() / 20.0
+	var sk := "box:%.2f:%.2f:%.2f" % [q.x, q.y, q.z]
+	if not shape_cache.has(sk):
+		var sh := PhysicsServer3D.box_shape_create()
+		PhysicsServer3D.shape_set_data(sh, q.max(Vector3.ONE * PANEL_MIN_THICK) * 0.5)
+		shape_cache[sk] = sh
+	var b := PhysicsServer3D.body_create()
+	PhysicsServer3D.body_set_mode(b, PhysicsServer3D.BODY_MODE_RIGID)
+	PhysicsServer3D.body_add_shape(b, shape_cache[sk])
+	PhysicsServer3D.body_set_param(b, PhysicsServer3D.BODY_PARAM_MASS, clampf(part.x * part.y * part.z * 400.0, 0.3, 4.0))
+	PhysicsServer3D.body_set_param(b, PhysicsServer3D.BODY_PARAM_FRICTION, 0.9)
+	PhysicsServer3D.body_set_param(b, PhysicsServer3D.BODY_PARAM_BOUNCE, 0.0)
+	PhysicsServer3D.body_set_param(b, PhysicsServer3D.BODY_PARAM_LINEAR_DAMP, 0.5)
+	PhysicsServer3D.body_set_param(b, PhysicsServer3D.BODY_PARAM_ANGULAR_DAMP, 2.0)
+	PhysicsServer3D.body_set_max_contacts_reported(b, 0)
+	PhysicsServer3D.body_set_collision_layer(b, PieceWorld.INTERIOR_LAYER)
+	PhysicsServer3D.body_set_collision_mask(b, 1)
+	PhysicsServer3D.body_set_space(b, space)
+	PhysicsServer3D.body_set_state(b, PhysicsServer3D.BODY_STATE_TRANSFORM, xform)
+	var v0 := vel * 0.5 + Vector3(rng.randf_range(-0.8, 0.8), rng.randf_range(0, 0.6), rng.randf_range(-0.8, 0.8))
+	PhysicsServer3D.body_set_state(b, PhysicsServer3D.BODY_STATE_LINEAR_VELOCITY, v0)
+	PhysicsServer3D.body_set_state(b, PhysicsServer3D.BODY_STATE_ANGULAR_VELOCITY, Vector3(rng.randf_range(-2, 2), rng.randf_range(-2, 2), rng.randf_range(-2, 2)))
+	var mm: MultiMesh = mms[key]
+	# The paint it had, with its broken edges showing a little damage.
+	mm.set_instance_color(slot, Color(color.r, color.g, color.b, minf(color.a, 0.7)))
+	mm.set_instance_custom_data(slot, Color(xform.origin.x, xform.origin.y, xform.origin.z, 0.0))
+	var f := {"body": b, "key": key, "slot": slot, "scale": 1.0, "stretch": part, "hitting": false, "mass": 1.0, "calm": 0.0, "still": false, "age": 0.0, "drawn": false, "custom": xform.origin, "quick": true}
+	panels.append(f)
+	awake_list.append(f)
+	panel_stats.made += 1
+	_draw_one(f)
 
 
 ## Brick breaks along its mortar into more, smaller chunks than concrete: loose bricks, runs of a few in one course and
@@ -511,10 +617,6 @@ func _physics_process(dt: float) -> void:
 			continue
 		var step := dt * 2.0
 		f.age += step
-		if f.get("short", false) and f.age > INTERIOR_LIFE:
-			_retire(f)
-			keep.pop_back()
-			continue
 		var st := PhysicsServer3D.body_get_direct_state(f.body)
 		if st == null:
 			continue
@@ -537,7 +639,7 @@ func _physics_process(dt: float) -> void:
 		if t.origin.y < -10:
 			f.calm = 99.0
 		# Settle and harden, as the pieces do: a chunk lying still becomes a still body and costs nothing more.
-		if f.calm > SETTLE_TIME or f.age > MAX_AGE:
+		if f.calm > (PANEL_SETTLE if f.has("quick") else SETTLE_TIME) or f.age > MAX_AGE:
 			PhysicsServer3D.body_set_mode(f.body, PhysicsServer3D.BODY_MODE_STATIC)
 			PhysicsServer3D.body_set_state(f.body, PhysicsServer3D.BODY_STATE_TRANSFORM, t)
 			f.still = true
@@ -609,6 +711,8 @@ func blast(at: Vector3, power := 1.0) -> void:
 
 func _exit_tree() -> void:
 	for f in live:
+		PhysicsServer3D.free_rid(f.body)
+	for f in panels:
 		PhysicsServer3D.free_rid(f.body)
 	for r in shape_cache.values():
 		PhysicsServer3D.free_rid(r)
