@@ -265,8 +265,8 @@ func smash(pos: Vector3, size: Vector3, mat: String, vel: Vector3, debris := 1.0
 		spawned_this_step = 0
 	if spawned_this_step >= SPAWN_PER_STEP:
 		return
+	# The insides break into boards, studs and panels instead (interior_debris.gd).
 	if pw and is_instance_valid(pw) and pw.breaking_interior:
-		_smash_interior(pos, size, mat, vel)
 		return
 	var fam := Structure.family(mat)
 	if fam == "brick":
@@ -295,33 +295,6 @@ func smash(pos: Vector3, size: Vector3, mat: String, vel: Vector3, debris := 1.0
 		var heft := clampf(Structure.MATERIALS[mat].density * 0.6 * s * s * s * stretch.x * stretch.y * stretch.z, 0.08, 6.0)
 		var shapes := [[_shape(k, s, stretch), Transform3D.IDENTITY]]
 		_spawn(mat, k, shapes, Transform3D(basis, at), at, heft, s, stretch, vel, rng.randf_range(0.45, 0.8), s < 0.3)
-
-
-## The insides (a partition, a wardrobe, a desk) break mostly into dust (fx.gd): here only a small chunk or two, light,
-## knocking nothing loose, passing through other insides, and gone after INTERIOR_LIFE seconds instead of lying as
-## rubble.
-const INTERIOR_LIFE := 1.6
-func _smash_interior(pos: Vector3, size: Vector3, mat: String, vel: Vector3) -> void:
-	var n := 1 if rng.randf() < 0.7 else 2
-	spawned_this_step += n
-	var stretch := SPLINTER if mat == "wood" else (SLABBY if mat == "plaster" else Vector3.ONE)
-	var s := clampf(pow(size.x * size.y * size.z, 1.0 / 3.0) * 0.35, 0.08, 0.22)
-	for c in n:
-		var k := rng.randi_range(0, SHAPES - 1)
-		if Structure.family(mat) == "brick":
-			continue
-		var at := pos + Vector3(rng.randf_range(-0.4, 0.4) * size.x, rng.randf_range(-0.4, 0.4) * size.y, rng.randf_range(-0.4, 0.4) * size.z)
-		var basis := Basis(Vector3(rng.randf(), rng.randf(), rng.randf()).normalized(), rng.randf() * TAU)
-		var f := _spawn(mat, k, [[_shape(k, s, stretch), Transform3D.IDENTITY]], Transform3D(basis, at), at, 0.08, s, stretch, vel * 0.5, 0.6, false)
-		if f.is_empty():
-			continue
-		f.hitting = false
-		f.short = true
-		PhysicsServer3D.body_set_max_contacts_reported(f.body, 0)
-		PhysicsServer3D.body_set_collision_layer(f.body, PieceWorld.INTERIOR_LAYER)
-		PhysicsServer3D.body_set_collision_mask(f.body, 1)
-		PhysicsServer3D.body_set_param(f.body, PhysicsServer3D.BODY_PARAM_LINEAR_DAMP, 0.6)
-		PhysicsServer3D.body_set_param(f.body, PhysicsServer3D.BODY_PARAM_ANGULAR_DAMP, 2.0)
 
 
 ## Brick breaks along its mortar into more, smaller chunks than concrete: loose bricks, runs of a few in one course and
@@ -486,6 +459,7 @@ func _retire(f: Dictionary, on_live := true) -> void:
 		return
 	if on_live:
 		live.erase(f)
+	_unlist(f)
 	PhysicsServer3D.free_rid(f.body)
 	f.still = true
 	f.body = RID()
@@ -499,6 +473,8 @@ func _retire(f: Dictionary, on_live := true) -> void:
 
 
 func _physics_process(dt: float) -> void:
+	if not _audit.is_empty():
+		_run_audit()
 	# Half the moving chunks are looked at on even steps, the other half on odd ones.
 	var parity := Engine.get_physics_frames() & 1
 	var keep: Array = []
@@ -511,10 +487,6 @@ func _physics_process(dt: float) -> void:
 			continue
 		var step := dt * 2.0
 		f.age += step
-		if f.get("short", false) and f.age > INTERIOR_LIFE:
-			_retire(f)
-			keep.pop_back()
-			continue
 		var st := PhysicsServer3D.body_get_direct_state(f.body)
 		if st == null:
 			continue
@@ -542,6 +514,7 @@ func _physics_process(dt: float) -> void:
 			PhysicsServer3D.body_set_state(f.body, PhysicsServer3D.BODY_STATE_TRANSFORM, t)
 			f.still = true
 			_just_still.append(f)
+			_list_still(f, t.origin)
 	awake_list = keep
 	var awake := 0
 	for f in awake_list:
@@ -590,6 +563,86 @@ func _draw_one(f: Dictionary) -> void:
 		rebar_mms[f.key].set_instance_transform(f.slot, Transform3D(t.basis.scaled_local(Vector3.ONE * q), t.origin))
 
 
+## Still chunks are looked up in a coarse grid of where they came to rest, so that when what one lies on goes it can
+## be woken (wake_boxes): a still body stays where it is whatever happens round it, and would hang in the air.
+const CELL := 2.0
+var grid := {}                    # Vector2i -> Array of still chunks
+
+
+## And each chunk that goes still is looked at a few times over the next two seconds, in case what it came to rest on
+## was itself still moving (see Support).
+var _audit: Array = []            # [chunk, step due, looks left]
+
+
+func _run_audit() -> void:
+	var now := Engine.get_physics_frames()
+	var space := get_world_3d().direct_space_state
+	var n := 0
+	var later: Array = []
+	while not _audit.is_empty() and n < 16:
+		var e: Array = _audit[0]
+		if e[1] > now:
+			break
+		_audit.pop_front()
+		var f: Dictionary = e[0]
+		if not f.still or not f.body.is_valid():
+			continue
+		n += 1
+		var s: float = roundi(f.scale * 20) / 20.0
+		var t: Transform3D = PhysicsServer3D.body_get_state(f.body, PhysicsServer3D.BODY_STATE_TRANSFORM)
+		if Support.hangs(space, t, f.stretch * s * 0.6, [f.body]):
+			_wake_chunk(f)
+		elif e[2] > 1:
+			later.append([f, now + 20, e[2] - 1])
+	_audit.append_array(later)
+
+
+func _wake_chunk(f: Dictionary) -> void:
+	_unlist(f)
+	PhysicsServer3D.body_set_mode(f.body, PhysicsServer3D.BODY_MODE_RIGID)
+	PhysicsServer3D.body_set_state(f.body, PhysicsServer3D.BODY_STATE_SLEEPING, false)
+	f.still = false
+	f.calm = 0.0
+	f.age = MAX_AGE - 4.0
+	f.erase("cur")
+	awake_list.append(f)
+
+
+func _list_still(f: Dictionary, at: Vector3) -> void:
+	if f.get("looked", 0) < 2:
+		f.looked = f.get("looked", 0) + 1
+		_audit.append([f, Engine.get_physics_frames() + 20, 3])
+	var c := Vector2i(floori(at.x / CELL), floori(at.z / CELL))
+	if not grid.has(c):
+		grid[c] = []
+	grid[c].append(f)
+	f.cell = c
+	f.at = at
+
+
+func _unlist(f: Dictionary) -> void:
+	var c = f.get("cell")
+	if c != null and grid.has(c):
+		(grid[c] as Array).erase(f)
+	f.cell = null
+
+
+## What these places lay on has gone (PieceWorld.support_gone): the still chunks inside the boxes fall again.
+func wake_boxes(boxes: Array) -> void:
+	for box in boxes:
+		var a: AABB = box
+		var lo := Vector2i(floori(a.position.x / CELL), floori(a.position.z / CELL))
+		var hi := Vector2i(floori(a.end.x / CELL), floori(a.end.z / CELL))
+		for x in range(lo.x, hi.x + 1):
+			for z in range(lo.y, hi.y + 1):
+				var c := Vector2i(x, z)
+				if not grid.has(c):
+					continue
+				for f in (grid[c] as Array).duplicate():
+					if f.still and f.body.is_valid() and a.has_point(f.at):
+						_wake_chunk(f)
+
+
 ## A blast wakes the still chunks near it so they are thrown again.
 func blast(at: Vector3, power := 1.0) -> void:
 	for f in live:
@@ -597,6 +650,7 @@ func blast(at: Vector3, power := 1.0) -> void:
 		var d := t.origin.distance_to(at)
 		if d < 5.0 * power:
 			if f.still:
+				_unlist(f)
 				PhysicsServer3D.body_set_mode(f.body, PhysicsServer3D.BODY_MODE_RIGID)
 				f.still = false
 				f.calm = 0.0
@@ -605,6 +659,15 @@ func blast(at: Vector3, power := 1.0) -> void:
 				awake_list.append(f)
 			var dir := (t.origin - at).normalized() + Vector3(0, 0.4, 0)
 			PhysicsServer3D.body_set_state(f.body, PhysicsServer3D.BODY_STATE_LINEAR_VELOCITY, dir * (12.0 * (1.0 - d / (5.0 * power))))
+
+
+## The map built again: every chunk goes, its body freed and its drawing parked, and every instance is free again.
+func clear() -> void:
+	for f in live:
+		_retire(f, false)
+	live.clear()
+	awake_list.clear()
+	_just_still.clear()
 
 
 func _exit_tree() -> void:

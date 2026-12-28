@@ -72,7 +72,7 @@ func _run() -> void:
 	ui.hud.inventory_button.pressed.emit()
 	_check(inv.visible, "the HUD's Inventory button opens it")
 	var keys: Array = Hud.HINTS.map(func(h): return h[0])
-	_check(keys.has("I") and keys.has("L") and keys.has("Tab") and keys.has("B"), "the key hints show I and L alongside the others")
+	_check(keys.has("I") and keys.has("L") and keys.has("Tab") and keys.has("B"), "the toolbar shows I and L alongside the other shortcuts")
 
 	# Picking an item makes it what a click places, and the HUD and the charge panel follow.
 	var row := inv.row_for("charge:breaker")
@@ -96,9 +96,9 @@ func _run() -> void:
 
 	# The sequence view opens from L, the HUD, the charge panel and the pause menu.
 	_key(KEY_L)
-	_check(seq.visible and not ui.hud.hints.visible, "L opens the sequence, and the key hints step aside")
+	_check(seq.visible and ui.hud.hints.visible and ui.hud.hints.offset_bottom < -20.0, "L opens the sequence, and the toolbar moves up above it")
 	_key(KEY_L)
-	_check(not seq.visible and ui.hud.hints.visible, "L again closes it and the hints come back")
+	_check(not seq.visible and ui.hud.hints.visible and is_equal_approx(ui.hud.hints.offset_bottom, -12.0), "L again closes it and the toolbar goes back down")
 	ui.hud.sequence_button.pressed.emit()
 	_check(seq.visible, "the HUD's Sequence button opens it")
 	_key(KEY_ESCAPE)
@@ -136,7 +136,7 @@ func _run() -> void:
 	# Grouping: the picked charges go to group 3, after anything already there, keeping their order.
 	seq.put_in_group(2)
 	_check(b.group == 2 and d.group == 2 and _names(rig.members(2), names) == ["B", "D"] and _names(rig.members(0), names) == ["A", "C"], "Put picked in a group moves them there in order")
-	_check((b.marker.mesh as BoxMesh).material == rig._group_material(2), "a moved charge's marker takes its new group's colour")
+	_check(rig.band_material(b) == rig._group_material(2), "a moved charge's marker takes its new group's colour")
 	rig.set_timing(2, 2.0, 0.5)
 	_check(is_equal_approx(rig.time_of(b), 2.0) and is_equal_approx(rig.time_of(d), 2.5), "the firing plan follows the new group")
 

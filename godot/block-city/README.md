@@ -1,6 +1,6 @@
 # Block City (Godot 4)
 
-Lathe's demolition stress test, rebuilt in Godot 4.8: a city block late on a hazy afternoon where every building is made
+Lathe's demolition stress test, rebuilt in Godot 4.8: a city block on a clear late afternoon where every building is made
 of pieces that Jolt physics can knock down. It replaces the web version in `src/stress` (three.js and cannon-es).
 
 - **Same block:** the buildings are ported piece for piece from the web version (`scripts/buildings.gd`,

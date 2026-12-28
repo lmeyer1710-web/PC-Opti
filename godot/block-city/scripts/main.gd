@@ -4,8 +4,12 @@ extends Node3D
 ##
 ## The game opens on the main menu (scripts/ui/: play the classic block, a new random map, or choose one by its seed).
 ##
-## Controls: hold the right mouse button and use WASD (Q/E down/up, Shift faster) to fly; left click puts a charge where
-## the cross-hair points (Ctrl+click takes one away); I opens the inventory (everything that can be placed: pick what
+## Controls: everything below has a button on the HUD's toolbar, so the game plays with the mouse alone; the keys are
+## shortcuts. Hold the right mouse button and use WASD (Q/E down/up, Shift faster) to fly; a left click does what the
+## click tool in use does: Place puts a charge where the cross-hair points, Remove takes away the charge clicked (or
+## the nearest one to the spot), Pick picks the charge clicked and opens the sequence with it (Ctrl+click always
+## removes, Shift+click always picks, adding to the picked ones). Every charge shows its group's colour and its number
+## in the firing order on a badge over it. I opens the inventory (everything that can be placed: pick what
 ## a click places); Tab opens the charge panel (kind, group, each group's delay and how far apart its charges go off);
 ## L opens the demolition sequence (every charge on a time axis: group, reorder, time and preview them); B fires; T plays it in slow motion; R builds the block again; G turns the settings beyond the web version
 ## (bounced light and volumetric dust) on and off; F2 cycles the quality preset; F1 hides the key hints; Esc pauses
@@ -17,7 +21,7 @@ extends Node3D
 ##
 ## The headless modes (--capture, --bench) skip the menus and hide the UI, and run exactly as they always have.
 ##
-## Screenshots without a window: godot --path godot/block-city -- --capture <folder> [--shot hotel|street|close|orbit] [--classic] [--seed <n>]
+## Screenshots without a window: godot --path godot/block-city -- --capture <folder> [--shot hotel|street|close|orbit] [--classic] [--seed <n>] [--topple]
 ## [--kind <charge kind>] [--short]. --kind makes the scripted demolition's charges that kind; --short saves three frames
 ## (before, 0.6 s and 2.5 s after firing; a weakener also 7 s) instead of six, for a quick look at one kind.
 
@@ -26,6 +30,7 @@ var world: World
 var pieces: PieceWorld
 var fx: Fx
 var fragments: Fragments
+var debris: InteriorDebris
 var cables: Cables
 var wiring: Wiring
 var cam: Camera3D
@@ -52,6 +57,7 @@ var untouched := true        # nothing has gone off on this map since it was bui
 var frame := 0
 var detonated_at := -1
 var schedule := {}           # frame -> file name
+var still := false           # --still: with --capture, only the frame before anything is set off
 var bench := false           # --bench: the whole block brought down at once, timed, no window needed
 var bench_log: Array = []    # per frame: [seconds since the blast, frame ms, physics ms, awake pieces, awake chunks]
 var bench_last := 0
@@ -72,6 +78,7 @@ func _ready() -> void:
 			"--bench": bench = true
 			"--kind": capture_kind = args[i + 1]
 			"--short": short_capture = true
+			"--still": still = true
 			"--preset":
 				if Quality.valid(args[i + 1]):
 					preset = args[i + 1]
@@ -84,6 +91,9 @@ func _ready() -> void:
 	add_child(fragments)
 	fragments.setup(world)
 	fragments.flung.connect(fx.streak)
+	debris = InteriorDebris.new()
+	add_child(debris)
+	debris.setup(world)
 	fx.frags = fragments
 	rig = Charges.new()
 	add_child(rig)
@@ -101,7 +111,11 @@ func _ready() -> void:
 		DirAccess.make_dir_recursive_absolute(capture_dir)
 		Engine.max_fps = 0
 		schedule = {40: "before", 40 + 36: "blast-06s", 40 + 72: "collapse-12s", 40 + 150: "collapse-25s", 40 + 300: "settled-5s", 40 + 540: "settled-9s"}
-		if short_capture:
+		if still:
+			# Just the scene as built, as soon as the light has settled (a few frames for the bounced light and the
+			# haze), with nothing set off: quick to render without a graphics card.
+			schedule = {12: "before"}
+		elif short_capture:
 			schedule = {40: "before", 40 + 36: "blast-06s", 40 + 150: "collapse-25s"}
 			if Charges.mode_of(capture_kind) == "weaken":
 				schedule[40 + 420] = "late-7s"   # a weakener only gives way after a few seconds
@@ -113,27 +127,38 @@ func _ready() -> void:
 
 
 func build() -> void:
-	if pieces:
-		pieces.queue_free()
-	if cables:
-		cables.queue_free()
-	if wiring:
-		wiring.queue_free()
+	# What was there goes now, not at the end of the frame: taken out of the tree at once, the old block frees its bodies
+	# (waiting for any structural check still running on another core, whose result is dropped) and runs no more steps,
+	# so nothing it does after this lands on the new map, and its rubble never shares a physics step with it.
+	for old in [pieces, cables, wiring]:
+		if old != null and is_instance_valid(old):
+			if old.get_parent() == self:
+				remove_child(old)
+			old.queue_free()
 	if rig:
 		rig.clear()
+	if fragments:
+		fragments.clear()
 	pieces = PieceWorld.new()
 	add_child(pieces)
 	untouched = true
+	if debris:
+		debris.clear()
 	map = Generator.map(seed, detail) if seed != 0 else Generator.classic(detail)
 	pieces.build(world, map.structures)
 	world.pave(map.lots, map.pits)
 	world.dig(map.pits)
+	world.furnish(map.structures, map.pits, map.power.get("poles", Buildings.POLES))
 	pieces.threaded = capture_dir == ""
 	pieces.piece_destroyed.connect(func(_i, pos, size, mat, vel, debris):
 		fx.burst(pos, size, mat, vel, debris)
 		fragments.smash(pos, size, mat, vel, debris))
 	pieces.thudded.connect(fx.thud)
 	pieces.weakening_tick.connect(fx.crack)
+	pieces.interior_broken.connect(func(_i, xf, size, mat, color, vel): debris.smash(xf, size, mat, color, vel))
+	pieces.support_gone.connect(func(boxes):
+		fragments.wake_boxes(boxes)
+		debris.wake_boxes(boxes))
 	pieces.piece_freed.connect(func(i):
 		var q: Structure.Piece = pieces.pieces[i]
 		fx.break_face(q.pos, q.size, q.mat))
@@ -189,6 +214,64 @@ func set_beyond(on: bool) -> void:
 	beyond = on
 	world.set_beyond(on)
 	fx.volumes = on
+	if ui:
+		ui.hud.set_toggle("graphics", on)
+
+
+## The game's own actions, the same whether a key or a toolbar button asked for them (see Hud.HINTS).
+func do_action(id: String) -> void:
+	match id:
+		"fire": detonate()
+		"rebuild": rebuild()
+		"new_map": load_seed(randi_range(1, 999999))
+		"classic": load_seed(0)
+		"graphics":
+			set_beyond(not beyond)
+			ui.hud.toast("Extra graphics on" if beyond else "Extra graphics off")
+		"quality": set_preset(Quality.next(preset))
+		"slow":
+			# Slow motion, to watch a collapse come down: a quarter speed, or back to full.
+			Engine.time_scale = 1.0 if Engine.time_scale < 1.0 else 0.25
+			ui.hud.set_toggle("slow", Engine.time_scale < 1.0)
+			ui.hud.toast("Slow motion on, a quarter speed" if Engine.time_scale < 1.0 else "Slow motion off")
+
+
+## The charge whose marker or badge is under this point of the screen (within a small radius), nearest first, or null.
+## Badges show through walls, so a charge inside a building can be clicked from outside it.
+func charge_at_screen(p: Vector2, radius := 22.0) -> Charges.Charge:
+	var best: Charges.Charge = null
+	var d := radius
+	for c in rig.list:
+		if cam.is_position_behind(c.at):
+			continue
+		for at in [c.at, c.at + Vector3(0, Charges.BADGE_LIFT, 0)]:
+			var e := cam.unproject_position(at).distance_to(p)
+			if e < d:
+				d = e
+				best = c
+	return best
+
+
+## A left click on the block, as the click tool in use (or Ctrl and Shift) says.
+func click_at(p: Vector2, ctrl := false, shift := false) -> void:
+	var tool := ui.tool if ui else "tool_place"
+	if shift or (tool == "tool_pick" and not ctrl):
+		ui.pick_charge(charge_at_screen(p), shift)
+		return
+	if ctrl or tool == "tool_remove":
+		var c := charge_at_screen(p)
+		if c:
+			rig.remove(c)
+			return
+	var from := cam.project_ray_origin(p)
+	var to := from + cam.project_ray_normal(p) * 300
+	var hit := get_world_3d().direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(from, to))
+	if not hit:
+		return
+	if ctrl or tool == "tool_remove":
+		rig.remove_near(hit.position)
+	else:
+		add_charge(hit.position + hit.normal * 0.15)
 
 
 func set_preset(name: String, by_player := true) -> void:
@@ -254,6 +337,14 @@ func place_camera(which: String) -> void:
 	if which == "street":
 		at = Vector3(H.x + 10, 1.7, H.y + 23)
 		look = Vector3(H.x, 6, H.y)
+	elif which == "verge":
+		# Along the verge on the west side of the block, for the trees, the street furniture and the poles.
+		at = Vector3(-33, 1.8, 30)
+		look = Vector3(-44, 3.5, 4)
+	elif which == "corner":
+		# The corner of the square by the hotel, from the pavement, for the street furniture and the road markings.
+		at = Vector3(0, 1.7, 4)
+		look = Vector3(-12, 3.0, -6)
 	elif which == "placed":
 		# The warehouse front and the pavement before it, for charges placed by hand rather than scripted.
 		var W: Vector2 = Buildings.SITES.warehouse
@@ -300,7 +391,9 @@ func _make_overlay() -> void:
 	ui.new_map.connect(func(): load_seed(randi_range(1, 999999)))
 	ui.rebuild.connect(rebuild)
 	ui.quit_game.connect(func(): get_tree().quit())
+	ui.action_requested.connect(do_action)
 	ui.hud.set_preset(preset)
+	ui.hud.set_toggle("graphics", beyond)
 	_show_seed()
 
 
@@ -356,6 +449,13 @@ func script_hotel() -> void:
 		script_map()
 		return
 	var H: Vector2 = Buildings.SITES.hotel
+	if OS.get_cmdline_user_args().has("--topple"):
+		# Topple it toward the warehouse across the square: every ground column but the back row (as check_topple cuts),
+		# so the storeys above lean south over the back row and go over as one mass.
+		for i in pieces.ground_columns("hotel", func(p): return p.pos.z > H.y - 2.2, 10):
+			var p: Structure.Piece = pieces.pieces[i]
+			add_charge(Vector3(p.pos.x, p.pos.y, p.pos.z + p.size.z / 2 + 0.3))
+		return
 	# The five columns along the front and the three in the middle of the building, as a demolition crew would.
 	var cols := pieces.ground_columns("hotel", func(p): return p.pos.z > H.y + 3, 5)
 	cols += pieces.ground_columns("hotel", func(p): return absf(p.pos.z - H.y) < 1 and absf(p.pos.x - H.x) < 5, 3)
@@ -427,6 +527,7 @@ func _set_off(due: Array) -> void:
 		pieces.queue_blast(c.at, 1.0, c.kind)
 		if mode != "weaken" and mode != "crack":
 			fragments.blast(c.at, Charges.reach_for(c.kind, "concrete"))
+			debris.blast(c.at, Charges.reach_for(c.kind, "concrete"))
 		elif mode == "weaken":
 			fx.crack(c.at, "concrete")
 	if not loud.is_empty():
@@ -450,29 +551,17 @@ func _unhandled_input(e: InputEvent) -> void:
 		pitch = clampf(pitch - e.relative.y * LOOK_SENSITIVITY, -LOOK_PITCH_LIMIT, LOOK_PITCH_LIMIT)
 		cam.rotation = Vector3(pitch, yaw, 0)
 	elif e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_LEFT:
-		var from := cam.project_ray_origin(e.position)
-		var to := from + cam.project_ray_normal(e.position) * 300
-		var hit := get_world_3d().direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(from, to))
-		if hit:
-			if e.ctrl_pressed:
-				rig.remove_near(hit.position)
-			else:
-				add_charge(hit.position + hit.normal * 0.15)
+		click_at(e.position, e.ctrl_pressed, e.shift_pressed)
 	elif e is InputEventKey and e.pressed and not e.echo:
 		match e.keycode:
-			KEY_B: detonate()
-			KEY_R: rebuild()
-			KEY_N: load_seed(randi_range(1, 999999))
-			KEY_M: load_seed(0)
-			KEY_G:
-				set_beyond(not beyond)
-				ui.hud.toast("Extra graphics on" if beyond else "Extra graphics off")
-			KEY_F2: set_preset(Quality.next(preset))
+			KEY_B: do_action("fire")
+			KEY_R: do_action("rebuild")
+			KEY_N: do_action("new_map")
+			KEY_M: do_action("classic")
+			KEY_G: do_action("graphics")
+			KEY_F2: do_action("quality")
 			KEY_F1: ui.hud.toggle_hints()
-			KEY_T:
-				# Slow motion, to watch a collapse come down: a quarter speed, or back to full.
-				Engine.time_scale = 1.0 if Engine.time_scale < 1.0 else 0.25
-				ui.hud.toast("Slow motion on, a quarter speed" if Engine.time_scale < 1.0 else "Slow motion off")
+			KEY_T: do_action("slow")
 
 
 var reflections_stale := false   # something has come down since the reflections were last drawn
@@ -519,9 +608,11 @@ func _menu_orbit(dt: float) -> void:
 
 
 func _capture_step() -> void:
-	if frame == 30 and Charges.KINDS.has(capture_kind):
+	if frame == 30 and not still and Charges.KINDS.has(capture_kind):
 		rig.kind = capture_kind
-	if frame == 30:
+	if still and shot == "placed" and frame == 4:
+		_place_by_click([Vector2(0.38, 0.72), Vector2(0.55, 0.55), Vector2(0.7, 0.8)])
+	if frame == 30 and not still:
 		if shot == "tower":
 			script_tower()
 		elif shot == "placed":
@@ -573,6 +664,7 @@ func _bench_step() -> void:
 		for c in bench_charges:
 			pieces.queue_blast(c[0])
 			fragments.blast(c[0])
+			debris.blast(c[0])
 		fx.charges(bench_charges.map(func(c): return c[0]))
 		bench_charges.clear()
 		detonated_at = frame
@@ -584,7 +676,7 @@ func _bench_step() -> void:
 	var t := (now - bench_t0) / 1e6
 	var awake := pieces.awake_count()
 	var game_t := (Engine.get_physics_frames() - bench_phys0) / 60.0
-	if awake == 0 and fragments.stats.awake == 0 and bench_settled < 0:
+	if awake == 0 and fragments.stats.awake == 0 and debris.stats.awake == 0 and bench_settled < 0 and pieces.blast_queue.is_empty() and game_t > 0.5:
 		bench_settled = game_t
 	bench_log.append([t, ms, Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS) * 1000.0, awake, fragments.stats.awake])
 	if bench_settled >= 0.0 or t > 40.0:
@@ -610,6 +702,7 @@ func _bench_report(t: float) -> void:
 	f.store_line("t,frame_ms,physics_ms,awake_pieces,awake_chunks")
 	for e in bench_log:
 		f.store_line("%.3f,%.2f,%.2f,%d,%d" % e)
+	print("bench: interior parts %d (woken again %d), rubble woken when its support went %d" % [debris.stats.made, debris.stats.woken, pieces.stats.get("woken", 0)])
 	print("bench: frames in ", ProjectSettings.globalize_path("user://bench.csv"))
 	_record_run({"peak_ms": worst[1], "peak_at_s": worst[0], "p95_ms": p95, "frames": bench_log.size(),
 		"over_20": over[20], "over_33": over[33], "over_50": over[50], "still_after_s": t,
@@ -657,4 +750,7 @@ func _save(name: String) -> void:
 	var img := get_viewport().get_texture().get_image()
 	var path := "%s/%s-%s%s%s.png" % [capture_dir, shot, name, "" if beyond else "-classic", "" if preset == "high" else "-" + preset]
 	img.save_png(path)
-	print("saved ", path, " frame ", frame, " freed ", pieces.stats.freed, " destroyed ", pieces.stats.destroyed)
+	print("saved ", path, " frame ", frame, " freed ", pieces.stats.freed, " destroyed ", pieces.stats.destroyed,
+		" draws ", Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME),
+		" prims ", Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME),
+		" objects ", Performance.get_monitor(Performance.RENDER_TOTAL_OBJECTS_IN_FRAME))

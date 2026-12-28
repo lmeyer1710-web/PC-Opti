@@ -6,6 +6,11 @@ extends Node3D
 ##
 ## Charge kinds are game pieces defined only by what they do here: how far their push reaches, how hard it throws,
 ## and which materials they break best.
+##
+## Every charge wears its group's colour and a number: its place in the whole firing order (1 goes off first). The
+## number floats over the charge in the world on a round badge that shows through walls, and the sequence view, the HUD
+## and the tooltips use the same number, so "charge 7" means one charge everywhere. Numbers follow the plan: change a
+## group's delay or move a charge and they update at once.
 
 signal fired(at: Vector3, kind: String, group: int)
 signal changed
@@ -26,7 +31,7 @@ const GROUP_COLORS := [Color(0.95, 0.25, 0.2), Color(1.0, 0.7, 0.15), Color(0.3,
 ##   crack    cracks everything in reach and knocks nothing loose (glass still shatters)
 ##   weaken   no blast: eats away at the pieces right by it for WEAKEN_TIME seconds until they give way
 ##   repeat   a small push, then ECHOES more at the same spot, ECHO_GAP seconds apart
-## color: the kind's own colour (the group colour stays on the marker; this is the band round it and the badge tint).
+## color: the kind's own colour (the group colour stays on the marker's band, lamp and badge; this tints its straps).
 ## badge: the shape its number is drawn in, so two kinds in one group still read apart: circle, square, diamond, hex,
 ## triangle, ring, bar, star or split. note: replaces the "breaks more than it throws" line in the inventory facts
 ## for kinds where that comparison says nothing.
@@ -83,6 +88,9 @@ class Charge:
 	var kind := "standard"
 	var group := 0
 	var marker: MeshInstance3D
+	var badge: Sprite3D          # the round badge over the charge: its group's colour, with its number on it
+	var tag: Label3D             # the number on the badge
+	var number := 0              # its place in the whole firing order, from 1 (see renumber)
 	var lit := false             # brightened in the world (picked or being previewed in the sequence view)
 	var echo := false            # a repeater's follow-up pop: no marker, and left out of history and fired_list
 
@@ -98,6 +106,48 @@ var history: Array = []           # [time, group, kind] of every charge set off 
 var fired_list: Array = []        # the charges set off since the last firing, in the order they went off (for tests)
 var _mats := {}
 var _lit_mats := {}
+var _disc: ImageTexture
+var _badge_mats := {}            # [group, lit] -> the badge material (unshaded, no fog, drawn over everything)
+
+const BADGE_PIXELS := 0.0011     # the badge's size on screen (it keeps one size however far away the charge is)
+const BADGE_LIFT := 0.45         # how far above the charge the badge floats, in metres
+
+
+func _init() -> void:
+	# Connected before anything else listens, so every view that redraws on changed already sees the new numbers.
+	changed.connect(renumber)
+
+
+## Gives every placed charge its place in the whole firing order, from 1, and writes it on its badge. Charges due at
+## the same moment keep their order in the list, as they do when fired, so the numbers are always the firing order.
+func renumber() -> void:
+	if clock >= 0.0:
+		return
+	var n := 0
+	for e in timeline():
+		n += 1
+		var c: Charge = e[1]
+		c.number = n
+		if c.tag:
+			c.tag.text = str(n)
+
+
+## The charge with this number, or null.
+func numbered(n: int) -> Charge:
+	for c in list:
+		if c.number == n:
+			return c
+	return null
+
+
+## The charges that go off at the same moment as this one (not counting it).
+func together_with(c: Charge) -> Array[Charge]:
+	var out: Array[Charge] = []
+	var t := time_of(c)
+	for o in list:
+		if o != c and is_equal_approx(time_of(o), t):
+			out.append(o)
+	return out
 
 
 func add(at: Vector3) -> Charge:
@@ -270,6 +320,7 @@ func highlight(cs: Array) -> void:
 		c.lit = on
 		c.marker.material_override = _lit_material(c.group) if on else null
 		c.marker.scale = Vector3.ONE * (1.6 if on else 1.0)
+		_style_badge(c)
 
 
 func clear(only_group := -1) -> void:
@@ -424,38 +475,202 @@ func _lit_material(g: int) -> StandardMaterial3D:
 
 ## A charge's marker takes its group's colour again after it moves to another group.
 func _restyle(c: Charge) -> void:
-	(c.marker.mesh as BoxMesh).material = _group_material(c.group)
+	c.marker.set_surface_override_material(BAND, _group_material(c.group))
+	c.marker.set_surface_override_material(LAMP, _group_material(c.group))
 	if c.lit:
 		c.marker.material_override = _lit_material(c.group)
+	_style_badge(c)
 
 
+## The badge takes its group's colour; a lit charge's badge is a little bigger and brighter, with a white rim.
+func _style_badge(c: Charge) -> void:
+	if c.badge == null:
+		return
+	c.badge.material_override = _badge_material(c.group, c.lit)
+	# The marker grows when lit; the badge is its child, so undo that and size the badge here instead.
+	var grown := (c.badge.get_parent() as Node3D).scale.x
+	c.badge.scale = Vector3.ONE * (1.3 if c.lit else 1.0) / grown
+	c.badge.position = Vector3(0, BADGE_LIFT, 0) / grown
+	c.tag.outline_modulate = Color(1, 1, 1, 0.9) if c.lit else Color(0, 0, 0, 0)
+
+
+## A white disc with a soft dark rim, drawn once and shared by every badge (each tints it its group's colour).
+func disc() -> ImageTexture:
+	if _disc == null:
+		var n := 64
+		var img := Image.create(n, n, false, Image.FORMAT_RGBA8)
+		var r := n / 2.0
+		for y in n:
+			for x in n:
+				var d := Vector2(x + 0.5 - r, y + 0.5 - r).length()
+				var a := clampf(r - d, 0.0, 1.0)
+				var rim := clampf((d - (r - 5.0)) / 3.0, 0.0, 1.0)
+				img.set_pixel(x, y, Color(1, 1, 1).lerp(Color(0.12, 0.12, 0.13), rim * 0.85) * Color(1, 1, 1, a))
+		_disc = ImageTexture.create_from_image(img)
+	return _disc
+
+
+## The badge's look: its group's colour (lighter when lit), unshaded and out of the haze so it reads at any distance,
+## facing the camera at one size on screen, drawn over the walls in front of it.
+func _badge_material(g: int, lit: bool) -> StandardMaterial3D:
+	var key := g * 2 + int(lit)
+	if not _badge_mats.has(key):
+		var col: Color = GROUP_COLORS[g]
+		var mat := StandardMaterial3D.new()
+		mat.albedo_texture = disc()
+		mat.albedo_color = col.lightened(0.35) if lit else col
+		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		mat.disable_fog = true
+		mat.no_depth_test = true
+		mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+		mat.fixed_size = true
+		mat.render_priority = 2
+		_badge_mats[key] = mat
+	return _badge_mats[key]
+
+
+func _make_badge(c: Charge, m: MeshInstance3D) -> void:
+	var s := Sprite3D.new()
+	s.texture = disc()
+	s.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	s.fixed_size = true
+	s.pixel_size = BADGE_PIXELS * 0.75
+	s.no_depth_test = true
+	s.shaded = false
+	s.render_priority = 2
+	s.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	m.add_child(s)
+	var t := Label3D.new()
+	t.text = str(c.number) if c.number > 0 else "?"
+	t.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	t.fixed_size = true
+	t.pixel_size = BADGE_PIXELS
+	t.font_size = 30
+	t.outline_size = 6
+	t.modulate = Color(0.05, 0.05, 0.06)
+	t.no_depth_test = true
+	t.shaded = false
+	t.render_priority = 3
+	t.outline_render_priority = 2
+	t.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	s.add_child(t)
+	c.badge = s
+	c.tag = t
+	_style_badge(c)
+
+
+## The material that shows a charge's group on its marker (the band round it and its lamp).
+func band_material(c: Charge) -> Material:
+	return c.marker.get_surface_override_material(BAND)
+
+
+## The surfaces of a marker's mesh: its casing, the band in its group's colour, the clamp that holds it to what it
+## is on, and the small lamp on top.
+const CASING := 0
+const BAND := 1
+const CLAMP := 2
+const LAMP := 3
+var _shapes := {}         # kind -> ArrayMesh
+var _casing_mat: StandardMaterial3D
+var _clamp_mat: StandardMaterial3D
+
+
+## A charge as it sits on the building: a game piece, not a real device. A squat casing of the kind's size (dark,
+## matte, its edges chamfered so it reads as a made thing), a band round its middle in its group's colour, a pair of
+## steel straps over it and a small lamp on top in the group's colour, so a charge can be told by its group from
+## across the street without glowing like a light.
 func _make_marker(c: Charge) -> MeshInstance3D:
 	var m := MeshInstance3D.new()
-	var b := BoxMesh.new()
-	b.size = KINDS[c.kind].size
-	b.material = _group_material(c.group)
-	m.mesh = b
+	m.mesh = _marker_mesh(c.kind)
 	m.position = c.at
-	m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	# A thin band of the kind's own colour round the middle, so kinds read apart in the world as well as groups.
-	var band := MeshInstance3D.new()
-	var bb := BoxMesh.new()
-	bb.size = Vector3(b.size.x + 0.04, minf(b.size.y * 0.3, 0.08), b.size.z + 0.04)
-	bb.material = _kind_material(c.kind)
-	band.mesh = bb
-	band.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	m.add_child(band)
+	m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	if _casing_mat == null:
+		_casing_mat = StandardMaterial3D.new()
+		_casing_mat.albedo_color = Color8(0x3a, 0x3d, 0x36)
+		_casing_mat.roughness = 0.8
+		_clamp_mat = StandardMaterial3D.new()
+		_clamp_mat.albedo_color = Color8(0x8f, 0x92, 0x93)
+		_clamp_mat.metallic = 0.8
+		_clamp_mat.roughness = 0.4
+	m.set_surface_override_material(CASING, _casing_mat)
+	# The straps are in the kind's own colour, so kinds read apart in the world as well as groups.
+	m.set_surface_override_material(CLAMP, _kind_material(c.kind))
+	m.set_surface_override_material(BAND, _group_material(c.group))
+	m.set_surface_override_material(LAMP, _group_material(c.group))
+	_make_badge(c, m)
 	return m
 
 
+## Steel straps tinted the kind's own colour (see KINDS color), with a little glow so the colour reads in shade.
 func _kind_material(k: String) -> StandardMaterial3D:
 	var key := "kind:" + k
 	if not _mats.has(key):
 		var mat := StandardMaterial3D.new()
 		var col := kind_color(k)
-		mat.albedo_color = col.darkened(0.2)
+		mat.albedo_color = col
+		mat.metallic = 0.6
+		mat.roughness = 0.45
 		mat.emission_enabled = true
 		mat.emission = col
-		mat.emission_energy_multiplier = 2.2
+		mat.emission_energy_multiplier = 0.6
 		_mats[key] = mat
 	return _mats[key]
+
+
+func _marker_mesh(k: String) -> ArrayMesh:
+	if _shapes.has(k):
+		return _shapes[k]
+	var size: Vector3 = KINDS[k].size
+	var mesh := ArrayMesh.new()
+	var h := size * 0.5
+	# The casing: a box with its vertical edges chamfered (an octagon in plan).
+	var ch := minf(h.x, h.z) * 0.3
+	var ring := [Vector2(h.x - ch, h.z), Vector2(h.x, h.z - ch), Vector2(h.x, -h.z + ch), Vector2(h.x - ch, -h.z),
+		Vector2(-h.x + ch, -h.z), Vector2(-h.x, -h.z + ch), Vector2(-h.x, h.z - ch), Vector2(-h.x + ch, h.z)]
+	_add_prism(mesh, ring, -h.y, h.y, 1.0)
+	# The band: a slightly larger ring round the middle fifth.
+	_add_prism(mesh, ring, -h.y * 0.2, h.y * 0.2, 1.06)
+	# Two straps over the top and down the sides.
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for x in [-h.x * 0.55, h.x * 0.55]:
+		_box_into(st, Vector3(x, 0, 0), Vector3(0.025, size.y + 0.02, size.z + 0.02))
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, st.commit_to_arrays())
+	# The lamp on top.
+	var lamp := SurfaceTool.new()
+	lamp.begin(Mesh.PRIMITIVE_TRIANGLES)
+	_box_into(lamp, Vector3(0, h.y + 0.015, 0), Vector3(0.035, 0.03, 0.035))
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, lamp.commit_to_arrays())
+	_shapes[k] = mesh
+	return mesh
+
+
+## A prism from a ring of points in plan (x, z), between y0 and y1, the ring scaled by grow; sides, top and bottom.
+func _add_prism(mesh: ArrayMesh, ring: Array, y0: float, y1: float, grow: float) -> void:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var n := ring.size()
+	for i in n:
+		var a: Vector2 = ring[i] * grow
+		var b: Vector2 = ring[(i + 1) % n] * grow
+		var mid := (a + b) * 0.5
+		var side := Vector3(mid.x, 0, mid.y).normalized()
+		MeshUtil.tri(st, [Vector3(a.x, y0, a.y), Vector3(a.x, y1, a.y), Vector3(b.x, y1, b.y)], [side, side, side])
+		MeshUtil.tri(st, [Vector3(a.x, y0, a.y), Vector3(b.x, y1, b.y), Vector3(b.x, y0, b.y)], [side, side, side])
+		for e in [[y1, Vector3.UP], [y0, Vector3.DOWN]]:
+			var nn: Vector3 = e[1]
+			MeshUtil.tri(st, [Vector3(0, e[0], 0), Vector3(b.x, e[0], b.y), Vector3(a.x, e[0], a.y)], [nn, nn, nn])
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, st.commit_to_arrays())
+
+
+func _box_into(st: SurfaceTool, c: Vector3, size: Vector3) -> void:
+	var b := BoxMesh.new()
+	b.size = size
+	var arr := b.get_mesh_arrays()
+	var verts: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+	var norms: PackedVector3Array = arr[Mesh.ARRAY_NORMAL]
+	var idx: PackedInt32Array = arr[Mesh.ARRAY_INDEX]
+	for i in idx:
+		st.set_normal(norms[i])
+		st.add_vertex(verts[i] + c)

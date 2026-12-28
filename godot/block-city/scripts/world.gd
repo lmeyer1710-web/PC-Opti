@@ -1,10 +1,11 @@
 class_name World
 extends Node3D
 ## Light, air, sky and everything round the block that doesn't get knocked down: the street, pavements, grass, trees and
-## the city fading into the haze. Matches the web version (src/stress/demo.ts): late afternoon through haze, a low warm
-## sun behind the buildings from where you start, warm fill from the sky, and thick golden air.
+## the city fading into the haze. A clear late afternoon: a low, strong sun behind the buildings from where you start,
+## a blue sky with fair-weather cloud, cool fill from the sky and light blue-grey air (Dec 28; the web version's warm
+## golden haze, src/stress/demo.ts, was kept until then).
 
-const HAZE := Color8(0xc9, 0xad, 0x86)
+const HAZE := Color8(0xb8, 0xc8, 0xda)   # pale blue-grey (was warm tan #c9ad86; Dec 28 Louis: blue sky, less haze)
 ## Points at the sun (x east, y up, z south), as the web version's sunDir.
 const SUN_DIR := Vector3(-0.35, 0.36, -0.86)
 
@@ -18,13 +19,13 @@ var mats := {}           # material name -> ShaderMaterial for pieces and scener
 ## minute. The effects add to it as things break and land.
 var dust_haze := 0.0
 var beyond := true
-const HAZE_FOG := 0.0031            # classic haze density (halved Dec 27: Louis asked for less haze)
-const HAZE_FOG_BEYOND := 0.0016     # with volumetric fog doing part of the work (halved Dec 27: less haze)
+const HAZE_FOG := 0.0016            # classic haze density (halved Dec 27, about halved again Dec 28: clearer air)
+const HAZE_FOG_BEYOND := 0.0008     # with volumetric fog doing part of the work (halved Dec 27 and Dec 28)
 ## Thickness of the lit haze (volumetric fog), set by the quality preset.
 var volume_density := 0.015
 var quality := "medium"
 ## The sun's strength before dust in the air dims it.
-const SUN_ENERGY := 1.3
+const SUN_ENERGY := 2.1   # stronger sun (Dec 28), with the ambient fill cut so shadows read
 
 
 func _ready() -> void:
@@ -96,7 +97,22 @@ func load_surfaces() -> void:
 		mats[name].set_shader_parameter("detail_tex", surfaces.grit.normal)
 		mats[name].set_shader_parameter("detail_grit", true)
 		mats[name].set_shader_parameter("detail_scale", surfaces[name].metres / surfaces.grit.metres)
+	# Timber: the painted grain runs along each post and beam, not round it (see piece.gdshader's grain_long).
+	mats.wood.set_shader_parameter("grain_long", true)
+	# A power pole: one weathered log, drawn on its square physics box with edges rounded so far that it reads round.
+	mats.pole = surface_material("pole", {"grain_long": true, "bevel_width": 0.14, "grime_strength": 0.5, "macro_strength": 0.05})
 	mats.leaves = surface_material("leaves", {"tint": Color8(0xd8, 0xdc, 0xc0)})
+	# The street trees (trees.gd): bark on the wood, leaf shapes cut out of the clumps' cards.
+	var bk := ShaderMaterial.new()
+	bk.shader = load("res://shaders/tree_bark.gdshader")
+	bk.set_shader_parameter("albedo_tex", surfaces.bark.albedo)
+	bk.set_shader_parameter("normal_tex", surfaces.bark.normal)
+	bk.set_shader_parameter("rough_tex", surfaces.bark.rough)
+	mats.tree_bark = bk
+	var lv := ShaderMaterial.new()
+	lv.shader = load("res://shaders/tree_leaves.gdshader")
+	lv.set_shader_parameter("leaf_tex", surfaces.leaves.albedo)
+	mats.tree_leaves = lv
 	mats.facade = surface_material("facade", {"normal_strength": 0.6})
 	var g := ShaderMaterial.new()
 	g.shader = glass_shader
@@ -131,7 +147,7 @@ func surface_material(name: String, extra := {}) -> ShaderMaterial:
 func make_light_and_air() -> void:
 	var dir := SUN_DIR.normalized()
 	sun = DirectionalLight3D.new()
-	sun.light_color = Color8(0xff, 0xcf, 0x96)
+	sun.light_color = Color8(0xff, 0xe6, 0xc8)   # still afternoon-warm, but white enough for a clear day
 	# The web version's 4.1 (three.js, physical units) is about 1.3 here: Godot folds the 1/pi of a matte surface into it.
 	sun.light_energy = SUN_ENERGY
 	sun.shadow_enabled = true
@@ -143,20 +159,20 @@ func make_light_and_air() -> void:
 	sun.directional_shadow_blend_splits = true
 	sun.shadow_bias = 0.03
 	sun.shadow_normal_bias = 1.2
-	sun.shadow_blur = 1.0
-	sun.light_angular_distance = 0.5    # soft shadow edges that widen with distance, as from the real sun
+	sun.shadow_blur = 0.6
+	sun.light_angular_distance = 0.3    # the real sun is ~0.5 deg; a little less keeps edges crisp up close
 	# Screen-space contact shadows (Godot 4.8): the thin shadow where a brick or slab meets the ground, which the
 	# shadow map is too coarse to draw, so rubble sits on the street instead of hovering over it.
 	sun.shadow_contact_shadows_allow = true
-	sun.light_volumetric_fog_energy = 1.4
+	sun.light_volumetric_fog_energy = 0.7
 	add_child(sun)
 	sun.look_at_from_position(dir, Vector3.ZERO, Vector3.UP)
 
 	var sky_mat := ShaderMaterial.new()
 	sky_mat.shader = load("res://shaders/sky.gdshader")
-	sky_mat.set_shader_parameter("haze", HAZE)
-	sky_mat.set_shader_parameter("top", Color8(0x7f, 0x93, 0xa6))
-	sky_mat.set_shader_parameter("glow", Color8(0xff, 0xe2, 0xb0))
+	sky_mat.set_shader_parameter("haze", Color8(0xa4, 0xbc, 0xd8))   # the sky's horizon, a touch bluer than the air
+	sky_mat.set_shader_parameter("top", Color8(0x2c, 0x5f, 0xb4))
+	sky_mat.set_shader_parameter("glow", Color8(0xff, 0xee, 0xd2))
 	var sky := Sky.new()
 	sky.sky_material = sky_mat
 	sky.radiance_size = Sky.RADIANCE_SIZE_256
@@ -164,10 +180,10 @@ func make_light_and_air() -> void:
 	env = Environment.new()
 	env.background_mode = Environment.BG_SKY
 	env.sky = sky
-	# Warm fill from the sky and brown bounce from the ground, as the web version's hemisphere light.
+	# Cool fill from a clear blue sky (Dec 28; was the web version's warm hemisphere light).
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color8(0xb4, 0x96, 0x72)
-	env.ambient_light_energy = 0.42
+	env.ambient_light_color = Color8(0x9c, 0xae, 0xc6)   # blue fill from a clear sky
+	env.ambient_light_energy = 0.34
 	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
 	# AgX keeps bright highlights from clipping to flat white and rolls colour off the way film does.
 	env.tonemap_mode = Environment.TONE_MAPPER_AGX
@@ -204,12 +220,12 @@ func make_light_and_air() -> void:
 	env.fog_mode = Environment.FOG_MODE_EXPONENTIAL
 	env.fog_light_color = HAZE
 	env.fog_light_energy = 1.0
-	env.fog_sun_scatter = 0.35
+	env.fog_sun_scatter = 0.2
 	env.fog_density = HAZE_FOG
-	env.fog_aerial_perspective = 0.25
+	env.fog_aerial_perspective = 0.6   # far things take the sky colour behind them, so distance reads blue
 	env.fog_sky_affect = 0.0
 	env.fog_height = 6.0
-	env.fog_height_density = 0.012
+	env.fog_height_density = 0.006
 	var we := WorldEnvironment.new()
 	we.environment = env
 	add_child(we)
@@ -250,18 +266,18 @@ func set_beyond(on: bool) -> void:
 		env.sdfgi_y_scale = Environment.SDFGI_Y_SCALE_75_PERCENT
 		env.sdfgi_energy = 1.0
 		env.sdfgi_bounce_feedback = 0.5
-		env.ambient_light_energy = 0.18
+		env.ambient_light_energy = 0.15
 		env.ssil_intensity = 0.5
 	else:
-		env.ambient_light_energy = 0.42
+		env.ambient_light_energy = 0.34
 		env.ssil_intensity = 0.8
 	env.volumetric_fog_enabled = on
 	env.volumetric_fog_density = volume_density
-	# The haze's own colour stays the block's warm gold (the spec's warm grey turns the whole scene grey).
-	env.volumetric_fog_albedo = HAZE.lightened(0.2)
-	env.volumetric_fog_emission = Color(0.06, 0.045, 0.03)    # a faint warm glow of its own, so shafts read in shadow
+	# The haze's own colour follows the pale blue-grey air (Dec 28; it was the block's warm gold).
+	env.volumetric_fog_albedo = HAZE.lightened(0.3)
+	env.volumetric_fog_emission = Color(0.02, 0.022, 0.026)   # a faint glow of its own, so shafts read in shadow
 	env.volumetric_fog_emission_energy = 1.0
-	env.volumetric_fog_anisotropy = 0.65
+	env.volumetric_fog_anisotropy = 0.3   # less glare when looking towards the sun (Dec 28)
 	env.volumetric_fog_length = 120   # the spec's 64 m cuts the haze off short of the far buildings
 	env.volumetric_fog_detail_spread = 1.8
 	env.volumetric_fog_gi_inject = 0.6
@@ -393,6 +409,33 @@ func pave(lots: Array, pits: Array = []) -> void:
 	add_child(pavement)
 
 
+var trees: Trees
+var tree_spots: Array = []
+var props: StreetProps
+
+
+## Puts the street furniture out for a map (see StreetProps.furnish): clear of the buildings, the basement pits, the
+## power poles, the hydrants and the trees.
+func furnish(structures: Array, pits: Array, poles: Array) -> int:
+	var keep_out: Array = pits.duplicate()
+	for s in structures:
+		if s.name == "pole":
+			continue
+		var lo := Vector2(INF, INF)
+		var hi := Vector2(-INF, -INF)
+		for p in s.pieces:
+			lo = lo.min(Vector2(p.pos.x - p.size.x / 2, p.pos.z - p.size.z / 2))
+			hi = hi.max(Vector2(p.pos.x + p.size.x / 2, p.pos.z + p.size.z / 2))
+		if lo.x < INF:
+			keep_out.append(Rect2(lo, hi - lo).grow(1.2))
+	var points: Array = poles.duplicate()
+	for h in Fx.HYDRANTS:
+		points.append(Vector2(h.x, h.z))
+	for t in tree_spots:
+		points.append(Vector2(t[0].x, t[0].z))
+	return props.furnish(keep_out, points)
+
+
 func make_scenery() -> void:
 	var decor := {}
 	var put := func(s: String, x: float, y: float, z: float, sx: float, sy: float, sz: float, rot := 0.0):
@@ -407,29 +450,51 @@ func make_scenery() -> void:
 	# Grass verges outside the block, trees along them.
 	for v in [[-46, 0, 14, 90], [48, 0, 14, 90], [-23.5, 40, 33, 12], [25.5, 40, 29, 12], [0, -46, 80, 12]]:
 		put.call("grass", v[0], 0.015, v[1], v[2], 0.03, v[3])
-	for n in 46:
-		var side := n % 4
-		var t := (pr() - 0.5) * 80
-		var x := 0.0
-		var z := 0.0
-		if side == 0:
-			x = -44 + pr() * 6; z = t
-		elif side == 1:
-			x = 45 + pr() * 6; z = t
-		elif side == 2:
-			x = t; z = 38 + pr() * 6
-		else:
-			x = t; z = -44 - pr() * 6
-		var h := 3.5 + pr() * 3
-		if absf(x - S.church.x - 2) < 10 and z > 20:
-			continue
-		put.call("bark", x, h / 2, z, 0.45, h, 0.45)
-		for l in [[h - 0.3, 3.6], [h + 0.9, 2.8], [h + 2, 1.8]]:
-			var lx := x + (pr() - 0.5) * 0.6
-			var lz := z + (pr() - 0.5) * 0.6
-			var lw: float = l[1]
-			var w2 := lw * (0.8 + pr() * 0.4)
-			put.call("leaves", lx, l[0], lz, lw, 1.5, w2, pr() * 3)
+	# Street trees in rows along the verges, about ten metres apart, the rows staggered on the wide verges (trees.gd).
+	var spots: Array = []
+	var row := func(a: Vector2, b: Vector2, gap: float, phase: float):
+		var len := a.distance_to(b)
+		var n := int(len / gap)
+		for k in n + 1:
+			var t := (k + phase) / maxf(1.0, n + phase)
+			if t > 1.0:
+				break
+			var p := a.lerp(b, t) + Vector2(pr() - 0.5, pr() - 0.5) * 1.6
+			if absf(p.x - S.church.x - 2) < 10 and p.y > 20:
+				continue
+			spots.append([Vector3(p.x, 0.0, p.y), int(pr() * 64), 0.85 + pr() * 0.35, pr() * TAU])
+	row.call(Vector2(-42.6, -40), Vector2(-42.6, 40), 10.0, 0.0)
+	row.call(Vector2(-49.5, -40), Vector2(-49.5, 40), 10.0, 0.5)
+	row.call(Vector2(44.6, -40), Vector2(44.6, 40), 10.0, 0.0)
+	row.call(Vector2(51.5, -40), Vector2(51.5, 40), 10.0, 0.5)
+	row.call(Vector2(-40, 39.5), Vector2(40, 39.5), 10.0, 0.25)
+	row.call(Vector2(-36, -45), Vector2(36, -45), 10.0, 0.0)
+	row.call(Vector2(-36, -49.5), Vector2(36, -49.5), 10.0, 0.5)
+	trees = Trees.new()
+	# The broad and narrow kinds in runs along a verge, as a street is usually planted, with the odd other one.
+	for s2 in spots:
+		var p: Vector3 = s2[0]
+		var kind := 0 if fposmod(p.x * 0.05 + p.z * 0.031, 1.0) < 0.6 else 1
+		if pr() < 0.15:
+			kind = 1 - kind
+		s2[1] = kind * Trees.VARIANTS + (s2[1] % Trees.VARIANTS)
+	for node in trees.plant(spots, mats.tree_bark, mats.tree_leaves):
+		add_child(node)
+	# A thin static trunk for each, so rubble lands against a tree instead of passing through it.
+	var tb := StaticBody3D.new()
+	for s2 in spots:
+		var cs := CollisionShape3D.new()
+		var cyl := CylinderShape3D.new()
+		cyl.radius = trees.shapes[s2[1]].girth * s2[2]
+		cyl.height = 4.0
+		cs.shape = cyl
+		cs.position = s2[0] + Vector3(0, 2.0, 0)
+		tb.add_child(cs)
+	add_child(tb)
+	tree_spots = spots
+	props = StreetProps.new()
+	props.setup(mats)
+	add_child(props)
 	# The city beyond, fading into the haze: one merged mesh, outside the play area and out of the physics (Skyline).
 	add_child(Skyline.new(HAZE))
 	var cube := BoxMesh.new()

@@ -44,7 +44,7 @@ func setup(r: Charges) -> void:
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	top.add_child(title)
 	top.add_child(UiTheme.label("Tab hides this", "DimLabel"))
-	box.add_child(UiTheme.label("Click to place a charge, Ctrl+click to take one away.", "DimLabel"))
+	box.add_child(UiTheme.label("Place, Remove and Pick on the toolbar set what a click does.\nEach charge shows its group's colour and its firing number.", "DimLabel"))
 
 	# The kind a click places.
 	box.add_child(HSeparator.new())
