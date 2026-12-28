@@ -1,17 +1,39 @@
 class_name Hud
 extends Control
 ## The in-game heads-up display: the map in use top left (classic block, or the seed and its buildings), the charges
-## placed in each group top right with what a click places and buttons for the inventory and the demolition sequence,
-## a strip of key hints along the bottom (F1 hides it; it wraps onto a second row on a narrow screen), and a short
-## toast in the middle of the bottom edge when something happens (a map built, charges fired, slow motion on or off).
-## Nothing here takes the mouse but those two buttons, so clicks go straight through to the block.
+## placed in each group top right (click a group to place new charges in it) with what a click places, a toolbar along
+## the bottom with a button for everything the game can do, and a short toast just above it when something happens
+## (a map built, charges fired, slow motion on or off).
+##
+## The toolbar is how the game is played with the mouse alone. Each button shows its keyboard shortcut, and the keys
+## still work, but none is needed: the three click tools (place a charge, take one away, pick one to plan it in the
+## sequence), the inventory, the charge panel and the sequence, Fire, slow motion, rebuild, a new map, the classic
+## block, extra graphics, the quality preset and the menu. F1 (or Hide) folds it away to a small Toolbar button. It
+## wraps onto a second row on a narrow screen, and sits just above the sequence view while that is open.
+##
+## Only buttons take the mouse, so clicks anywhere else go straight through to the block.
 
 signal inventory_pressed
 signal sequence_pressed
+signal action(id: String)      # a toolbar button or a group chip was pressed (see GameUi._on_action)
 
-const HINTS := [["Right mouse + WASD", "fly"], ["Click", "place"], ["Ctrl+click", "remove"],
-	["I", "inventory"], ["Tab", "charge panel"], ["L", "sequence"], ["B", "fire"], ["T", "slow motion"], ["R", "rebuild"], ["N", "new map"],
-	["M", "classic block"], ["G", "extra graphics"], ["F2", "quality"], ["Esc", "menu"], ["F1", "hide hints"]]
+## The toolbar, in order: [shortcut, label, action, style]. Style "tool" is one of the three click tools (one is on at
+## a time), "toggle" stays down while on, "accent" is Fire, "|" starts a new cluster. The shortcut is shown on the
+## button and in its tooltip.
+const HINTS := [
+	["Click", "Place", "tool_place", "tool"], ["Ctrl+click", "Remove", "tool_remove", "tool"],
+	["Shift+click", "Pick", "tool_pick", "tool"],
+	["I", "Inventory", "inventory", "|"], ["Tab", "Charges", "panel", ""], ["L", "Sequence", "sequence", ""],
+	["B", "Fire", "fire", "accent"],
+	["T", "Slow motion", "slow", "toggle"], ["R", "Rebuild", "rebuild", "|"], ["N", "New map", "new_map", ""],
+	["M", "Classic block", "classic", ""],
+	["G", "Extra graphics", "graphics", "toggle"], ["F2", "Quality", "quality", "|"], ["Esc", "Menu", "menu", ""],
+	["F1", "Hide", "hide", ""]]
+const TOOL_HELP := {
+	"tool_place": "Click a wall, column or floor to place a charge there",
+	"tool_remove": "Click a charge to take it away",
+	"tool_pick": "Click a charge to pick it and plan it in the sequence (Shift+click adds to the picked ones)",
+}
 const TOAST_SECONDS := 2.4
 
 var rig: Charges
@@ -19,15 +41,20 @@ var map_card: PanelContainer
 var map_title: Label
 var map_body: Label
 var charge_card: PanelContainer
-var group_counts: Array[Label] = []
+var group_counts: Array[Button] = []
+var group_chips := ButtonGroup.new()
 var charge_status: Label
-var hints: PanelContainer
-var hint_strip: HFlowContainer
+var hints: PanelContainer           # the toolbar's card
+var hint_strip: HFlowContainer      # the toolbar's buttons
+var buttons := {}                   # action -> its toolbar Button
+var show_button: Button             # brings a hidden toolbar back
+var tool_group := ButtonGroup.new()
+var _dock_height := 0.0
 var place_icon: PlaceableIcon
 var place_label: Label
 var inventory_button: Button
 var sequence_button: Button
-var _hints_wanted := true      # F1's choice, kept while the sequence view covers the hints
+var _hints_wanted := true      # F1's (or Hide's) choice: the toolbar shown or folded away
 var _docked := false
 var quality_hint: Label
 var toast_panel: PanelContainer
@@ -76,8 +103,14 @@ func _init() -> void:
 	counts.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	head.add_child(counts)
 	for g in Charges.GROUPS:
-		var l := UiTheme.label("")
-		l.tooltip_text = "Group %d" % (g + 1)
+		var l := Button.new()
+		l.flat = true
+		l.toggle_mode = true
+		l.button_group = group_chips
+		l.focus_mode = Control.FOCUS_NONE
+		l.theme_type_variation = "SmallButton"
+		l.tooltip_text = "Group %d: click to place new charges in it" % (g + 1)
+		l.pressed.connect(func(): if rig: rig.select_group(g))
 		counts.add_child(l)
 		group_counts.append(l)
 	charge_status = UiTheme.label("", "DimLabel")
@@ -104,7 +137,7 @@ func _init() -> void:
 	sequence_button.focus_mode = Control.FOCUS_NONE
 	pc.add_child(sequence_button)
 
-	# The key hints, along the bottom.
+	# The toolbar, along the bottom.
 	hints = _card()
 	hints.anchor_left = 0.5
 	hints.anchor_right = 0.5
@@ -116,31 +149,44 @@ func _init() -> void:
 	hints.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	add_child(hints)
 	var strip := HFlowContainer.new()
-	strip.add_theme_constant_override("h_separation", 12)
-	strip.add_theme_constant_override("v_separation", 4)
+	strip.add_theme_constant_override("h_separation", 6)
+	strip.add_theme_constant_override("v_separation", 6)
 	strip.alignment = FlowContainer.ALIGNMENT_CENTER
 	strip.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hints.add_child(strip)
 	hint_strip = strip
+	var fly := UiTheme.label("Fly: hold right mouse, WASD", "DimLabel")
+	fly.add_theme_font_size_override("font_size", 12)
+	fly.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	fly.tooltip_text = "Hold the right mouse button and use W, A, S and D to fly, Q and E to go down and up, Shift to go faster"
+	fly.mouse_filter = Control.MOUSE_FILTER_PASS
+	strip.add_child(fly)
 	for h in HINTS:
-		var pair := HBoxContainer.new()
-		pair.add_theme_constant_override("separation", 4)
-		pair.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		var cap := PanelContainer.new()
-		cap.theme_type_variation = "KeyCap"
-		cap.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		var k := UiTheme.label(h[0])
-		k.add_theme_font_size_override("font_size", 12)
-		cap.add_child(k)
-		pair.add_child(cap)
-		var what := UiTheme.label(h[1], "DimLabel")
-		what.add_theme_font_size_override("font_size", 12)
-		pair.add_child(what)
-		if h[0] == "F2":
-			quality_hint = what
-		strip.add_child(pair)
+		if h[3] == "|" or h[2] == "tool_place":
+			strip.add_child(_cluster_gap())
+		var b := _tool_button(h[0], h[1], h[2], h[3])
+		strip.add_child(b)
+		buttons[h[2]] = b
+	(buttons.tool_place as Button).button_pressed = true
+	quality_hint = Label.new()   # kept for the preset's name; the Quality button shows it
 
-	# The toast, just above the hints.
+	show_button = UiTheme.button("Toolbar  F1", func(): action.emit("hide"), "SmallButton")
+	show_button.focus_mode = Control.FOCUS_NONE
+	show_button.tooltip_text = "Show the toolbar again"
+	show_button.anchor_left = 1.0
+	show_button.anchor_right = 1.0
+	show_button.anchor_top = 1.0
+	show_button.anchor_bottom = 1.0
+	show_button.offset_left = -12
+	show_button.offset_right = -12
+	show_button.offset_top = -12
+	show_button.offset_bottom = -12
+	show_button.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	show_button.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	show_button.visible = false
+	add_child(show_button)
+
+	# The toast, just above the toolbar.
 	toast_panel = PanelContainer.new()
 	toast_panel.theme_type_variation = "ToastPanel"
 	toast_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -148,8 +194,8 @@ func _init() -> void:
 	toast_panel.anchor_right = 0.5
 	toast_panel.anchor_top = 1.0
 	toast_panel.anchor_bottom = 1.0
-	toast_panel.offset_top = -64
-	toast_panel.offset_bottom = -64
+	toast_panel.offset_top = -72
+	toast_panel.offset_bottom = -72
 	toast_panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	toast_panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	toast_panel.visible = false
@@ -160,18 +206,69 @@ func _init() -> void:
 
 func _ready() -> void:
 	resized.connect(_fit_hints)
+	hints.resized.connect(_place_bottom)
 	_fit_hints()
 
 
-## The hint strip is one row when the screen is wide enough and wraps onto more when it isn't: the card is as wide as
-## the hints in a row, but no wider than the screen less its margins.
+## The toolbar is one row when the screen is wide enough and wraps onto more when it isn't: the card is as wide as the
+## buttons in a row, but no wider than the screen less its margins.
 func _fit_hints() -> void:
 	var w := 0.0
 	for pair in hint_strip.get_children():
-		w += (pair as Control).get_combined_minimum_size().x + 12.0
+		w += (pair as Control).get_combined_minimum_size().x + 6.0
 	var room := get_viewport_rect().size.x - 24.0 - 24.0 if is_inside_tree() else w
 	hints.custom_minimum_size.x = minf(w, room)
 	hints.reset_size()
+	_place_bottom()
+
+
+## A toolbar button: its label and, smaller, its shortcut, with a tooltip that says what it does.
+func _tool_button(key: String, text: String, id: String, style: String) -> Button:
+	var b := Button.new()
+	b.focus_mode = Control.FOCUS_NONE
+	b.theme_type_variation = "AccentButton" if style == "accent" else "SmallButton"
+	var short := key.replace("+click", "")
+	b.text = text if key == "Click" else "%s  %s" % [text, short]
+	if style == "accent":
+		b.custom_minimum_size.x = 92
+	if style == "tool":
+		b.toggle_mode = true
+		b.button_group = tool_group
+		b.tooltip_text = "%s (%s)" % [TOOL_HELP[id], key]
+	else:
+		b.toggle_mode = style == "toggle"
+		b.tooltip_text = "%s (%s)" % [text, key]
+	if style == "toggle":
+		# A toggle reports its own state back through set_toggle once the game has acted on it.
+		b.toggled.connect(func(_on): action.emit(id))
+	else:
+		b.pressed.connect(func(): action.emit(id))
+	return b
+
+
+func _cluster_gap() -> Control:
+	var gap := VSeparator.new()
+	gap.custom_minimum_size = Vector2(6, 22)
+	gap.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return gap
+
+
+## Which click tool is on: "tool_place", "tool_remove" or "tool_pick".
+func set_tool(id: String) -> void:
+	var b: Button = buttons.get(id)
+	if b and not b.button_pressed:
+		b.set_pressed_no_signal(true)
+		# A ButtonGroup only lets go of the others when pressed through it, so do it by hand here.
+		for o in tool_group.get_buttons():
+			if o != b:
+				o.set_pressed_no_signal(false)
+
+
+## Shows a toggle (slow motion, extra graphics) as on or off without pressing it.
+func set_toggle(id: String, on: bool) -> void:
+	var b: Button = buttons.get(id)
+	if b:
+		b.set_pressed_no_signal(on)
 
 
 func _card() -> PanelContainer:
@@ -200,19 +297,36 @@ func show_map(map_seed: int, buildings: Array) -> void:
 func set_preset(preset_name: String) -> void:
 	if quality_hint:
 		quality_hint.text = "quality: %s" % preset_name
+	if buttons.has("quality"):
+		buttons.quality.text = "Quality: %s  F2" % preset_name
+		buttons.quality.tooltip_text = "Quality preset in use: %s. Click for the next one (F2)" % preset_name
+	_fit_hints()
 
 
 func toggle_hints() -> void:
 	_hints_wanted = not _hints_wanted
-	hints.visible = _hints_wanted and not _docked
+	hints.visible = _hints_wanted
+	show_button.visible = not _hints_wanted
+	_place_bottom()
 
 
-## The sequence view takes the bottom of the screen: the key hints step aside while it is open, and the toast shows
-## just above it.
+## The sequence view takes the bottom of the screen: the toolbar moves up to sit just above it, and the toast above
+## the toolbar.
 func set_docked(open: bool, height := 0.0) -> void:
 	_docked = open
-	hints.visible = _hints_wanted and not open
-	toast_panel.offset_top = -(height + 24.0) if open else -64.0
+	_dock_height = height if open else 0.0
+	_place_bottom()
+
+
+func _place_bottom() -> void:
+	var base := -(12.0 + _dock_height + (8.0 if _docked else 0.0))
+	hints.offset_top = base
+	hints.offset_bottom = base
+	show_button.offset_top = base
+	show_button.offset_bottom = base
+	# The toolbar's real height: it may have wrapped onto a second row, which its minimum size doesn't know yet.
+	var bar := maxf(hints.size.y, hints.get_combined_minimum_size().y) if hints.visible else show_button.get_combined_minimum_size().y
+	toast_panel.offset_top = base - bar - 12.0
 	toast_panel.offset_bottom = toast_panel.offset_top
 
 
@@ -248,15 +362,22 @@ func refresh() -> void:
 	for g in Charges.GROUPS:
 		var n := rig.count(g)
 		var col: Color = Charges.GROUP_COLORS[g]
-		group_counts[g].text = "● %d" % n
-		group_counts[g].add_theme_color_override("font_color", col if n > 0 else col * Color(1, 1, 1, 0.35))
+		var chip := group_counts[g]
+		chip.text = ("▸● %d" if g == rig.group else "● %d") % n
+		var shown := col if n > 0 or g == rig.group else col * Color(1, 1, 1, 0.4)
+		for k in ["font_color", "font_hover_color", "font_pressed_color", "font_hover_pressed_color"]:
+			chip.add_theme_color_override(k, shown.lightened(0.2) if k != "font_color" else shown)
+		if g == rig.group and not chip.button_pressed:
+			chip.set_pressed_no_signal(true)
+	if buttons.has("fire"):
+		buttons.fire.disabled = rig.count() == 0 or rig.counting()
 	var counting := rig.counting()
 	if counting:
 		charge_status.text = "Firing… %.1f s" % maxf(rig.clock, 0.0)
 	elif rig.count() == 0:
 		charge_status.text = "None placed. Click a wall or column to place one."
 	else:
-		charge_status.text = "%d placed, the last goes off at %.2f s. B fires." % [rig.count(), rig.length()]
+		charge_status.text = "%d placed, numbered in firing order; the last goes off at %.2f s." % [rig.count(), rig.length()]
 	if counting and not _was_counting:
 		var n: int = rig.queue.size()
 		toast("Fired %d charge%s" % [n, "" if n == 1 else "s"])

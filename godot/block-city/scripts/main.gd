@@ -4,8 +4,12 @@ extends Node3D
 ##
 ## The game opens on the main menu (scripts/ui/: play the classic block, a new random map, or choose one by its seed).
 ##
-## Controls: hold the right mouse button and use WASD (Q/E down/up, Shift faster) to fly; left click puts a charge where
-## the cross-hair points (Ctrl+click takes one away); I opens the inventory (everything that can be placed: pick what
+## Controls: everything below has a button on the HUD's toolbar, so the game plays with the mouse alone; the keys are
+## shortcuts. Hold the right mouse button and use WASD (Q/E down/up, Shift faster) to fly; a left click does what the
+## click tool in use does: Place puts a charge where the cross-hair points, Remove takes away the charge clicked (or
+## the nearest one to the spot), Pick picks the charge clicked and opens the sequence with it (Ctrl+click always
+## removes, Shift+click always picks, adding to the picked ones). Every charge shows its group's colour and its number
+## in the firing order on a badge over it. I opens the inventory (everything that can be placed: pick what
 ## a click places); Tab opens the charge panel (kind, group, each group's delay and how far apart its charges go off);
 ## L opens the demolition sequence (every charge on a time axis: group, reorder, time and preview them); B fires; T plays it in slow motion; R builds the block again; G turns the settings beyond the web version
 ## (bounced light and volumetric dust) on and off; F2 cycles the quality preset; F1 hides the key hints; Esc pauses
@@ -199,6 +203,64 @@ func set_beyond(on: bool) -> void:
 	beyond = on
 	world.set_beyond(on)
 	fx.volumes = on
+	if ui:
+		ui.hud.set_toggle("graphics", on)
+
+
+## The game's own actions, the same whether a key or a toolbar button asked for them (see Hud.HINTS).
+func do_action(id: String) -> void:
+	match id:
+		"fire": detonate()
+		"rebuild": rebuild()
+		"new_map": load_seed(randi_range(1, 999999))
+		"classic": load_seed(0)
+		"graphics":
+			set_beyond(not beyond)
+			ui.hud.toast("Extra graphics on" if beyond else "Extra graphics off")
+		"quality": set_preset(Quality.next(preset))
+		"slow":
+			# Slow motion, to watch a collapse come down: a quarter speed, or back to full.
+			Engine.time_scale = 1.0 if Engine.time_scale < 1.0 else 0.25
+			ui.hud.set_toggle("slow", Engine.time_scale < 1.0)
+			ui.hud.toast("Slow motion on, a quarter speed" if Engine.time_scale < 1.0 else "Slow motion off")
+
+
+## The charge whose marker or badge is under this point of the screen (within a small radius), nearest first, or null.
+## Badges show through walls, so a charge inside a building can be clicked from outside it.
+func charge_at_screen(p: Vector2, radius := 22.0) -> Charges.Charge:
+	var best: Charges.Charge = null
+	var d := radius
+	for c in rig.list:
+		if cam.is_position_behind(c.at):
+			continue
+		for at in [c.at, c.at + Vector3(0, Charges.BADGE_LIFT, 0)]:
+			var e := cam.unproject_position(at).distance_to(p)
+			if e < d:
+				d = e
+				best = c
+	return best
+
+
+## A left click on the block, as the click tool in use (or Ctrl and Shift) says.
+func click_at(p: Vector2, ctrl := false, shift := false) -> void:
+	var tool := ui.tool if ui else "tool_place"
+	if shift or (tool == "tool_pick" and not ctrl):
+		ui.pick_charge(charge_at_screen(p), shift)
+		return
+	if ctrl or tool == "tool_remove":
+		var c := charge_at_screen(p)
+		if c:
+			rig.remove(c)
+			return
+	var from := cam.project_ray_origin(p)
+	var to := from + cam.project_ray_normal(p) * 300
+	var hit := get_world_3d().direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(from, to))
+	if not hit:
+		return
+	if ctrl or tool == "tool_remove":
+		rig.remove_near(hit.position)
+	else:
+		add_charge(hit.position + hit.normal * 0.15)
 
 
 func set_preset(name: String, by_player := true) -> void:
@@ -318,7 +380,9 @@ func _make_overlay() -> void:
 	ui.new_map.connect(func(): load_seed(randi_range(1, 999999)))
 	ui.rebuild.connect(rebuild)
 	ui.quit_game.connect(func(): get_tree().quit())
+	ui.action_requested.connect(do_action)
 	ui.hud.set_preset(preset)
+	ui.hud.set_toggle("graphics", beyond)
 	_show_seed()
 
 
@@ -465,29 +529,17 @@ func _unhandled_input(e: InputEvent) -> void:
 		pitch = clampf(pitch - e.relative.y * LOOK_SENSITIVITY, -LOOK_PITCH_LIMIT, LOOK_PITCH_LIMIT)
 		cam.rotation = Vector3(pitch, yaw, 0)
 	elif e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_LEFT:
-		var from := cam.project_ray_origin(e.position)
-		var to := from + cam.project_ray_normal(e.position) * 300
-		var hit := get_world_3d().direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(from, to))
-		if hit:
-			if e.ctrl_pressed:
-				rig.remove_near(hit.position)
-			else:
-				add_charge(hit.position + hit.normal * 0.15)
+		click_at(e.position, e.ctrl_pressed, e.shift_pressed)
 	elif e is InputEventKey and e.pressed and not e.echo:
 		match e.keycode:
-			KEY_B: detonate()
-			KEY_R: rebuild()
-			KEY_N: load_seed(randi_range(1, 999999))
-			KEY_M: load_seed(0)
-			KEY_G:
-				set_beyond(not beyond)
-				ui.hud.toast("Extra graphics on" if beyond else "Extra graphics off")
-			KEY_F2: set_preset(Quality.next(preset))
+			KEY_B: do_action("fire")
+			KEY_R: do_action("rebuild")
+			KEY_N: do_action("new_map")
+			KEY_M: do_action("classic")
+			KEY_G: do_action("graphics")
+			KEY_F2: do_action("quality")
 			KEY_F1: ui.hud.toggle_hints()
-			KEY_T:
-				# Slow motion, to watch a collapse come down: a quarter speed, or back to full.
-				Engine.time_scale = 1.0 if Engine.time_scale < 1.0 else 0.25
-				ui.hud.toast("Slow motion on, a quarter speed" if Engine.time_scale < 1.0 else "Slow motion off")
+			KEY_T: do_action("slow")
 
 
 var reflections_stale := false   # something has come down since the reflections were last drawn

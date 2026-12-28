@@ -3,8 +3,9 @@ extends PanelContainer
 ## The demolition sequence (L, the HUD's button, the charge panel or the pause menu): every placed charge on a time
 ## axis, one lane per group, so a staged demolition can be planned and checked before anything goes off.
 ##
-## Each group is a bar on its lane that starts at the group's delay; its charges sit along it, numbered in the order
-## they go off, as far apart as the group's spacing. Drag a bar to change the delay, drag its right end to change the
+## Each group is a bar on its lane that starts at the group's delay; its charges sit along it as far apart as the
+## group's spacing, each a dot in its group's colour with its number: its place in the whole firing order, the same
+## number its badge shows in the world. Drag a bar to change the delay, drag its right end to change the
 ## spacing, or type both in the boxes on the left. Drag a charge along its lane to change its place in the group, or
 ## onto another lane to move it to that group. Click a charge to pick it (Shift or Ctrl+click picks several): picked
 ## charges glow in the world, and the buttons below put them in a group, move them sooner or later in their group, or
@@ -349,10 +350,16 @@ func describe() -> String:
 		return "No charges placed yet. Click the block to place some, then plan their order here."
 	if selected.size() == 1:
 		var c: Charges.Charge = selected[0]
-		return "%s, group %d, %s of %d in its group, goes off %.2f s after Fire." % [Placeables.short_name(c.kind),
-			c.group + 1, ordinal(rig.index_in_group(c) + 1), rig.count(c.group), rig.time_of(c)]
+		var line := "Charge %d: %s, group %d, %s of %d in its group, goes off %.2f s after Fire" % [c.number,
+			Placeables.short_name(c.kind), c.group + 1, ordinal(rig.index_in_group(c) + 1), rig.count(c.group), rig.time_of(c)]
+		var with := rig.together_with(c)
+		if not with.is_empty():
+			line += ", together with " + ", ".join(with.map(func(o): return str(o.number)))
+		return line + "."
 	if selected.size() > 1:
-		return "%d charges picked." % selected.size()
+		var nums: Array = selected.map(func(c): return c.number)
+		nums.sort()
+		return "%d charges picked: %s." % [selected.size(), ", ".join(nums.map(func(n): return str(n)))]
 	var order := rig.group_order()
 	var steps: Array[String] = []
 	for g in order:
@@ -471,11 +478,12 @@ class SequenceTrack extends Control:
 		while x_of(t) < size.x:
 			var x := x_of(t)
 			draw_line(Vector2(x, AXIS - 6), Vector2(x, size.y), Color(1, 1, 1, 0.07), 1.0)
-			draw_string(font, Vector2(x + 3, AXIS - 8), ("%.2f" % t).rstrip("0").rstrip(".") + " s",
-				HORIZONTAL_ALIGNMENT_LEFT, -1, 11, UiTheme.DIM)
+			if t > 0.0:   # the start of the axis is labelled Fire
+				draw_string(font, Vector2(x + 3, AXIS - 8), ("%.2f" % t).rstrip("0").rstrip(".") + " s",
+					HORIZONTAL_ALIGNMENT_LEFT, -1, 11, UiTheme.DIM)
 			t += step
 		draw_line(Vector2(0, AXIS - 1), Vector2(size.x, AXIS - 1), UiTheme.LINE * Color(1, 1, 1, 2.0), 1.0)
-		draw_string(font, Vector2(PAD - 12, AXIS - 8), "Fire", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, UiTheme.ACCENT)
+		draw_string(font, Vector2(PAD - 6, AXIS - 8), "Fire", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, UiTheme.ACCENT)
 		# The group bars, with a grip at the right end for the spacing.
 		for g in Charges.GROUPS:
 			var r := bar(g)
@@ -485,18 +493,15 @@ class SequenceTrack extends Control:
 			draw_style_box(UiTheme.box(col * Color(1, 1, 1, 0.22), 5, Vector4.ZERO, col * Color(1, 1, 1, 0.6)), r)
 			if rig.count(g) > 1:
 				draw_rect(Rect2(r.end.x - 4, r.position.y + 5, 2, r.size.y - 10), col.lightened(0.3))
-		# The charges, numbered in the order they go off within their group.
+		# The charges, each with its number in the whole firing order (the number on its badge in the world).
 		var lit := view.lit()
-		for g in Charges.GROUPS:
-			var ms := rig.members(g)
-			for i in ms.size():
-				var c := ms[i]
-				if c == _drag_charge and _drag == "item":
-					continue
-				_draw_charge(c, spot(c), i + 1, lit.has(c), view.selected.has(c), font)
+		for c in rig.list:
+			if c == _drag_charge and _drag == "item":
+				continue
+			_draw_charge(c, spot(c), c.number, lit.has(c), view.selected.has(c), font)
 		if _drag == "item" and _drag_charge:
 			var g := lane_at(_drag_pos.y)
-			_draw_charge(_drag_charge, Vector2(_drag_pos.x, lane_y(g)), rig.index_in_group(_drag_charge) + 1, true, true, font)
+			_draw_charge(_drag_charge, Vector2(_drag_pos.x, lane_y(g)), _drag_charge.number, true, true, font)
 		# The preview marker.
 		if view.previewing:
 			var x := x_of(view.preview_t)
@@ -512,14 +517,15 @@ class SequenceTrack extends Control:
 		if picked:
 			draw_arc(at, r + 2.5, 0, TAU, 24, Color.WHITE, 2.0, true)
 		var label := str(n)
-		var w := font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, 10).x
-		draw_string(font, at + Vector2(-w / 2, 4), label, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(0.05, 0.05, 0.06))
+		var fs := 10 if n < 100 else 8
+		var w := font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
+		draw_string(font, at + Vector2(-w / 2, 4), label, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color(0.05, 0.05, 0.06))
 
 	func _get_tooltip(p: Vector2) -> String:
 		var c := charge_at(p)
 		if c:
-			return "%s, group %d, %s in its group: goes off %.2f s after Fire" % [Placeables.short_name(c.kind),
-				c.group + 1, SequenceView.ordinal(view.rig.index_in_group(c) + 1), view.rig.time_of(c)]
+			return "Charge %d: %s, group %d, %s in its group, goes off %.2f s after Fire" % [c.number,
+				Placeables.short_name(c.kind), c.group + 1, SequenceView.ordinal(view.rig.index_in_group(c) + 1), view.rig.time_of(c)]
 		if grip_at(p) >= 0:
 			return "Drag to change how far apart group %d's charges go off" % (grip_at(p) + 1)
 		if bar_at(p) >= 0:

@@ -76,6 +76,8 @@ jobs:
         run: ~/godot/godot --headless --path godot/block-city --script res://tests/check_ui.gd
       - name: Check the inventory and the demolition sequence plan the charges
         run: ~/godot/godot --headless --path godot/block-city --script res://tests/check_sequence.gd
+      - name: Charge numbers, badges, toolbar and click tools
+        run: ~/godot/godot --headless --path godot/block-city --script res://tests/check_charge_ui.gd
       - name: Check every room is reached through doors and furnished clear of them
         run: ~/godot/godot --headless --path godot/block-city --script res://tests/check_rooms.gd
       - name: Check storeys that lost the ground floor under them come down
