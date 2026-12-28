@@ -17,8 +17,16 @@ of pieces that Jolt physics can knock down. It replaces the web version in `src/
 
 Open the folder in Godot 4.8 and press F5, or `godot --path godot/block-city`.
 
+The game opens on the main menu, over a slowly turning view of the block: play the classic block, a new random map,
+or choose a map by its seed. The map picker shows what a seed makes (each building's name, storeys, frame and basement
+levels) before you build it, rolls random seeds, and lists the maps you've built this session.
+
 Right mouse + WASD flies (Q/E down and up, Shift faster), a left click puts a charge where you click (Ctrl+click takes
-one away), B fires, T switches slow motion (a quarter speed) on and off, R builds the block again, G switches the extra graphics on and off.
+one away), B fires, T switches slow motion (a quarter speed) on and off, R builds the block again, N makes a new random
+map, M goes back to the classic block, G switches the extra graphics on and off, F2 cycles the quality preset and F1
+hides the key hints. Esc pauses the game (charges, physics and dust all stop) and opens the pause menu: resume, rebuild
+this map, change map, go to the main menu or quit. The HUD shows the map in use top left, the charges in each group top
+right, and a short note at the bottom when something happens. Keys typed into a text field stay in the field.
 
 Tab opens the charge panel: pick the kind of charge a click places and the group it goes in (six groups, each its own
 colour). Each group has a delay (how long after Fire it goes off) and a spacing (how far apart its charges go off, in
