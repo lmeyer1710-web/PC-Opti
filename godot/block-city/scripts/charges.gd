@@ -61,6 +61,7 @@ var fired_list: Array = []        # the charges set off since the last firing, i
 var _mats := {}
 var _lit_mats := {}
 var _disc: ImageTexture
+var _badge_mats := {}            # [group, lit] -> the badge material (unshaded, no fog, drawn over everything)
 
 const BADGE_PIXELS := 0.0011     # the badge's size on screen (it keeps one size however far away the charge is)
 const BADGE_LIFT := 0.45         # how far above the charge the badge floats, in metres
@@ -402,8 +403,7 @@ func _restyle(c: Charge) -> void:
 func _style_badge(c: Charge) -> void:
 	if c.badge == null:
 		return
-	var col: Color = GROUP_COLORS[c.group]
-	c.badge.modulate = col.lightened(0.35) if c.lit else col
+	c.badge.material_override = _badge_material(c.group, c.lit)
 	# The marker grows when lit; the badge is its child, so undo that and size the badge here instead.
 	var grown := (c.badge.get_parent() as Node3D).scale.x
 	c.badge.scale = Vector3.ONE * (1.3 if c.lit else 1.0) / grown
@@ -425,6 +425,26 @@ func disc() -> ImageTexture:
 				img.set_pixel(x, y, Color(1, 1, 1).lerp(Color(0.12, 0.12, 0.13), rim * 0.85) * Color(1, 1, 1, a))
 		_disc = ImageTexture.create_from_image(img)
 	return _disc
+
+
+## The badge's look: its group's colour (lighter when lit), unshaded and out of the haze so it reads at any distance,
+## facing the camera at one size on screen, drawn over the walls in front of it.
+func _badge_material(g: int, lit: bool) -> StandardMaterial3D:
+	var key := g * 2 + int(lit)
+	if not _badge_mats.has(key):
+		var col: Color = GROUP_COLORS[g]
+		var mat := StandardMaterial3D.new()
+		mat.albedo_texture = disc()
+		mat.albedo_color = col.lightened(0.35) if lit else col
+		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		mat.disable_fog = true
+		mat.no_depth_test = true
+		mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+		mat.fixed_size = true
+		mat.render_priority = 2
+		_badge_mats[key] = mat
+	return _badge_mats[key]
 
 
 func _make_badge(c: Charge, m: MeshInstance3D) -> void:

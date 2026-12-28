@@ -53,6 +53,8 @@ func _initialize() -> void:
 ## Into the game on the classic block, with a staged plan on the hotel: the middle columns first with cutters, the
 ## front a moment later, the ends last with breakers.
 func _play() -> void:
+	main.ui._picker_from = ""
+	main.ui.picker.close()
 	main.ui.menu.close()
 	main.play_classic()
 	_wide()

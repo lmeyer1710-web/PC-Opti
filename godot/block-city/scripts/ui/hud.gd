@@ -206,6 +206,7 @@ func _init() -> void:
 
 func _ready() -> void:
 	resized.connect(_fit_hints)
+	hints.resized.connect(_place_bottom)
 	_fit_hints()
 
 
@@ -323,7 +324,8 @@ func _place_bottom() -> void:
 	hints.offset_bottom = base
 	show_button.offset_top = base
 	show_button.offset_bottom = base
-	var bar := hints.get_combined_minimum_size().y if hints.visible else show_button.get_combined_minimum_size().y
+	# The toolbar's real height: it may have wrapped onto a second row, which its minimum size doesn't know yet.
+	var bar := maxf(hints.size.y, hints.get_combined_minimum_size().y) if hints.visible else show_button.get_combined_minimum_size().y
 	toast_panel.offset_top = base - bar - 12.0
 	toast_panel.offset_bottom = toast_panel.offset_top
 

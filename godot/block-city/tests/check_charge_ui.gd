@@ -34,7 +34,10 @@ func _badges_match(rig: Charges) -> bool:
 	for c in rig.list:
 		if c.badge == null or c.tag == null or c.tag.text != str(c.number):
 			return false
-		if not c.lit and not c.badge.modulate.is_equal_approx(Charges.GROUP_COLORS[c.group]):
+		var mat := c.badge.material_override as StandardMaterial3D
+		if mat == null or (not c.lit and not mat.albedo_color.is_equal_approx(Charges.GROUP_COLORS[c.group])):
+			return false
+		if not (mat.disable_fog and mat.no_depth_test and mat.fixed_size):
 			return false
 		if not (c.badge.no_depth_test and c.badge.fixed_size and c.tag.no_depth_test):
 			return false
