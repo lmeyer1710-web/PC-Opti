@@ -5,7 +5,9 @@ extends SceneTree
 ## machine without a screen):
 ##
 ##   xvfb-run -s "-screen 0 1920x1080x24" godot --path godot/block-city --resolution 1600x900 \
-##       --script res://tools/ui_shots.gd -- <folder>
+##       --script res://tools/ui_shots.gd -- <folder> [name,name,...]
+##
+## With names, only those screens are saved (the steps before them still run, quickly).
 
 var main: Node3D
 var out := "user://ui-shots"
@@ -18,6 +20,7 @@ func _initialize() -> void:
 	var args := OS.get_cmdline_user_args()
 	if args.size() > 0:
 		out = args[0]
+	var only: Array = args[1].split(",") if args.size() > 1 else []
 	DirAccess.make_dir_recursive_absolute(out)
 	main = load("res://main.tscn").instantiate()
 	root.add_child(main)
@@ -46,8 +49,11 @@ func _initialize() -> void:
 			main.ui.open_pause()],
 		]:
 		steps.append([t, s[1]])
-		steps.append([t + 6, func(): _save(s[0])])
-		t += 10
+		if only.is_empty() or only.has(s[0]):
+			steps.append([t + 6, func(): _save(s[0])])
+			t += 10
+		else:
+			t += 3
 
 
 ## Into the game on the classic block, with a staged plan on the hotel: the middle columns first with cutters, the

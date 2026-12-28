@@ -157,7 +157,11 @@ func show_sequence(open: bool) -> void:
 	sequence.visible = open
 	if open:
 		sequence.refresh()
+		# Shrink to fit its rows, then stretch back across the screen (reset_size alone would leave it only as wide as
+		# its contents).
 		sequence.reset_size()
+		sequence.offset_left = 12
+		sequence.offset_right = -12
 	hud.set_docked(open, sequence.get_combined_minimum_size().y)
 
 

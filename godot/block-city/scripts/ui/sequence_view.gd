@@ -478,11 +478,12 @@ class SequenceTrack extends Control:
 		while x_of(t) < size.x:
 			var x := x_of(t)
 			draw_line(Vector2(x, AXIS - 6), Vector2(x, size.y), Color(1, 1, 1, 0.07), 1.0)
-			draw_string(font, Vector2(x + 3, AXIS - 8), ("%.2f" % t).rstrip("0").rstrip(".") + " s",
-				HORIZONTAL_ALIGNMENT_LEFT, -1, 11, UiTheme.DIM)
+			if t > 0.0:   # the start of the axis is labelled Fire
+				draw_string(font, Vector2(x + 3, AXIS - 8), ("%.2f" % t).rstrip("0").rstrip(".") + " s",
+					HORIZONTAL_ALIGNMENT_LEFT, -1, 11, UiTheme.DIM)
 			t += step
 		draw_line(Vector2(0, AXIS - 1), Vector2(size.x, AXIS - 1), UiTheme.LINE * Color(1, 1, 1, 2.0), 1.0)
-		draw_string(font, Vector2(PAD - 12, AXIS - 8), "Fire", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, UiTheme.ACCENT)
+		draw_string(font, Vector2(PAD - 6, AXIS - 8), "Fire", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, UiTheme.ACCENT)
 		# The group bars, with a grip at the right end for the spacing.
 		for g in Charges.GROUPS:
 			var r := bar(g)
