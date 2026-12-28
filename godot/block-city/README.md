@@ -41,4 +41,12 @@ Vulkan driver (lavapipe) under a virtual display, at a few seconds a frame.
 
 ## Textures
 
-`node --experimental-strip-types godot/block-city/tools/paint_textures.ts` paints them again into `textures/`.
+The textures are painted from code and are not kept in the repository (at 2048 pixels they come to about 180 MB).
+After cloning, and whenever `tools/paint_textures.ts` changes, run from the repo root (Node 22 or later):
+
+`node --experimental-strip-types godot/block-city/tools/paint_textures.ts`
+
+It writes every surface into `textures/` in about a minute and a half; CI does the same before it imports the
+project. The `.import` files beside them stay in the repository: they set every texture to a compressed
+graphics-card format (BC7 for colour and the packed metal, roughness, occlusion and height map, BC5 for normal maps),
+with mipmaps.

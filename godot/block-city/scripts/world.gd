@@ -72,6 +72,11 @@ func load_surfaces() -> void:
 	for name in ["brick", "concrete", "wood", "stone", "brick_buff", "brick_dark", "sandstone", "granite", "precast"]:
 		if mats.has(name):
 			mats[name].set_shader_parameter("detail_strength", 0.6)
+	# Masonry and concrete take the painted grit as their close-up layer: a quarter-metre tile of pits and grains.
+	for name in ["brick", "concrete", "stone", "brick_buff", "brick_dark", "sandstone", "granite", "precast"]:
+		mats[name].set_shader_parameter("detail_tex", surfaces.grit.normal)
+		mats[name].set_shader_parameter("detail_grit", true)
+		mats[name].set_shader_parameter("detail_scale", surfaces[name].metres / surfaces.grit.metres)
 	mats.leaves = surface_material("leaves", {"tint": Color8(0xd8, 0xdc, 0xc0)})
 	mats.facade = surface_material("facade", {"normal_strength": 0.6})
 	var g := ShaderMaterial.new()

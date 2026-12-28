@@ -162,10 +162,13 @@ const BUFF_BRICK: BrickKind = { palette: [[0.72, 0.6, 0.4], [0.66, 0.54, 0.35], 
 const DARK_BRICK: BrickKind = { palette: [[0.2, 0.2, 0.23], [0.24, 0.22, 0.25], [0.17, 0.17, 0.2], [0.27, 0.24, 0.26], [0.22, 0.2, 0.21]], mortar: [0.72, 0.72, 0.72], rough: -0.3, chip: 0.4, seed: 600 }
 
 const brick = (size: number, kind: BrickKind = RED_BRICK): Painter => {
-  const ROWS = 16, PER = 4
+  // A 1024 tile holds 16 courses of 4 bricks (a metre square); a larger tile holds more of them at the same size, so
+  // the pattern of shades, soot and chips repeats less often across a wall.
+  const k = Math.max(1, Math.round(size / 1024))
+  const ROWS = 16 * k, PER = 4 * k
   const q = kind.seed
-  const speck = fbm(128, 5, 11 + q), blotch = fbm(8, 6, 12 + q), streak = fbm2(16, 3, 5, 13 + q), chip = fbm(64, 5, 14 + q), fine = fbm(384, 3, 15 + q)
-  const damp = fbm2(12, 2, 4, 16 + q)
+  const speck = fbm(128 * k, 5, 11 + q), blotch = fbm(8 * k, 6, 12 + q), streak = fbm2(16 * k, 3 * k, 5, 13 + q), chip = fbm(64 * k, 5, 14 + q), fine = fbm(384 * k, 3, 15 + q)
+  const damp = fbm2(12 * k, 2 * k, 4, 16 + q)
   const palette = kind.palette
   const mortar = 2.4 / size * ROWS
   return (u, v) => {
@@ -175,7 +178,7 @@ const brick = (size: number, kind: BrickKind = RED_BRICK): Painter => {
     const wrapped = ((col % PER) + PER) % PER
     const s = Math.sin(row * 12.9898 + wrapped * 78.233) * 43758.5453
     const id = s - Math.floor(s)
-    const edge = Math.min(fx * PER / ROWS * 4, (1 - fx) * PER / ROWS * 4, fy, 1 - fy)
+    const edge = Math.min(fx * 4 / 16 * 4, (1 - fx) * 4 / 16 * 4, fy, 1 - fy)
     const ragged = mortar * (0.55 + chip(u, v) * 1.2 * kind.chip)
     // Soot and rain run down the wall in streaks; damp shows as darker, smoother patches. Both tile.
     const soot = smooth(0.35, 0.92, streak(u, v)) * 0.35
@@ -367,6 +370,16 @@ const aluminium = (): Painter => {
   }
 }
 
+/** Grit: the fine pits, grains and scratches of a weathered surface, seen from a metre away. Only its normal map is
+ *  used, as the close-up detail layer laid over brick, stone and concrete (piece.gdshader). */
+const grit = (): Painter => {
+  const a = fbm(256, 3, 171), b = fbm(64, 4, 172), c = fbm2(40, 400, 2, 173)
+  return (u, v) => {
+    const pit = a(u, v) > 0.78 ? 0.25 : 0
+    return { c: [0.5, 0.5, 0.5], h: 0.5 + (b(u, v) - 0.5) * 0.5 + (a(u, v) - 0.5) * 0.4 - pit - (Math.abs(c(u, v) - 0.5) < 0.004 ? 0.15 : 0), r: 0.8 }
+  }
+}
+
 /** Window glass: nearly clear, with dust in patches, a few spots and streaks where rain ran down. */
 const glass = (): Painter => {
   const dust = fbm(12, 5, 61), streak = fbm2(60, 2, 3, 62), spots = fbm(64, 2, 63)
@@ -455,24 +468,25 @@ const facade = (): Painter => {
 }
 
 const RECIPES: Record<SurfaceName, { size: number; metres: number; bump: number; make: (size: number) => Painter }> = {
-  brick: { size: 1024, metres: 1, bump: 3.5, make: brick },
-  brick_buff: { size: 1024, metres: 1, bump: 3.5, make: (n) => brick(n, BUFF_BRICK) },
-  brick_dark: { size: 1024, metres: 1, bump: 3, make: (n) => brick(n, DARK_BRICK) },
-  sandstone: { size: 1024, metres: 2.0, bump: 3, make: sandstone },
-  granite: { size: 1024, metres: 2.4, bump: 1.5, make: granite },
-  precast: { size: 1024, metres: 3.0, bump: 2, make: precast },
-  aluminium: { size: 1024, metres: 2.4, bump: 1.5, make: aluminium },
-  concrete: { size: 1024, metres: 2.4, bump: 2.6, make: concrete },
-  stone: { size: 512, metres: 1.6, bump: 3, make: stone },
-  wood: { size: 512, metres: 1.2, bump: 3, make: wood },
-  steel: { size: 512, metres: 1.5, bump: 2.4, make: steel },
+  brick: { size: 2048, metres: 2, bump: 3.5, make: brick },
+  brick_buff: { size: 2048, metres: 2, bump: 3.5, make: (n) => brick(n, BUFF_BRICK) },
+  brick_dark: { size: 2048, metres: 2, bump: 3, make: (n) => brick(n, DARK_BRICK) },
+  sandstone: { size: 2048, metres: 2.0, bump: 3, make: sandstone },
+  granite: { size: 2048, metres: 2.4, bump: 1.5, make: granite },
+  precast: { size: 2048, metres: 3.0, bump: 2, make: precast },
+  aluminium: { size: 2048, metres: 2.4, bump: 1.5, make: aluminium },
+  concrete: { size: 2048, metres: 2.4, bump: 2.6, make: concrete },
+  stone: { size: 2048, metres: 1.6, bump: 3, make: stone },
+  wood: { size: 1024, metres: 1.2, bump: 3, make: wood },
+  steel: { size: 1024, metres: 1.5, bump: 2.4, make: steel },
   glass: { size: 256, metres: 2, bump: 0, make: glass },
-  asphalt: { size: 1024, metres: 4, bump: 2, make: asphalt },
-  pavers: { size: 512, metres: 2.4, bump: 2, make: pavers },
+  asphalt: { size: 2048, metres: 4, bump: 2, make: asphalt },
+  pavers: { size: 1024, metres: 2.4, bump: 2, make: pavers },
   grass: { size: 512, metres: 3, bump: 2, make: grass },
   leaves: { size: 512, metres: 1.5, bump: 3, make: leaves },
-  bark: { size: 256, metres: 1, bump: 3, make: bark },
+  bark: { size: 512, metres: 1, bump: 3, make: bark },
   facade: { size: 512, metres: 24, bump: 1, make: facade },
+  grit: { size: 1024, metres: 0.25, bump: 2.5, make: grit },
 }
 
 

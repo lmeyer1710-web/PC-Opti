@@ -43,6 +43,13 @@ jobs:
           unzip -q t.tpz && rm t.tpz
           mv templates/windows_release_x86_64.exe templates/windows_debug_x86_64.exe templates/version.txt ~/.local/share/godot/export_templates/${GODOT_VERSION}.stable/
           rm -rf templates
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Paint the textures
+        # The surface textures are painted from code (tools/paint_textures.ts) rather than kept in the repository:
+        # at 2048 pixels they come to about 180 MB of PNG, and they are the same on every run.
+        run: node --experimental-strip-types godot/block-city/tools/paint_textures.ts
       - name: Import
         run: ~/godot/godot --headless --path godot/block-city --import
       - name: Check the block builds
