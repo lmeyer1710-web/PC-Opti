@@ -17,5 +17,6 @@
   "leaves": 1.5,
   "bark": 1,
   "facade": 24,
-  "grit": 0.25
+  "grit": 0.25,
+  "fabric": 0.6
 }

@@ -370,6 +370,30 @@ const aluminium = (): Painter => {
   }
 }
 
+/** Upholstery fabric: a fine plain weave, warp and weft passing over and under each other at every crossing, with
+ *  slubs where the yarn runs thick, a soft nap that catches the light in broad patches, and pilling where it is worn.
+ *  Pale and neutral, so a piece's paint gives it its colour. Never metal, and rough all over. */
+const fabric = (): Painter => {
+  const slubU = fbm2(6, 192, 2, 181), slubV = fbm2(192, 6, 2, 182), nap = fbm(5, 4, 183), fine = fbm(256, 2, 184), pill = fbm(96, 2, 185)
+  return (u, v) => {
+    // 192 threads across the tile each way, offset by half a thread so the tile's edge runs down the middle of one
+    // (along a thread the colour changes smoothly; between threads it jumps, which would show as a line at the edge).
+    const N = 192
+    const tu = u * N + 0.5, tv = v * N + 0.5
+    const fu = tu - Math.floor(tu), fv = tv - Math.floor(tv)
+    // At each crossing one thread lies on top: the warp (running down) on even crossings, the weft on odd ones.
+    const warpOver = ((Math.floor(tu) + Math.floor(tv)) & 1) === 0
+    const across = warpOver ? Math.sin(fu * Math.PI) : Math.sin(fv * Math.PI)
+    const along = warpOver ? Math.sin(fv * Math.PI) : Math.sin(fu * Math.PI)
+    const slub = warpOver ? slubU(u, v) : slubV(u, v)
+    const gap = smooth(0.25, 0.0, across)
+    const worn = smooth(0.8, 0.92, pill(u, v))
+    let k = 0.66 + (slub - 0.5) * 0.14 + (nap(u, v) - 0.5) * 0.1 + (fine(u, v) - 0.5) * 0.04 + along * 0.04 - gap * 0.2 + worn * 0.05
+    const c: Rgb = [k * 1.0, k * 0.98, k * 0.95]
+    return { c, h: 0.35 + across * 0.4 + along * 0.1 + (slub - 0.5) * 0.15 + worn * 0.1, r: 0.88 + gap * 0.08 - (nap(u, v) - 0.5) * 0.06 }
+  }
+}
+
 /** Grit: the fine pits, grains and scratches of a weathered surface, seen from a metre away. Only its normal map is
  *  used, as the close-up detail layer laid over brick, stone and concrete (piece.gdshader). */
 const grit = (): Painter => {
@@ -487,6 +511,7 @@ const RECIPES: Record<SurfaceName, { size: number; metres: number; bump: number;
   bark: { size: 512, metres: 1, bump: 3, make: bark },
   facade: { size: 512, metres: 24, bump: 1, make: facade },
   grit: { size: 1024, metres: 0.25, bump: 2.5, make: grit },
+  fabric: { size: 1024, metres: 0.6, bump: 1.2, make: fabric },
 }
 
 

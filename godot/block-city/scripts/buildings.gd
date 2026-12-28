@@ -35,11 +35,11 @@ static func column(b: Structure.Builder, x: float, y: float, z: float, sx: float
 ## rod ("pendant", the rod `drop` metres long), about `spacing` apart. Each is a small piece of its own: it holds nothing
 ## up, hangs off the slab it is fixed to, falls with it, and glows while its circuit has power (wiring.gd: the wiring
 ## inside the building is not drawn, only followed). Only where there is a clear ceiling with room under it, so none
-## sits in a wall or across a beam.
+## sits in a wall or across a beam, and only under the structure: never under a bed or a shelf of the furniture.
 static func fixtures(b: Structure.Builder, style: String, spacing := 3.2, drop := 0.55, cap := 160) -> void:
 	var mounts: Array[Structure.Piece] = []
 	for p in b.pieces:
-		if p.mat == "glass" or p.mat == "fixture" or p.trim or p.size.y > 0.6 or minf(p.size.x, p.size.z) < 0.8:
+		if p.mat == "glass" or p.mat == "fixture" or p.trim or p.part == "furniture" or p.size.y > 0.6 or minf(p.size.x, p.size.z) < 0.8:
 			continue
 		if p.pos.y - p.size.y / 2 < 2.4:
 			continue

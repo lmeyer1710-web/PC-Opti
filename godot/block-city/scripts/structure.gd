@@ -28,6 +28,9 @@ const MATERIALS := {
 	"aluminium": {"span": 4.0, "density": 2.7, "reach": 0.9, "safe_impact": 5.0},
 	# A light fixture: a thin metal housing and a plastic diffuser, light and easily knocked apart.
 	"fixture": {"span": 0.0, "density": 0.9, "reach": 1.2, "safe_impact": 1.0},
+	# Fabric over foam (mattresses, sofas, seat pads): very light, reaches out hardly at all, and torn apart by a
+	# light knock into a puff of fibres rather than chunks.
+	"fabric": {"span": 0.3, "density": 0.15, "reach": 1.3, "safe_impact": 1.5},
 }
 
 ## How each material breaks, burns, sparks and throws dust: as its family does (yellow and engineering brick break as
@@ -53,7 +56,7 @@ class Piece:
 	var bearing := false    ## carries the floors above it
 	var paint := -1         ## a painted colour (0xRRGGBB) in place of the material's own, or -1
 	var mass := 0.0         ## size times density
-	var part := ""          ## the part of the building it belongs to (a bell tower against a church), or ""
+	var part := ""          ## the part of the building it belongs to (a bell tower against a church, "furniture"), or ""
 	var trim := false       ## dressing on a face (a band, sill, frame, fascia): held up by what it touches, holds nothing
 	var hangs := false      ## fixed under the piece above it (a light fixture, its rod): held up from above
 	var neighbours: PackedInt32Array = PackedInt32Array()  ## indices of pieces it touches face to face

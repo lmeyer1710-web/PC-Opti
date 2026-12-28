@@ -16,7 +16,7 @@ const STACK_RELIEF := 0.8
 
 ## Every piece, copied into flat arrays when the block is built: reading objects from a worker thread is slow in
 ## GDScript, plain arrays are not.
-const MAT_NAMES := ["concrete", "steel", "wood", "brick", "stone", "glass", "fixture", "brick_buff", "brick_dark", "sandstone", "granite", "precast", "aluminium"]
+const MAT_NAMES := ["concrete", "steel", "wood", "brick", "stone", "glass", "fixture", "brick_buff", "brick_dark", "sandstone", "granite", "precast", "aluminium", "fabric"]
 const GLASS := 5
 var n := 0
 var pos := PackedVector3Array()
@@ -66,6 +66,7 @@ const STRENGTH := {
 	"granite": {"crush": 1600.0, "bend": 480.0},
 	"precast": {"crush": 2100.0, "bend": 1800.0},
 	"aluminium": {"crush": 2500.0, "bend": 30000.0},
+	"fabric": {"crush": 30.0, "bend": 3.0},
 }
 
 
@@ -375,7 +376,10 @@ func _section(a: int, b: int) -> float:
 	return maxf(maxf(e.x, e.z) * e.y * e.y / 6.0, 0.0005)
 
 
-## A binary heap of (cost, piece) in two flat arrays, cheapest on top.
+## A binary heap of (cost, piece) in two flat arrays, cheapest on top, and of two as cheap the lower piece index. Taking
+## ties in a fixed order matters: standing on a support takes back part of the cost, so the search's answer depends on
+## the order it takes pieces in, and with ties taken in the order they happened to be pushed, adding pieces that hold
+## up none of the structure (furniture standing on a floor) could change how the rest of a building is found to be held.
 var hc := PackedFloat64Array()
 var hi := PackedInt32Array()
 
@@ -385,7 +389,7 @@ func _push(c: float, i: int) -> void:
 	var k := hc.size() - 1
 	while k > 0:
 		var p := (k - 1) >> 1
-		if hc[p] <= hc[k]:
+		if hc[p] < hc[k] or (hc[p] == hc[k] and hi[p] <= hi[k]):
 			break
 		var tc := hc[p]; hc[p] = hc[k]; hc[k] = tc
 		var ti := hi[p]; hi[p] = hi[k]; hi[k] = ti
@@ -404,8 +408,8 @@ func _pop() -> void:
 		var l := 2 * k + 1
 		var r := l + 1
 		var m := k
-		if l < sz and hc[l] < hc[m]: m = l
-		if r < sz and hc[r] < hc[m]: m = r
+		if l < sz and (hc[l] < hc[m] or (hc[l] == hc[m] and hi[l] < hi[m])): m = l
+		if r < sz and (hc[r] < hc[m] or (hc[r] == hc[m] and hi[r] < hi[m])): m = r
 		if m == k: break
 		var tc := hc[m]; hc[m] = hc[k]; hc[k] = tc
 		var ti := hi[m]; hi[m] = hi[k]; hi[k] = ti

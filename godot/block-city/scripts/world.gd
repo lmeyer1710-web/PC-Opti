@@ -51,6 +51,8 @@ func load_surfaces() -> void:
 		mats[name] = surface_material(name)
 	mats.aluminium = surface_material("aluminium", {"metallic": 0.9, "metal_map": 1.0, "grime_strength": 0.3})
 	mats.steel = surface_material("steel", {"metallic": 0.3, "metal_map": 1.0, "grime_strength": 0.5})
+	# Upholstery and mattresses: indoors, so no weathering; the weave is the detail.
+	mats.fabric = surface_material("fabric")
 	# Breaking up the repeat (see piece.gdshader): a second copy of the texture where it has no regular pattern,
 	# weathering on what stands outdoors, and parallax where the relief is deep.
 	for k in ["concrete", "stone", "sandstone", "granite"]:
