@@ -19,6 +19,21 @@ const MOMENT_K := 1.0
 ## A connected part of a building tips over when its centre of mass lies further than this (metres) outside the
 ## outline of what it stands on at the ground.
 const TIP_MARGIN := 0.3
+## A true cantilever is weaker at its root than a span is at its supports. In a span the weight on each side of a
+## support balances the other and the floor runs on past it, so the joint mostly passes weight down; at the root of an
+## overhang that reaches out to a free edge nothing balances it, the top of the joint is pulled apart and it cracks
+## open there first. A sideways joint whose load comes only from pieces that lead out to a free edge, never from a part
+## held up from somewhere else as well, keeps this much of its bending strength.
+const CANTILEVER_K := 0.5
+## A tall part of a building toppling: when a connected part at least this tall (metres, top to bottom) has its centre
+## of mass outside what still stands under it, it goes over as one stiff mass, turning about the edge of its remaining
+## supports nearest that centre, instead of its floors first peeling off one by one wherever they reach out too far. A
+## building's frame of floors and walls is stiff as a whole even where one floor alone could not carry itself.
+const TOPPLE_HEIGHT := 8.0
+const TOPPLE_MIN_PIECES := 40
+## Toppling parts found by the last run: {members, pivot (world point on the supports' edge, at their top), dir (the
+## way it leans, x and z)}. Their members are among the failures; the falling code turns them as one mass.
+var topples: Array = []
 
 ## Every piece, copied into flat arrays when the block is built: reading objects from a worker thread is slow in
 ## GDScript, plain arrays are not.
@@ -46,6 +61,7 @@ var crush_of := PackedFloat64Array()
 var shear_of := PackedFloat64Array()
 var ranges: Array
 var debug_support := false
+var debug_tip := false
 var dbg_parent := PackedInt32Array()
 var dbg_best := PackedFloat64Array()
 var last_ms := 0.0
@@ -150,6 +166,7 @@ func failures(which: Array, mask: PackedByteArray) -> PackedInt32Array:
 	var t0 := Time.get_ticks_usec()
 	var all := PackedInt32Array()
 	over.clear()
+	topples.clear()
 	for k in which:
 		for i in range(ranges[k][0], ranges[k][0] + ranges[k][1]):
 			util[i] = 0.0
@@ -200,8 +217,9 @@ func _support_pass(first: int, count: int, mask: PackedByteArray) -> PackedInt32
 		parent.fill(-1)
 	hc.clear()
 	hi.clear()
+	var skip := _rigid_tip(first, last, mask)
 	for i in range(first, last):
-		if mask[i] and grounded[i]:
+		if mask[i] and grounded[i] and not skip[i]:
 			best[i] = 0.0
 			_push(0.0, i)
 	while not hi.is_empty():
@@ -219,7 +237,7 @@ func _support_pass(first: int, count: int, mask: PackedByteArray) -> PackedInt32
 		var asz := size[i]
 		for e in range(nb_start[i], nb_start[i + 1]):
 			var j := nb[e]
-			if done[j] or not mask[j]:
+			if done[j] or not mask[j] or skip[j]:
 				continue
 			if not torn.is_empty() and torn.has(mini(i, j) * 1000003 + maxi(i, j)):
 				continue
@@ -316,6 +334,11 @@ func _support_pass(first: int, count: int, mask: PackedByteArray) -> PackedInt32
 		if absf(hx - hy) > 0.01:
 			return hx > hy
 		return best[x] > best[y])
+	# Whether the weight passing through each piece comes, at least in part, from a run of pieces that meets another
+	# held part (the middle of a span, where the weight splits both ways). Zero means everything hanging off it leads
+	# out to a free edge: a true cantilever (see CANTILEVER_K).
+	var meets := PackedByteArray()
+	meets.resize(n)
 	var at := PackedInt32Array()
 	at.resize(n)
 	at.fill(-1)
@@ -366,6 +389,46 @@ func _support_pass(first: int, count: int, mask: PackedByteArray) -> PackedInt32
 				square_total += w
 		if holders.is_empty():
 			continue
+		# A span or a cantilever? Piece i lies in a span when something beside it on the far side from what holds it is
+		# not hanging off it (held from elsewhere, or itself splitting its weight back the other way), or when it hangs
+		# off holders on opposite sides.
+		if not inner[i] and not meets[i]:
+			var low: Array = []
+			for e in range(nb_start[i], nb_start[i + 1]):
+				var j := nb[e]
+				if not done[j] or not holds[j] or hangs[j] or inner[j]:
+					continue
+				# Something further from the ground than i by the reach search can still hold it up, if it stands
+				# squarely on something of its own (a post at the far end of a beam): it is not hanging off i.
+				if best[j] > best[i] + 1e-6 and not _stands(j, done):
+					continue
+				if not torn.is_empty() and torn.has(mini(i, j) * 1000003 + maxi(i, j)):
+					continue
+				var ap := pos[j]
+				var asz := size[j]
+				if ap.y + asz.y / 2 < bp.y - bsz.y / 2 + 0.03 or ap.y - asz.y / 2 > bp.y + bsz.y / 2 - 0.03:
+					continue   # under it or over it, not beside it
+				var d := Vector2(ap.x - bp.x, ap.z - bp.z)
+				if d.length() > 1e-4:
+					low.append(d.normalized())
+			# What it rests on off-centre holds it up too: a beam with a wall at one end and a column under the other
+			# spans between them.
+			for u in holders:
+				if u[2] == 1:
+					var d := Vector2(pos[u[0]].x - bp.x, pos[u[0]].z - bp.z)
+					if d.length() > 1e-4:
+						low.append(d.normalized())
+			for u in holders:
+				if u[2] == 0 or meets[i]:
+					continue
+				var hd := Vector2(pos[u[0]].x - bp.x, pos[u[0]].z - bp.z)
+				if hd.length() < 1e-4:
+					continue
+				hd = hd.normalized()
+				for d in low:
+					if hd.dot(d) < -0.3:
+						meets[i] = 1
+						break
 		# Something standing squarely on supports gives them all its weight (a brick on the course below doesn't
 		# hang off the bricks beside it); only what has nothing squarely under it leans on the rest.
 		var only_square := square_total > 0.0
@@ -383,6 +446,8 @@ func _support_pass(first: int, count: int, mask: PackedByteArray) -> PackedInt32
 			mx[j] += part * cx
 			mz[j] += part * cz
 			if u[2] == 2:
+				if meets[i]:
+					meets[j] = 1
 				ls[j] += part
 				sx[j] += part * cx
 				sz[j] += part * cz
@@ -410,6 +475,8 @@ func _support_pass(first: int, count: int, mask: PackedByteArray) -> PackedInt32
 			else:
 				lever = Vector2(ap.x - bp.x, ap.z - bp.z).length()
 				hold = bend_of[mat[i]] * _section(j, i) * _strength(i)
+				if not meets[i] and not inner[i]:
+					hold *= CANTILEVER_K
 			var ratio := part * lever * 0.5 / maxf(hold, 1e-6)
 			if u[2] == 2:
 				# The moment at this joint from all the weight hanging beyond it: that weight times how far out from
@@ -495,6 +562,83 @@ func _tip_over(first: int, last: int, mask: PackedByteArray, done: PackedByteArr
 			failed.append(i)
 
 
+## Toppling, before anything else: every connected part of the building still standing (whatever its floors could
+## reach on their own) has its centre of mass checked against the outline of its pieces on the ground. A tall one whose
+## centre lies more than TIP_MARGIN outside goes over as one mass (see TOPPLE_HEIGHT): it is recorded in topples, and
+## its pieces are marked so the rest of the check leaves them out (they fail). Its pieces on the ground are not part of
+## it: they are the stumps it turns on. Returns the marks.
+func _rigid_tip(first: int, last: int, mask: PackedByteArray) -> PackedByteArray:
+	var skip := PackedByteArray()
+	skip.resize(n)
+	var seen := PackedByteArray()
+	seen.resize(last - first)
+	var group := PackedInt32Array()
+	for s0 in range(first, last):
+		if seen[s0 - first] or not mask[s0] or not grounded[s0] or not holds[s0]:
+			continue
+		group.clear()
+		group.append(s0)
+		seen[s0 - first] = 1
+		var k := 0
+		var m := 0.0
+		var c := Vector3.ZERO
+		var lo := Vector2(INF, INF)
+		var hi2 := Vector2(-INF, -INF)
+		var y0 := INF
+		var y1 := -INF
+		var structural := 0
+		while k < group.size():
+			var i := group[k]
+			k += 1
+			if not inner[i]:
+				structural += 1
+			m += mass[i]
+			c += mass[i] * pos[i]
+			y0 = minf(y0, pos[i].y - size[i].y / 2)
+			y1 = maxf(y1, pos[i].y + size[i].y / 2)
+			# A piece on the ground holds the part up only if something of it stands on that piece: a footing whose
+			# column has gone holds up nothing.
+			if grounded[i] and holds[i] and _carries(i, mask):
+				lo = lo.min(Vector2(pos[i].x - size[i].x / 2, pos[i].z - size[i].z / 2))
+				hi2 = hi2.max(Vector2(pos[i].x + size[i].x / 2, pos[i].z + size[i].z / 2))
+			if not holds[i]:
+				continue
+			for e in range(nb_start[i], nb_start[i + 1]):
+				var j := nb[e]
+				if j < first or j >= last or seen[j - first] or not mask[j]:
+					continue
+				if not torn.is_empty() and torn.has(mini(i, j) * 1000003 + maxi(i, j)):
+					continue
+				seen[j - first] = 1
+				group.append(j)
+		if structural < TOPPLE_MIN_PIECES or y1 - y0 < TOPPLE_HEIGHT or m <= 0.0 or lo.x == INF:
+			continue
+		c /= m
+		var cxz := Vector2(c.x, c.z)
+		var edge := cxz.clamp(lo, hi2)
+		if debug_tip:
+			print("tip group ", group.size(), " h ", y1 - y0, " centre ", c, " outline ", lo, " - ", hi2)
+		if cxz.distance_to(edge) <= TIP_MARGIN:
+			continue
+		# The pivot: the point of the supports' outline nearest the centre, at the top of the supports standing there.
+		var top := 0.0
+		var members := PackedInt32Array()
+		for i in group:
+			if grounded[i]:
+				if not holds[i] or not _carries(i, mask):
+					continue
+				var d := Vector2(maxf(absf(pos[i].x - edge.x) - size[i].x / 2, 0.0), maxf(absf(pos[i].z - edge.y) - size[i].z / 2, 0.0)).length()
+				if d < 1.5:
+					top = maxf(top, pos[i].y + size[i].y / 2)
+				continue
+			members.append(i)
+			skip[i] = 1
+		if debug_support:
+			print("topple: ", members.size(), " pieces, centre ", c, " pivot ", edge, " at ", top)
+		topples.append({"members": members, "pivot": Vector3(edge.x, top, edge.y), "dir": (cxz - edge).normalized()})
+	return skip
+
+
 ## For each interior piece, the structural piece its weight ends up on: the one it stands on, or failing that the host
 ## of the interior piece it stands on (a lamp on a desk on a floor) or, for a panel held only at its sides, of the
 ## one beside it. What hangs, and whatever finds no host, adds no weight (a light's few kilos go uncounted, as before).
@@ -529,6 +673,27 @@ func _find_hosts() -> void:
 				changed = true
 		if not changed:
 			break
+
+
+## Whether anything still standing rests on piece i's top face.
+func _carries(i: int, mask: PackedByteArray) -> bool:
+	for e in range(nb_start[i], nb_start[i + 1]):
+		var j := nb[e]
+		if mask[j] and holds[j] and not inner[j] and _rests_on(j, i):
+			if torn.is_empty() or not torn.has(mini(i, j) * 1000003 + maxi(i, j)):
+				return true
+	return false
+
+
+## Whether piece j stands squarely on something still held up (a post on the floor under it).
+func _stands(j: int, done: PackedByteArray) -> bool:
+	if grounded[j]:
+		return true
+	for e in range(nb_start[j], nb_start[j + 1]):
+		var m := nb[e]
+		if done[m] and holds[m] and not inner[m] and _on_top(m, j):
+			return true
+	return false
 
 
 ## Whether piece b rests on top of piece a's upper face.

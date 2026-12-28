@@ -72,7 +72,7 @@ func _process(_d: float) -> bool:
 	# carry themselves about 6 m out from the west half (the bending strength of concrete joints was tuned for spans
 	# between supports, and an overhang's root is held the same way). Before the moment and tip-over checks about
 	# half stayed, whole storeys included.
-	if left_b > over_b * 0.2:
+	if left_b > over_b * 0.05:
 		push_error("the storeys left on one thin column still stand out over empty space")
 		ok = false
 	b.free()
