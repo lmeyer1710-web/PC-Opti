@@ -464,6 +464,11 @@ static func masonry(at: Vector2, lot: Vector2, detail: int, id_base: int, rng: R
 		for p in b.pieces:
 			if p.mat == "concrete" and p.pos.y > 0.0 and not p.trim and p.kind == "block":
 				p.paint = render
+	var floors: Array = [{"y0": 0.0, "h": G, "ground": true}]
+	for s in N:
+		floors.append({"y0": G + T + s * (H + T), "h": H, "ground": false})
+	Interiors.fit_out(b, {"kind": "apartments" if balconies != "none" or not shops else "shops", "W": W, "D": D, "wall": WALL,
+		"xs": xs, "zs": zs, "col": 0.6, "floors": floors, "beam": 0.4, "core": Rect2(), "front": "+z"})
 	Buildings.fixtures(b, "panel")
 	var WALL_NAMES := {"brick": "Red brick", "brick_buff": "Yellow brick", "brick_dark": "Dark brick", "stone": "Limestone", "sandstone": "Sandstone", "concrete": "Rendered", "precast": "Precast"}
 	var label: String = WALL_NAMES[walls] + (" apartments" if balconies != "none" else (" shops and flats" if shops else " building"))
@@ -697,6 +702,11 @@ static func office(at: Vector2, lot: Vector2, detail: int, id_base: int, rng: Ra
 		var c := Buildings.trim(b, "+z", D / 2, cxs[mid] - CW / 2 - (bay - CW) / 2, cxs[mid] + CW / 2, 3.3, 0.18, 2.2)
 		if clad == "steel":
 			c.paint = spandrel)
+	var office_floors: Array = []
+	for s in N + 1:
+		office_floors.append({"y0": storey.call(s), "h": height.call(s), "ground": s == 0})
+	Interiors.fit_out(b, {"kind": "office", "W": W, "D": D, "wall": CW, "xs": cxs, "zs": czs, "col": CW, "floors": office_floors,
+		"beam": BD, "core": Rect2(), "front": "+z"})
 	Buildings.fixtures(b, "panel")
 	return {"structure": b.finish(name, ("Aluminium-clad" if clad == "aluminium" else "Steel and glass") + " offices"), "size": Vector3(W, roof + 0.7, D), "drop_y": G + T + 1.2,
 		"kind": "office", "storeys": N + 1, "basement": levels}

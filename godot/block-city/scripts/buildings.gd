@@ -242,6 +242,11 @@ static func hotel(at: Vector2, detail: int, id_base := 20000) -> Structure:
 			p.paint = 0xb3352a
 	hotel_structure(b, xs, zs, col_at, col_at_z, G, H, T, N, WALL, W, D)
 	hotel_dress(b, xs, zs, col_at, col_at_z, G, H, T, N, WALL, W, D, roof)
+	var floors: Array = [{"y0": 0.0, "h": G, "ground": true}]
+	for s in N:
+		floors.append({"y0": G + T + s * (H + T), "h": H, "ground": false})
+	Interiors.fit_out(b, {"kind": "hotel", "W": W, "D": D, "wall": WALL, "xs": xs, "zs": zs, "col": 0.6, "floors": floors,
+		"beam": 0.4, "core": Rect2(), "front": "+z"})
 	fixtures(b, "panel")
 	return b.finish("hotel", "Hotel")
 
@@ -488,6 +493,11 @@ static func glass_tower(at: Vector2, detail: int, id_base := 30000) -> Structure
 		for u in [[2.2, 2.2], [2.2, -3.4], [-3.6, 2.2]]:
 			b.box("block", u[0], roof, u[1], 1.4, 1.0, 1.1))
 	b.with_mat("concrete", func(): b.box("block", -4.4, roof, -4.4, 2.4, 2.2, 2.4))
+	var tower_floors: Array = []
+	for s in N:
+		tower_floors.append({"y0": s * (H + T), "h": H, "ground": s == 0})
+	Interiors.fit_out(b, {"kind": "office", "W": S, "D": S, "wall": C, "xs": lines, "zs": lines, "col": C, "floors": tower_floors,
+		"beam": 0.0, "core": Rect2(-1.8, -1.8, 3.6, 3.6), "front": "+z"})
 	fixtures(b, "panel")
 	return b.finish("glass tower", "Office tower")
 
@@ -545,6 +555,11 @@ static func garage(at: Vector2, detail: int, id_base := 40000) -> Structure:
 	for x in xs:
 		for z in zs:
 			footing(b, pos.call(x, W / 2) - 0.4, pos.call(z, D / 2) - 0.4, C + 0.8, C + 0.8)
+	var deck_floors: Array = []
+	for s in N:
+		deck_floors.append({"y0": s * (H + T), "h": H, "ground": s == 0})
+	Interiors.fit_out(b, {"kind": "car_park", "W": W, "D": D, "wall": C, "xs": xs, "zs": zs, "col": C, "floors": deck_floors,
+		"beam": 0.55, "core": Rect2(), "front": "+z"})
 	fixtures(b, "panel", 4.0)
 	return b.finish("garage", "Car park")
 
@@ -635,6 +650,8 @@ static func warehouse(at: Vector2, detail: int, id_base := 50000) -> Structure:
 			trim(b, "+z", D / 2, a, a + L / 3, top, 0.65, 0.06).paint = 0x3a4a3f
 			trim(b, "-z", -D / 2, a, a + L / 3, top, 0.65, 0.06).paint = 0x3a4a3f)
 	b.with_mat("steel", func(): b.box("block", 1.6, top + 0.65, -0.6, 1.2, 0.8, 1.2))
+	Interiors.fit_out(b, {"kind": "warehouse", "W": L, "D": D, "wall": WALL, "xs": [], "zs": [], "col": 0.0,
+		"floors": [{"y0": 0.0, "h": COURSES * COURSE, "ground": true}], "beam": 0.5, "core": Rect2(), "front": "+z"})
 	fixtures(b, "pendant", 3.6)
 	return b.finish("warehouse", "Warehouse")
 
@@ -776,6 +793,9 @@ static func church(at: Vector2, detail: int, id_base := 60000) -> Structure:
 	for p in b.pieces:
 		if p.mat == "steel":
 			p.paint = 0x8a6a3a
+	# The church's nave (read church() for where its walls, tower and roof stand: the plan gives only its outline).
+	Interiors.fit_out(b, {"kind": "church", "W": W, "D": L, "wall": T, "xs": [], "zs": [], "col": 0.0,
+		"floors": [{"y0": 0.0, "h": COURSES * BLOCK * 0.6, "ground": true}], "beam": 0.0, "core": Rect2(), "front": "-z"})
 	fixtures(b, "pendant", 4.0, 1.4)
 	return b.finish("church", "Church")
 
