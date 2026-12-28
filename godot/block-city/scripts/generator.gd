@@ -239,6 +239,9 @@ static func masonry(at: Vector2, lot: Vector2, detail: int, id_base: int, rng: R
 	const CW := 0.8
 	const PIER := 0.9
 	var walls: String = _pick(rng, ["brick", "brick", "brick_buff", "brick_dark", "stone", "sandstone", "concrete", "precast"])
+	# How it stands above the shops: brick or stone piers are load-bearing masonry; cast or precast ones are the
+	# columns of a concrete frame. Either way the walls under and over each window only fill the bay (infill).
+	var pier_role := "column" if walls in ["concrete", "precast"] else "bearing_wall"
 	var render: int = _pick(rng, RENDER) if walls == "concrete" else -1
 	# The dressing's own materials: cast or precast bands and cornice (they need concrete's reach), stone of one kind
 	# or another for the sills, bases, parapet and coping, and sometimes a granite ground floor.
@@ -305,18 +308,16 @@ static func masonry(at: Vector2, lot: Vector2, detail: int, id_base: int, rng: R
 		b.with_mat("concrete", func():
 			for x in inner_x:
 				for z in inner_z:
-					b.box("post", x - 0.3, y0, z - 0.3, 0.6, H, 0.6), true)
+					Members.column(b, x - 0.3, y0, z - 0.3, 0.6, H, 0.6, 1), true)
 		# Front and back: piers on the grid lines, and a window in each bay.
 		for front in [true, false]:
 			var z: float = D / 2 - WALL if front else -D / 2
-			b.with_mat(walls, func():
-				for x in xs:
-					for r in 4:
-						b.box("block", col_at.call(x, PIER), y0 + r * (H / 4), z, PIER, H / 4, WALL), true)
+			for x in xs:
+				Members.masonry(b, pier_role, walls, true, z, col_at.call(x, PIER), col_at.call(x, PIER) + PIER, y0, H, WALL, 4, 1)
 			for i in nx:
 				var x0: float = col_at.call(xs[i], PIER) + PIER
 				var x1: float = col_at.call(xs[i + 1], PIER)
-				_bay(b, walls, true, z, x0, x1, y0, H, WALL, window, front)
+				_bay(b, walls, true, z, x0, x1, y0, H, WALL, window, front, pier_role)
 		# The sides: piers on the inner grid lines, a window in each bay between.
 		for x in [-W / 2, W / 2 - WALL]:
 			var stops: Array = [-D / 2 + WALL]
@@ -324,12 +325,10 @@ static func masonry(at: Vector2, lot: Vector2, detail: int, id_base: int, rng: R
 				stops.append(z - PIER / 2)
 				stops.append(z + PIER / 2)
 			stops.append(D / 2 - WALL)
-			b.with_mat(walls, func():
-				for z in inner_z:
-					for r in 4:
-						b.box("block", x, y0 + r * (H / 4), z - PIER / 2, WALL, H / 4, PIER), true)
+			for z in inner_z:
+				Members.masonry(b, pier_role, walls, false, x, z - PIER / 2, z + PIER / 2, y0, H, WALL, 4, 1)
 			for k in range(0, stops.size(), 2):
-				_bay(b, walls, false, x, stops[k], stops[k + 1], y0, H, WALL, window, x > 0)
+				_bay(b, walls, false, x, stops[k], stops[k + 1], y0, H, WALL, window, x > 0, pier_role)
 		Buildings.slab(b, -W / 2, -D / 2, W, D, y0 + H, T, nx * n, nz * n)
 	var roof := G + T + N * (H + T)
 	# A parapet round the roof.
@@ -486,7 +485,10 @@ static func _ground_wall(b: Structure.Builder, walls: String, u0: float, u1: flo
 			b.box("block", a, y, plane, len, h, WALL)
 		else:
 			b.box("block", plane, y, a, WALL, h, len)
-	b.with_mat(walls, func():
+	# The ground floor walls stand between the columns and carry the edge of the floor over them with the columns:
+	# load-bearing masonry, or a cast concrete shear wall.
+	var role := "shear_wall" if walls in ["concrete", "precast"] else "bearing_wall"
+	Members.member(b, role, func(): b.with_mat(walls, func():
 		if windows and has_windows and w > 2.4:
 			# Sill wall, two piers, a lintel and the wall above; glass between.
 			var g0 := u0 + w * 0.3
@@ -499,15 +501,16 @@ static func _ground_wall(b: Structure.Builder, walls: String, u0: float, u1: flo
 		else:
 			for r in 5:
 				for c in cols:
-					put.call(u0 + c * w / cols, r * G / 5, w / cols, G / 5))
+					put.call(u0 + c * w / cols, r * G / 5, w / cols, G / 5)), "mortar" if role == "bearing_wall" else "cast")
 	if windows and has_windows and w > 2.4:
 		var g0 := u0 + w * 0.3
 		var g1 := u1 - w * 0.3
-		b.with_mat("steel", func():
+		# A steel lintel over the window, bearing on the wall either side.
+		b.with_mat("steel", func(): Members.member(b, "beam", func():
 			if along_x:
 				b.box("beam", g0, G - 0.75, plane, g1 - g0, 0.15, WALL)
 			else:
-				b.box("beam", plane, G - 0.75, g0, WALL, 0.15, g1 - g0))
+				b.box("beam", plane, G - 0.75, g0, WALL, 0.15, g1 - g0)))
 		b.with_mat("glass", func():
 			if along_x:
 				b.box("board", g0, 1.0, plane + 0.2, g1 - g0, G - 1.75, 0.12)
@@ -524,7 +527,7 @@ static func _jamb(w: float, window: float) -> float:
 
 ## One window bay of an upper storey between two piers (u0 to u1 along x, or along z on a side): a sill wall, brick
 ## jambs narrowing the window to `window` of the bay, a steel lintel carrying the wall above, and two panes.
-static func _bay(b: Structure.Builder, walls: String, along_x: bool, plane: float, u0: float, u1: float, y0: float, H: float, WALL: float, window: float, outer: bool) -> void:
+static func _bay(b: Structure.Builder, walls: String, along_x: bool, plane: float, u0: float, u1: float, y0: float, H: float, WALL: float, window: float, outer: bool, top_role := "bearing_wall") -> void:
 	var w := u1 - u0
 	if w < 0.3:
 		return
@@ -536,19 +539,24 @@ static func _bay(b: Structure.Builder, walls: String, along_x: bool, plane: floa
 			b.box("block", a, y, plane, len, h, WALL)
 		else:
 			b.box("block", plane, y, a, WALL, h, len)
-	b.with_mat(walls, func():
+	# The sill wall and the jambs fill the bay between the piers (infill: they hold up none of the frame). The steel
+	# lintel spans pier to pier and carries the courses over it, and those carry the floor's edge: part of the bearing
+	# wall where the piers are masonry, the spandrel beam of the frame where they are concrete columns.
+	Members.member(b, "bearing_wall" if top_role == "bearing_wall" else "beam", func(): b.with_mat(walls, func():
+		for c in 3:
+			put.call(u0 + c * w / 3, y0 + H - 0.4, w / 3, 0.4), true), "mortar" if top_role == "bearing_wall" else "")
+	Members.member(b, "infill", func(): b.with_mat(walls, func():
 		for c in 3:
 			put.call(u0 + c * w / 3, y0, w / 3, 1.0)
-			put.call(u0 + c * w / 3, y0 + H - 0.4, w / 3, 0.4)
 		if jamb > 0.0:
 			for r in 2:
 				put.call(u0, y0 + 1.0 + r * (H - 1.55) / 2, jamb, (H - 1.55) / 2)
-				put.call(g1, y0 + 1.0 + r * (H - 1.55) / 2, jamb, (H - 1.55) / 2))
-	b.with_mat("steel", func():
+				put.call(g1, y0 + 1.0 + r * (H - 1.55) / 2, jamb, (H - 1.55) / 2)), "mortar")
+	b.with_mat("steel", func(): Members.member(b, "beam", func():
 		if along_x:
 			b.box("beam", u0, y0 + H - 0.55, plane, w, 0.15, WALL)
 		else:
-			b.box("beam", plane, y0 + H - 0.55, u0, WALL, 0.15, w))
+			b.box("beam", plane, y0 + H - 0.55, u0, WALL, 0.15, w)))
 	# The glass sits nearer the outside on the front and right, nearer the inside at the back and left (as the
 	# hotel's does), so the frames in front of it stay within the wall.
 	var inset := 0.1 if outer else 0.28
@@ -644,13 +652,19 @@ static func office(at: Vector2, lot: Vector2, detail: int, id_base: int, rng: Ra
 			for x in xs:
 				for z in zs:
 					Buildings.column(b, col_at.call(x, CW), y0, col_at_z.call(z, CW), CW, h, CW, 3 if s == 0 else 1)
-			# Beams under the floor above, along every grid line, column face to column face.
+			# The frame under the floor above. Girders along x on every grid line, welded to the columns (with no
+			# core or bracing, the welded frame is what keeps it square); beams along z on the column lines, bolted
+			# to the columns; and a lighter beam across the middle of each bay framing into the girders either side
+			# (a bolted shear tab on each girder's web), so the deck spans half a bay between them.
 			for j in zs.size():
 				for i in nx:
-					Buildings.beam_x(b, cxs[i] + CW / 2, cxs[i + 1] - CW / 2, czs[j], top, BD, 0.3)
+					Members.girder(b, true, cxs[i] + CW / 2, cxs[i + 1] - CW / 2, czs[j], top, BD, 0.3, "welded")
 			for i in xs.size():
 				for j in nz:
-					Buildings.beam_z(b, czs[j] + CW / 2, czs[j + 1] - CW / 2, cxs[i], top, BD, 0.3), true)
+					Members.beam(b, false, czs[j] + CW / 2, czs[j + 1] - CW / 2, cxs[i], top, BD, 0.3)
+			for i in nx:
+				for j in nz:
+					Members.beam(b, false, czs[j] + 0.15, czs[j + 1] - 0.15, (cxs[i] + cxs[i + 1]) / 2, top, BD - 0.1, 0.22), true)
 		# Glass between the columns on every face, standing on the floor and stopping under the beams, with mullions.
 		var gh := h - BD - 0.03
 		for j in [0, nz]:
@@ -735,10 +749,7 @@ static func _slab_grid(b: Structure.Builder, W: float, D: float, y: float, T: fl
 		return clean
 	var ux: Array = cuts.call(cxs, W / 2)
 	var uz: Array = cuts.call(czs, D / 2)
-	b.with_mat("concrete", func():
-		for i in ux.size() - 1:
-			for j in uz.size() - 1:
-				b.box("board", ux[i], y, uz[j], ux[i + 1] - ux[i], T, uz[j + 1] - uz[j]))
+	Members.deck_cut(b, ux, uz, y, T)
 
 
 ## Glass between two columns (u0 to u1 along x, or along z), standing on the floor at y0, `h` tall (3 cm under the

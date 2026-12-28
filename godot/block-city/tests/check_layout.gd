@@ -4,7 +4,9 @@ extends SceneTree
 ## release, the light fixtures and the interiors: partitions, doors, stairs and lifts laid out as real rooms, suspended
 ## ceilings with their hangers and ducts, and furniture and washroom fittings placed room by room; the office floors'
 ## desks set out in rows along the windows and facing pairs, lighter than the old desk pairs. Per building: hotel
-## 2845, office tower 2212, car park 823, warehouse 738, church 826) and every piece joined to something. Exits with an error code if not, so CI fails.
+## 2845, office tower 2212, car park 823, warehouse 738, church 826) and every piece joined to something. The framing
+## into members (members.gd: the hotel's bearing piers and infill, the tower's girders and shear core) gave the pieces
+## roles and connections but added none, so the count is unchanged. Exits with an error code if not, so CI fails.
 
 func _init() -> void:
 	var ok := true

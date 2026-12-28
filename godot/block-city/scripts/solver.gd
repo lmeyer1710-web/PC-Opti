@@ -55,6 +55,22 @@ var inner := PackedByteArray()
 var host := PackedInt32Array()
 var nb_start := PackedInt32Array()
 var nb := PackedInt32Array()
+## The connection at each joint (parallel to nb): an index into Members.JOINT_NAMES.
+var jt := PackedByteArray()
+## 1 for masonry infill (role "infill"): held in the frame, it holds up only other infill and what is not frame (its
+## windows, the dressing on it), never a column, beam or floor, and the frame passes it none of its weight.
+var infill := PackedByteArray()
+## 1 for the members that carry the building's weight (Members.FRAME).
+var frame := PackedByteArray()
+## What each connection type holds (Members.JOINTS), by index: shear per square metre of joint face (< 0: the
+## material's own), the share of bending kept at the root of an overhang, and the pull per square metre.
+var j_shear := PackedFloat64Array()
+var j_moment := PackedFloat64Array()
+var j_tension := PackedFloat64Array()
+## Connections that let go in the last run (key as torn -> the connection's name). The member they held is released
+## whole (it falls if it has no other way down) rather than being overloaded and broken up.
+var broken := {}
+var _broke_now := false
 var span_of := PackedFloat64Array()
 var bend_of := PackedFloat64Array()
 var crush_of := PackedFloat64Array()
@@ -110,6 +126,7 @@ func _init(p: Array[Structure.Piece], r: Array, inside := PackedByteArray()) -> 
 	ranges = r
 	n = p.size()
 	pos.resize(n); size.resize(n); mass.resize(n); mat.resize(n); bearing.resize(n); grounded.resize(n); holds.resize(n); hangs.resize(n); inner.resize(n)
+	infill.resize(n); frame.resize(n)
 	nb_start.resize(n + 1)
 	for i in n:
 		var q := p[i]
@@ -122,8 +139,16 @@ func _init(p: Array[Structure.Piece], r: Array, inside := PackedByteArray()) -> 
 		grounded[i] = 1 if (q.anchored or q.bolted) else 0
 		hangs[i] = 1 if q.hangs else 0
 		inner[i] = inside[i] if inside.size() == n else (1 if PieceWorld.is_interior(q) else 0)
+		infill[i] = 1 if q.role == "infill" else 0
+		frame[i] = 1 if q.role in Members.FRAME else 0
 		nb_start[i] = nb.size()
 		nb.append_array(q.neighbours)
+		if q.joints.size() == q.neighbours.size():
+			jt.append_array(q.joints)
+		else:
+			var z := PackedByteArray()
+			z.resize(q.neighbours.size())
+			jt.append_array(z)
 	nb_start[n] = nb.size()
 	util.resize(n)
 	_find_hosts()
@@ -132,6 +157,10 @@ func _init(p: Array[Structure.Piece], r: Array, inside := PackedByteArray()) -> 
 		bend_of.append(STRENGTH[m].bend)
 		crush_of.append(STRENGTH[m].crush)
 		shear_of.append(STRENGTH[m].shear)
+	for jn in Members.JOINT_NAMES:
+		j_shear.append(Members.JOINTS[jn].shear)
+		j_moment.append(Members.JOINTS[jn].moment)
+		j_tension.append(Members.JOINTS[jn].tension)
 
 
 ## Damage per piece (0 to 1) for the next run: a damaged piece keeps only part of its strength.
@@ -151,8 +180,27 @@ func run(which: Array, mask: PackedByteArray, dmg := PackedFloat32Array(), hits 
 	damage = dmg
 	impact = hits
 	torn = tears
+	_own_torn = false
 	result = failures(which, mask)
 
+
+## Connection between i and j (of type t) lets go: the joint is torn from now on in this run, and the next pass finds
+## out whether its member still has another way down.
+func _break(i: int, j: int, t: int) -> void:
+	var key := mini(i, j) * 1000003 + maxi(i, j)
+	if broken.has(key):
+		return
+	if not _own_torn:
+		torn = torn.duplicate()
+		_own_torn = true
+	torn[key] = true
+	broken[key] = Members.JOINT_NAMES[t]
+	_broke_now = true
+	if debug_support:
+		print("connection ", Members.JOINT_NAMES[t], " gives between ", i, " and ", j, " at ", pos[i])
+
+
+var _own_torn := false
 
 func _strength(i: int) -> float:
 	if damage.size() <= i:
@@ -167,17 +215,20 @@ func failures(which: Array, mask: PackedByteArray) -> PackedInt32Array:
 	var all := PackedInt32Array()
 	over.clear()
 	topples.clear()
+	broken.clear()
+	_own_torn = false
 	for k in which:
 		for i in range(ranges[k][0], ranges[k][0] + ranges[k][1]):
 			util[i] = 0.0
-	for pass_n in 6:
+	for pass_n in 8:
 		var failed := PackedInt32Array()
 		_over_now.clear()
+		_broke_now = false
 		for k in which:
 			failed.append_array(_support_pass(ranges[k][0], ranges[k][1], mask))
 		for i in _over_now:
 			over[i] = maxf(over.get(i, 0.0), _over_now[i])
-		if failed.is_empty():
+		if failed.is_empty() and not _broke_now:
 			break
 		for i in failed:
 			if mask[i]:
@@ -253,6 +304,10 @@ func _support_pass(first: int, count: int, mask: PackedByteArray) -> PackedInt32
 				continue
 			# The insides hold up only other insides (a lamp on a desk, a panel beside the next): never the structure.
 			if inner[i] and not inner[j]:
+				continue
+			# Infill is held in the frame and holds none of it up: a floor whose columns have gone does not hang on the
+			# brick panels between them.
+			if infill[i] and frame[j]:
 				continue
 			# What hangs holds up only what hangs under it: a ceiling's rod can't prop up the floor it hangs from, and a
 			# rod standing on its ceiling panel must not carry a way down from one slab, through the ceiling, to another.
@@ -365,6 +420,8 @@ func _support_pass(first: int, count: int, mask: PackedByteArray) -> PackedInt32
 			var j := nb[e]
 			if at[j] <= k or not holds[j] or hangs[j]:
 				continue   # a hanging light holds up only the lamp on it, which weighs next to nothing
+			if infill[j] and frame[i]:
+				continue   # the frame passes none of its weight to the infill it holds
 			if not torn.is_empty() and torn.has(mini(i, j) * 1000003 + maxi(i, j)):
 				continue
 			var ap := pos[j]
@@ -383,7 +440,7 @@ func _support_pass(first: int, count: int, mask: PackedByteArray) -> PackedInt32
 				continue
 			if kind > 0 and best[j] >= best[i] - 1e-6:
 				continue
-			holders.append([j, w, kind])
+			holders.append([j, w, kind, e])
 			total += w
 			if kind == 0:
 				square_total += w
@@ -460,6 +517,11 @@ func _support_pass(first: int, count: int, mask: PackedByteArray) -> PackedInt32
 				var sr := part / maxf(shear, 1e-6)
 				if sr > worst:
 					worst = sr
+				# The connection itself: bolts, welds, a seat or nails pass only so much sideways before they let go,
+				# however strong the two members are.
+				var t: int = jt[u[3]]
+				if j_shear[t] >= 0.0 and part > j_shear[t] * _face_area(j, i) * _strength(i):
+					_break(i, j, t)
 				if sr > 1.0 and debug_support:
 					print("shear ", MAT_NAMES[mat[j]], "-", MAT_NAMES[mat[i]], " part ", part, " cap ", shear, " at ", bp)
 			if u[2] == 0 or mat[i] == GLASS:
@@ -493,6 +555,12 @@ func _support_pass(first: int, count: int, mask: PackedByteArray) -> PackedInt32
 					var hung := (Vector2(sx[i], sz[i]) - jv * ls[i]).dot(dir)
 					var moment := maxf(spread + hung, 0.0) * part / maxf(load[i], 1e-9)
 					ratio = maxf(ratio, moment * MOMENT_K / maxf(hold, 1e-6))
+			# At the root of an overhang the connection has to hold the bending too: a welded or cast joint keeps the
+			# member's whole strength, a bolted shear tab only part of it, a beam on a seat none (it slides off).
+			if u[2] == 2 and not meets[i] and not inner[i]:
+				var t2: int = jt[u[3]]
+				if j_moment[t2] < 1.0 and ratio > 0.05 and ratio > j_moment[t2]:
+					_break(i, j, t2)
 			if ratio > worst:
 				worst = ratio
 			if ratio > 1.0 and debug_support:
@@ -726,6 +794,10 @@ func _hang_down(j: int, from: int, cost: float, best: PackedFloat64Array, done: 
 			if done[y] or not mask[y] or not hangs[y]:
 				continue
 			if not torn.is_empty() and torn.has(mini(x, y) * 1000003 + maxi(x, y)):
+				continue
+			# What hangs is held by its connection pulling straight down: more weight than that holds and it drops.
+			var t: int = jt[e]
+			if j_tension[t] >= 0.0 and mass[y] > j_tension[t] * _face_area(x, y):
 				continue
 			if absf(pos[y].y + size[y].y / 2 - low) < 0.04:
 				stack.append(y)
