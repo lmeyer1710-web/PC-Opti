@@ -267,6 +267,31 @@ const wood = (): Painter => {
   }
 }
 
+/** A power pole's timber: one round log, weathered grey-brown where the preservative has faded, with the grain running
+ *  along u (the length of the pole; piece.gdshader turns it to run up a post), long drying checks (cracks) along the
+ *  grain, and no board seams. */
+const pole = (): Painter => {
+  const grain = fbm2(3, 160, 4, 61), streak = fbm2(2, 24, 4, 62), blotch = fbm(5, 4, 63), check = fbm2(2, 40, 3, 64), fine = fbm(256, 2, 65), nail = rng(66)
+  const nails = Array.from({ length: 5 }, () => ({ u: nail(), v: nail() }))
+  return (u, v) => {
+    const g = grain(u, v), st = streak(u, v), b = blotch(u, v)
+    // Faded silver-grey on the weather side of the wood, darker brown where the preservative is still in it.
+    let c: Rgb = mixRgb([0.3, 0.24, 0.18], [0.5, 0.46, 0.4], smooth(0.3, 0.75, b))
+    c = scale(c, 0.78 + (g - 0.5) * 0.45 + (st - 0.5) * 0.3 + (fine(u, v) - 0.5) * 0.08)
+    // A few long checks: thin dark cracks along the grain, opening and closing along their length.
+    const ck = Math.abs(check(u, v) - 0.5)
+    const crack = smooth(0.012, 0.003, ck) * smooth(0.45, 0.6, streak(u * 1.0 + 0.31, v))
+    c = scale(c, 1 - crack * 0.75)
+    let h = 0.55 + (g - 0.5) * 0.25 - crack * 0.4
+    // Old nails and staple holes where notices were once pinned up.
+    for (const n of nails) {
+      const d = Math.hypot(((u - n.u + 1.5) % 1) - 0.5, (((v - n.v + 1.5) % 1) - 0.5) * 2)
+      if (d < 0.006) { c = [0.2, 0.15, 0.12]; h -= 0.2 }
+    }
+    return { c, h, r: 0.86 + (g - 0.5) * 0.1 + crack * 0.1 }
+  }
+}
+
 /** Painted steel: dark grey-blue paint, chipped where the rust shows through, rust runs, rivet lines and scratches. */
 const steel = (): Painter => {
   const chip = fbm(12, 6, 51), fine = fbm(192, 3, 52), scratch = fbm2(19, 240, 3, 53), runs = fbm2(18, 2, 4, 54), micro = fbm(384, 2, 55)
@@ -557,6 +582,7 @@ const RECIPES: Record<SurfaceName, { size: number; metres: number; bump: number;
   concrete: { size: 2048, metres: 2.4, bump: 2.6, make: concrete },
   stone: { size: 2048, metres: 1.6, bump: 3, make: stone },
   wood: { size: 1024, metres: 1.2, bump: 3, make: wood },
+  pole: { size: 1024, metres: 2.0, bump: 3, make: pole },
   steel: { size: 1024, metres: 1.5, bump: 2.4, make: steel },
   glass: { size: 256, metres: 2, bump: 0, make: glass },
   asphalt: { size: 2048, metres: 4, bump: 2, make: asphalt },

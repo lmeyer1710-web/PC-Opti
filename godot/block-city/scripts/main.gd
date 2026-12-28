@@ -48,6 +48,7 @@ var untouched := true        # nothing has gone off on this map since it was bui
 var frame := 0
 var detonated_at := -1
 var schedule := {}           # frame -> file name
+var still := false           # --still: with --capture, only the frame before anything is set off
 var bench := false           # --bench: the whole block brought down at once, timed, no window needed
 var bench_log: Array = []    # per frame: [seconds since the blast, frame ms, physics ms, awake pieces, awake chunks]
 var bench_last := 0
@@ -66,6 +67,7 @@ func _ready() -> void:
 			"--detail": detail = int(args[i + 1])
 			"--seed": seed = int(args[i + 1])
 			"--bench": bench = true
+			"--still": still = true
 			"--preset":
 				if Quality.valid(args[i + 1]):
 					preset = args[i + 1]
@@ -95,6 +97,10 @@ func _ready() -> void:
 		DirAccess.make_dir_recursive_absolute(capture_dir)
 		Engine.max_fps = 0
 		schedule = {40: "before", 40 + 36: "blast-06s", 40 + 72: "collapse-12s", 40 + 150: "collapse-25s", 40 + 300: "settled-5s", 40 + 540: "settled-9s"}
+		if still:
+			# Just the scene as built, as soon as the light has settled (a few frames for the bounced light and the
+			# haze), with nothing set off: quick to render without a graphics card.
+			schedule = {12: "before"}
 	if capture_dir != "" or bench:
 		# No menus and no HUD without a player: the screenshots and timings stay as they were.
 		ui.visible = false
@@ -118,6 +124,7 @@ func build() -> void:
 	pieces.build(world, map.structures)
 	world.pave(map.lots, map.pits)
 	world.dig(map.pits)
+	world.furnish(map.structures, map.pits, map.power.get("poles", Buildings.POLES))
 	pieces.threaded = capture_dir == ""
 	pieces.piece_destroyed.connect(func(_i, pos, size, mat, vel, debris):
 		fx.burst(pos, size, mat, vel, debris)
@@ -243,6 +250,14 @@ func place_camera(which: String) -> void:
 	if which == "street":
 		at = Vector3(H.x + 10, 1.7, H.y + 23)
 		look = Vector3(H.x, 6, H.y)
+	elif which == "verge":
+		# Along the verge on the west side of the block, for the trees, the street furniture and the poles.
+		at = Vector3(-33, 1.8, 30)
+		look = Vector3(-44, 3.5, 4)
+	elif which == "corner":
+		# The corner of the square by the hotel, from the pavement, for the street furniture and the road markings.
+		at = Vector3(-6, 1.7, 14)
+		look = Vector3(-2, 2.5, -8)
 	elif which == "placed":
 		# The warehouse front and the pavement before it, for charges placed by hand rather than scripted.
 		var W: Vector2 = Buildings.SITES.warehouse
@@ -497,7 +512,9 @@ func _menu_orbit(dt: float) -> void:
 
 
 func _capture_step() -> void:
-	if frame == 30:
+	if still and shot == "placed" and frame == 4:
+		_place_by_click([Vector2(0.38, 0.72), Vector2(0.55, 0.55), Vector2(0.7, 0.8)])
+	if frame == 30 and not still:
 		if shot == "tower":
 			script_tower()
 		elif shot == "placed":
@@ -624,4 +641,7 @@ func _save(name: String) -> void:
 	var img := get_viewport().get_texture().get_image()
 	var path := "%s/%s-%s%s%s.png" % [capture_dir, shot, name, "" if beyond else "-classic", "" if preset == "high" else "-" + preset]
 	img.save_png(path)
-	print("saved ", path, " frame ", frame, " freed ", pieces.stats.freed, " destroyed ", pieces.stats.destroyed)
+	print("saved ", path, " frame ", frame, " freed ", pieces.stats.freed, " destroyed ", pieces.stats.destroyed,
+		" draws ", Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME),
+		" prims ", Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME),
+		" objects ", Performance.get_monitor(Performance.RENDER_TOTAL_OBJECTS_IN_FRAME))
