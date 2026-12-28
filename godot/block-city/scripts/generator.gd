@@ -12,6 +12,11 @@ extends RefCounted
 ## (bands, sills, frames, awnings, railings) is trim: held up by what it is fixed to, holding nothing up. Each storey
 ## has its ceiling lights, on the building's wiring (wiring.gd), and a power pole in front with a service drop.
 
+## How often a seeded building is one of the further kinds rather than a brick building or an office, and how the
+## further kinds are weighted against each other.
+const NEW_KINDS_SHARE := 0.55
+const NEW_KINDS := {"terrace": 3.0, "house": 2.0, "factory": 2.5, "car_park": 2.0, "shaped": 3.0, "stepped": 2.0}
+
 ## Lots round the square: the centre of each, and the largest footprint it takes.
 const LOTS := [Vector2(-20, -15), Vector2(6, -22), Vector2(26, -1), Vector2(-26, 14)]
 const LOT_SIZE := [Vector2(16, 13), Vector2(16, 12), Vector2(14, 12), Vector2(15, 11)]
@@ -43,10 +48,14 @@ static func classic(detail: int) -> Dictionary:
 
 ## A map for the seed: its structures, its poles and service drops (for cables.gd), the paved lots, and the building
 ## the camera and the scripted demolition look at first (the tallest).
-static func map(seed: int, detail: int) -> Dictionary:
+## only: build just these kinds, one building each, in that order (for tools and checks: --kind in main.gd), in place
+## of the seed's own choice of kinds and count.
+static func map(seed: int, detail: int, only: Array = []) -> Dictionary:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = seed
 	var count := rng.randi_range(1, 3)
+	if not only.is_empty():
+		count = mini(only.size(), LOTS.size())
 	var lots := range(LOTS.size())
 	# Shuffle the lots with the map's own generator (shuffle() would use the global one).
 	for k in range(lots.size() - 1, 0, -1):
@@ -56,14 +65,20 @@ static func map(seed: int, detail: int) -> Dictionary:
 		lots[j] = t
 	var out: Array[Structure] = []
 	var info: Array = []
+	# The further kinds (more_buildings.gd) are picked with a generator of their own, so a map whose buildings are all
+	# of the first two kinds is the same as it was before they were added.
+	var pick := RandomNumberGenerator.new()
+	pick.seed = hash([seed, "kinds"])
 	for n in count:
 		var lot: int = lots[n]
-		var kind := "office" if rng.randf() < 0.4 else "masonry"
-		var made: Dictionary
-		if kind == "office":
-			made = office(LOTS[lot], LOT_SIZE[lot], detail, 20000 + n * 10000, rng, "building %d" % (n + 1))
+		var kind := ""
+		if not only.is_empty():
+			kind = only[n]
+		elif pick.randf() < NEW_KINDS_SHARE:
+			kind = _weighted(pick, NEW_KINDS)
 		else:
-			made = masonry(LOTS[lot], LOT_SIZE[lot], detail, 20000 + n * 10000, rng, "building %d" % (n + 1))
+			kind = "office" if rng.randf() < 0.4 else "masonry"
+		var made := build(kind, LOTS[lot], LOT_SIZE[lot], detail, 20000 + n * 10000, rng, "building %d" % (n + 1))
 		out.append(made.structure)
 		made.at = LOTS[lot]
 		info.append(made)
@@ -101,7 +116,8 @@ static func map(seed: int, detail: int) -> Dictionary:
 		"lots": paved,
 		"pits": pits,
 		"focus": {"name": tallest.structure.name, "at": tallest.at, "size": tallest.size},
-		"buildings": info.map(func(m): return {"name": m.structure.name, "label": m.structure.label, "kind": m.kind, "storeys": m.storeys, "size": m.size, "basement": m.basement}),
+		"buildings": info.map(func(m): return {"name": m.structure.name, "label": m.structure.label, "kind": m.kind, "storeys": m.storeys, "size": m.size, "basement": m.basement,
+			"frame": m.get("frame", "steel frame" if m.kind == "office" else "concrete frame")}),
 	}
 
 
@@ -132,6 +148,38 @@ static func subtract_all(rects: Array, cuts: Array) -> Array:
 	return out
 
 
+## One building of a kind on a lot (centre at, largest footprint lot): see masonry(), office() and more_buildings.gd.
+static func build(kind: String, at: Vector2, lot: Vector2, detail: int, id_base: int, rng: RandomNumberGenerator, name: String) -> Dictionary:
+	match kind:
+		"office":
+			return office(at, lot, detail, id_base, rng, name)
+		"terrace":
+			return MoreBuildings.terrace(at, lot, detail, id_base, rng, name)
+		"house":
+			return MoreBuildings.house(at, lot, detail, id_base, rng, name)
+		"factory":
+			return MoreBuildings.factory(at, lot, detail, id_base, rng, name)
+		"car_park":
+			return MoreBuildings.car_park(at, lot, detail, id_base, rng, name)
+		"shaped":
+			return MoreBuildings.shaped(at, lot, detail, id_base, rng, name, "")
+		"stepped":
+			return MoreBuildings.shaped(at, lot, detail, id_base, rng, name, "stepped")
+	return masonry(at, lot, detail, id_base, rng, name)
+
+
+static func _weighted(rng: RandomNumberGenerator, weights: Dictionary) -> String:
+	var total := 0.0
+	for k in weights:
+		total += weights[k]
+	var r := rng.randf() * total
+	for k in weights:
+		r -= weights[k]
+		if r <= 0.0:
+			return k
+	return weights.keys()[-1]
+
+
 static func _pick(rng: RandomNumberGenerator, list: Array):
 	return list[rng.randi_range(0, list.size() - 1)]
 
@@ -156,8 +204,9 @@ static func basement_levels(storeys: int, rng: RandomNumberGenerator) -> int:
 ## holds them), inner columns on the grid, beams under each floor out to the walls, and the floors themselves, the
 ## top one at street level. The building above stands on that floor; when it comes down hard enough, the floor gives
 ## way and the rubble drops into the pit. Columns stand at cxs by czs (centre lines), CW square; only the inner ones go
-## down into the basement (the walls take the edges).
-static func basement(b: Structure.Builder, W: float, D: float, levels: int, cxs: Array, czs: Array, above: float, T: float, n: int) -> void:
+## down into the basement (the walls take the edges). beam_depth: how deep the beams under each basement floor are
+## (deeper under a heavy concrete frame, whose edge columns put part of their load on the beams' ends).
+static func basement(b: Structure.Builder, W: float, D: float, levels: int, cxs: Array, czs: Array, above: float, T: float, n: int, beam_depth := 0.9) -> void:
 	const WALL := 0.4
 	# Below ground the columns (and the floor cells over them) are stouter than above: they carry the whole building.
 	var CW := maxf(above, 0.9)
@@ -207,10 +256,10 @@ static func basement(b: Structure.Builder, W: float, D: float, levels: int, cxs:
 			stops_z.append(D / 2 - WALL)
 			for z in inner_z:
 				for m in range(0, stops_x.size(), 2):
-					Buildings.beam_x(b, stops_x[m], stops_x[m + 1], z, slab_top - T, 0.9, 0.5)
+					Buildings.beam_x(b, stops_x[m], stops_x[m + 1], z, slab_top - T, beam_depth, 0.5)
 			for x in inner_x:
 				for m in range(0, stops_z.size(), 2):
-					Buildings.beam_z(b, stops_z[m], stops_z[m + 1], x, slab_top - T, 0.9, 0.5), true)
+					Buildings.beam_z(b, stops_z[m], stops_z[m + 1], x, slab_top - T, beam_depth, 0.5), true)
 		_slab_grid(b, W, D, slab_top - T, T, cxs, czs, CW, n)
 
 

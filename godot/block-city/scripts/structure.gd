@@ -38,12 +38,25 @@ const MATERIALS := {
 	# Fabric over foam (mattresses, sofas, seat pads): very light, reaches out hardly at all, and torn apart by a
 	# light knock into a puff of fibres rather than chunks.
 	"fabric": {"span": 0.3, "density": 0.15, "reach": 1.3, "safe_impact": 1.5},
+	# The further building types' own materials (more_buildings.gd).
+	# Clay roof tiles: fired clay, brittle, breaking like brick into sharp shards. A roof's stepped courses are drawn
+	# solid but stand for tiles on battens and rafters with the roof space under them, so the builder gives those a
+	# much lower density of their own (more_buildings.gd ROOF_DENSITY).
+	"roof_tile": {"span": 1.2, "density": 1.9, "reach": 1.25, "safe_impact": 1.8},
+	# Asphalt shingles: felt soaked in bitumen with grit on top, nailed over boards. Light, tears rather than breaks,
+	# reaches out a little on the boarding under it, and burns.
+	"shingle": {"span": 2.0, "density": 1.1, "reach": 1.1, "safe_impact": 3.0},
+	# Corrugated galvanised steel sheet: thin, light for its size (it is drawn as a 5 cm sheet, the profile's depth,
+	# so its density is the steel's spread over that), stiff along its ribs, bending and tearing rather than breaking.
+	"corrugated": {"span": 3.0, "density": 0.25, "reach": 0.9, "safe_impact": 6.0},
 }
 
 ## How each material breaks, burns, sparks and throws dust: as its family does (yellow and engineering brick break as
-## brick, sandstone and granite as stone, precast as concrete, aluminium as steel). Plaster is a family of its own: it
+## brick, sandstone and granite as stone, precast as concrete, aluminium and corrugated sheet as steel, clay tiles as
+## brick and asphalt shingles as wood: they burn). Plaster is a family of its own: it
 ## breaks into flat, pale lumps and white dust, and neither burns nor sparks.
-const FAMILY := {"brick_buff": "brick", "brick_dark": "brick", "sandstone": "stone", "granite": "stone", "precast": "concrete", "aluminium": "steel"}
+const FAMILY := {"brick_buff": "brick", "brick_dark": "brick", "sandstone": "stone", "granite": "stone", "precast": "concrete", "aluminium": "steel",
+	"roof_tile": "brick", "shingle": "wood", "corrugated": "steel"}
 
 static func family(m: String) -> String:
 	return FAMILY.get(m, m)

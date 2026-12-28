@@ -123,6 +123,10 @@ static func add(b: Structure.Builder, plan: Dictionary) -> void:
 			_warehouse(c)
 		"church":
 			_church(c)
+		"houses":
+			_houses(c)
+		"shaped":
+			_shaped(c)
 	plan.rooms = c.rooms
 	plan.doors = c.doors
 	plan.walls_made = made(c)
@@ -396,7 +400,8 @@ static func _door(c: Ctx, ax: bool, p: float, o0: float, o1: float, y0: float, d
 ## A stair in rect r (x, z) for one storey, from the floor at y0 to the floor h above: two flights side by side
 ## climbing along z (along_z) or x, with a half landing across both at the far end; from_hi starts the first flight at
 ## the high end of r, on its low side across. Each step is a solid block down to the floor, and the last stops short of
-## the slab above. Treads are at most 42 cm: in a longer rect the stair keeps to the end it starts from, and the floor
+## the slab above (concrete, or plan.stair_mat at plan.stair_density: a house's stair is timber, treads and strings
+## round air, so it is given a fraction of a solid block's weight). Treads are at most 42 cm: in a longer rect the stair keeps to the end it starts from, and the floor
 ## behind the half landing is left clear. Nothing is built unless the whole of r is clear.
 static func _stair(c: Ctx, r: Rect2, along_z: bool, from_hi: bool, y0: float, h: float) -> void:
 	var L := r.size.y if along_z else r.size.x
@@ -426,7 +431,7 @@ static func _stair(c: Ctx, r: Rect2, along_z: bool, from_hi: bool, y0: float, h:
 		var v1: float = w0 + s[3]
 		var lo := Vector3(v0, y0, u0) if along_z else Vector3(u0, y0, v0)
 		var size := Vector3(v1 - v0, s[4], u1 - u0) if along_z else Vector3(u1 - u0, s[4], v1 - v0)
-		_put(c, "concrete", "block", lo, size, STAIR_DENSITY)
+		_put(c, c.plan.get("stair_mat", "concrete"), "block", lo, size, c.plan.get("stair_density", STAIR_DENSITY))
 
 
 ## The lift car, waiting at the ground floor in shaft rect r.
@@ -1239,3 +1244,150 @@ static func _church(c: Ctx) -> void:
 	var nave := _room(c, s, "nave", _rest(R(-X, -Z, X, Z), [v]))
 	_link(s, vestry, nave, "door", {"into": vestry, "line": [true, v.position.y], "pos": "lo"})
 	_build(c, s)
+
+
+# ------------------------------------------------------------------ houses
+
+## Houses side by side (a terrace) or one on its own (more_buildings.gd), each from plan.houses[k].x0 to x1 inside its
+## walls. Every house has its own stair in the back corner on its left. At street level: a hall from the front door
+## past the stair, a living room across the front opening off it (with a study beside it in a wide house), and the
+## kitchen behind, open to the living room, with a store beside it where the back is wide. Upstairs: a landing in front
+## of the stair, a bathroom behind it (and a linen store where there is room), and two or three bedrooms across the
+## front, each opening off the landing. Every room of a house carries the house's number as its unit.
+static func _houses(c: Ctx) -> void:
+	var P := c.plan
+	var Z := c.Z
+	const SW := 2.3           # the stair's width, from the house's left wall
+	const SD := 3.4           # and its depth from the back wall
+	const HALL := 1.5
+	const LAND := 1.5         # the landing's depth, in front of the bathroom
+	var sb := -Z + SD         # the line in front of the stair
+	for k in P.floors.size():
+		var s := _storey(c, k)
+		for u in P.houses.size():
+			var XL: float = P.houses[u].x0
+			var XR: float = P.houses[u].x1
+			var w := XR - XL
+			var unit := {"unit": u}
+			var S := R(XL, -Z, XL + SW, sb)
+			s.stairs.append([_stair_rect(c, S), false, true])
+			var stair := _room(c, s, "stair", [S], unit)
+			var back := XR - (XL + SW)              # the width behind, right of the stair
+			if s.ground:
+				var hall := _room(c, s, "hall", [R(XL, sb, XL + HALL, Z)], unit)
+				_link(s, stair, hall, "door", {"into": stair, "pos": "mid"})
+				var wide := w >= 8.0
+				var mx := XL + HALL + (XR - XL - HALL) * 0.6 if wide else XR
+				var living := _room(c, s, "living", [R(XL + HALL, sb, mx, Z)], unit)
+				_link(s, hall, living, "door", {"into": living})
+				if wide:
+					var study := _room(c, s, "office", [R(mx, sb, XR, Z)], unit)
+					_link(s, living, study, "door", {"into": study})
+				var kw := back if back <= 4.4 else minf(4.2, back - 1.3)
+				var kitchen := _room(c, s, "kitchen", [R(XL + SW, -Z, XL + SW + kw, sb)], unit)
+				_link(s, kitchen, living, "open", {"line": [true, sb]})
+				if kw < back - 0.05:
+					var store := _room(c, s, "store", [R(XL + SW + kw, -Z, XR, sb)], unit)
+					_link(s, store, kitchen, "door", {"into": store})
+			else:
+				var lz := sb - LAND
+				var landing := _room(c, s, "landing", [R(XL + SW, lz, XR, sb)], unit)
+				_link(s, stair, landing, "door", {"into": stair, "pos": "mid"})
+				# The bathroom takes the whole width behind the landing where that is no more than a bathroom needs;
+				# past that it keeps 2.5 to 2.8 m and leaves at least 0.9 m for a linen cupboard (room for its door).
+				var bw := back if back <= 3.4 else minf(2.8, back - 0.9)
+				var bath := _room(c, s, "bathroom", [R(XL + SW, -Z, XL + SW + bw, lz)], unit)
+				# Its door opens out onto the landing, leaving the small room its floor for the fittings.
+				_link(s, landing, bath, "door", {"into": landing})
+				if bw < back - 0.05:
+					var linen := _room(c, s, "linen", [R(XL + SW + bw, -Z, XR, lz)], unit)
+					_link(s, landing, linen, "door", {"into": linen})
+				# Bedrooms across the front, each wide enough to share at least 1.2 m with the landing.
+				var cuts: Array = [XL]
+				var first_end := XL + SW + (1.2 if w >= 6.2 else 1.0)
+				if w >= 8.0:
+					cuts.append(first_end)
+					cuts.append(first_end + (XR - first_end) / 2)
+				elif w >= 5.0:
+					cuts.append(first_end)
+				cuts.append(XR)
+				for q in cuts.size() - 1:
+					var bed := _room(c, s, "bedroom", [R(cuts[q], sb, cuts[q + 1], Z)], unit)
+					_link(s, landing, bed, "door", {"into": bed, "line": [true, sb]})
+		_build(c, s)
+
+
+# ------------------------------------------------------------------ shaped frame buildings
+
+## A frame building whose storeys are not plain rectangles (more_buildings.gd's L, U and T shapes and stepped towers):
+## plan.shapes[k] holds storey k's floor as rects (x, z) inside its outer walls, plan.stair the stair's rect (the same
+## on every storey, inside every storey's floor). Each storey: the stair, toilets beside it, a kitchenette where there
+## is room, a meeting room in the far end of the longest wing, and open plan through the rest, its wings open to each
+## other.
+static func _shaped(c: Ctx) -> void:
+	var P := c.plan
+	var S: Rect2 = P.stair
+	var stair_r := _fit(c, S.grow(-(T / 2 + GAP)), P.floors)
+	for k in P.floors.size():
+		var s := _storey(c, k)
+		var floor: Array = P.shapes[k]
+		var taken: Array = []
+		if stair_r.size.x >= 2.2 and stair_r.size.y >= 2.6:
+			s.stairs.append([stair_r, stair_r.size.y > stair_r.size.x, true])
+		var stair := _room(c, s, "stair", [S], {"enclose": false})
+		taken.append(S)
+		# Toilets beside the stair, along its longer side, in whichever floor rect holds them.
+		var wc := Rect2()
+		var cand: Array = []
+		if S.size.x >= S.size.y:
+			cand = [R(S.position.x, S.end.y, S.position.x + 2.2, S.end.y + 2.0), R(S.position.x, S.position.y - 2.0, S.position.x + 2.2, S.position.y)]
+		else:
+			cand = [R(S.end.x, S.position.y, S.end.x + 2.0, S.position.y + 2.2), R(S.position.x - 2.0, S.position.y, S.position.x, S.position.y + 2.2)]
+		cand.append_array([R(S.end.x, S.position.y, S.end.x + 2.0, S.position.y + 2.4), R(S.position.x, S.end.y, S.position.x + 2.2, S.end.y + 2.0)])
+		for q: Rect2 in cand:
+			if _covered(q, floor):
+				wc = q
+				break
+		var toilets := {}
+		if wc.has_area():
+			toilets = _room(c, s, "toilets", [wc])
+			taken.append(wc)
+		# A meeting room in the corner farthest from the stair, of the bay farthest from it, where that bay is big
+		# enough and the room keeps clear of the stair and the toilets.
+		var far: Rect2 = floor[0]
+		var sc := S.get_center()
+		for f: Rect2 in floor:
+			if f.get_center().distance_to(sc) > far.get_center().distance_to(sc):
+				far = f
+		var meet := Rect2()
+		if far.size.x >= 3.8 and far.size.y >= 3.8:
+			var w := minf(4.2, far.size.x * 0.62)
+			var d := minf(3.6, far.size.y * 0.75)
+			var x0 := far.position.x if absf(far.position.x - sc.x) > absf(far.end.x - sc.x) else far.end.x - w
+			var z0 := far.position.y if absf(far.position.y - sc.y) > absf(far.end.y - sc.y) else far.end.y - d
+			meet = Rect2(x0, z0, w, d)
+			if meet.intersects(S.grow(0.5)) or (wc.has_area() and meet.intersects(wc.grow(0.5))):
+				meet = Rect2()
+		var meeting := {}
+		if meet.has_area():
+			meeting = _room(c, s, "meeting", [meet])
+			taken.append(meet)
+		var rest: Array = []
+		for f: Rect2 in floor:
+			rest.append_array(_rest(f, taken))
+		var open := _room(c, s, "open_plan", rest)
+		_link(s, stair, open, "door", {"into": stair})
+		if not toilets.is_empty():
+			_link(s, toilets, open, "door", {"into": toilets})
+		if not meeting.is_empty():
+			_link(s, meeting, open, "door", {"into": meeting})
+		_build(c, s)
+
+
+## True when rect q lies within the union of the rects in floor (which don't overlap).
+static func _covered(q: Rect2, floor: Array) -> bool:
+	var a := 0.0
+	for f: Rect2 in floor:
+		a += q.intersection(f).get_area()
+	return a >= q.get_area() - 0.01
+

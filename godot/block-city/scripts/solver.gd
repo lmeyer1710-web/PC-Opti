@@ -37,7 +37,7 @@ var topples: Array = []
 
 ## Every piece, copied into flat arrays when the block is built: reading objects from a worker thread is slow in
 ## GDScript, plain arrays are not.
-const MAT_NAMES := ["concrete", "steel", "wood", "brick", "stone", "glass", "fixture", "brick_buff", "brick_dark", "sandstone", "granite", "precast", "aluminium", "plaster", "ceiling_tile", "fabric"]
+const MAT_NAMES := ["concrete", "steel", "wood", "brick", "stone", "glass", "fixture", "brick_buff", "brick_dark", "sandstone", "granite", "precast", "aluminium", "plaster", "ceiling_tile", "fabric", "roof_tile", "shingle", "corrugated"]
 const GLASS := 5
 var n := 0
 var pos := PackedVector3Array()
@@ -135,6 +135,12 @@ const STRENGTH := {
 	"plaster": {"crush": 120.0, "bend": 60.0, "shear": 12.0},
 	"ceiling_tile": {"crush": 8.0, "bend": 1.5, "shear": 1.0},
 	"fabric": {"crush": 30.0, "bend": 3.0, "shear": 4.0},
+	# Roof coverings carry only themselves and the course above, but the stepped courses hang off the gable walls at
+	# their ends: clay is brittle in bending, shingle on its boards less so; corrugated sheet is thin steel, strong
+	# for its weight and stiff along the ribs.
+	"roof_tile": {"crush": 400.0, "bend": 120.0, "shear": 30.0},
+	"shingle": {"crush": 200.0, "bend": 400.0, "shear": 40.0},
+	"corrugated": {"crush": 900.0, "bend": 6000.0, "shear": 400.0},
 }
 
 

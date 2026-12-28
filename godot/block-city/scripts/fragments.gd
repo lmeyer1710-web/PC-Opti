@@ -26,7 +26,7 @@ const MAX_AGE := 10.0             # a chunk still rocking after this long is mad
 ## The most chunks made in one physics step. A hundred charges at once smash a thousand pieces; past this the rest
 ## turn to dust and chips only, which costs nothing on the processor.
 const SPAWN_PER_STEP := 90
-const MATS := ["concrete", "brick", "stone", "wood", "brick_buff", "brick_dark", "sandstone", "granite", "precast", "plaster"]
+const MATS := ["concrete", "brick", "stone", "wood", "brick_buff", "brick_dark", "sandstone", "granite", "precast", "plaster", "roof_tile"]
 ## Wood breaks across the grain into long splinters: the same chunk shapes stretched along one axis.
 const SPLINTER := Vector3(0.38, 0.38, 2.4)
 ## Plaster board snaps into flat slabs: the same shapes flattened and spread.
