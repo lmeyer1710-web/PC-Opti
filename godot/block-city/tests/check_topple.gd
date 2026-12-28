@@ -2,9 +2,10 @@ extends SceneTree
 ## Checks that a building can be toppled onto the one beside it. On the classic block the hotel's ground storey is cut
 ## on its south side first (the front and middle rows of columns, toward the warehouse across the square) and on its
 ## north side 1.5 s later. The storeys above must go over as one mass toward the cut side (the roof leaning well over,
-## its centre of mass moving south). How far it reaches toward the warehouse and what damage the warehouse takes are
-## printed: the warehouse stands about 17 m off the hotel's front, at the very edge of the hotel's reach, and the
-## toppled storeys do not get there yet. Exits with an error code if the hotel does not topple.
+## its centre of mass moving south) and turn on over the edge its base lands on. How far it reaches toward the warehouse
+## and what damage the warehouse takes are printed: the warehouse stands about 17 m off the hotel's front, at the very
+## edge of the hotel's reach, and the toppled storeys get there in about one run in three (furthest piece z 3.7 to 9.5,
+## the wall at z 8.5). Exits with an error code if the hotel does not topple.
 
 const G := 4.2   # the hotel's ground storey (buildings.gd)
 const SECOND_CUT := 1.5
