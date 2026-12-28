@@ -238,7 +238,10 @@ func _make_meshes() -> void:
 		var mi := MultiMeshInstance3D.new()
 		mi.multimesh = mm
 		mi.material_override = world.mats.get(m, world.mats.concrete)
-		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF if m == "glass" else GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+		# Glass casts no shadow; nor do ceiling tiles and light fittings, which sit under a slab that already does, so
+		# the sun's shadow maps skip a few thousand boxes nobody would see the shadows of.
+		var no_shadow: bool = m in ["glass", "ceiling_tile", "fixture"]
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF if no_shadow else GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 		add_child(mi)
 
 

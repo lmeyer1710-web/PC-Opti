@@ -23,6 +23,16 @@ common/physics_ticks_per_second=60
 ; instead of stuttering (four made a slow frame run four steps, which made the next frame slower still).
 common/max_physics_steps_per_frame=2
 jolt_physics_3d/simulation/allow_sleep=true
+; A body lying still for 0.3 s goes to sleep (Jolt's default is 0.5 s): rubble stops costing anything sooner, and the
+; game's own settling (pieces.gd) sees it asleep sooner and turns it into still rubble.
+jolt_physics_3d/simulation/sleep_time_threshold=0.3
+; Jolt's limits, raised from their defaults. The classic block is 7,756 pieces, each a body, before any chunks, sections
+; or bent steel are added, against a default of 10,240 bodies; and in the heaviest moment of a collapse the default
+; 20,480 contacts can run out, when Jolt drops contacts and rubble sinks into itself. More room costs only memory.
+jolt_physics_3d/limits/max_bodies=16384
+jolt_physics_3d/limits/max_body_pairs=131072
+jolt_physics_3d/limits/max_contact_constraints=40960
+jolt_physics_3d/limits/temporary_memory_buffer_size=64
 
 [rendering]
 renderer/rendering_method="forward_plus"
