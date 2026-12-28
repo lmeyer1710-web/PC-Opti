@@ -1,12 +1,19 @@
 class_name World
 extends Node3D
 ## Light, air, sky and everything round the block that doesn't get knocked down: the street, pavements, grass, trees and
-## the city fading into the haze. Matches the web version (src/stress/demo.ts): late afternoon through haze, a low warm
-## sun behind the buildings from where you start, warm fill from the sky, and thick golden air.
+## the city fading into the distance. Clear late afternoon: a strong, slightly warm sun behind the buildings from where
+## you start, a blue sky with fair-weather cloud, light from that sky in the shadows, and only a thin cool haze that
+## pales the far side of the city. The dust of a collapse still hangs in pockets round each break (Fx) and thickens the
+## air for a while after (dust_haze).
 
-const HAZE := Color8(0xc9, 0xad, 0x86)
-## Points at the sun (x east, y up, z south), as the web version's sunDir.
-const SUN_DIR := Vector3(-0.35, 0.36, -0.86)
+## The thin air in the distance: a pale, cool blue-grey, as clear air looks over a few hundred metres (it was a thick
+## orange-gold until Dec 28, which washed every surface the same brown).
+const HAZE := Color8(0xc6, 0xd2, 0xde)
+## The sky straight overhead: a deeper blue, running pale towards the horizon (HAZE).
+const SKY_TOP := Color8(0x3e, 0x6e, 0xb4)
+## Points at the sun (x east, y up, z south). A little higher than the web version's sunDir, so the light is late
+## afternoon rather than sunset gold and reaches down into the street.
+const SUN_DIR := Vector3(-0.35, 0.47, -0.81)
 
 var env: Environment
 var sun: DirectionalLight3D
@@ -18,13 +25,18 @@ var mats := {}           # material name -> ShaderMaterial for pieces and scener
 ## minute. The effects add to it as things break and land.
 var dust_haze := 0.0
 var beyond := true
-const HAZE_FOG := 0.0031            # classic haze density (halved Dec 27: Louis asked for less haze)
-const HAZE_FOG_BEYOND := 0.0016     # with volumetric fog doing part of the work (halved Dec 27: less haze)
+const HAZE_FOG := 0.0011            # classic haze density (halved Dec 27, then cut again Dec 28: less haze, clear air)
+const HAZE_FOG_BEYOND := 0.0006     # with volumetric fog doing part of the work (halved Dec 27, cut again Dec 28)
 ## Thickness of the lit haze (volumetric fog), set by the quality preset.
 var volume_density := 0.015
 var quality := "medium"
-## The sun's strength before dust in the air dims it.
-const SUN_ENERGY := 1.3
+## The sun's strength before dust in the air dims it (1.3 through the old thick haze; clear air lets more through).
+const SUN_ENERGY := 1.75
+## Fill from the sky: without, and with, bounced light (SDFGI), which adds its own.
+const AMBIENT := 0.45
+const AMBIENT_BEYOND := 0.2
+## Exposure for AgX, tuned against the brighter sun and the clearer air.
+const EXPOSURE := 1.1
 
 
 func _ready() -> void:
@@ -131,20 +143,24 @@ func surface_material(name: String, extra := {}) -> ShaderMaterial:
 func make_light_and_air() -> void:
 	var dir := SUN_DIR.normalized()
 	sun = DirectionalLight3D.new()
-	sun.light_color = Color8(0xff, 0xcf, 0x96)
+	sun.light_color = Color8(0xff, 0xee, 0xd8)   # slightly warm afternoon sun, not sunset orange
 	# The web version's 4.1 (three.js, physical units) is about 1.3 here: Godot folds the 1/pi of a matte surface into it.
 	sun.light_energy = SUN_ENERGY
 	sun.shadow_enabled = true
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
-	sun.directional_shadow_max_distance = 220
-	sun.directional_shadow_split_1 = 0.06
-	sun.directional_shadow_split_2 = 0.18
-	sun.directional_shadow_split_3 = 0.45
+	# Shadows cover the block and the street round it in detail: the first split ends about 7 m out (rubble and the
+	# street at your feet), the second about 21 m (the near buildings), the third about 55 m (the far side of the
+	# block); the last stretches to 140 m and is the only soft one. Past that the far city is pale with distance anyway.
+	sun.directional_shadow_max_distance = 140
+	sun.directional_shadow_split_1 = 0.05
+	sun.directional_shadow_split_2 = 0.15
+	sun.directional_shadow_split_3 = 0.4
 	sun.directional_shadow_blend_splits = true
-	sun.shadow_bias = 0.03
-	sun.shadow_normal_bias = 1.2
-	sun.shadow_blur = 1.0
-	sun.light_angular_distance = 0.5    # soft shadow edges that widen with distance, as from the real sun
+	sun.directional_shadow_fade_start = 0.85
+	sun.shadow_bias = 0.025
+	sun.shadow_normal_bias = 1.0
+	sun.shadow_blur = 0.6
+	sun.light_angular_distance = 0.3    # crisp edges near a wall, widening with distance, as from the real sun
 	# Screen-space contact shadows (Godot 4.8): the thin shadow where a brick or slab meets the ground, which the
 	# shadow map is too coarse to draw, so rubble sits on the street instead of hovering over it.
 	sun.shadow_contact_shadows_allow = true
@@ -155,8 +171,8 @@ func make_light_and_air() -> void:
 	var sky_mat := ShaderMaterial.new()
 	sky_mat.shader = load("res://shaders/sky.gdshader")
 	sky_mat.set_shader_parameter("haze", HAZE)
-	sky_mat.set_shader_parameter("top", Color8(0x7f, 0x93, 0xa6))
-	sky_mat.set_shader_parameter("glow", Color8(0xff, 0xe2, 0xb0))
+	sky_mat.set_shader_parameter("top", SKY_TOP)
+	sky_mat.set_shader_parameter("glow", Color8(0xff, 0xf0, 0xd6))
 	var sky := Sky.new()
 	sky.sky_material = sky_mat
 	sky.radiance_size = Sky.RADIANCE_SIZE_256
@@ -164,19 +180,24 @@ func make_light_and_air() -> void:
 	env = Environment.new()
 	env.background_mode = Environment.BG_SKY
 	env.sky = sky
-	# Warm fill from the sky and brown bounce from the ground, as the web version's hemisphere light.
-	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color8(0xb4, 0x96, 0x72)
-	env.ambient_light_energy = 0.42
+	# Fill light from the sky itself, so the shadows take the sky's cool blue as they do on a clear day, mixed with a
+	# little neutral grey for the bounce off the street and the walls (the sky alone turns the shadows too blue).
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
+	env.ambient_light_sky_contribution = 0.75
+	env.ambient_light_color = Color8(0xa8, 0xa6, 0xa0)
+	env.ambient_light_energy = AMBIENT
 	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
 	# AgX keeps bright highlights from clipping to flat white and rolls colour off the way film does.
 	env.tonemap_mode = Environment.TONE_MAPPER_AGX
-	env.tonemap_exposure = 1.2      # AgX sits darker than the old curve; the spec says tune against it
+	env.tonemap_exposure = EXPOSURE    # AgX sits darker than the old curve; set so midtones sit in the middle, not mud
 	env.tonemap_white = 6.5
+	# AgX's own white point: a little under its default 16.3, so sunlit walls reach a clean bright value instead of
+	# sitting grey, while the sun's disc and glints still roll off softly.
+	env.tonemap_agx_white = 12.0
 	env.adjustment_enabled = true
 	env.adjustment_brightness = 1.0
-	env.adjustment_contrast = 1.05
-	env.adjustment_saturation = 1.08  # AgX washes warm light out; this brings the golden afternoon back
+	env.adjustment_contrast = 1.06
+	env.adjustment_saturation = 1.04  # AgX greys colour a little; a touch back, without pushing the warm tones
 	# Shading in corners and under things (the web version's GTAO), and light bouncing off nearby walls.
 	env.ssao_enabled = true
 	env.ssao_radius = 0.8
@@ -199,17 +220,18 @@ func make_light_and_air() -> void:
 	env.glow_bloom = 0.05
 	env.glow_hdr_threshold = 1.0
 	env.glow_blend_mode = Environment.GLOW_BLEND_MODE_SOFTLIGHT
-	# The haze: thickest down in the street, thinning with height, swallowing the far side of the city.
+	# Distance: a thin cool haze that pales the far side of the city and leaves the block clear. Half of its colour
+	# comes from the sky behind (aerial perspective), so far buildings fade towards the blue at the horizon.
 	env.fog_enabled = true
 	env.fog_mode = Environment.FOG_MODE_EXPONENTIAL
 	env.fog_light_color = HAZE
 	env.fog_light_energy = 1.0
-	env.fog_sun_scatter = 0.35
+	env.fog_sun_scatter = 0.12
 	env.fog_density = HAZE_FOG
-	env.fog_aerial_perspective = 0.25
+	env.fog_aerial_perspective = 0.5
 	env.fog_sky_affect = 0.0
-	env.fog_height = 6.0
-	env.fog_height_density = 0.012
+	env.fog_height = 4.0
+	env.fog_height_density = 0.004
 	var we := WorldEnvironment.new()
 	we.environment = env
 	add_child(we)
@@ -250,21 +272,22 @@ func set_beyond(on: bool) -> void:
 		env.sdfgi_y_scale = Environment.SDFGI_Y_SCALE_75_PERCENT
 		env.sdfgi_energy = 1.0
 		env.sdfgi_bounce_feedback = 0.5
-		env.ambient_light_energy = 0.18
+		env.ambient_light_energy = AMBIENT_BEYOND
 		env.ssil_intensity = 0.5
 	else:
-		env.ambient_light_energy = 0.42
+		env.ambient_light_energy = AMBIENT
 		env.ssil_intensity = 0.8
 	env.volumetric_fog_enabled = on
 	env.volumetric_fog_density = volume_density
-	# The haze's own colour stays the block's warm gold (the spec's warm grey turns the whole scene grey).
-	env.volumetric_fog_albedo = HAZE.lightened(0.2)
-	env.volumetric_fog_emission = Color(0.06, 0.045, 0.03)    # a faint warm glow of its own, so shafts read in shadow
+	# The air's own colour is near white, a touch cool, so the sun's shafts read as light and not as orange smoke.
+	# The dust pockets round each break (Fx) are fog volumes of their own and keep their own dusty colour.
+	env.volumetric_fog_albedo = Color(0.9, 0.93, 0.96)
+	env.volumetric_fog_emission = Color(0.012, 0.014, 0.018)  # barely any glow of its own: shafts still read in shadow
 	env.volumetric_fog_emission_energy = 1.0
 	env.volumetric_fog_anisotropy = 0.65
 	env.volumetric_fog_length = 120   # the spec's 64 m cuts the haze off short of the far buildings
 	env.volumetric_fog_detail_spread = 1.8
-	env.volumetric_fog_gi_inject = 0.6
+	env.volumetric_fog_gi_inject = 0.4
 	env.volumetric_fog_sky_affect = 0.0
 	env.volumetric_fog_temporal_reprojection_enabled = true
 	env.volumetric_fog_temporal_reprojection_amount = 0.88

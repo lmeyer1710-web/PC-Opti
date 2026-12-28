@@ -1,8 +1,9 @@
 shader_type sky;
-// The sky of the web version: haze at the horizon running to a pale warm blue overhead, with the low sun's glow in it.
-uniform vec3 haze : source_color = vec3(0.788, 0.678, 0.525);
-uniform vec3 top : source_color = vec3(0.498, 0.576, 0.651);
-uniform vec3 glow : source_color = vec3(1.0, 0.886, 0.69);
+// A clear afternoon sky: pale, almost white blue at the horizon (haze) deepening to a fuller blue overhead (top), with
+// a soft bright glow round the sun. World sets the colours.
+uniform vec3 haze : source_color = vec3(0.776, 0.824, 0.871);
+uniform vec3 top : source_color = vec3(0.243, 0.431, 0.706);
+uniform vec3 glow : source_color = vec3(1.0, 0.941, 0.839);
 uniform float energy = 1.0;
 uniform float sun_energy = 14.0;
 // Fair-weather cloud: broken patches on a flat layer high over the city, lit warm on the side towards the low sun and
@@ -36,9 +37,10 @@ float sky_fbm(vec2 p) {
 void sky() {
 	vec3 d = EYEDIR;
 	float up = max(0.0, d.y);
-	vec3 c = mix(haze, top, pow(up, 0.55));
+	// Pale only in a band just over the horizon, then blue quickly, as the real sky thins out with height.
+	vec3 c = mix(haze, top, pow(up, 0.4));
 	float s = max(0.0, dot(d, LIGHT0_DIRECTION));
-	c = mix(c, glow, pow(s, 12.0) * 0.9 + pow(s, 3.0) * 0.15);
+	c = mix(c, glow, pow(s, 24.0) * 0.8 + pow(s, 4.0) * 0.12);
 	if (d.y > 0.0 && cloud_cover > 0.0) {
 		// Where this ray meets the cloud layer, stretched a little along the wind so the patches lie in streets.
 		vec2 p = d.xz / (d.y + 0.06) * vec2(1.1, 1.7);
@@ -50,16 +52,17 @@ void sky() {
 		// Thicker cloud between this point and the sun is greyer: a step towards the sun through the noise.
 		float towards = sky_fbm(p + vec2(3.1, 1.7) + normalize(LIGHT0_DIRECTION.xz + vec2(0.0001)) * 0.18);
 		float shade = clamp((towards - n) * 4.0 + 0.5, 0.0, 1.0);
-		vec3 lit = mix(vec3(1.0, 0.93, 0.82), glow * 1.1, pow(s, 3.0));
-		vec3 cloud = mix(lit, mix(haze, top, 0.4) * 0.82, shade * 0.7);
+		vec3 lit = mix(vec3(1.0, 0.98, 0.95), glow * 1.1, pow(s, 3.0));
+		vec3 cloud = mix(lit, mix(haze, top, 0.3) * 0.8, shade * 0.7);
 		// Far off, the cloud sinks into the haze.
 		cloud = mix(cloud, haze, 1.0 - smoothstep(0.0, 0.35, d.y));
 		c = mix(c, cloud, cover * cloud_opacity);
 	}
 	// The sun's disc (about 1.4 degrees across, as the web version's), soft at the rim.
 	float disc = smoothstep(0.99965, 0.99985, s);
-	c += vec3(1.0, 0.95, 0.82) * disc * sun_energy;
-	// Below the horizon the haze darkens a little towards the ground.
-	if (d.y < 0.0) c = mix(haze, haze * 0.7, clamp(-d.y * 3.0, 0.0, 1.0));
+	c += vec3(1.0, 0.97, 0.9) * disc * sun_energy;
+	// Below the horizon: a neutral grey-brown ground, so the light the sky gives from below is bounce off the street
+	// and not more blue.
+	if (d.y < 0.0) c = mix(haze * vec3(0.85, 0.82, 0.78), vec3(0.32, 0.3, 0.28), clamp(-d.y * 3.0, 0.0, 1.0));
 	COLOR = c * energy;
 }
