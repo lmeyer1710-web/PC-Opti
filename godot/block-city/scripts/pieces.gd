@@ -6,6 +6,11 @@ extends Node3D
 
 signal piece_destroyed(index: int, pos: Vector3, size: Vector3, mat: String, vel: Vector3, debris: float)
 signal piece_freed(index: int)
+## An interior piece broken (within the step's budget): the debris code breaks it into boards, studs and panels.
+signal interior_broken(index: int, xform: Transform3D, size: Vector3, mat: String, color: Color, vel: Vector3)
+## Once a physics step, the places where something that could hold things up started to fall or was destroyed: a box
+## over each such piece, from its middle to a little above its top. Whatever lies still in them has lost what it lay on.
+signal support_gone(boxes: Array)
 
 ## A knock harder than a material's safe_impact (m/s) times this frees the piece it hits.
 const IMPACT_K := 1.35
@@ -32,6 +37,12 @@ var base_color: PackedColorArray
 var reporting: PackedByteArray     # 1 while Jolt collects contacts for a piece (only while it moves fast enough to matter)
 var moving_list: PackedInt32Array = PackedInt32Array()
 var slot_mm: Array = []            # piece -> MultiMesh
+## Standing pieces and fallen ones are drawn from two multimeshes per material, the same slots in each. The standing
+## ones sit on their own render layer, which the particles' landing map (fx.gd's height field) leaves out: seen from
+## above a standing building is its roof, and chips and glass breaking inside it took that roof for the ground and
+## stopped in mid-air. Once a piece starts to move it is drawn from the rubble multimesh instead (_to_rubble).
+const STANDING_LAYER := 1 << 10
+var rubble_of := {}                # standing MultiMesh -> its rubble twin
 var slot_i: PackedInt32Array
 var rid_to_piece := {}
 var index_of_id := {}          # piece id -> index into pieces
@@ -235,14 +246,41 @@ func _make_meshes() -> void:
 			# Glass: how brightly the room behind it is lit. Fixtures start dark; the wiring lights the ones with power.
 			var w := glow if m == "glass" else (0.0 if m == "fixture" else wear_of(p.id))
 			mm.set_instance_custom_data(k, Color(p.pos.x, p.pos.y, p.pos.z, w))
-		var mi := MultiMeshInstance3D.new()
-		mi.multimesh = mm
-		mi.material_override = world.mats.get(m, world.mats.concrete)
+		var rm := MultiMesh.new()
+		rm.transform_format = MultiMesh.TRANSFORM_3D
+		rm.use_colors = true
+		rm.use_custom_data = true
+		rm.mesh = cube
+		rm.instance_count = idx.size()
+		for k in idx.size():
+			rm.set_instance_transform(k, HIDDEN)
+		rubble_of[mm] = rm
 		# Glass casts no shadow; nor do ceiling tiles and light fittings, which sit under a slab that already does, so
 		# the sun's shadow maps skip a few thousand boxes nobody would see the shadows of.
 		var no_shadow: bool = m in ["glass", "ceiling_tile", "fixture"]
-		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF if no_shadow else GeometryInstance3D.SHADOW_CASTING_SETTING_ON
-		add_child(mi)
+		for pair in [[mm, STANDING_LAYER], [rm, 1]]:
+			var mi := MultiMeshInstance3D.new()
+			mi.multimesh = pair[0]
+			mi.layers = pair[1]
+			mi.material_override = world.mats.get(m, world.mats.concrete)
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF if no_shadow else GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+			add_child(mi)
+
+
+static var HIDDEN := Transform3D(Basis.from_scale(Vector3.ONE * 0.0001), Vector3(0, -50, 0))
+
+## Moves a piece's drawing from the standing multimesh to the rubble one (once; later calls do nothing).
+func _to_rubble(i: int) -> void:
+	var mm: MultiMesh = slot_mm[i]
+	if not rubble_of.has(mm):
+		return
+	var rm: MultiMesh = rubble_of[mm]
+	var k := slot_i[i]
+	rm.set_instance_transform(k, mm.get_instance_transform(k))
+	rm.set_instance_color(k, mm.get_instance_color(k))
+	rm.set_instance_custom_data(k, mm.get_instance_custom_data(k))
+	mm.set_instance_transform(k, HIDDEN)
+	slot_mm[i] = rm
 
 
 func _shape_for(size: Vector3) -> RID:
@@ -283,7 +321,7 @@ func transform_of(i: int) -> Transform3D:
 
 
 ## Turns a still piece into a rigid body, with a starting velocity.
-func free_piece(i: int, vel := Vector3.ZERO, spin := Vector3.ZERO) -> void:
+func free_piece(i: int, vel := Vector3.ZERO, spin := Vector3.ZERO, at: Variant = null) -> void:
 	if not alive[i] or moving[i]:
 		return
 	var p := pieces[i]
@@ -295,8 +333,10 @@ func free_piece(i: int, vel := Vector3.ZERO, spin := Vector3.ZERO) -> void:
 	if p.mat == "glass":
 		destroy(i, vel)
 		return
+	_lost(i, at if at != null else transform_of(i).origin)
 	moving[i] = 1
 	moving_list.append(i)
+	_to_rubble(i)
 	var b := bodies[i]
 	_xf.erase(b)
 	if sag_xform.has(i):
@@ -336,6 +376,7 @@ func destroy(i: int, vel := Vector3.ZERO, debris := 1.0, where: Variant = null) 
 	if cluster_of[i] >= 0 and where == null:
 		_shatter(cluster_of[i])
 	var t: Transform3D = where if where != null else transform_of(i)
+	_lost(i, t.origin)
 	alive[i] = 0
 	PhysicsServer3D.body_set_space(bodies[i], RID())
 	if twins.has(i):
@@ -366,6 +407,7 @@ func destroy(i: int, vel := Vector3.ZERO, debris := 1.0, where: Variant = null) 
 		breaking_interior = true
 		piece_destroyed.emit(i, t.origin, pieces[i].size, pieces[i].mat, vel, minf(debris, 0.45))
 		breaking_interior = false
+		interior_broken.emit(i, t, pieces[i].size, pieces[i].mat, base_color[i], vel)
 		return
 	piece_destroyed.emit(i, t.origin, pieces[i].size, pieces[i].mat, vel, debris)
 
@@ -962,6 +1004,10 @@ func _still(i: int) -> bool:
 func _physics_process(_dt: float) -> void:
 	if not blast_queue.is_empty():
 		_run_blasts()
+	if not _lost_boxes.is_empty():
+		_wake_lost()
+	if not _audit.is_empty():
+		_run_audit()
 	# Hard knocks from moving rubble free (or, for glass, shatter) the still pieces they hit.
 	var knocked := 0
 	var smashed := 0
@@ -1336,12 +1382,106 @@ func _harden(i: int) -> void:
 	moving[i] = 0
 	hardened[i] = 1
 	stats.hardened += 1
+	if _audit_woken.get(i, 0) < 2:
+		_audit.append([i, Engine.get_physics_frames() + AUDIT_DELAY, AUDIT_LOOKS])
+	var hc := Vector2i(floori(t.origin.x / LOST_CELL), floori(t.origin.z / LOST_CELL))
+	if not _hard_grid.has(hc):
+		_hard_grid[hc] = PackedInt32Array()
+	_hard_grid[hc].append(i)
 	if twins.has(i):
 		var tw: Dictionary = twins[i]
 		var t2: Transform3D = PhysicsServer3D.body_get_state(tw.body, PhysicsServer3D.BODY_STATE_TRANSFORM)
 		PhysicsServer3D.body_set_mode(tw.body, PhysicsServer3D.BODY_MODE_STATIC)
 		PhysicsServer3D.body_set_state(tw.body, PhysicsServer3D.BODY_STATE_TRANSFORM, t2)
 	_draw_piece(i, t)
+
+
+## Rubble that has hardened lies where it landed, on whatever was under it: a floor, a stair, a heap. When that goes,
+## it must fall too, or it is left hanging in the air (a still body stays put whatever happens round it, and the
+## insides harden within a third of a second, long before the floor they landed on may go). So every piece that
+## starts to fall or is destroyed leaves a box over itself (_lost), and once a step the hardened rubble lying in those
+## boxes is woken (_wake_lost), and the chunks and interior debris lying in them are told (support_gone).
+## Hardened pieces are looked up in a coarse grid of where they came to rest, filled as they harden.
+const LOST_CELL := 2.0
+var _hard_grid := {}               # Vector2i -> PackedInt32Array of pieces that hardened there (some since woken)
+var _lost_boxes: Array = []
+
+
+func _lost(i: int, c: Vector3) -> void:
+	if interior[i] or pieces[i].mat == "glass":
+		return
+	var s := pieces[i].size
+	# Rubble lies any way up, so its box is the piece's widest extent each way; a standing piece's is its own.
+	if moving[i] or hardened[i] or cluster_of[i] >= 0:
+		var e := maxf(s.x, maxf(s.y, s.z))
+		s = Vector3(e, minf(s.x, minf(s.y, s.z)) * 2.0, e)
+	# From the piece's middle (what lies beside a wall is not on it) to a little above its top, and a hand's width past
+	# its sides (a board lying across the edge of a slab).
+	var half := Vector3(s.x * 0.5 + 0.15, 0.0, s.z * 0.5 + 0.15)
+	_lost_boxes.append(AABB(Vector3(c.x - half.x, c.y, c.z - half.z), Vector3(half.x * 2, s.y * 0.5 + 0.6, half.z * 2)))
+
+
+## Rubble can also harden on something still moving slowly (a section slumping, a clump sliding) that then moves
+## away from under it. So each piece that hardens is looked at a few times over the next two seconds (Support.hangs),
+## a handful a step, and woken if nothing is under it any more. A piece woken this way more than twice is left alone
+## (balanced on an edge the probes miss, it would only be woken over and over).
+const AUDIT_DELAY := 20            # physics steps between looks
+const AUDIT_LOOKS := 4
+const AUDIT_PER_STEP := 24
+var _audit: Array = []             # [piece, step due, looks left]
+var _audit_woken := {}             # piece -> times woken by a look
+
+
+func _run_audit() -> void:
+	var now := Engine.get_physics_frames()
+	var space := get_world_3d().direct_space_state
+	var n := 0
+	var later: Array = []
+	while not _audit.is_empty() and n < AUDIT_PER_STEP:
+		var e: Array = _audit[0]
+		if e[1] > now:
+			break
+		_audit.pop_front()
+		var i: int = e[0]
+		if not alive[i] or not hardened[i]:
+			continue
+		n += 1
+		var t := transform_of(i)
+		if Support.hangs(space, t, pieces[i].size, [bodies[i]]):
+			_audit_woken[i] = _audit_woken.get(i, 0) + 1
+			_lost(i, t.origin)
+			_wake(i)
+			stats.woken = stats.get("woken", 0) + 1
+		elif e[2] > 1:
+			later.append([i, now + AUDIT_DELAY, e[2] - 1])
+	_audit.append_array(later)
+
+
+func _wake_lost() -> void:
+	var boxes := _lost_boxes
+	_lost_boxes = []
+	for a in boxes:
+		var lo := Vector2i(floori(a.position.x / LOST_CELL), floori(a.position.z / LOST_CELL))
+		var hi := Vector2i(floori(a.end.x / LOST_CELL), floori(a.end.z / LOST_CELL))
+		for x in range(lo.x, hi.x + 1):
+			for z in range(lo.y, hi.y + 1):
+				var c := Vector2i(x, z)
+				if not _hard_grid.has(c):
+					continue
+				var keep := PackedInt32Array()
+				for j in _hard_grid[c]:
+					if not alive[j] or not hardened[j]:
+						continue
+					var o := transform_of(j).origin
+					if a.has_point(o):
+						# Whatever lies on it in turn goes next step.
+						_lost(j, o)
+						_wake(j)
+						stats.woken = stats.get("woken", 0) + 1
+					else:
+						keep.append(j)
+				_hard_grid[c] = keep
+	support_gone.emit(boxes)
 
 
 ## Hardened rubble becomes a rigid body again (a blast nearby, a hard hit, or what it rests on going).
@@ -1508,10 +1648,12 @@ func _make_cluster(members: PackedInt32Array, hinge := true) -> int:
 		if not interior[i]:
 			PhysicsServer3D.body_add_shape(body, _shape_for(pieces[i].size), off)
 		offsets.append(off)
+		_lost(i, _drawn_pos(i))
 		PhysicsServer3D.body_set_space(bodies[i], RID())
 		moving[i] = 1
 		hardened[i] = 0
 		cluster_of[i] = k
+		_to_rubble(i)
 		dirty[owner_of[i]] = true
 	PhysicsServer3D.body_set_param(body, PhysicsServer3D.BODY_PARAM_MASS, clampf(total * 0.5, 2.0, 40.0))
 	PhysicsServer3D.body_set_param(body, PhysicsServer3D.BODY_PARAM_FRICTION, 0.8)
@@ -1671,7 +1813,7 @@ func _shatter(k: int, landing := false) -> void:
 		PhysicsServer3D.body_set_state(b, PhysicsServer3D.BODY_STATE_TRANSFORM, pt)
 		PhysicsServer3D.body_set_space(b, space)
 		moving[i] = 0
-		free_piece(i, v + w.cross(pt.origin - t.origin), w)
+		free_piece(i, v + w.cross(pt.origin - t.origin), w, pt.origin)
 		if landing:
 			landed_on[i] = 1
 		stats.freed -= 1
