@@ -1,8 +1,12 @@
 class_name ChargePanel
 extends PanelContainer
 ## The charge panel (Tab shows and hides it): which kind of charge a click places and which group it goes in, and for
-## each group how long after firing it goes off and how far apart its charges go off. Fire sets the plan going.
+## each group how long after firing it goes off and how far apart its charges go off. Fire sets the plan going, and
+## Sequence opens the demolition sequence to plan the order on a time axis (both edit the same plan in Charges).
 ## It takes its look from the shared UI theme (UiTheme) and sits at the top right of the screen.
+
+signal open_sequence
+signal open_inventory
 
 var rig: Charges
 var kind_pick: OptionButton
@@ -14,15 +18,9 @@ var stagger_boxes: Array[SpinBox] = []
 var summary: Label
 var fire_button: Button
 var clear_all_button: Button
+var sequence_button: Button
+var inventory_button: Button
 var group_hint: ButtonGroup
-
-## What each kind does, in a line, for the panel (the kinds themselves are in Charges.KINDS).
-const ABOUT := {
-	"standard": "An even push that breaks every material alike.",
-	"cutter": "Small and tight: best at cutting steel and concrete columns.",
-	"breaker": "Best against brick and stone walls.",
-	"shove": "Reaches wide and throws more than it breaks.",
-}
 
 
 func setup(r: Charges) -> void:
@@ -50,14 +48,21 @@ func setup(r: Charges) -> void:
 
 	# The kind a click places.
 	box.add_child(HSeparator.new())
-	box.add_child(UiTheme.label("Kind", "HeaderLabel"))
+	var kind_head := HBoxContainer.new()
+	box.add_child(kind_head)
+	var kind_title := UiTheme.label("Kind", "HeaderLabel")
+	kind_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	kind_head.add_child(kind_title)
+	inventory_button = UiTheme.button("Inventory  I", func(): open_inventory.emit(), "SmallButton")
+	inventory_button.tooltip_text = "Everything you can place, with what each does"
+	kind_head.add_child(inventory_button)
 	kind_pick = OptionButton.new()
 	for k in Charges.KINDS:
-		kind_pick.add_item(str(Charges.KINDS[k].label).get_slice(" (", 0))
+		kind_pick.add_item(Placeables.short_name(k))
 		kind_pick.set_item_metadata(kind_pick.item_count - 1, k)
-		kind_pick.set_item_tooltip(kind_pick.item_count - 1, ABOUT.get(k, ""))
+		kind_pick.set_item_tooltip(kind_pick.item_count - 1, str(Charges.KINDS[k].get("about", "")))
 	kind_pick.item_selected.connect(func(idx):
-		rig.kind = kind_pick.get_item_metadata(idx)
+		rig.select_kind(kind_pick.get_item_metadata(idx))
 		_refresh())
 	box.add_child(kind_pick)
 	kind_about = UiTheme.label("", "DimLabel")
@@ -87,7 +92,7 @@ func setup(r: Charges) -> void:
 		b.add_theme_color_override("font_pressed_color", col.lightened(0.3))
 		b.add_theme_color_override("font_hover_pressed_color", col.lightened(0.4))
 		b.add_theme_color_override("font_focus_color", col)
-		b.pressed.connect(func(): rig.group = g)
+		b.pressed.connect(func(): rig.select_group(g))
 		grid.add_child(b)
 		group_buttons.append(b)
 		var n := UiTheme.label("0")
@@ -97,16 +102,12 @@ func setup(r: Charges) -> void:
 		count_labels.append(n)
 		var d := _spin(rig.delay[g], 0.0, 30.0)
 		d.tooltip_text = "Seconds after Fire before group %d's first charge goes off" % (g + 1)
-		d.value_changed.connect(func(v):
-			rig.delay[g] = v
-			_refresh())
+		d.value_changed.connect(func(v): rig.set_timing(g, v, rig.stagger[g]))
 		grid.add_child(d)
 		delay_boxes.append(d)
 		var s := _spin(rig.stagger[g], 0.0, 5.0)
 		s.tooltip_text = "Seconds between one charge of group %d and the next" % (g + 1)
-		s.value_changed.connect(func(v):
-			rig.stagger[g] = v
-			_refresh())
+		s.value_changed.connect(func(v): rig.set_timing(g, rig.delay[g], v))
 		grid.add_child(s)
 		stagger_boxes.append(s)
 		var c := UiTheme.button("Clear", func(): rig.clear(g), "SmallButton")
@@ -121,6 +122,9 @@ func setup(r: Charges) -> void:
 	var foot := HBoxContainer.new()
 	foot.alignment = BoxContainer.ALIGNMENT_END
 	box.add_child(foot)
+	sequence_button = UiTheme.button("Sequence  L", func(): open_sequence.emit())
+	sequence_button.tooltip_text = "Plan the order the charges go off in, on a time axis"
+	foot.add_child(sequence_button)
 	clear_all_button = UiTheme.button("Clear all", func(): rig.clear())
 	foot.add_child(clear_all_button)
 	fire_button = UiTheme.button("Fire", func(): rig.fire(), "AccentButton")
@@ -160,7 +164,7 @@ func _refresh() -> void:
 	for i in kind_pick.item_count:
 		if kind_pick.get_item_metadata(i) == rig.kind and kind_pick.selected != i:
 			kind_pick.select(i)
-	kind_about.text = ABOUT.get(rig.kind, "")
+	kind_about.text = str(Charges.KINDS.get(rig.kind, {}).get("about", ""))
 	if rig.counting():
 		summary.text = "Firing… %.1f s" % rig.clock
 	elif rig.count() == 0:

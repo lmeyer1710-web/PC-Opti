@@ -1,12 +1,13 @@
 class_name GameUi
 extends Control
 ## Every piece of the game's UI under one root that carries the shared theme (UiTheme): the HUD, the charge panel, the
-## main menu, the map picker and the pause menu. It decides which of them is showing and tells main.gd what the player
-## picked through its signals; main.gd builds the maps and runs the game.
+## inventory, the demolition sequence, the main menu, the map picker and the pause menu. It decides which of them is
+## showing and tells main.gd what the player picked through its signals; main.gd builds the maps and runs the game.
 ##
 ## It keeps running while the game is paused (the pause menu and the picker opened from it need to), so it also takes
-## Esc and Tab itself: Esc opens the pause menu, or closes whatever menu is on top; Tab shows and hides the charge
-## panel. A key pressed while typing in a text field goes to the field, never to the game.
+## the UI's own keys itself: Esc opens the pause menu, or closes whatever menu or view is on top; Tab shows and hides
+## the charge panel, I the inventory and L the demolition sequence; Delete takes away the charges picked in the
+## sequence. A key pressed while typing in a text field goes to the field, never to the game.
 
 signal load_map(map_seed: int)   # build this seed's map (0: the classic block)
 signal new_map               # build a map from a new random seed
@@ -15,6 +16,8 @@ signal quit_game
 
 var hud: Hud
 var panel: ChargePanel
+var inventory: Inventory
+var sequence: SequenceView
 var menu: MainMenu
 var picker: MapPicker
 var pause: PauseMenu
@@ -30,15 +33,31 @@ func _init() -> void:
 
 
 func setup(rig: Charges, detail: int) -> void:
-	hud = Hud.new()
-	add_child(hud)
-	hud.setup(rig)
+	# The panels and views stop with the game, like the charges they set. The HUD draws over them (it takes no clicks)
+	# so its toast still shows above the sequence view; the menus draw over everything.
 	panel = ChargePanel.new()
-	# The charge panel stops with the game, like the charges it sets.
 	panel.process_mode = Node.PROCESS_MODE_PAUSABLE
 	add_child(panel)
 	panel.setup(rig)
 	panel.visible = false
+	inventory = Inventory.new()
+	inventory.process_mode = Node.PROCESS_MODE_PAUSABLE
+	add_child(inventory)
+	inventory.setup(rig)
+	inventory.visible = false
+	sequence = SequenceView.new()
+	sequence.process_mode = Node.PROCESS_MODE_PAUSABLE
+	add_child(sequence)
+	sequence.setup(rig)
+	sequence.visible = false
+	hud = Hud.new()
+	add_child(hud)
+	hud.setup(rig)
+	hud.inventory_pressed.connect(toggle_inventory)
+	hud.sequence_pressed.connect(toggle_sequence)
+	panel.open_sequence.connect(func(): show_sequence(true))
+	panel.open_inventory.connect(func(): show_inventory(true))
+	inventory.picked.connect(func(id): hud.toast("Placing: %s" % Placeables.find(id).get("name", "")))
 	menu = MainMenu.new()
 	add_child(menu)
 	menu.visible = false
@@ -74,6 +93,7 @@ func setup(rig: Charges, detail: int) -> void:
 		pause.visible = false
 		open_picker("pause"))
 	pause.main_menu.connect(show_menu)
+	pause.sequence.connect(func(): show_sequence(true))
 	pause.quit_game.connect(func(): quit_game.emit())
 
 
@@ -81,6 +101,8 @@ func setup(rig: Charges, detail: int) -> void:
 func show_menu() -> void:
 	panel.visible = false
 	hud.set_panel_open(false)
+	show_inventory(false)
+	show_sequence(false)
 	menu.open()
 
 
@@ -102,6 +124,34 @@ func open_pause() -> void:
 func toggle_panel() -> void:
 	panel.visible = not panel.visible
 	hud.set_panel_open(panel.visible)
+
+
+## The inventory sits where the HUD's map card is, so the card steps aside while it is open.
+func show_inventory(open: bool) -> void:
+	inventory.visible = open
+	hud.map_card.visible = not open
+	if open:
+		inventory.refresh()
+
+
+func toggle_inventory() -> void:
+	show_inventory(not inventory.visible)
+
+
+func show_sequence(open: bool) -> void:
+	if not open:
+		sequence.stop_preview()
+		sequence.selected.clear()
+		sequence.refresh()
+	sequence.visible = open
+	if open:
+		sequence.refresh()
+		sequence.reset_size()
+	hud.set_docked(open, sequence.get_combined_minimum_size().y)
+
+
+func toggle_sequence() -> void:
+	show_sequence(not sequence.visible)
 
 
 ## A menu covers the game: game keys and clicks are off until it closes.
@@ -127,10 +177,25 @@ func _input(e: InputEvent) -> void:
 			pause.resume()
 		elif typing():
 			get_viewport().gui_get_focus_owner().release_focus()
+		elif sequence.visible:
+			show_sequence(false)
+		elif inventory.visible:
+			show_inventory(false)
 		elif not menu.visible:
 			open_pause()
 		get_viewport().set_input_as_handled()
-	elif e.keycode == KEY_TAB and not blocking() and not typing():
+	elif blocking() or typing():
+		return
+	elif e.keycode == KEY_TAB:
 		# Taken here rather than in main.gd: with a button focused, Tab would otherwise move the focus instead.
 		toggle_panel()
+		get_viewport().set_input_as_handled()
+	elif e.keycode == KEY_I:
+		toggle_inventory()
+		get_viewport().set_input_as_handled()
+	elif e.keycode == KEY_L:
+		toggle_sequence()
+		get_viewport().set_input_as_handled()
+	elif (e.keycode == KEY_DELETE or e.keycode == KEY_BACKSPACE) and sequence.visible and not sequence.selected.is_empty():
+		sequence.remove_picked()
 		get_viewport().set_input_as_handled()

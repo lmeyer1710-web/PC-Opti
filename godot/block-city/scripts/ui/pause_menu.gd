@@ -4,12 +4,18 @@ extends Control
 ## carries on from the same moment on Resume. It runs while the game is paused so its buttons still work.
 
 signal resumed
+signal sequence
 signal rebuild
 signal change_map
 signal main_menu
 signal quit_game
 
 var resume_button: Button
+var sequence_button: Button
+var rebuild_button: Button
+var change_button: Button
+var menu_button: Button
+var quit_button: Button
 
 
 func _init() -> void:
@@ -34,10 +40,12 @@ func _init() -> void:
 	panel.add_child(col)
 	col.add_child(UiTheme.label("Paused", "HeaderLabel"))
 	resume_button = _item(col, "Resume", resume, "AccentButton")
-	_item(col, "Rebuild this map", func(): _leave(rebuild))
-	_item(col, "Change map", func(): change_map.emit())
-	_item(col, "Main menu", func(): _leave(main_menu))
-	_item(col, "Quit", func(): quit_game.emit())
+	rebuild_button = _item(col, "Rebuild this map", func(): _leave(rebuild))
+	change_button = _item(col, "Change map", func(): change_map.emit())
+	menu_button = _item(col, "Main menu", func(): _leave(main_menu))
+	# The sequence is planned with the game running, so this resumes first.
+	sequence_button = _item(col, "Demolition sequence", func(): _leave(sequence))
+	quit_button = _item(col, "Quit", func(): quit_game.emit())
 	visible = false
 
 

@@ -34,6 +34,18 @@ the order you placed them), so a building can come down in stages. The kinds are
 and best against steel and concrete; Breaker, best against brick and stone walls; and Shove, which reaches wider and
 throws more than it breaks.
 
+I opens the inventory (or its button at the top right of the screen, or in the charge panel): everything you can place, with a symbol,
+what it does and its numbers next to a standard charge (how far it reaches, how hard it throws, the materials it does
+best and worst on). Pick one and clicks place it; the top right of the screen shows what a click places and in which group.
+
+L opens the demolition sequence (or its button at the top right of the screen, in the charge panel or in the pause
+menu): every placed charge on a time axis, one lane per group. Drag a group's bar to change its delay and its right end
+to change the spacing, or type them in. Drag a charge along its lane to change its place in the group, or onto another
+lane to move it there. Picked charges (Shift+click picks several) glow in the world and can be put in a group, moved
+sooner or later, or taken away (Delete). The group buttons move a whole group sooner or later in the firing order.
+Preview runs a marker along the axis and lights each charge in turn, in the order they will go off, without setting
+anything off; Fire sets the plan going. The charge panel and the sequence edit the same plan.
+
 ## Timing the whole block
 
 `godot --headless --path godot/block-city -- --bench` sets a charge at the foot of every bearing piece on the ground
