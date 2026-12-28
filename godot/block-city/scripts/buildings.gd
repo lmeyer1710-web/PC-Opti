@@ -443,10 +443,16 @@ static func glass_tower(at: Vector2, detail: int, id_base := 30000) -> Structure
 					if not (absf(x) > 2 or absf(z) > 2):
 						continue
 					column(b, at0.call(x), y0, at0.call(z), C, H, C, 2), true)
-		# The core: four concrete walls round the middle bay.
+		# The core: four concrete walls round the middle bay. The front one has a door into the stair and a pair of lift
+		# doors (see InteriorWalls), each with a lintel over it between the piers either side.
 		b.with_mat("concrete", func():
 			b.box("block", -1.8, y0, -1.8, 3.6, H, 0.4)
-			b.box("block", -1.8, y0, 1.4, 3.6, H, 0.4)
+			var sd := InteriorWalls.TOWER_STAIR_DOOR
+			var ld := InteriorWalls.TOWER_LIFT_DOOR
+			for pier in [[-1.8, sd.x], [sd.y, ld.x], [ld.y, 1.8]]:
+				b.box("block", pier[0], y0, 1.4, pier[1] - pier[0], H, 0.4)
+			for o in [sd, ld]:
+				b.box("block", o.x, y0 + InteriorWalls.DOOR_H, 1.4, o.y - o.x, H - InteriorWalls.DOOR_H, 0.4)
 			b.box("block", -1.8, y0, -1.4, 0.4, H, 2.8)
 			b.box("block", 1.4, y0, -1.4, 0.4, H, 2.8), true)
 		# Glass between the perimeter columns, two panes a bay.
