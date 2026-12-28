@@ -7,6 +7,10 @@ extends Node3D
 
 var world: World
 var dust: GPUParticles3D
+## The dust that rolls out low along the ground from a collapse or a charge: a flat, wide bank of grey-brown that hugs
+## the street and the rubble and spreads, rather than round puffs floating up (same look as dust, drawn squashed).
+var roll: GPUParticles3D
+var billow_tex: NoiseTexture2D  # the folds and lumpy edges of every dust puff, made once at start
 var chips: GPUParticles3D
 var shards: GPUParticles3D
 var fire: GPUParticles3D
@@ -29,6 +33,7 @@ var burning: Array = []          # [piece, seconds left, OmniLight3D or null]
 ## Dust settling on the street where floors came down: soft pale patches (decals) that fade in over a few seconds.
 var dust_decals: Array = []      # [Decal, age, strength]
 const MAX_DUST_DECALS := 40
+const POWDERY := ["plaster", "ceiling_tile", "fabric", "fixture"]
 const MAX_BURNING := 10
 ## Fire hydrants on the square, beside three of the poles. A blast close by, or rubble landing on one, breaks it off and
 ## the water main under it sprays for half a minute.
@@ -63,7 +68,7 @@ const DUST_COLORS := {
 ## Particle budget (from the quality preset): the most live particles there can be, shared out between the systems in
 ## proportion to what each was made with. While frames run long the effects emit fewer (60 % past 20 ms a frame,
 ## 30 % past 33 ms), never none, so a collapse always throws its dust.
-const BASE := {"dust": 1600, "chips": 4000, "shards": 8000, "fire": 400, "pop": 160}
+const BASE := {"dust": 1600, "roll": 900, "chips": 4000, "shards": 8000, "fire": 400, "pop": 160}
 var budget := 5000
 var throttle := 1.0
 var _frame_ms := 16.0
@@ -143,7 +148,9 @@ func _step_trails(dt: float) -> void:
 func setup(w: World) -> void:
 	world = w
 	rng.seed = 7
-	dust = _system(1600, 12.0, _dust_process(), _dust_mesh())
+	billow_tex = _billow_texture()
+	dust = _system(1600, 12.0, _dust_process(), _dust_mesh(4.6, 1.0))
+	roll = _system(900, 16.0, _roll_process(), _dust_mesh(6.5, 0.55))
 	chips = _system(4000, 7.0, _chip_process(), _chip_mesh())
 	# Broken glass lies glittering on the street for a good while (a long life, and enough of it for a whole block).
 	shards = _system(8000, 25.0, _shard_process(), _shard_mesh())
@@ -208,20 +215,22 @@ func _curve(points: Array) -> CurveTexture:
 
 func _dust_process() -> ParticleProcessMaterial:
 	var pm := ParticleProcessMaterial.new()
-	pm.gravity = Vector3(0, 0.18, 0)
+	# Barely buoyant: fine dust hangs where it was thrown and spreads, drifting up only slowly.
+	pm.gravity = Vector3(0, 0.08, 0)
 	pm.damping_min = 1.6
 	pm.damping_max = 2.6
 	# Dust rolls over the rubble and along the street instead of sinking into them (the height field below).
 	pm.collision_mode = ParticleProcessMaterial.COLLISION_RIGID
 	pm.collision_friction = 0.6
 	pm.collision_bounce = 0.0
-	pm.scale_min = 0.8
-	pm.scale_max = 1.4
-	pm.scale_curve = _curve([Vector2(0, 0.25), Vector2(0.25, 0.8), Vector2(1, 1.9)])
+	pm.scale_min = 0.7
+	pm.scale_max = 1.5
+	# Billows out: small and dense as it leaves, several times the size by the time it thins away.
+	pm.scale_curve = _curve([Vector2(0, 0.3), Vector2(0.2, 0.95), Vector2(0.6, 1.7), Vector2(1, 2.4)])
 	var g := Gradient.new()
 	g.set_color(0, Color(1, 1, 1, 0.0))
-	g.add_point(0.04, Color(1, 1, 1, 0.75))
-	g.add_point(0.45, Color(1, 1, 1, 0.45))
+	g.add_point(0.03, Color(1, 1, 1, 0.85))
+	g.add_point(0.4, Color(1, 1, 1, 0.55))
 	g.set_color(g.get_point_count() - 1, Color(1, 1, 1, 0.0))
 	var gt := GradientTexture1D.new()
 	gt.gradient = g
@@ -238,13 +247,68 @@ func _dust_process() -> ParticleProcessMaterial:
 	return pm
 
 
-func _dust_mesh() -> Mesh:
+func _dust_mesh(size: float, squash: float) -> Mesh:
 	var q := QuadMesh.new()
-	q.size = Vector2(3.2, 3.2)
+	q.size = Vector2(size, size)
 	var m := ShaderMaterial.new()
 	m.shader = load("res://shaders/dust.gdshader")
+	m.set_shader_parameter("billow_tex", billow_tex)
+	m.set_shader_parameter("squash", squash)
 	q.material = m
 	return q
+
+
+## The ground-hugging bank: pulled down onto the street and the rubble (it slides over them on the height field), slowed
+## less than the floating dust so it runs out a long way from the building, and growing wide as it goes.
+func _roll_process() -> ParticleProcessMaterial:
+	var pm := _dust_process()
+	pm.gravity = Vector3(0, -1.2, 0)
+	pm.damping_min = 0.7
+	pm.damping_max = 1.3
+	pm.collision_friction = 0.25
+	pm.scale_min = 0.8
+	pm.scale_max = 1.3
+	pm.scale_curve = _curve([Vector2(0, 0.4), Vector2(0.15, 1.0), Vector2(0.5, 1.9), Vector2(1, 2.8)])
+	var g := Gradient.new()
+	g.set_color(0, Color(1, 1, 1, 0.0))
+	g.add_point(0.03, Color(1, 1, 1, 0.8))
+	g.add_point(0.5, Color(1, 1, 1, 0.5))
+	g.set_color(g.get_point_count() - 1, Color(1, 1, 1, 0.0))
+	var gt := GradientTexture1D.new()
+	gt.gradient = g
+	pm.color_ramp = gt
+	pm.turbulence_influence_min = 0.03
+	pm.turbulence_influence_max = 0.08
+	return pm
+
+
+func _billow_texture() -> NoiseTexture2D:
+	var noise := FastNoiseLite.new()
+	noise.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	noise.frequency = 0.012
+	noise.fractal_type = FastNoiseLite.FRACTAL_FBM
+	noise.fractal_octaves = 4
+	noise.fractal_gain = 0.55
+	noise.seed = 29
+	var t := NoiseTexture2D.new()
+	t.width = 256
+	t.height = 256
+	t.seamless = true
+	t.generate_mipmaps = true
+	t.normalize = true
+	t.noise = noise
+	return t
+
+
+## Demolition dust is grey-brown: the pale stone and plaster colours each material starts from are pulled toward a
+## dusty earth grey and given a little variation, so a cloud reads as dirt in the air, never as white steam.
+const DUST_EARTH := Color(0.56, 0.51, 0.45)
+
+func _earthy(c: Color) -> Color:
+	var e := c.lerp(DUST_EARTH, 0.55)
+	var shade := rng.randf_range(0.82, 1.04)
+	var brown := rng.randf_range(0.0, 0.06)
+	return Color(e.r * shade, e.g * shade * (1.0 - brown * 0.5), e.b * shade * (1.0 - brown), c.a)
 
 
 func _chip_process() -> ParticleProcessMaterial:
@@ -262,14 +326,38 @@ func _chip_process() -> ParticleProcessMaterial:
 	return pm
 
 
+## A bit of broken brick or concrete: a lumpy, flat-faceted stone (a squashed icosahedron with its corners pushed in and
+## out), not a box, so a spray of grit reads as rubble rather than as little grey cubes. Every chip shares the one
+## shape; the random spin and size of each particle keep them from looking alike. 20 triangles, flat shaded.
 func _chip_mesh() -> Mesh:
-	var b := BoxMesh.new()
-	b.size = Vector3(0.16, 0.1, 0.13)
+	var t := (1.0 + sqrt(5.0)) / 2.0
+	var v: Array[Vector3] = [
+		Vector3(-1, t, 0), Vector3(1, t, 0), Vector3(-1, -t, 0), Vector3(1, -t, 0),
+		Vector3(0, -1, t), Vector3(0, 1, t), Vector3(0, -1, -t), Vector3(0, 1, -t),
+		Vector3(t, 0, -1), Vector3(t, 0, 1), Vector3(-t, 0, -1), Vector3(-t, 0, 1)]
+	var faces := [[0, 11, 5], [0, 5, 1], [0, 1, 7], [0, 7, 10], [0, 10, 11], [1, 5, 9], [5, 11, 4], [11, 10, 2],
+		[10, 7, 6], [7, 1, 8], [3, 9, 4], [3, 4, 2], [3, 2, 6], [3, 6, 8], [3, 8, 9], [4, 9, 5], [2, 4, 11],
+		[6, 2, 10], [8, 6, 7], [9, 8, 1]]
+	var jr := RandomNumberGenerator.new()
+	jr.seed = 11
+	for i in v.size():
+		v[i] = v[i].normalized() * jr.randf_range(0.7, 1.15) * Vector3(0.085, 0.055, 0.07)
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for fc in faces:
+		var n: Vector3 = (v[fc[1]] - v[fc[0]]).cross(v[fc[2]] - v[fc[0]]).normalized()
+		var order := [fc[0], fc[2], fc[1]]   # Godot draws clockwise faces as the front
+		if n.dot(v[fc[0]] + v[fc[1]] + v[fc[2]]) < 0.0:
+			n = -n
+			order = [fc[0], fc[1], fc[2]]
+		for i in order:
+			st.set_normal(n)
+			st.add_vertex(v[i])
 	var m := StandardMaterial3D.new()
 	m.vertex_color_use_as_albedo = true
-	m.roughness = 0.92
-	b.material = m
-	return b
+	m.roughness = 0.95
+	st.set_material(m)
+	return st.commit()
 
 
 func _shard_process() -> ParticleProcessMaterial:
@@ -383,6 +471,8 @@ func _emit(p: GPUParticles3D, at: Vector3, vel: Vector3, color: Color) -> void:
 	if throttle < 1.0 and rng.randf() > throttle:
 		return
 	emitted[p] = emitted.get(p, 0) + 1
+	if p == dust or p == roll:
+		color = _earthy(color)
 	var b := Basis(Vector3(rng.randf(), rng.randf(), rng.randf()).normalized(), rng.randf() * TAU)
 	p.emit_particle(Transform3D(b, at), vel, color, Color(), GPUParticles3D.EMIT_FLAG_POSITION | GPUParticles3D.EMIT_FLAG_ROTATION_SCALE | GPUParticles3D.EMIT_FLAG_VELOCITY | GPUParticles3D.EMIT_FLAG_COLOR)
 
@@ -404,12 +494,14 @@ func burst(pos: Vector3, size: Vector3, mat: String, vel: Vector3, debris := 1.0
 			_emit(shards, pos + _jitter(size), v, Color.WHITE)
 		return
 	var base: Color = DUST_COLORS.get(mat, Color(0.7, 0.68, 0.64))
-	var n := clampi(int(volume * 60), 4, 40)
+	# Plaster, ceiling tiles and fabric go to powder and scraps, not to grit: a few bits and more dust.
+	var powder: bool = POWDERY.has(mat)
+	var n := clampi(int(volume * (12 if powder else 60)), 1 if powder else 4, 10 if powder else 40)
 	for k in n:
 		var v := vel * rng.randf_range(0.3, 1.0) + Vector3(rng.randf_range(-3, 3), rng.randf_range(0, 5), rng.randf_range(-3, 3))
 		var shade := rng.randf_range(0.75, 1.05)
 		_emit(chips, pos + _jitter(size), v, Color(base.r * shade * 0.9, base.g * shade * 0.85, base.b * shade * 0.8))
-	var d := clampi(int(volume * 8), 2, 10)
+	var d := clampi(int(volume * (14 if powder else 8)), 2, 14 if powder else 10)
 	for k in d:
 		var v := vel * 0.25 + Vector3(rng.randf_range(-2, 2), rng.randf_range(0.3, 2.5), rng.randf_range(-2, 2))
 		_emit(dust, pos + _jitter(size), v, base)
@@ -421,7 +513,8 @@ func impact(pos: Vector3, mat: String, strength: float) -> void:
 	var base: Color = DUST_COLORS.get(mat, Color(0.7, 0.68, 0.64))
 	for k in clampi(int(strength * 2), 1, 6):
 		var a := rng.randf() * TAU
-		_emit(dust, pos + Vector3(0, 0.3, 0), Vector3(cos(a), 0.25, sin(a)) * rng.randf_range(1.5, 4.0) * minf(strength, 3.0), base)
+		_emit(roll if k % 2 == 0 else dust, pos + Vector3(0, 0.3, 0),
+			Vector3(cos(a), 0.25, sin(a)) * rng.randf_range(1.5, 4.0) * minf(strength, 3.0), base)
 
 
 ## A falling section landing hard: a ring of dust rolling out along the ground and, for a big one, a cloud that
@@ -430,9 +523,14 @@ func landing(pos: Vector3, mass: float, speed: float) -> void:
 	var strength := clampf(mass * speed / 40.0, 0.5, 6.0)
 	var base := Color(0.78, 0.74, 0.68)
 	var ground := Vector3(pos.x, maxf(pos.y - 1.0, 0.3), pos.z)
+	# Most of it rolls out low along the ground in a ring; a few puffs boil up off the top of the heap.
 	for k in int(8 + strength * 4):
 		var a := rng.randf() * TAU
-		_emit(dust, ground, Vector3(cos(a), rng.randf_range(0.05, 0.4), sin(a)) * rng.randf_range(3.0, 6.0) * sqrt(strength), base)
+		_emit(roll, ground + Vector3(cos(a), 0.0, sin(a)) * rng.randf_range(0.3, 1.5),
+			Vector3(cos(a), rng.randf_range(0.0, 0.25), sin(a)) * rng.randf_range(3.0, 6.5) * sqrt(strength), base)
+	for k in int(2 + strength * 1.5):
+		var a := rng.randf() * TAU
+		_emit(dust, ground + Vector3(0, 0.8, 0), Vector3(cos(a) * 1.2, rng.randf_range(0.8, 2.2), sin(a) * 1.2) * sqrt(strength), base)
 	world.dust_haze = minf(world.dust_haze + 0.004 * strength, 1.0)
 	hit_hydrants(pos, 1.5 + strength * 0.5)
 	_dust_decal(ground, strength)
@@ -459,6 +557,7 @@ const SURGE_AT := 22.0          # this much landing within SURGE_REACH, inside S
 const SURGE_REACH := 12.0
 const SURGE_TIME := 1.5
 const SURGE_CLOUDS := 7
+const SURGE_ROLL := 60
 
 func _check_surge(dt: float) -> void:
 	for l in recent_landings:
@@ -491,6 +590,12 @@ func _check_surge(dt: float) -> void:
 		var a := turn + TAU * k / SURGE_CLOUDS + rng.randf_range(-0.2, 0.2)
 		var out := Vector3(cos(a), 0.0, sin(a))
 		_cloud(centre + out * 3.0, 6, out * rng.randf_range(4.5, 6.5) * power, 0.45)
+	# The visible front of the surge: a wall of low dust rolling out over the street in every direction.
+	for k in int(SURGE_ROLL * power):
+		var a := turn + rng.randf() * TAU
+		var out := Vector3(cos(a), 0.0, sin(a))
+		_emit(roll, centre + out * rng.randf_range(2.0, 6.0), out * rng.randf_range(6.0, 11.0) * power + Vector3(0, rng.randf_range(0.0, 0.6), 0),
+			Color(0.74, 0.69, 0.62))
 	world.dust_haze = minf(world.dust_haze + 0.05 * power, 1.0)
 	busy = maxf(busy, 4.0)
 
@@ -787,9 +892,11 @@ func _pocket(at: Vector3, strength: float, base: Color) -> void:
 	fv.position = at
 	var fm := FogMaterial.new()
 	fm.density = 0.0
-	fm.albedo = base.lightened(0.35)
-	# Fine dust scatters light into itself, so it reads pale even where the building shades it, not as dark smoke.
-	fm.emission = Color(base.lightened(0.3)) * 0.5
+	var earth := base.lerp(DUST_EARTH, 0.5)
+	fm.albedo = earth.lightened(0.15)
+	# Fine dust scatters light into itself, so it isn't dark smoke where the building shades it, but it stays
+	# grey-brown rather than glowing white.
+	fm.emission = earth * 0.22
 	fm.edge_fade = 0.8
 	fm.density_texture = noise_pool[rng.randi() % noise_pool.size()]
 	fv.material = fm
@@ -905,11 +1012,11 @@ func _pop(at: Vector3) -> void:
 		_emit(pop, at + _jitter(Vector3(0.4, 0.3, 0.4)), v, Color.WHITE)
 	for k in RING_PUFFS:
 		var a := float(k) / RING_PUFFS * TAU + rng.randf() * 0.2
-		_emit(dust, at + Vector3(0, 0.4, 0), Vector3(cos(a), rng.randf_range(0.1, 0.6), sin(a)) * rng.randf_range(5, 11), Color(0.76, 0.73, 0.68))
+		_emit(roll, at + Vector3(0, 0.4, 0), Vector3(cos(a), rng.randf_range(0.05, 0.4), sin(a)) * rng.randf_range(5, 11), Color(0.76, 0.73, 0.68))
 	var foot := Vector3(at.x, maxf(at.y - 0.3, 0.3), at.z)
 	for k in LOW_PUFFS:
 		var a := rng.randf() * TAU
-		_emit(dust, foot + Vector3(cos(a), 0.0, sin(a)) * rng.randf_range(0.2, 0.7),
+		_emit(roll, foot + Vector3(cos(a), 0.0, sin(a)) * rng.randf_range(0.2, 0.7),
 			Vector3(cos(a), rng.randf_range(0.1, 0.45), sin(a)) * rng.randf_range(1.8, 4.0), _grey(0.68, 0.8))
 	if late_puffs.size() < MAX_LATE:
 		late_puffs.append([foot, PUFF_DELAY])
@@ -947,7 +1054,7 @@ func _cloud(at: Vector3, count := 1, push := Vector3.ZERO, flat := 1.0) -> void:
 	fv.position = at + Vector3(0, 1.0, 0)
 	var fm := FogMaterial.new()
 	fm.density = 0.0
-	fm.albedo = Color(0.82, 0.76, 0.66)
+	fm.albedo = Color(0.64, 0.58, 0.5)
 	fm.height_falloff = 0.08
 	fm.edge_fade = 0.7
 	fm.density_texture = noise_pool[rng.randi() % noise_pool.size()]
@@ -957,7 +1064,7 @@ func _cloud(at: Vector3, count := 1, push := Vector3.ZERO, flat := 1.0) -> void:
 	var grow := rng.randf_range(10.0, 14.0) * (1.0 + 0.35 * log(float(count)))
 	if flat < 1.0:
 		fm.height_falloff = 0.3      # thick at the ground, thin above: it hugs the street
-		fm.albedo = Color(0.86, 0.82, 0.75)
+		fm.albedo = Color(0.66, 0.61, 0.54)
 	clouds.append([fv, fm, 0.0, grow, at, push, flat])
 
 
