@@ -530,6 +530,15 @@ func _capture_step() -> void:
 			script_hotel()
 	if frame == 40 + 2:
 		detonate()
+	if short_capture:
+		# A quick look draws only the frames round the ones it saves (the physics still runs every frame), so a
+		# software renderer isn't drawing hundreds of frames nobody sees. Each saved frame gets a few drawn frames
+		# before it for the lighting and fog to catch up (more before the first).
+		var draw := false
+		for f in schedule:
+			if frame <= f and frame >= f - (24 if f == 40 else 4):
+				draw = true
+		RenderingServer.render_loop_enabled = draw
 	if schedule.has(frame):
 		_save(schedule[frame])
 	if frame > schedule.keys().max() + 2:
