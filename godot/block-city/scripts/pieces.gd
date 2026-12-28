@@ -1619,7 +1619,7 @@ func _step_clusters(dt: float) -> void:
 			shedding.emit(st.transform * c.offsets[c.members.find(m)].origin, pieces[m].mat, st.linear_velocity)
 		if c.has("topple"):
 			_topple_press(c, st, dt)
-			if _step_topple(k, c, st):
+			if _step_topple(k, c, st, dt):
 				continue
 		elif c.joint.is_valid():
 			var bent := st.transform.basis.get_rotation_quaternion().get_angle()
@@ -1648,6 +1648,8 @@ func _step_clusters(dt: float) -> void:
 					var safe_v: float = Structure.MATERIALS[q.mat].safe_impact * IMPACT_K
 					var share: float = c.mass / maxi(st.get_contact_count(), 1)
 					var blow := 0.5 * share * hv.length_squared() * HIT_HURT / (maxf(q.mass, 0.05) * safe_v * safe_v)
+					if solver.debug_tip and c.has("topple") and owner_of[j] != stump:
+						print("topple struck %s piece %d (%.1f t): hv %.1f, share %.0f t, blow %.3f, last_speed %.1f" % [q.mat, j, q.mass, hv.length(), share, blow, c.last_speed])
 					if blow > 0.05 and q.mat != "glass":
 						_hurt(j, minf(blow, 1.0))
 						if owner_of[j] != stump:
@@ -1667,16 +1669,32 @@ func _step_clusters(dt: float) -> void:
 			for m in c.members:
 				total += pieces[m].mass
 			_note_resting(-1 - k, st, total)
-		if hit and c.last_speed > SHATTER_SPEED and not c.joint.is_valid():
+		var hard: bool = c.last_speed > SHATTER_SPEED
+		if c.has("topple"):
+			# A toppling mass is never off what it stands on, so its speed says nothing of a landing: it lands hard
+			# when what it comes down on takes its motion, the speed its motion and turning lose in one step (from
+			# their energy, turning counted at its radius of gyration). Rocking over a landed edge keeps most of it,
+			# and only its storey joints (_step_topple) may break it there; slapping down flat spends it all.
+			var w: Dictionary = c.whole
+			var wm: float = maxf(w.m, 1e-6)
+			var rg2: float = maxf((w.uu + w.hh) / wm - (w.u * w.u + w.h * w.h) / (wm * wm), 1.0)
+			var lw: Vector3 = c.get("last_w", st.angular_velocity)
+			var lv: Vector3 = c.get("last_v", st.linear_velocity)
+			var lost := (lv.length_squared() + rg2 * lw.length_squared()) - (st.linear_velocity.length_squared() + rg2 * st.angular_velocity.length_squared())
+			hard = sqrt(maxf(lost, 0.0)) > SHATTER_SPEED * TOPPLE_LAND
+			if solver.debug_tip and sqrt(maxf(lost, 0.0)) > 0.5:
+				var upv := st.transform.basis.y
+				print("topple %d lost speed at %.2f s: lean %.1f deg, lost %.2f m/s, v %.2f, w %.2f, contacts %d, pieces %d" % [k, c.age, rad_to_deg(atan2(upv.dot(c.out), upv.y)), sqrt(maxf(lost, 0.0)), st.linear_velocity.length(), st.angular_velocity.length(), st.get_contact_count(), c.members.size()])
+		if hit and hard and not c.joint.is_valid():
 			landed.emit(st.transform.origin, c.mass, c.last_speed)
 			_shatter(k, true)
 			continue
 		# A section (or a clump of rubble) that has come down on something without breaking up slides and slumps no
 		# further than loose rubble would (see RUBBLE_DRAG). One still swinging on its hinge is left to swing.
-		# A toppling mass still turning over is not sliding: its centre moves sideways because it turns about the edge
-		# it has landed on, and drag there would stop it turning over and spin it about its own middle instead.
-		var turning: bool = c.has("topple") and st.angular_velocity.length() > 0.4
-		if hit and not c.joint.is_valid() and not turning:
+		# A toppling mass is not rubble: its centre moves sideways because it turns about the edge it has landed on or
+		# sinks into the stumps it crushed, even while turning slowly, and drag there stops it turning over. The
+		# physics engine's own friction holds it where it slides; it gets rubble drag once it has broken up.
+		if hit and not c.joint.is_valid() and not c.has("topple"):
 			var lv := st.linear_velocity
 			var side := _rubble_side(Vector2(lv.x, lv.z), dt)
 			st.linear_velocity = Vector3(side.x, lv.y, side.y)
@@ -1702,6 +1720,13 @@ func _step_clusters(dt: float) -> void:
 ## part above flies on alone. The hinge lets go when the lean passes TOPPLE_RELEASE (its base slides off the stumps) or
 ## the stumps it turns on are gone (a later charge, or crushed). Where it lands, what it strikes takes damage by the
 ## energy of the blow (HIT_HURT).
+## A toppling mass breaks up on landing when what it lands on takes this much of SHATTER_SPEED from its motion in one
+## step (see _step_clusters).
+const TOPPLE_LAND := 1.0
+## Off its hinge, how much of each step's measured turning and motion a toppling mass's storey joints feel (the rest
+## carried from the steps before): a joint feels a knock over a few hundredths of a second, not the physics engine's
+## one-step contact spikes.
+const TOPPLE_SMOOTH := 0.15
 const TOPPLE_RELEASE := 0.95       # radians of lean at which the hinge lets go
 const TOPPLE_MAX_TIME := 8.0
 ## How much of a storey joint's strength resists the bending of a toppling mass: shear strength (the pull a joint
@@ -1887,7 +1912,7 @@ func _topple_press(c: Dictionary, st: PhysicsDirectBodyState3D, dt: float) -> vo
 
 ## One step of a toppling mass: lets go of the hinge when it is time, and splits the mass at a storey joint bent past
 ## its strength. Returns true if the mass has been broken up altogether this step.
-func _step_topple(k: int, c: Dictionary, st: PhysicsDirectBodyState3D) -> bool:
+func _step_topple(k: int, c: Dictionary, st: PhysicsDirectBodyState3D, dt: float) -> bool:
 	var up := st.transform.basis.y
 	var out: Vector3 = c.out
 	var lean := atan2(up.dot(out), up.y)
@@ -1900,16 +1925,43 @@ func _step_topple(k: int, c: Dictionary, st: PhysicsDirectBodyState3D) -> bool:
 			c.joint = RID()
 			hinge_torn.emit(st.transform * c.pivot_local)
 			return false
-	else:
-		return false
 	# Bending at each storey joint, in the mass's own frame (u along the lean, h up from the pivot): gravity, less the
 	# acceleration of turning about the pivot (alpha) and the pull of the turn (omega squared).
 	var w: Dictionary = c.whole
 	var g := 9.8
 	var ip: float = w.uu + w.hh
-	var alpha: float = g * (w.u * cos(lean) + w.h * sin(lean)) / maxf(ip, 1e-6)
 	var om: float = st.angular_velocity.dot(c.axis)
 	var om2 := om * om
+	var alpha: float = g * (w.u * cos(lean) + w.h * sin(lean)) / maxf(ip, 1e-6)
+	# Off its hinge (rocking on a landed edge, sinking into crushed stumps, struck by what it falls on) the mass is no
+	# longer turning about a fixed point: its turning and the motion of its centre are read from how they changed this
+	# step (smoothed over a few steps, as a joint feels a blow over a few hundredths of a second, not in one step), the
+	# point it was pinned at then has an acceleration of its own (ap), and what it presses on pushes back on each
+	# joint's part above through the contacts (each push against the weight of the body, times the mass in tonnes).
+	var free: bool = not c.joint.is_valid()
+	var apu := 0.0
+	var aph := 0.0
+	var pushes: Array = []
+	var pl0: Vector3 = c.pivot_local
+	if free:
+		var a_raw := (om - float(c.get("last_om", om))) / maxf(dt, 1e-6)
+		c.alpha_s = lerpf(float(c.get("alpha_s", a_raw)), a_raw, TOPPLE_SMOOTH)
+		alpha = c.alpha_s
+		var acc_raw: Vector3 = (st.linear_velocity - (c.get("last_v", st.linear_velocity) as Vector3)) / maxf(dt, 1e-6)
+		c.acc_s = (c.get("acc_s", acc_raw) as Vector3).lerp(acc_raw, TOPPLE_SMOOTH)
+		var inv := st.transform.affine_inverse()
+		var al: Vector3 = inv.basis * (c.acc_s as Vector3)
+		var uc: float = w.u / maxf(w.m, 1e-6)
+		var hc: float = w.h / maxf(w.m, 1e-6)
+		apu = al.dot(out) - alpha * hc + om2 * uc
+		aph = al.y + alpha * uc + om2 * hc
+		var body_m: float = PhysicsServer3D.body_get_param(c.body, PhysicsServer3D.BODY_PARAM_MASS)
+		var per: float = c.mass / maxf(body_m * dt, 1e-6)
+		for n in st.get_contact_count():
+			var f: Vector3 = inv.basis * st.get_contact_impulse(n) * per
+			var r: Vector3 = inv * st.get_contact_local_position(n) - pl0
+			pushes.append([r.dot(out), r.y, f.dot(out), f.y])
+	c.last_om = om
 	var worst := 1.0
 	var at: Dictionary = {}
 	for sec in c.secs:
@@ -1918,7 +1970,11 @@ func _step_topple(k: int, c: Dictionary, st: PhysicsDirectBodyState3D) -> bool:
 		var us: float = sec.mid
 		var s: float = sec.s
 		var mom: float = -g * cos(lean) * (sec.u - us * sec.m) + alpha * (sec.uu - us * sec.u) + om2 * (sec.uh - us * sec.h) \
-			- g * sin(lean) * (sec.h - s * sec.m) + alpha * (sec.hh - s * sec.h) - om2 * (sec.uh - s * sec.u)
+			- g * sin(lean) * (sec.h - s * sec.m) + alpha * (sec.hh - s * sec.h) - om2 * (sec.uh - s * sec.u) \
+			- (sec.u - us * sec.m) * aph + (sec.h - s * sec.m) * apu
+		for pu in pushes:
+			if pu[1] >= s:
+				mom += (pu[0] - us) * pu[3] - (pu[1] - s) * pu[2]
 		var ratio: float = absf(mom) / g / sec.cap
 		if ratio > worst:
 			worst = ratio
@@ -1954,7 +2010,7 @@ func _step_topple(k: int, c: Dictionary, st: PhysicsDirectBodyState3D) -> bool:
 	if solver.debug_tip:
 		print("topple split at %.2f s: lean %.1f deg, joint %.1f m up, %d of %d pieces fly on" % [c.age, rad_to_deg(lean), at.s, upper.size(), c.members.size()])
 	hinge_torn.emit(st.transform * (pl + Vector3(0, at.s, 0)))
-	_split_off(k, c, st, upper, upper_o)
+	_split_off(k, c, st, upper, upper_o, pl + Vector3(0, at.s, 0))
 	PhysicsServer3D.body_clear_shapes(c.body)
 	var total := 0.0
 	for n in lower_m.size():
@@ -1971,7 +2027,7 @@ func _step_topple(k: int, c: Dictionary, st: PhysicsDirectBodyState3D) -> bool:
 
 
 ## A part breaking off a falling section: its own body, placed and moving exactly as it was.
-func _split_off(k: int, c: Dictionary, st: PhysicsDirectBodyState3D, members: PackedInt32Array, offs: Array) -> void:
+func _split_off(k: int, c: Dictionary, st: PhysicsDirectBodyState3D, members: PackedInt32Array, offs: Array, base := Vector3.ZERO) -> void:
 	var t: Transform3D = st.transform
 	var total := 0.0
 	var lc := Vector3.ZERO
@@ -2001,7 +2057,20 @@ func _split_off(k: int, c: Dictionary, st: PhysicsDirectBodyState3D, members: Pa
 	PhysicsServer3D.body_set_state(body, PhysicsServer3D.BODY_STATE_ANGULAR_VELOCITY, st.angular_velocity)
 	rid_to_cluster[body] = nk
 	active.append(nk)
-	clusters.append({"body": body, "members": members, "offsets": offsets, "joint": RID(), "age": c.age, "last_speed": c.last_speed, "calm": 0.0, "mass": total, "stump": c.stump, "pivot_y": c.pivot_y})
+	var nc := {"body": body, "members": members, "offsets": offsets, "joint": RID(), "age": c.age, "last_speed": c.last_speed, "calm": 0.0, "mass": total, "stump": c.stump, "pivot_y": c.pivot_y}
+	clusters.append(nc)
+	# Broken off a toppling mass, it turns over on as a toppling mass of its own, about the joint it broke at, and its
+	# own storey joints may split it again.
+	if c.has("topple"):
+		PhysicsServer3D.body_set_max_contacts_reported(body, 32)
+		nc.topple = true
+		nc.stump_piece = -1
+		nc.pivot_local = base - lc
+		nc.out = c.out
+		nc.axis = c.axis
+		nc.last_v = PhysicsServer3D.body_get_state(body, PhysicsServer3D.BODY_STATE_LINEAR_VELOCITY)
+		nc.last_w = st.angular_velocity
+		_topple_sections(nc)
 
 
 signal hinge_torn(pos: Vector3)
