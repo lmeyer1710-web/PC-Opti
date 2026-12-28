@@ -82,6 +82,8 @@ jobs:
         run: ~/godot/godot --headless --path godot/block-city --script res://tests/check_overhang.gd
       - name: Check a building cut on one side topples as one mass
         run: ~/godot/godot --headless --path godot/block-city --script res://tests/check_topple.gd
+      - name: Check a building cut at its base gives from the bottom and its upper storeys fall joined
+        run: ~/godot/godot --headless --path godot/block-city --script res://tests/check_base_first.gd
       - name: Export for Windows
         run: |
           mkdir -p godot/block-city/build

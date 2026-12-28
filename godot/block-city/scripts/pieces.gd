@@ -929,6 +929,34 @@ func _fall(failed: PackedInt32Array) -> void:
 			cells[c].append(a)
 			if not interior[a]:
 				bare.erase(c)
+		# A few pieces alone in a cell (a roof tank's frame, a parapet's end, a beam's tail) go with the section of a
+		# cell beside, under or over them that they are joined to, rather than coming loose by themselves ahead of
+		# the storeys they stand on.
+		var cell_of := {}
+		for cell in cells:
+			for a in cells[cell]:
+				cell_of[a] = cell
+		for cell in cells.keys():
+			var part: PackedInt32Array = cells[cell]
+			if bare.has(cell) or part.size() >= CLUSTER_MIN:
+				continue
+			var into: Variant = null
+			for a in part:
+				for j in pieces[a].neighbours:
+					if cell_of.has(j) and cell_of[j] != cell and cells.has(cell_of[j]) and cells[cell_of[j]].size() >= CLUSTER_MIN \
+							and not bare.has(cell_of[j]):
+						into = cell_of[j]
+						break
+				if into != null:
+					break
+			if into == null:
+				continue
+			var dest: PackedInt32Array = cells[into]
+			dest.append_array(part)
+			cells[into] = dest
+			for a in part:
+				cell_of[a] = into
+			cells.erase(cell)
 		var made := {}
 		for cell in cells:
 			var part: PackedInt32Array = cells[cell]
@@ -1431,7 +1459,7 @@ var links: Array = []              # [joint, cluster a, cluster b]
 
 func _link_sections(made: Dictionary) -> void:
 	for cell in made:
-		for step in [Vector3i(1, 0, 0), Vector3i(0, 0, 1)]:
+		for step in [Vector3i(1, 0, 0), Vector3i(0, 0, 1), Vector3i(0, 1, 0)]:
 			var other: Vector3i = cell + step
 			if not made.has(other):
 				continue
@@ -1443,6 +1471,17 @@ func _link_sections(made: Dictionary) -> void:
 				continue
 			var ta: Transform3D = PhysicsServer3D.body_get_state(a.body, PhysicsServer3D.BODY_STATE_TRANSFORM)
 			var tb: Transform3D = PhysicsServer3D.body_get_state(b.body, PhysicsServer3D.BODY_STATE_TRANSFORM)
+			if step.y == 1:
+				# A storey over a storey: held fast to the one under it while they fall, as the frame of a real building
+				# holds its floors together, so the upper storeys drop as one mass instead of the lighter top ones
+				# drifting apart first. The joint goes when the section under it breaks up where it lands, so the mass
+				# breaks from the bottom, storey by storey, as each one hits.
+				var mid := (ta.origin + tb.origin) * 0.5
+				var lj := PhysicsServer3D.joint_create()
+				PhysicsServer3D.joint_make_generic_6dof(lj, a.body, Transform3D(Basis(), ta.affine_inverse() * mid), b.body, Transform3D(Basis(), tb.affine_inverse() * mid))
+				PhysicsServer3D.joint_disable_collisions_between_bodies(lj, true)
+				links.append([lj, ka, kb])
+				continue
 			# The shared edge: on the cell boundary between them, at the height of the two sections.
 			var pivot := (ta.origin + tb.origin) * 0.5
 			if step.x == 1:
