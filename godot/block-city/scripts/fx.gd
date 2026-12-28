@@ -54,6 +54,7 @@ const DUST_COLORS := {
 	"fixture": Color(0.8, 0.8, 0.78),
 	"brick_buff": Color(0.78, 0.68, 0.5), "brick_dark": Color(0.45, 0.43, 0.44), "sandstone": Color(0.72, 0.52, 0.4),
 	"granite": Color(0.66, 0.64, 0.63), "precast": Color(0.8, 0.79, 0.76), "aluminium": Color(0.6, 0.6, 0.62),
+	"plaster": Color(0.9, 0.89, 0.86),
 }
 
 
@@ -818,6 +819,10 @@ func _chunk_dust() -> void:
 		return
 	for n in mini(6, awake.size()):
 		var f: Dictionary = awake[rng.randi() % awake.size()]
+		# A chunk retired to make room for new ones (Fragments.MAX_ALIVE) stays in the list until the next physics
+		# step, with no body.
+		if f.still or not (f.body as RID).is_valid():
+			continue
 		var v: Vector3 = PhysicsServer3D.body_get_state(f.body, PhysicsServer3D.BODY_STATE_LINEAR_VELOCITY)
 		if v.length() < 1.5:
 			continue

@@ -51,6 +51,9 @@ func load_surfaces() -> void:
 		mats[name] = surface_material(name)
 	mats.aluminium = surface_material("aluminium", {"metallic": 0.9, "metal_map": 1.0, "grime_strength": 0.3})
 	mats.steel = surface_material("steel", {"metallic": 0.3, "metal_map": 1.0, "grime_strength": 0.5})
+	# The partitions' painted plaster: indoors, so no weathering, and only a faint large-scale change of tone (fresh
+	# paint is even).
+	mats.plaster = surface_material("plaster", {"macro_strength": 0.04})
 	# Breaking up the repeat (see piece.gdshader): a second copy of the texture where it has no regular pattern,
 	# weathering on what stands outdoors, and parallax where the relief is deep.
 	for k in ["concrete", "stone", "sandstone", "granite"]:

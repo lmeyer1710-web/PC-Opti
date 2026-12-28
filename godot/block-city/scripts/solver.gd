@@ -16,7 +16,7 @@ const STACK_RELIEF := 0.8
 
 ## Every piece, copied into flat arrays when the block is built: reading objects from a worker thread is slow in
 ## GDScript, plain arrays are not.
-const MAT_NAMES := ["concrete", "steel", "wood", "brick", "stone", "glass", "fixture", "brick_buff", "brick_dark", "sandstone", "granite", "precast", "aluminium"]
+const MAT_NAMES := ["concrete", "steel", "wood", "brick", "stone", "glass", "fixture", "brick_buff", "brick_dark", "sandstone", "granite", "precast", "aluminium", "plaster"]
 const GLASS := 5
 var n := 0
 var pos := PackedVector3Array()
@@ -66,6 +66,9 @@ const STRENGTH := {
 	"granite": {"crush": 1600.0, "bend": 480.0},
 	"precast": {"crush": 2100.0, "bend": 1800.0},
 	"aluminium": {"crush": 2500.0, "bend": 30000.0},
+	# Partitions carry nothing but themselves and the wall over a door, so they need little strength, and they have
+	# little.
+	"plaster": {"crush": 120.0, "bend": 60.0},
 }
 
 
@@ -375,9 +378,17 @@ func _section(a: int, b: int) -> float:
 	return maxf(maxf(e.x, e.z) * e.y * e.y / 6.0, 0.0005)
 
 
-## A binary heap of (cost, piece) in two flat arrays, cheapest on top.
+## A binary heap of (cost, piece) in two flat arrays, cheapest on top. Equal costs come off lowest piece first, so
+## the order the search takes (which, with standing on something taking back part of the reach, can decide where a
+## marginal piece is held from) depends only on the pieces and costs themselves, never on what else happens to be in
+## the heap: furnishing a building's insides, whose pieces lead to nothing of the structure, can't change whether
+## its sills and lintels stand.
 var hc := PackedFloat64Array()
 var hi := PackedInt32Array()
+
+func _before(a: int, b: int) -> bool:
+	return hc[a] < hc[b] or (hc[a] == hc[b] and hi[a] < hi[b])
+
 
 func _push(c: float, i: int) -> void:
 	hc.append(c)
@@ -385,7 +396,7 @@ func _push(c: float, i: int) -> void:
 	var k := hc.size() - 1
 	while k > 0:
 		var p := (k - 1) >> 1
-		if hc[p] <= hc[k]:
+		if not _before(k, p):
 			break
 		var tc := hc[p]; hc[p] = hc[k]; hc[k] = tc
 		var ti := hi[p]; hi[p] = hi[k]; hi[k] = ti
@@ -404,8 +415,8 @@ func _pop() -> void:
 		var l := 2 * k + 1
 		var r := l + 1
 		var m := k
-		if l < sz and hc[l] < hc[m]: m = l
-		if r < sz and hc[r] < hc[m]: m = r
+		if l < sz and _before(l, m): m = l
+		if r < sz and _before(r, m): m = r
 		if m == k: break
 		var tc := hc[m]; hc[m] = hc[k]; hc[k] = tc
 		var ti := hi[m]; hi[m] = hi[k]; hi[k] = ti
