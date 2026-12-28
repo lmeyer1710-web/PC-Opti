@@ -574,14 +574,24 @@ const benchmarks: BenchmarkRun[] = [
 const mockFan: { status: FanStatus; timer?: number } = {
   status: { admin: true, library: false, pawnIO: false, testRunning: false, progress: "", error: "", service: { installed: false, running: false, cpu: null, gpu: null, fans: [] }, plan: null },
 }
+const mockFanCurve = (target: number, floor: number, loadDuty: number, limit: number, start: number) => {
+  const safeTarget = Math.round(Math.max(0, Math.min(target, limit - 6)))
+  const midTemp = safeTarget - 15
+  return [
+    { tempC: Math.min(start, midTemp - 1), duty: floor },
+    { tempC: midTemp, duty: Math.round(floor + (loadDuty - floor) / 2) },
+    { tempC: safeTarget, duty: loadDuty },
+    { tempC: limit - 5, duty: 100 },
+  ]
+}
 const mockPlan = (o: FanTestOptions): FanPlan => ({
   when: stamp(new Date()), load: o.load === "game" ? "Game" : o.load === "gpu" ? "Gpu" : "Cpu",
   targets: { cpu: o.cpuTarget, gpu: o.gpuTarget, cpuLimit: 92, gpuLimit: 85 },
-  predictedCpu: o.cpuTarget - 2, predictedGpu: o.gpuTarget - 3,
+  predictedCpu: Math.max(55, Math.min(89, o.cpuTarget - 2)), predictedGpu: Math.max(45, Math.min(82, o.gpuTarget - 3)),
   fans: [
-    { fan: "Motherboard / Chassis Fan #1", role: "Mostly cools the CPU", floor: 30, loadDuty: 62, cpuEffect: "6.1 C", gpuEffect: "1.2 C", follow: "CPU", curve: [{ tempC: 50, duty: 30 }, { tempC: o.cpuTarget, duty: 62 }, { tempC: 89, duty: 100 }] },
-    { fan: "Motherboard / Chassis Fan #2", role: "Mostly cools the GPU", floor: 30, loadDuty: 48, cpuEffect: "1.0 C", gpuEffect: "4.4 C", follow: "GPU", curve: [{ tempC: 45, duty: 30 }, { tempC: o.gpuTarget, duty: 48 }, { tempC: 82, duty: 100 }] },
-    { fan: "Motherboard / Chassis Fan #3", role: "Barely affects temperatures: keep it quiet", floor: 25, loadDuty: 30, cpuEffect: "0.2 C", gpuEffect: "0.1 C", follow: "CPU", curve: [{ tempC: 50, duty: 25 }, { tempC: o.cpuTarget, duty: 30 }, { tempC: 89, duty: 100 }] },
+    { fan: "Motherboard / Chassis Fan #1", role: "Mostly cools the CPU", floor: 30, loadDuty: 62, cpuEffect: "6.1 C", gpuEffect: "1.2 C", follow: "CPU", curve: mockFanCurve(o.cpuTarget, 30, 62, 92, 50) },
+    { fan: "Motherboard / Chassis Fan #2", role: "Mostly cools the GPU", floor: 30, loadDuty: 48, cpuEffect: "1.0 C", gpuEffect: "4.4 C", follow: "GPU", curve: mockFanCurve(o.gpuTarget, 30, 48, 85, 45) },
+    { fan: "Motherboard / Chassis Fan #3", role: "Barely affects temperatures: keep it quiet", floor: 25, loadDuty: 30, cpuEffect: "0.2 C", gpuEffect: "0.1 C", follow: "CPU", curve: mockFanCurve(o.cpuTarget, 25, 30, 92, 50) },
     { fan: "Motherboard / Pump", role: "Left alone (pump or not measurable)", floor: null, loadDuty: 100, cpuEffect: "", gpuEffect: "", follow: "", curve: [] },
   ],
 })
@@ -1295,6 +1305,12 @@ export const api = {
       st.service = { installed: true, running: true, cpu: 61, gpu: 57, fans: st.plan.fans.filter((f) => f.curve.length).map((f) => ({ fan: f.fan, duty: f.floor ?? 30 })) }
       emit("Fan test finished; curves applied", "fans")
     }, 1500)
+  },
+  async openStressWindow(): Promise<void> {
+    if (isTauri()) return call("open_stress_window")
+    const game = window.open("/stress.html", "_blank")
+    if (!game) throw new Error("The browser blocked opening Block City.")
+    game.opener = null
   },
   async closeStressWindow(): Promise<void> {
     if (isTauri()) await call("close_stress_window").catch(() => undefined)

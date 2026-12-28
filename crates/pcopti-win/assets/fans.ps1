@@ -375,12 +375,14 @@ function Get-PCOptiFanPlan {
 # Fan curve points (temperature C -> duty %) from the planned load duty.
 function New-PCOptiFanCurve {
     param([double]$Floor, [double]$LoadDuty, [double]$Target, [double]$Limit)
-    $Target = [math]::Min($Target, $Limit - 6)   # keep the curve rising
+    $Target = [math]::Round([math]::Max(0, [math]::Min($Target, $Limit - 6)))   # bound the curve below its safety point
     $mid = [math]::Round($Floor + ($LoadDuty - $Floor) / 2)
+    $midTemp = $Target - 15
+    $startTemp = [math]::Min(40, $midTemp - 1)
     @(
-        [pscustomobject]@{ TempC = 40; Duty = [math]::Round($Floor) }
-        [pscustomobject]@{ TempC = [math]::Round($Target - 15); Duty = $(if ($mid -lt $Floor) { [math]::Round($Floor) } else { $mid }) }
-        [pscustomobject]@{ TempC = [math]::Round($Target); Duty = [math]::Round([math]::Max($Floor, $LoadDuty)) }
+        [pscustomobject]@{ TempC = $startTemp; Duty = [math]::Round($Floor) }
+        [pscustomobject]@{ TempC = $midTemp; Duty = $(if ($mid -lt $Floor) { [math]::Round($Floor) } else { $mid }) }
+        [pscustomobject]@{ TempC = $Target; Duty = [math]::Round([math]::Max($Floor, $LoadDuty)) }
         [pscustomobject]@{ TempC = [math]::Round($Limit - 5); Duty = 100 }
     )
 }

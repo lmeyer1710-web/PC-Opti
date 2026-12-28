@@ -8,6 +8,7 @@ import { PageHeader } from "@/components/PageHeader"
 import { SettingRow } from "@/components/SettingRow"
 import { api, type Change, type FanStatus, type TestLoad } from "@/lib/api"
 import { recommendedTargets } from "@/lib/fanTargets"
+import { S } from "@/lib/strings"
 
 const startChanges = (cpu: number, gpu: number): Change[] => [
   { kind: "setting", target: "Fan speeds", from: "Set by the BIOS", to: "Varies, ~15 min" },
@@ -23,7 +24,7 @@ export function Fans() {
   const [cpu, setCpu] = useState(80)
   const [gpu, setGpu] = useState(75)
   const [why, setWhy] = useState<{ cpu: string; gpu: string } | null>(null)
-  const [edited, setEdited] = useState(false)
+  const editedTargets = useRef(false)
   const [confirm, setConfirm] = useState(false)
 
   const refresh = useCallback(async () => {
@@ -35,9 +36,8 @@ export function Fans() {
     api.getSystemInfo().then((si) => {
       const r = recommendedTargets(si.cpu, si.gpu)
       setWhy({ cpu: r.cpuWhy, gpu: r.gpuWhy })
-      if (!edited) { setCpu(r.cpu); setGpu(r.gpu) }
+      if (!editedTargets.current) { setCpu(r.cpu); setGpu(r.gpu) }
     }).catch(() => undefined)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
   // The 3D window belongs to the test: close it when the test ends.
   const wasRunning = useRef(false)
@@ -69,9 +69,16 @@ export function Fans() {
         title="Fans"
         context={st.testRunning ? "Test running. Fans and CPU load change for a few minutes." : svc.running ? "Automatic control is on and following your plan." : plan ? "You have a plan, but automatic control is off." : "Measures what each fan does and sets the quietest speeds that stay cool."}
         actions={
-          st.testRunning ? <Button color="red" variant="light" loading={busy === "stop"} onClick={() => act("stop", api.fanStopTest)}>Stop test</Button>
-            : ready ? <Button onClick={() => setConfirm(true)} disabled={!st.admin}>{plan ? "Run the test again" : "Start fan test"}</Button>
-              : <Button loading={busy === "setup"} onClick={() => act("setup", api.fanSetup, "Fan control is ready.")}>Set up fan control</Button>
+          <>
+            {!st.testRunning && (
+              <Tooltip label={S.fans.playBlockCityExplanation}>
+                <Button variant="default" loading={busy === "play"} onClick={() => act("play", api.openStressWindow, S.fans.blockCityOpenedWithoutFanTest)}>{S.fans.playBlockCity}</Button>
+              </Tooltip>
+            )}
+            {st.testRunning ? <Button color="red" variant="light" loading={busy === "stop"} onClick={() => act("stop", api.fanStopTest)}>Stop test</Button>
+              : ready ? <Button onClick={() => setConfirm(true)} disabled={!st.admin}>{plan ? "Run the test again" : "Start fan test"}</Button>
+                : <Button loading={busy === "setup"} onClick={() => act("setup", api.fanSetup, "Fan control is ready.")}>Set up fan control</Button>}
+          </>
         }
       />
       <ConflictNotice action="fans" />
@@ -103,11 +110,20 @@ export function Fans() {
             <SegmentedControl size="xs" aria-label="Test load" value={load} onChange={(v) => setLoad(v as TestLoad)} data={[{ value: "cpu", label: "CPU stress" }, { value: "gpu", label: "Block City (3D)" }, { value: "game", label: "My game" }]} />
           </SettingRow>
           <SettingRow label="CPU target" labelFor="cpu-t" hint={why?.cpu}>
-            <NumberInput id="cpu-t" w={110} suffix=" °C" min={60} max={90} value={cpu} onChange={(v) => { setEdited(true); setCpu(Number(v) || 80) }} />
+            <NumberInput id="cpu-t" w={110} suffix=" °C" min={0} max={100} value={cpu} onChange={(v) => {
+              editedTargets.current = true
+              const target = typeof v === "number" ? v : Number(v)
+              setCpu(Number.isFinite(target) ? target : 80)
+            }} />
           </SettingRow>
           <SettingRow label="GPU target" labelFor="gpu-t" hint={why?.gpu}>
-            <NumberInput id="gpu-t" w={110} suffix=" °C" min={55} max={85} value={gpu} onChange={(v) => { setEdited(true); setGpu(Number(v) || 75) }} />
+            <NumberInput id="gpu-t" w={110} suffix=" °C" min={0} max={100} value={gpu} onChange={(v) => {
+              editedTargets.current = true
+              const target = typeof v === "number" ? v : Number(v)
+              setGpu(Number.isFinite(target) ? target : 75)
+            }} />
           </SettingRow>
+          <Text size="xs" c="dimmed">{S.fans.targetGuidance}</Text>
         </Stack>
       )}
 

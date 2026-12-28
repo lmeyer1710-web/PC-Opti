@@ -1,8 +1,12 @@
 # Block City (the 3D test for fans and the GPU)
 
-**Block City** is the 3D window the fan test opens when you choose **Block City (3D)**. It replaces the earlier abstract 3D test with a small voxel city you can walk and drive in. Its job is to keep your graphics card busy while Lathe watches temperatures and fan response. It is a load test, not a game and not a score.
+**Block City** is a small voxel city you can walk and drive in. It can run as a GPU load during the fan test, but you can also play it without measuring fans. It remains a GPU workload, not a game benchmark or a score.
 
 ## Starting it
+
+To play without running a fan test, choose **Play Block City** on the **Fans** page. It opens the game and leaves existing fan control as-is.
+
+To measure fan response:
 
 1. Open **Fans**.
 2. Set **Test with** to **Block City (3D)**. ("CPU stress" loads every core; "My game" is for when you start a game yourself and stay in one scene.)

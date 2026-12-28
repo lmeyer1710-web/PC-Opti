@@ -413,7 +413,7 @@ async fn open_stress_window(app: tauri::AppHandle) -> Result<(), String> {
         return w.show().map_err(|e| e.to_string());
     }
     tauri::WebviewWindowBuilder::new(&app, "stress", tauri::WebviewUrl::App("stress.html".into()))
-        .title("Lathe Block City stress test")
+        .title("Block City")
         .inner_size(1280.0, 720.0)
         .build()
         .map(|_| ())
