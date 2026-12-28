@@ -39,7 +39,7 @@ void vertex() {
 
 // How much of a leaf covers point q of the card (0 or 1, softened by aa), and which leaf it is.
 vec2 leaves(vec2 q, float seed, float aa) {
-	vec2 g = q * 4.0;
+	vec2 g = q * 5.0;
 	vec2 n = floor(g);
 	float cover = 0.0;
 	float id = 0.0;
@@ -49,7 +49,7 @@ vec2 leaves(vec2 q, float seed, float aa) {
 			vec2 r = hash2(c + seed * 91.7);
 			vec2 centre = c + 0.2 + r * 0.6;
 			// Leaves near the card's edge are left out, more often the further out, so the clump is ragged and round.
-			vec2 rel = centre / 4.0 - 0.5;
+			vec2 rel = centre / 5.0 - 0.5;
 			if (length(rel) + (r.x - 0.5) * 0.25 > 0.47) continue;
 			float ang = r.y * 6.2831 + seed * 3.0;
 			vec2 d = g - centre;
@@ -74,7 +74,7 @@ void fragment() {
 	if (!FRONT_FACING) {
 		NORMAL = -NORMAL;
 	}
-	float aa = max(length(fwidth(UV * 4.0)) * 0.7, 0.02);
+	float aa = max(length(fwidth(UV * 5.0)) * 0.7, 0.02);
 	vec2 lf = leaves(UV, card.x, aa);
 	// Far off, the clump becomes a soft round mass.
 	float far = smoothstep(30.0, 80.0, view_dist);

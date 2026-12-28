@@ -17,8 +17,7 @@ static func tri(st: SurfaceTool, v: Array, n: Array, uv: Array = [], col: Array 
 	if not faces(v[0], v[1], v[2], n[0] + n[1] + n[2]):
 		order = [0, 2, 1]
 	for i in order:
-		if not col.is_empty():
-			st.set_color(col[i])
+		st.set_color(Color.WHITE if col.is_empty() else col[i])
 		if not uv.is_empty():
 			st.set_uv(uv[i])
 		if not uv2.is_empty():

@@ -17,9 +17,9 @@ extends RefCounted
 ## upswept limbs (like a lime).
 const KINDS := {
 	"broad": {"height": [7.0, 9.5], "girth": 0.2, "limbs": [5, 7], "limb_start": 0.42, "limb_len": [2.6, 3.6],
-		"limb_up": 0.55, "fork": 3, "clump": 1.15, "leaf": [0.95, 0.12], "cards": 14, "crown_squash": 0.8},
+		"limb_up": 0.55, "fork": 2, "clump": 1.3, "leaf": [0.95, 0.12], "cards": 9, "crown_squash": 0.8},
 	"narrow": {"height": [8.0, 11.0], "girth": 0.17, "limbs": [6, 9], "limb_start": 0.32, "limb_len": [1.8, 2.8],
-		"limb_up": 1.2, "fork": 2, "clump": 0.95, "leaf": [0.8, 0.1], "cards": 12, "crown_squash": 1.25},
+		"limb_up": 1.2, "fork": 1, "clump": 1.1, "leaf": [0.8, 0.1], "cards": 12, "crown_squash": 1.25},
 }
 const VARIANTS := 3
 

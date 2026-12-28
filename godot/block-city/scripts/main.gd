@@ -256,8 +256,8 @@ func place_camera(which: String) -> void:
 		look = Vector3(-44, 3.5, 4)
 	elif which == "corner":
 		# The corner of the square by the hotel, from the pavement, for the street furniture and the road markings.
-		at = Vector3(-6, 1.7, 14)
-		look = Vector3(-2, 2.5, -8)
+		at = Vector3(0, 1.7, 4)
+		look = Vector3(-12, 3.0, -6)
 	elif which == "placed":
 		# The warehouse front and the pavement before it, for charges placed by hand rather than scripted.
 		var W: Vector2 = Buildings.SITES.warehouse

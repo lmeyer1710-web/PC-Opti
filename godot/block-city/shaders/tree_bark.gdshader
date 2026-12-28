@@ -9,18 +9,20 @@ uniform vec3 tint : source_color = vec3(0.9, 0.86, 0.8);
 varying vec3 wpos;
 varying vec3 wnrm;
 varying float tone;
+varying float base_y;
 
 void vertex() {
 	wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	wnrm = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
 	tone = INSTANCE_CUSTOM.w;
+	base_y = INSTANCE_CUSTOM.y;
 }
 
 void fragment() {
 	vec2 uv = UV * vec2(0.6, 0.6);
 	vec3 a = texture(albedo_tex, uv).rgb;
 	vec4 r = texture(rough_tex, uv);
-	float h = wpos.y - INSTANCE_CUSTOM.y;
+	float h = wpos.y - base_y;
 	// The sun is to the south-west and low; the far side of the trunk, low down, stays damp and green.
 	float shade = clamp(dot(wnrm, normalize(vec3(0.35, 0.0, 0.86))), 0.0, 1.0);
 	float moss = shade * (1.0 - smoothstep(0.3, 2.2, h)) * 0.55;
