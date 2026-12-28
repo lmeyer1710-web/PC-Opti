@@ -21,10 +21,27 @@ uniform float metal_map = 0.0;
 // Parallax from the height in rough_tex's alpha: deep mortar joints and stone faces shift with the view as real
 // relief does. One extra sample, faded out with distance. 0 turns it off.
 uniform float parallax_depth = 0.0;
+// Rounded arrises. Every piece is a sharp box, which is what makes a building read as a stack of flat boxes. Within
+// bevel_width metres of a face's edge the shading normal tips over towards the next face, as on a real arris worn round,
+// so a corner, a sill or the end of a beam catches a line of light on one side and falls into shade on the other. Where
+// pieces sit flush in one wall the two rounded edges meet as a fine joint, as between panels or blocks. No geometry
+// changes and nothing is added to the physics; the band fades out once it is narrower than a pixel. 0 turns it off.
+uniform float bevel_width = 0.0;
+// Runs of dirty water down a wall from the top of each tall piece (under a sill, a band, a lintel, the parapet's coping)
+// and soot from the street in the bottom few metres, both scaled with grime_strength and the building's weathering.
+uniform float drip_strength = 1.0;
+uniform float soot_strength = 1.0;
+// A slight warm or cool cast per piece (a few per cent), so panels and blocks from different batches don't match
+// exactly. Works on outdoor surfaces only (those with grime).
+uniform float piece_tone = 0.03;
 
 varying vec3 rest_pos;
 varying vec3 rest_n;
 varying float vsign;
+// Where on its own box this point is, in metres from the centre, and half the box's size.
+varying vec3 box_p;
+varying vec3 box_half;
+varying float piece_hash;
 
 void vertex() {
 	vec3 sz = vec3(length(MODEL_MATRIX[0].xyz), length(MODEL_MATRIX[1].xyz), length(MODEL_MATRIX[2].xyz));
@@ -34,6 +51,9 @@ void vertex() {
 	rest_n = NORMAL;
 	// The texture's rows run against the binormal on walls and with it on floors and roofs (see box_uv).
 	vsign = abs(NORMAL.y) > 0.5 ? 1.0 : -1.0;
+	box_p = VERTEX * sz;
+	box_half = sz * 0.5;
+	piece_hash = fract(sin(dot(INSTANCE_CUSTOM.xyz, vec3(12.9898, 78.233, 37.719))) * 43758.5453);
 }
 
 // Damage (1 minus the instance colour's alpha): 0 untouched, 1 about to give. Cracks open from a little damage up,
@@ -131,6 +151,35 @@ void fragment() {
 			uv += vec2(off.x, off.y * vsign);
 		}
 	}
+	// The rounded arris (see bevel_width): how far into the edge band this point is along each of the face's two axes,
+	// in the same order as the face's tangent and binormal (see box_uv), 0 inside the band and 1 on the edge itself.
+	vec2 edge = vec2(0.0);
+	vec2 edge_side = vec2(0.0);
+	if (bevel_width > 0.0) {
+		vec3 an = abs(rest_n);
+		vec2 p2;
+		vec2 h2;
+		if (an.x > 0.5) {
+			p2 = box_p.zy;
+			h2 = box_half.zy;
+		} else if (an.y > 0.5) {
+			p2 = vec2(box_p.x, -box_p.z);
+			h2 = box_half.xz;
+		} else {
+			p2 = box_p.xy;
+			h2 = box_half.xy;
+		}
+		float w = min(bevel_width, min(h2.x, h2.y) * 0.5);
+		float px = length(fwidth(p2));
+		float fade = 1.0 - smoothstep(w * 0.35, w * 1.2, px);
+		if (fade > 0.0) {
+			edge = (1.0 - clamp((h2 - abs(p2)) / w, 0.0, 1.0)) * fade;
+			edge_side = sign(p2);
+			// Tip the normal towards the edge, more steeply the nearer it is, to about 45 degrees on the edge.
+			vec2 e2 = edge * edge;
+			NORMAL = normalize(NORMAL + (TANGENT * edge_side.x * e2.x + BINORMAL * edge_side.y * e2.y) * 1.1);
+		}
+	}
 	vec3 alb = texture(albedo_tex, uv).rgb;
 	vec4 rs = texture(rough_tex, uv);           // metal in red, roughness in green, sky occlusion in blue, height in alpha
 	vec3 nm = detailed_normal(normal_tex, uv, dist);
@@ -163,11 +212,29 @@ void fragment() {
 		float streak = smoothstep(0.62, 0.88, vnoise(vec2(across * 3.3, rest_pos.y * 0.22))) * smoothstep(0.35, 0.7, vnoise(vec2(across * 0.4, rest_pos.y * 0.15 + 2.0))) * upright;
 		// Dust and soot settled on the tops of ledges, sills and parapets.
 		float settled = step(0.5, rest_n.y) * smoothstep(0.3, 0.7, vnoise(rest_pos.xz * 0.9));
-		float grime = clamp((splash * 0.55 + streak * 0.5 + settled * 0.45) * wear * grime_strength, 0.0, 0.75);
+		// Water that runs off the top of a tall piece (a sill wall under its window, a pier under a band, the parapet
+		// under its coping) and down the face below, in thin runs of different lengths, darkest just under the top.
+		float below = box_half.y - box_p.y;
+		float tall = smoothstep(0.45, 0.8, box_half.y * 2.0);
+		float run_len = 0.35 + vnoise(vec2(across * 2.1, piece_hash * 17.0)) * 1.4;
+		float runs = smoothstep(0.45, 0.8, vnoise(vec2(across * 7.0 + piece_hash * 31.0, below * 0.6)));
+		float drip = (1.0 - smoothstep(0.0, run_len, below)) * (runs * 0.8 + 0.2 * (1.0 - smoothstep(0.0, 0.12, below))) * tall * upright * drip_strength;
+		float grime = clamp((splash * 0.55 + streak * 0.5 + settled * 0.45 + drip * 0.5) * wear * grime_strength, 0.0, 0.75);
 		ALBEDO = mix(ALBEDO, ALBEDO * vec3(0.6, 0.56, 0.5), grime);
 		ROUGHNESS = mix(ROUGHNESS, min(1.0, ROUGHNESS + 0.12), grime);
 		AO *= 1.0 - grime * 0.15;
+		// Soot from the street: a grey film thickest at the foot of the wall and gone by four metres or so, patchy, and
+		// heavier on more weathered buildings (above ground only; basement walls never saw traffic).
+		float soot = (1.0 - smoothstep(0.3, 3.5 + fbm3(rest_pos.xz * 0.3) * 2.0, rest_pos.y)) * step(-0.2, rest_pos.y);
+		soot *= (0.55 + 0.45 * fbm3(vec2(across * 0.7, rest_pos.y * 1.3))) * wear * grime_strength * soot_strength * 0.35;
+		ALBEDO = mix(ALBEDO, ALBEDO * vec3(0.66, 0.66, 0.68), soot);
+		// The slight cast per piece.
+		ALBEDO *= 1.0 + vec3(1.0, 0.2, -0.8) * (piece_hash - 0.5) * 2.0 * piece_tone;
 	}
+	// A worn arris is a little lighter than the face (rubbed clean, dust caught on it) and rougher.
+	float arris = max(edge.x, edge.y);
+	ALBEDO *= 1.0 + arris * arris * 0.08;
+	ROUGHNESS = min(1.0, ROUGHNESS + arris * 0.08);
 	float dmg = 1.0 - COLOR.a;
 	if (dmg > 0.02) {
 		vec2 cp = uv * metres / crack_cell;

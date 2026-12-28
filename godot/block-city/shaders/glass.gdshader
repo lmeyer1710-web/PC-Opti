@@ -39,6 +39,11 @@ float glass_cracks(vec2 p, float dmg, vec2 seed) {
 }
 
 void fragment() {
+	// No two panes sit exactly in one plane: each is tipped a fraction of a degree its own way (picked from where its
+	// centre stood), so a row of windows reflects the sky and the street in slightly broken pieces instead of as one
+	// mirror.
+	vec2 tip = vec2(h1(cuv * 7.1), h1(cuv * 3.3 + 5.0)) - 0.5;
+	NORMAL = normalize(NORMAL + (TANGENT * tip.x + BINORMAL * tip.y) * 0.035);
 	vec3 a = texture(albedo_tex, buv).rgb * tint.rgb;
 	float r = texture(rough_tex, buv).g;
 	ALBEDO = mix(a, vec3(0.05, 0.045, 0.04), glow > 0.0 ? 0.6 : 0.0);
@@ -50,6 +55,11 @@ void fragment() {
 	float lamp = 1.0 - smoothstep(0.1, 0.7, length(c));
 	EMISSION = glow * room_light * room_energy * (0.55 + 0.45 * lamp);
 	ALPHA = glow > 0.0 ? 0.78 : opacity;     // a lit room shows a little through: its ceiling light, its walls
+	// Glass reflects more and shows less of the room behind it the more steeply it is seen (Fresnel), so a street of
+	// windows seen along its length reads as reflections, and one seen face on as dark rooms.
+	float fres = pow(1.0 - clamp(abs(dot(NORMAL, VIEW)), 0.0, 1.0), 4.0);
+	ALPHA = mix(ALPHA, 0.9, fres * 0.85);
+	SPECULAR = mix(0.6, 1.0, fres);
 	float dmg = 1.0 - COLOR.a;
 	if (dmg > 0.02) {
 		float c = glass_cracks((buv - cuv) * metres, dmg, floor(cuv * 13.0));

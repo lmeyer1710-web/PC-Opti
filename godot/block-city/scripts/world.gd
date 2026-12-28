@@ -76,6 +76,17 @@ func load_surfaces() -> void:
 	mats.pavers.set_shader_parameter("parallax_depth", 0.015)
 	mats.brick.set_shader_parameter("macro_strength", 0.14)
 	mats.brick.set_shader_parameter("mortar_cracks", true)
+	# Rounded arrises (see piece.gdshader's bevel_width), in metres: cast stone and concrete worn round by a few
+	# centimetres, brick and timber less, rolled steel and plaster corners barely.
+	for k in ["concrete", "stone", "sandstone", "granite", "precast"]:
+		mats[k].set_shader_parameter("bevel_width", 0.03)
+	for k in ["brick", "brick_buff", "brick_dark"]:
+		mats[k].set_shader_parameter("bevel_width", 0.015)
+	mats.wood.set_shader_parameter("bevel_width", 0.012)
+	mats.pavers.set_shader_parameter("bevel_width", 0.01)
+	mats.steel.set_shader_parameter("bevel_width", 0.006)
+	mats.aluminium.set_shader_parameter("bevel_width", 0.004)
+	mats.plaster.set_shader_parameter("bevel_width", 0.008)
 	# The materials seen close up carry the fine detail layer.
 	for name in ["brick", "concrete", "wood", "stone", "brick_buff", "brick_dark", "sandstone", "granite", "precast"]:
 		if mats.has(name):
