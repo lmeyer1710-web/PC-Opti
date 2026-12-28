@@ -73,6 +73,11 @@ class Piece:
 var name: String
 var label: String
 var pieces: Array[Piece] = []
+## The rooms and doors inside it, as InteriorWalls planned them (empty for what has no interior), in the building's
+## own coordinates: origin is where its 0, 0, 0 is in the world.
+var rooms: Array = []
+var doors: Array = []
+var origin := Vector3.ZERO
 
 
 class Builder:
@@ -84,6 +89,8 @@ class Builder:
 	var part := ""          ## the part new pieces belong to, while set
 	var ground := 0.0       ## the height the building stands on: 0, or the floor of its basement pit
 	var pieces: Array[Piece] = []
+	var rooms: Array = []   ## set by InteriorWalls
+	var doors: Array = []
 
 	func _init(at: Vector2, base: int, d := 1) -> void:
 		origin = Vector3(at.x, 0, at.y)
@@ -135,6 +142,9 @@ class Builder:
 		s.name = n
 		s.label = l
 		s.pieces = pieces
+		s.rooms = rooms
+		s.doors = doors
+		s.origin = origin
 		Structure.connect_pieces(pieces)
 		return s
 

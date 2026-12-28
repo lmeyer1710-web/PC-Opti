@@ -1,9 +1,13 @@
 class_name Furniture
 extends RefCounted
-## Furniture and fittings for what each building is used for, on every storey where they fit: beds, wardrobes, desks
-## and bedside tables in the hotel's rooms with a reception desk and sofas at street level; rows of desks with screens
-## and chairs, meeting tables and filing cabinets in offices; counters with a till and stocked shelving in shops;
-## sofas, dining tables, kitchens with stone or granite worktops, wardrobes and beds in flats; parked cars and a
+## Furniture and fittings, room by room, from the rooms InteriorWalls planned (plan.rooms and plan.doors): a toilet, a
+## basin and a shower tray or bath in every bathroom and a toilet and basin in every WC; a bed with its head to a wall,
+## a bedside table and a wardrobe in bedrooms and guest rooms (and a desk in a guest room); a sofa, a table and a
+## sideboard in living rooms; a kitchen run along a wall; a table in meeting rooms; a desk in offices; shelves in stock
+## rooms; a reception desk; and in the big rooms the layouts below. The floor in every door's opening and 75 cm either
+## side of it, and a way between a room's doors, are kept clear. What goes in each room is listed in its items. Rows
+## of desks with screens and chairs in open plan; counters with a till and stocked shelving in shops; a lounge in
+## the lobby; parked cars and a
 ## ticket barrier in the car park; pallet racking loaded with crates in the warehouse; pews, an altar and a lectern in
 ## the church. See interiors.gd for the plan each builder hands over.
 ##
@@ -38,73 +42,152 @@ const FRAME := 0x3a3d42
 static func add(b: Structure.Builder, plan: Dictionary) -> void:
 	var f := Fitter.new(b, plan)
 	var floors: Array = plan.floors
+	var rooms: Array = plan.get("rooms", [])
+	var doors: Array = plan.get("doors", [])
 	for k in floors.size():
 		var fl: Dictionary = floors[k]
 		f.storey(fl, floors.size() - k)
-		match plan.kind:
-			"hotel":
-				if fl.ground:
-					_lobby(f)
-				else:
-					_hotel_rooms(f)
-			"office":
-				if fl.ground:
-					_lobby(f)
-				else:
-					_office_floor(f, k)
-			"car_park":
-				_car_park(f, fl.ground)
-			"warehouse":
-				_warehouse(f)
-			"church":
-				_church(f)
-			"apartments", "shops":
-				if fl.ground and f.shopfront():
-					_shop(f)
-				else:
-					_flats(f)
+		var here: Array = rooms.filter(func(r): return r.storey == k)
+		for d in doors:
+			if d.storey == k:
+				f.keep_door(d)
+		for r in here:
+			if r.doors.size() >= 2 and not r.type in PASSAGES:
+				f.keep_route(r)
+		# The fittings every washroom must have go in first, then the rest of each room in turn, most needed first,
+		# so when the building runs short of pieces every bedroom still has its bed.
+		here.sort_custom(func(p, q): return _rank(p.type) < _rank(q.type))
+		for step in 4:
+			for r in here:
+				_fit_room(f, r, step)
+		f.rec = {}
 
 
-# ------------------------------------------------------------------ layouts by building
+## Rooms that are only for passing through: nothing is put in them.
+const PASSAGES := ["corridor", "hall", "landing", "stair", "lift"]
 
-## The hotel's rooms: a corridor along the middle line of the column grid and a room in every bay either side of it,
-## each with a bed against one side wall, a bedside table between the bed and the window, a wardrobe near the door
-## and a desk under the window. Every other room is the mirror of the one beside it.
-static func _hotel_rooms(f: Fitter) -> void:
-	var xs: Array = f.plan.xs
-	var zs: Array = f.plan.zs
-	var mid: float = zs[zs.size() / 2] if zs.size() >= 3 else 0.0
-	var rooms: Array = []
-	for i in xs.size() - 1:
-		for s in [-1, 1]:
-			var x0 := maxf(float(xs[i]) + 0.1, f.inner.position.x)
-			var x1 := minf(float(xs[i + 1]) - 0.1, f.inner.end.x)
-			var z0 := mid + 1.0 if s > 0 else f.inner.position.y
-			var z1 := f.inner.end.y if s > 0 else mid - 1.0
-			rooms.append({"r": Rect2(x0, z0, x1 - x0, z1 - z0), "s": s, "m": (i + (1 if s > 0 else 0)) % 2 == 0})
-	var double: int = f.pick(LINEN)
-	var single: int = f.pick(FABRICS)
-	for step in 4:
-		for room in rooms:
-			f.room = room.r
-			var s: int = room.s
-			var m: bool = room.m
-			var bed_edge := "x0" if m else "x1"
-			var other := "x1" if m else "x0"
-			var outer := "z1" if s > 0 else "z0"
-			# Fractions along a side wall counted from the corridor end, and along the window wall from the bed's side.
-			var tz := func(g: float) -> float: return g if s > 0 else 1.0 - g
-			var tx := func(g: float) -> float: return g if m else 1.0 - g
+
+static func _rank(type: String) -> int:
+	if type in InteriorWalls.WET:
+		return 0
+	if type in ["bedroom", "guest_room"]:
+		return 1
+	if type == "studio":
+		return 1
+	return 2
+
+## A toilet and a basin along the walls of a washroom; where both don't fit, a smaller basin on the wall.
+static func _washroom(f: Fitter, ts: Array) -> void:
+	if not f.anywhere(_toilet(), ts, 0.2):
+		f.anywhere(_toilet(), ts)
+	if not f.anywhere(_basin(), ts):
+		f.anywhere(_basin(0.42, 0.32), ts)
+
+
+## The biggest of a room's clear rectangles.
+static func _main(r: Dictionary) -> Rect2:
+	var best: Rect2 = r.rects[0]
+	for q: Rect2 in r.rects:
+		if q.get_area() > best.get_area():
+			best = q
+	return best
+
+
+## Furnishes one room, one step at a time (0 the most needed): each item against one of its walls, tried at several
+## places along each wall in turn, clear of the space kept in front of every door and along the way between doors.
+static func _fit_room(f: Fitter, r: Dictionary, step: int) -> void:
+	f.rec = r
+	f.room = _main(r)
+	var big := f.room.size.x >= 2.6 and f.room.size.y >= 2.6
+	var t5 := [0.0, 1.0, 0.5, 0.25, 0.75]
+	var t9 := [0.0, 1.0, 0.5, 0.15, 0.85, 0.3, 0.7]
+	match r.type:
+		"bathroom":
 			match step:
 				0:
-					var w := 1.5 if f.room.size.x >= 3.0 else 1.0
-					f.against(_bed(f, w, double if w > 1.2 else single), bed_edge, [tz.call(0.4), tz.call(0.55), tz.call(0.7)], 0.3)
+					# The shower or bath first, in a corner, then the toilet and basin along the walls left.
+					if not (f.room.size.x >= 2.0 and f.room.size.y >= 2.0 and f.anywhere(_bath(), [0.0, 1.0])):
+						f.anywhere(_shower(), t9)
+					_washroom(f, t9)
+		"wc", "toilets":
+			if step == 0 or (step == 1 and r.type == "toilets" and f.room.get_area() > 6.0):
+				_washroom(f, t9)
+		"guest_room", "bedroom":
+			match step:
+				0:
+					var w := 1.5 if (r.type == "guest_room" and f.room.size.x >= 3.0 and f.room.size.y >= 3.0) else (1.4 if big else 0.9)
+					f.anywhere(_bed(f, w, f.pick(LINEN)), [0.5, 0.3, 0.7, 0.0, 1.0], 0.3)
 				1:
-					f.against(_box_item("wood", 1.0, f.cap, 0.6, f.pick(WOODS), 0.15), other, [tz.call(0.12), tz.call(0.3)], 0.5, 0.6)
+					f.anywhere(_box_item("wood", 0.45, 0.55, 0.4, f.pick(WOODS), 0.25).named("bedside"), t5)
 				2:
-					f.against(_desk(f, 1.0, 0.55), outer, [tx.call(1.0), tx.call(0.8)], 0.45)
+					f.anywhere(_box_item("wood", 1.0, f.cap, 0.6, f.pick(CABINETS), 0.15).named("wardrobe"), t5, 0.5, 0.6)
 				3:
-					f.against(_box_item("wood", 0.45, 0.55, 0.4, f.pick(WOODS), 0.25), bed_edge, [tz.call(1.0), tz.call(0.1)])
+					if r.type == "guest_room":
+						f.anywhere(_desk(f, 1.0, 0.55), t5, 0.45)
+		"studio":
+			match step:
+				0:
+					f.anywhere(_bed(f, 1.2, f.pick(LINEN)), [0.0, 1.0, 0.5], 0.3)
+				1:
+					f.anywhere(_kitchen(f, 1.0, f.pick(["granite", "stone"])), t5, 0.0, 0.9)
+				2:
+					f.anywhere(_table_set(0.8, f.pick(WOODS), [0.4], "wood", -1), t5)
+		"living":
+			match step:
+				0:
+					f.anywhere(_sofa(f, minf(2.0, maxf(f.room.size.x, f.room.size.y) - 1.2), true, f.pick(FABRICS)), [0.5, 0.3, 0.7, 0.0, 1.0])
+				1:
+					f.anywhere(_table_set(0.8, f.pick(WOODS), [0.4], "wood", -1), t5)
+				2:
+					f.anywhere(_box_item("wood", 1.2, 0.5, 0.4, f.pick(WOODS), 0.3).named("sideboard"), t5)
+		"kitchen", "kitchenette":
+			match step:
+				0:
+					var top: String = f.pick(["granite", "granite", "stone"])
+					if not f.anywhere(_kitchen(f, 2.0, top), t5, 0.0, 0.9):
+						f.anywhere(_kitchen(f, 1.0, top), t5, 0.0, 0.9)
+				1:
+					if r.type == "kitchen":
+						f.anywhere(_table_set(0.8, f.pick(WOODS), [0.4], "wood", -1), t5)
+		"meeting":
+			if step == 0:
+				var w := clampf(maxf(f.room.size.x, f.room.size.y) - 1.6, 1.2, 2.4)
+				var seat: int = f.pick(FABRICS)
+				if not f.scatter(func(): return _table_set(w, f.pick(WOODS), [w / 2], "fabric", seat), [0, 1], 2.0, 1, f.room):
+					f.scatter(func(): return _table_set(1.0, f.pick(WOODS), [0.5], "fabric", seat), [0, 1], 1.5, 1, f.room)
+		"office", "vestry", "pay_booth":
+			match step:
+				0:
+					f.anywhere(_desk(f, 1.2 if f.room.get_area() > 6.0 else 0.8, 0.55), t5, 0.45)
+				1:
+					if r.type != "pay_booth":
+						f.anywhere(_box_item("steel", 0.47, minf(1.32, f.cap), 0.62, f.pick([0x8a8f94, 0x5a6068, 0xcfcfc9]), 0.3).named("cabinet"), t5, 0.6)
+		"reception":
+			if step == 0:
+				f.anywhere(_reception(f, minf(2.6, maxf(f.room.size.x, f.room.size.y) - 0.6)), [0.5, 0.3, 0.7], 1.0)
+		"stock", "store", "linen":
+			if step <= 1:
+				f.anywhere(_shelving(f, minf(1.8, maxf(f.room.size.x, f.room.size.y) - 0.4)), [0.5, 0.0, 1.0], 0.0, 0.8)
+		"open_plan":
+			if step == 0:
+				for q: Rect2 in r.rects:
+					f.room = q
+					_office_floor(f, r.storey)
+		"lobby":
+			if step == 0:
+				f.within(f.room, func(): _lobby(f))
+		"shop":
+			if step == 0:
+				f.within(f.room, func(): _shop(f))
+		"parking":
+			if step == 0:
+				f.within(f.room, func(): _car_park(f, f.y0 <= 0.5))
+		"warehouse_floor":
+			if step == 0:
+				f.within(f.room, func(): _warehouse(f))
+		"nave":
+			if step == 0:
+				f.within(f.room, func(): _church(f))
 
 
 ## A lobby at street level (the hotel's, an office's): a reception desk with room behind it for the staff, and sofas
@@ -122,11 +205,11 @@ static func _lobby(f: Fitter) -> void:
 ## divider down the middle; a meeting table with chairs; filing cabinets along the outside walls. Floors take turns
 ## at whether the meeting table or more desks come first.
 static func _office_floor(f: Fitter, k: int) -> void:
-	f.room = f.inner
+	var area := f.room
 	var seat: int = f.pick(FABRICS)
 	var top: int = f.pick([0xd8d2c4, 0xe8e6e0, 0xb08a5a, 0x8a6038])
-	var pods := func(n: int): f.scatter(func(): return _pod(2.4, top, seat), [0, 1], 3.0, n, f.inner)
-	var meeting := func(): f.scatter(func(): return _table_set(2.0, top, [0.5, 1.5], "fabric", seat), [0, 1], 2.6, 1, f.inner)
+	var pods := func(n: int): f.scatter(func(): return _pod(2.4, top, seat), [0, 1], 3.0, n, area)
+	var meeting := func(): f.scatter(func(): return _table_set(2.0, top, [0.5, 1.5], "fabric", seat), [0, 1], 2.6, 1, area)
 	if k % 2 == 0:
 		pods.call(1)
 		meeting.call()
@@ -233,39 +316,6 @@ static func _shop(f: Fitter) -> void:
 						f.scatter(func(): return _gondola(f, minf(1.8, mid.size.x - 0.2)), [1, 0], 1.6, 1, mid)
 
 
-## Flats: a studio in every bay between the column lines, from the window at the front to the back wall: a bed with
-## a bedside table and a wardrobe against the back wall, a sofa with a low table and a dining table with chairs
-## toward the front, and a fridge and a run of kitchen units with a stone or granite worktop along one side. Items go
-## into every bay in turn, most needed first, so when the building runs short of pieces every flat still has its bed.
-static func _flats(f: Fitter) -> void:
-	var bays := _bays(f)
-	var worktop: String = f.pick(["granite", "granite", "stone"])
-	for step in 6:
-		for k in bays.size():
-			f.room = bays[k]
-			var m := k % 2 == 0
-			var side := "x0" if m else "x1"
-			var other := "x1" if m else "x0"
-			# Fractions along the back and front walls, counted from the bed's side of the bay.
-			var tx := func(g: float) -> float: return g if m else 1.0 - g
-			match step:
-				0:
-					var w := 1.4 if f.room.size.x >= 3.3 else 1.2
-					f.against(_bed(f, w, f.pick(LINEN)), "z0", [tx.call(0.0), tx.call(0.3), tx.call(0.6)], 0.3)
-				1:
-					f.against(_sofa(f, minf(2.0, f.room.size.y / 2 - 0.4), true, f.pick(FABRICS)), side, [0.65, 0.78, 0.5, 0.9])
-				2:
-					if not f.against(_kitchen(f, 2.4, worktop), other, [0.45, 0.6, 0.3, 0.75, 0.2, 0.9], 0.0, 0.9):
-						f.against(_kitchen(f, 1.4, worktop), other, [0.45, 0.6, 0.3, 0.75, 0.2, 0.9], 0.0, 0.9)
-				3:
-					var table := _table_set(1.2 if f.room.size.x >= 3.6 else 0.8, f.pick(WOODS), [0.6] if f.room.size.x >= 3.6 else [0.4], "wood", -1)
-					f.against(table, "z1", [0.5, tx.call(1.0), tx.call(0.0)], 0.0, 0.0, [0.12, 0.3, 0.5, 0.8])
-				4:
-					f.against(_box_item("wood", 0.9, f.cap, 0.6, f.pick(CABINETS), 0.15), "z0", [tx.call(1.0), tx.call(0.85), tx.call(0.75), tx.call(0.65)], 0.0, 0.6)
-				5:
-					f.against(_box_item("wood", 0.45, 0.55, 0.4, f.pick(WOODS), 0.25), "z0", [tx.call(0.5), tx.call(0.45), tx.call(0.55)])
-
-
 ## The bays between the column lines along x, the full depth of the building.
 static func _bays(f: Fitter) -> Array:
 	var xs: Array = f.plan.xs
@@ -297,6 +347,7 @@ static func _box_item(m: String, w: float, h: float, d: float, paint: int, densi
 static func _bed(f: Fitter, w: float, cover: int) -> Item:
 	var frame: int = f.pick(WOODS)
 	var it := Item.new(w, 2.08)
+	it.kind = "bed"
 	it.add("wood", "board", 0, 0, 0, w, 1.0, 0.08, frame)
 	it.add("wood", "block", 0, 0, 0.08, w, 0.32, 2.0, frame, 0.15)
 	it.add("fabric", "block", 0.03, 0.32, 0.1, w - 0.06, 0.22, 1.96, cover)
@@ -307,6 +358,7 @@ static func _bed(f: Fitter, w: float, cover: int) -> Item:
 static func _desk(f: Fitter, w: float, d: float) -> Item:
 	var wood: int = f.pick(WOODS)
 	var it := Item.new(w, d)
+	it.kind = "desk"
 	it.add("wood", "board", 0, 0, 0.04, 0.07, 0.71, d - 0.08, wood)
 	it.add("wood", "board", w - 0.07, 0, 0.04, 0.07, 0.71, d - 0.08, wood)
 	it.add("wood", "board", 0, 0.71, 0, w, 0.04, d, wood)
@@ -323,6 +375,7 @@ static func _chair(it: Item, x: float, z: float, forward: bool, m: String, paint
 ## A sofa: a seat with a back cushion along its rear edge, and with `table` a low table in front of it.
 static func _sofa(f: Fitter, w: float, table: bool, colour: int) -> Item:
 	var it := Item.new(w, 1.83 if table else 0.88)
+	it.kind = "sofa"
 	it.add("fabric", "block", 0, 0, 0, w, 0.42, 0.88, colour)
 	it.add("fabric", "block", 0, 0.42, 0, w, 0.4, 0.22, colour)
 	if table:
@@ -337,6 +390,7 @@ static func _sofa(f: Fitter, w: float, table: bool, colour: int) -> Item:
 static func _lounge(f: Fitter, w: float, colour: int) -> Item:
 	var wood: int = f.pick(WOODS)
 	var it := Item.new(w, 3.26)
+	it.kind = "sofa"
 	it.add("fabric", "block", 0, 0, 0, w, 0.42, 0.88, colour)
 	it.add("fabric", "block", 0, 0.42, 0, w, 0.4, 0.22, colour)
 	it.add("wood", "block", w / 2 - 0.4, 0, 1.43, 0.8, 0.36, 0.4, wood, 0.25)
@@ -349,6 +403,7 @@ static func _lounge(f: Fitter, w: float, colour: int) -> Item:
 ## A reception desk: a high panelled counter with a granite top and a screen on it.
 static func _reception(f: Fitter, w: float) -> Item:
 	var it := Item.new(w, 0.7)
+	it.kind = "reception"
 	it.add("wood", "block", 0.05, 0, 0, w - 0.1, 1.05, 0.65, f.pick(CABINETS), 0.15)
 	it.add("granite", "board", 0, 1.05, 0, w, 0.05, 0.7)
 	it.add("aluminium", "board", w * 0.3, 1.1, 0.1, 0.5, 0.34, 0.08, SCREEN, 0.5)
@@ -359,6 +414,7 @@ static func _reception(f: Fitter, w: float) -> Item:
 ## and a chair at each of the four places.
 static func _pod(w: float, top: int, seat: int) -> Item:
 	var it := Item.new(w, 2.6)
+	it.kind = "desks"
 	it.add("steel", "board", 0.1, 0, 0.65, 0.07, 0.71, 1.3, FRAME, 0.5)
 	it.add("steel", "board", w - 0.17, 0, 0.65, 0.07, 0.71, 1.3, FRAME, 0.5)
 	it.add("wood", "board", 0, 0.71, 0.6, w, 0.04, 1.4, top)
@@ -375,6 +431,7 @@ static func _pod(w: float, top: int, seat: int) -> Item:
 ## chairs on steel panels, or a wooden dining table and chairs.
 static func _table_set(w: float, top: int, places: Array, m: String, seat: int) -> Item:
 	var it := Item.new(w, 2.16)
+	it.kind = "table"
 	var legs := "steel" if m == "fabric" else "wood"
 	var legs_paint := FRAME if m == "fabric" else top
 	it.add(legs, "board", 0.15, 0, 0.68, 0.07, 0.72, 0.8, legs_paint, 0.5)
@@ -389,6 +446,7 @@ static func _table_set(w: float, top: int, places: Array, m: String, seat: int) 
 ## A shop counter: a panelled body, a top and a till on it.
 static func _counter(f: Fitter, w: float) -> Item:
 	var it := Item.new(w, 0.62)
+	it.kind = "counter"
 	var top: String = f.pick(["wood", "granite"])
 	it.add("wood", "block", 0, 0, 0, w, 0.92, 0.6, f.pick(CABINETS), 0.15)
 	it.add(top, "board", 0, 0.92, 0, w, 0.04, 0.62, f.pick(WOODS) if top == "wood" else -1)
@@ -401,6 +459,7 @@ static func _counter(f: Fitter, w: float) -> Item:
 static func _shelving(f: Fitter, w: float) -> Item:
 	var h := minf(1.8, f.cap)
 	var it := Item.new(w, 0.45)
+	it.kind = "shelves"
 	var frame: int = f.pick([0xdedcd6, FRAME, 0xdedcd6])
 	it.add("steel", "board", 0, 0, 0, w, h, 0.06, frame, 0.8)
 	it.add("steel", "block", 0, 0, 0.06, w, 0.12, 0.39, frame, 0.5)
@@ -416,6 +475,7 @@ static func _shelving(f: Fitter, w: float) -> Item:
 ## the panel, and goods on the plinth and on each shelf.
 static func _gondola(f: Fitter, w: float) -> Item:
 	var it := Item.new(w, 0.9)
+	it.kind = "shelves"
 	var frame: int = f.pick([0xdedcd6, FRAME])
 	it.add("steel", "block", 0, 0, 0, w, 0.12, 0.9, frame, 0.5)
 	it.add("steel", "board", 0, 0.12, 0.42, w, 1.3, 0.06, frame, 0.8)
@@ -430,6 +490,7 @@ static func _gondola(f: Fitter, w: float) -> Item:
 ## A kitchen: a fridge, and beside it a run of cupboards as one box with a stone or granite worktop on it.
 static func _kitchen(f: Fitter, w: float, top: String) -> Item:
 	var it := Item.new(0.66 + w, 0.63)
+	it.kind = "kitchen"
 	it.add("steel", "block", 0, 0, 0, 0.6, minf(1.75, f.cap), 0.62, 0xe4e4e0, 0.15)
 	it.add("wood", "block", 0.66, 0, 0, w, 0.86, 0.6, f.pick(CABINETS), 0.15)
 	it.add(top, "board", 0.66, 0.86, 0, w, 0.04, 0.63)
@@ -439,6 +500,7 @@ static func _kitchen(f: Fitter, w: float, top: String) -> Item:
 ## A parked car: four wheels, the body on them and the cabin on the body, all plain boxes.
 static func _car(f: Fitter) -> Item:
 	var it := Item.new(1.76, 4.3)
+	it.kind = "car"
 	for z in [0.55, 3.15]:
 		for x in [0.06, 1.46]:
 			it.add("steel", "block", x, 0, z, 0.24, 0.32, 0.6, 0x1c1c1e, 0.3)
@@ -450,6 +512,7 @@ static func _car(f: Fitter) -> Item:
 ## A ticket barrier: a post with the arm resting on top of it, reaching out across the lane.
 static func _barrier() -> Item:
 	var it := Item.new(0.3, 2.6)
+	it.kind = "barrier"
 	it.add("steel", "block", 0, 0, 0, 0.3, 1.0, 0.3, 0xd8b12a, 0.5)
 	it.add("aluminium", "board", 0.11, 1.0, 0.1, 0.08, 0.08, 2.5, 0xe8e6e0)
 	return it
@@ -464,6 +527,7 @@ static func _rack(f: Fitter, bays: int, depth: float, frame: int, deck: int) -> 
 	const H := 3.5
 	var levels := [0.0, 1.1, 2.3]
 	var it := Item.new(bays * (BAY + T) + T, depth)
+	it.kind = "racking"
 	for k in bays + 1:
 		it.add("steel", "board", k * (BAY + T), 0, 0, T, H, depth, frame, 0.6)
 	for k in bays:
@@ -488,6 +552,7 @@ static func _rack(f: Fitter, bays: int, depth: float, frame: int, deck: int) -> 
 ## A pallet on the floor with a crate on it.
 static func _pallet(f: Fitter, h: float) -> Item:
 	var it := Item.new(1.2, 0.8)
+	it.kind = "pallet"
 	it.add("wood", "board", 0, 0, 0, 1.2, 0.14, 0.8, -1, 0.35)
 	it.add("wood", "block", 0.05, 0.14, 0.05, 1.1, h, 0.7, f.pick(CRATES), 0.25)
 	return it
@@ -496,6 +561,7 @@ static func _pallet(f: Fitter, h: float) -> Item:
 ## A pew: two end panels, a seat fixed between them and a back standing on the seat's rear edge.
 static func _pew(w: float, wood: int) -> Item:
 	var it := Item.new(w, 0.55)
+	it.kind = "pew"
 	it.add("wood", "board", 0, 0, 0, 0.07, 0.95, 0.55, wood)
 	it.add("wood", "board", w - 0.07, 0, 0, 0.07, 0.95, 0.55, wood)
 	it.add("wood", "board", 0.07, 0.41, 0, w - 0.14, 0.07, 0.5, wood)
@@ -507,6 +573,7 @@ static func _pew(w: float, wood: int) -> Item:
 ## corner a lectern (a post with a reading desk on top).
 static func _chancel(w: float, wood: int) -> Item:
 	var it := Item.new(w, 2.4)
+	it.kind = "altar"
 	it.add("wood", "board", 0, 0, 0, w, 0.2, 2.4, wood, 0.3)
 	it.add("stone", "block", w / 2 - 0.9, 0.2, 0.7, 1.8, 0.9, 0.8)
 	it.add("granite", "board", w / 2 - 1.0, 1.1, 0.65, 2.0, 0.06, 0.9)
@@ -517,12 +584,47 @@ static func _chancel(w: float, wood: int) -> Item:
 
 # ------------------------------------------------------------------ placing
 
+## A toilet: a pan with a cistern behind it, against the wall.
+static func _toilet() -> Item:
+	var it := Item.new(0.4, 0.68).named("toilet")
+	it.add("stone", "block", 0, 0, 0, 0.4, 0.8, 0.18, 0xf2f2ee, 0.6)
+	it.add("stone", "block", 0.03, 0, 0.18, 0.34, 0.4, 0.5, 0xf2f2ee, 0.6)
+	return it
+
+
+## A basin on a cabinet (a small one stands on a narrow pedestal of the same size).
+static func _basin(w := 0.55, d := 0.42) -> Item:
+	var it := Item.new(w, d).named("basin")
+	it.add("wood", "block", 0, 0, 0, w, 0.82, d, 0xe8e6e0, 0.3)
+	return it
+
+
+## A shower tray with a glass screen along its open side, each a simple box.
+static func _shower() -> Item:
+	var it := Item.new(0.8, 0.8).named("shower")
+	it.add("stone", "block", 0, 0, 0, 0.8, 0.08, 0.8, 0xf2f2ee, 0.6)
+	return it
+
+
+## A bath along the wall.
+static func _bath() -> Item:
+	var it := Item.new(1.6, 0.72).named("bath")
+	it.add("stone", "block", 0, 0, 0, 1.6, 0.55, 0.72, 0xf2f2ee, 0.3)
+	return it
+
+
 ## One item: its footprint (w along x, d along z, facing +z) and its parts, each
 ## [material, kind, x, y, z, sx, sy, sz, paint, density] with (x, y, z) its lowest corner.
 class Item:
 	var w: float
 	var d: float
+	var kind := "item"
 	var parts: Array = []
+
+	## Names what the item is (handed on in the room's items) and returns it.
+	func named(k: String) -> Item:
+		kind = k
+		return self
 
 	func _init(width: float, depth: float) -> void:
 		w = width
@@ -557,7 +659,8 @@ class Fitter:
 	var hi := PackedVector3Array()
 	var floorish := PackedByteArray()   ## 1 for what furniture may stand on: not glass, trim, a light or furniture
 	var grid := {}
-	var reserved: Array = []    ## [lo, hi] of space kept clear in front of wardrobes, kitchens and shelves
+	var reserved: Array = []    ## [lo, hi] of space kept clear in front of wardrobes, kitchens and shelves, and doors
+	var rec: Dictionary = {}    ## the room being furnished, as InteriorWalls handed it on: what is put goes in its items
 
 	func _init(builder: Structure.Builder, p: Dictionary) -> void:
 		b = builder
@@ -581,6 +684,56 @@ class Fitter:
 		share_end = made + (Furniture.LIMIT - made) / maxi(left, 1)
 		reserved.clear()
 		room = inner
+
+	## Keeps clear the floor in a door's opening and 75 cm either side of it (where the leaf swings and a person steps
+	## through), or 40 cm either side of an open side, for everything placed on this storey after it.
+	func keep_door(d: Dictionary) -> void:
+		var depth: float = 0.4 if d.kind == "open" else d.t / 2 + 0.75
+		var along := 0.0 if d.kind == "open" else 0.1
+		var p: float = d.p
+		var a: float = d.o0 - along
+		var e: float = d.o1 + along
+		var lo3 := Vector3(a, y0, p - depth) if d.ax else Vector3(p - depth, y0, a)
+		var hi3 := Vector3(e, y0 + 2.2, p + depth) if d.ax else Vector3(p + depth, y0 + 2.2, e)
+		reserved.append([lo3, hi3])
+
+	## Keeps clear a way 70 cm wide between a room's doors, inside the room: from its first door straight in, then
+	## across to each other door and straight to it.
+	func keep_route(r: Dictionary) -> void:
+		var pts: Array = []
+		for d in r.doors:
+			pts.append(d.at)
+		var a: Vector2 = pts[0]
+		for k in range(1, pts.size()):
+			var e: Vector2 = pts[k]
+			var bend := Vector2(e.x, a.y)
+			for seg in [[a, bend], [bend, e]]:
+				var p0: Vector2 = seg[0]
+				var p1: Vector2 = seg[1]
+				# Only inside the room itself: the way never reaches into the rooms beside it.
+				var band := Rect2(p0.min(p1) - Vector2(0.35, 0.35), (p1 - p0).abs() + Vector2(0.7, 0.7))
+				for q: Rect2 in r.rects:
+					var w := band.intersection(q.grow(0.1))
+					if w.has_area():
+						reserved.append([Vector3(w.position.x, y0, w.position.y), Vector3(w.end.x, y0 + 2.2, w.end.y)])
+
+	## Puts the item against whichever wall of the room it fits first, trying the walls in an order shuffled by the
+	## building's generator and the places along each in ts. Returns whether it was placed.
+	func anywhere(it: Item, ts: Array, front := 0.0, keep := 0.0) -> bool:
+		var edges := ["z0", "x0", "z1", "x1"]
+		var s := rng.randi_range(0, 3)
+		for k in 4:
+			if against(it, edges[(s + k) % 4], ts, front, keep, [0.0, 0.1]):
+				return true
+		return false
+
+	## Runs a layout written for a whole floor (the lobby, the car park, the warehouse) inside one room instead.
+	func within(r: Rect2, layout: Callable) -> void:
+		var old := inner
+		inner = r
+		room = r
+		layout.call()
+		inner = old
 
 	## Whether the storey has shop windows: tall glass standing on its floor along the front.
 	func shopfront() -> bool:
@@ -729,6 +882,11 @@ class Fitter:
 		b.mat = old_mat
 		b.part = old_part
 		made += n
+		if not rec.is_empty():
+			var ids: Array = []
+			for k in n:
+				ids.append(b.pieces[b.pieces.size() - n + k].id)
+			rec.items.append({"kind": it.kind, "ids": ids})
 		if keep > 0.0:
 			var kr := _ahead(foot, turn, keep)
 			reserved.append([Vector3(kr.position.x, base, kr.position.y), Vector3(kr.end.x, base + 2.0, kr.end.y)])
