@@ -297,6 +297,37 @@ func make_ground() -> void:
 	cs.shape = WorldBoundaryShape3D.new()
 	body.add_child(cs)
 	add_child(body)
+	ground_body = body
+	ground_mat = gm
+
+
+var ground_body: StaticBody3D
+var ground_mat: ShaderMaterial
+const MAX_PITS := 4
+
+## Digs the map's basement pits (Rect2s, x and z) out of the street: the ground has holes there, drawn and solid, so
+## what breaks through a building's lowest floor drops into its basement. With no pits the street is whole.
+func dig(pits: Array) -> void:
+	for c in ground_body.get_children():
+		c.queue_free()
+	var holes := PackedVector4Array()
+	for k in MAX_PITS:
+		holes.append(Vector4(0, 0, 0, 0) if k >= pits.size() else Vector4(pits[k].position.x, pits[k].position.y, pits[k].end.x, pits[k].end.y))
+	ground_mat.set_shader_parameter("holes", holes)
+	ground_mat.set_shader_parameter("hole_count", mini(pits.size(), MAX_PITS))
+	if pits.is_empty():
+		var cs := CollisionShape3D.new()
+		cs.shape = WorldBoundaryShape3D.new()
+		ground_body.add_child(cs)
+		return
+	# Slabs of ground round the pits, 4 m thick with their tops at street level.
+	for r in Generator.subtract_all([Rect2(-450, -450, 900, 900)], pits.slice(0, MAX_PITS)):
+		var cs := CollisionShape3D.new()
+		var box := BoxShape3D.new()
+		box.size = Vector3(r.size.x, 4.0, r.size.y)
+		cs.shape = box
+		cs.position = Vector3(r.position.x + r.size.x / 2, -2.0, r.position.y + r.size.y / 2)
+		ground_body.add_child(cs)
 
 
 var _ps := 4242
@@ -309,9 +340,10 @@ func pr() -> float:
 ## classic block. Laid again whenever the map changes.
 var pavement: MultiMeshInstance3D
 
-func pave(lots: Array) -> void:
+func pave(lots: Array, pits: Array = []) -> void:
 	if pavement:
 		pavement.queue_free()
+	lots = Generator.subtract_all(lots, pits)
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
 	mm.use_colors = true

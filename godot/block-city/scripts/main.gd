@@ -104,7 +104,8 @@ func build() -> void:
 	add_child(pieces)
 	map = Generator.map(seed, detail) if seed != 0 else Generator.classic(detail)
 	pieces.build(world, map.structures)
-	world.pave(map.lots)
+	world.pave(map.lots, map.pits)
+	world.dig(map.pits)
 	pieces.threaded = capture_dir == ""
 	pieces.piece_destroyed.connect(func(_i, pos, size, mat, vel, debris):
 		fx.burst(pos, size, mat, vel, debris)

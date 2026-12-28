@@ -587,7 +587,7 @@ func _prepare_drop() -> void:
 	dropped.clear()
 	for i in pieces.size():
 		var p := pieces[i]
-		if p.bearing and not p.bolted and p.pos.y - p.size.y / 2 < 0.05:
+		if p.bearing and not p.bolted and absf(p.pos.y - p.size.y / 2) < 0.05:   # at street level (not in a basement)
 			var k := owner_of[i]
 			if not ground_supports.has(k):
 				ground_supports[k] = PackedInt32Array()
@@ -1648,7 +1648,7 @@ func ground_columns(building: String, test: Callable, n := 8) -> Array:
 		base += s.pieces.size()
 	for i in pieces.size():
 		var p := pieces[i]
-		if not p.bearing or p.pos.y - p.size.y / 2 > 0.05:
+		if not p.bearing or absf(p.pos.y - p.size.y / 2) > 0.05:
 			continue
 		if i < base or i >= base + _count(building):
 			continue

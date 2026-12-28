@@ -49,6 +49,7 @@ class Builder:
 	var mat := ""           ## "" keeps the old defaults: stone for blocks, wood for everything else
 	var bearing := false
 	var part := ""          ## the part new pieces belong to, while set
+	var ground := 0.0       ## the height the building stands on: 0, or the floor of its basement pit
 	var pieces: Array[Piece] = []
 
 	func _init(at: Vector2, base: int, d := 1) -> void:
@@ -70,7 +71,7 @@ class Builder:
 		p.size = Vector3(sx, sy, sz)
 		p.pos = origin + Vector3(x + sx / 2, y + sy / 2, z + sz / 2)
 		p.bolted = bolted
-		p.anchored = y < 0.001 or bolted
+		p.anchored = y < ground + 0.001 or bolted
 		p.bearing = bearing
 		p.part = part
 		pieces.append(p)

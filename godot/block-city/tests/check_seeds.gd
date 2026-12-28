@@ -68,6 +68,7 @@ func _process(_d: float) -> bool:
 	var pw := PieceWorld.new()
 	holder.add_child(pw)
 	pw.build(world, m.structures)
+	world.dig(m.pits)
 	var mask := pw._still_mask()
 	var fall := 0
 	for r in pw.ranges.size():
@@ -82,7 +83,7 @@ func _process(_d: float) -> bool:
 				var p: Structure.Piece = pw.pieces[i]
 				print("    overloaded: %s %s %s at %s size %s" % [pw.structures[pw.owner_of[i]].name, p.mat, p.kind, p.pos, p.size])
 				shown += 1
-	var kinds := ", ".join(m.buildings.map(func(b): return "%s %s (%d storeys)" % [b.label, b.kind, b.storeys]))
+	var kinds := ", ".join(m.buildings.map(func(b): return "%s %s (%d storeys%s)" % [b.label, b.kind, b.storeys, ", %d below" % b.basement if b.basement > 0 else ""]))
 	print("seed %d: %d pieces; %s%s" % [seed, pw.pieces.size(), kinds, "" if problems.is_empty() else "  FAILED: " + "; ".join(problems)])
 	if not problems.is_empty():
 		bad += 1

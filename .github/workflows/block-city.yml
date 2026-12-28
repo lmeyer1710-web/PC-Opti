@@ -57,6 +57,8 @@ jobs:
         run: ~/godot/godot --headless --path godot/block-city --script res://tests/check_wiring.gd
       - name: Check maps made from seeds stand and repeat
         run: ~/godot/godot --headless --path godot/block-city --script res://tests/check_seeds.gd
+      - name: Check a basement's floor gives way into the pit
+        run: ~/godot/godot --headless --path godot/block-city --script res://tests/check_basement.gd
       - name: Export for Windows
         run: |
           mkdir -p godot/block-city/build

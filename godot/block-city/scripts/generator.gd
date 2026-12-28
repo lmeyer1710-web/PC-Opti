@@ -35,6 +35,7 @@ static func classic(detail: int) -> Dictionary:
 		"structures": Buildings.layout(detail),
 		"power": {},
 		"lots": lots,
+		"pits": [],
 		"focus": {"name": "hotel", "at": S.hotel, "size": Vector3(14.4, 27.0, 10.0)},
 		"buildings": [],
 	}
@@ -84,8 +85,11 @@ static func map(seed: int, detail: int) -> Dictionary:
 	for k in poles.size():
 		out.append(Buildings.pole(poles[k], detail, 70000 + k * 100, k == 0))
 	var paved: Array = []
+	var pits: Array = []
 	for m in info:
 		paved.append(Rect2(m.at.x - m.size.x / 2 - 3, m.at.y - m.size.z / 2 - 3, m.size.x + 6, m.size.z + 6))
+		if m.basement > 0:
+			pits.append(Rect2(m.at.x - m.size.x / 2, m.at.y - m.size.z / 2, m.size.x, m.size.z))
 	var tallest: Dictionary = info[0]
 	for m in info:
 		if m.size.y > tallest.size.y:
@@ -95,13 +99,119 @@ static func map(seed: int, detail: int) -> Dictionary:
 		"structures": out,
 		"power": {"poles": poles, "spans": spans, "drops": drops, "transformer": 0},
 		"lots": paved,
+		"pits": pits,
 		"focus": {"name": tallest.structure.name, "at": tallest.at, "size": tallest.size},
-		"buildings": info.map(func(m): return {"name": m.structure.name, "label": m.structure.label, "kind": m.kind, "storeys": m.storeys, "size": m.size}),
+		"buildings": info.map(func(m): return {"name": m.structure.name, "label": m.structure.label, "kind": m.kind, "storeys": m.storeys, "size": m.size, "basement": m.basement}),
 	}
+
+
+## What is left of rect r with `cut` taken out of it: up to four rects.
+static func subtract(r: Rect2, cut: Rect2) -> Array:
+	var c := r.intersection(cut)
+	if c.size.x <= 0.0 or c.size.y <= 0.0:
+		return [r]
+	var out: Array = []
+	if c.position.y > r.position.y:
+		out.append(Rect2(r.position.x, r.position.y, r.size.x, c.position.y - r.position.y))
+	if c.end.y < r.end.y:
+		out.append(Rect2(r.position.x, c.end.y, r.size.x, r.end.y - c.end.y))
+	if c.position.x > r.position.x:
+		out.append(Rect2(r.position.x, c.position.y, c.position.x - r.position.x, c.size.y))
+	if c.end.x < r.end.x:
+		out.append(Rect2(c.end.x, c.position.y, r.end.x - c.end.x, c.size.y))
+	return out
+
+
+static func subtract_all(rects: Array, cuts: Array) -> Array:
+	var out := rects.duplicate()
+	for cut in cuts:
+		var next: Array = []
+		for r in out:
+			next.append_array(subtract(r, cut))
+		out = next
+	return out
 
 
 static func _pick(rng: RandomNumberGenerator, list: Array):
 	return list[rng.randi_range(0, list.size() - 1)]
+
+
+# ------------------------------------------------------------------ basements
+
+const LEVEL := 3.3            # m from one basement floor to the next
+const RAFT := 0.6             # thickness of the raft the lowest floor stands on
+
+## How many basement levels a building of this many storeys gets (0 for a low one): taller buildings stand on a pit.
+static func basement_levels(storeys: int, rng: RandomNumberGenerator) -> int:
+	var roll := rng.randf()
+	if storeys >= 9:
+		return 2 if roll < 0.6 else 1
+	if storeys >= 6:
+		return 1 if roll < 0.75 else 0
+	return 0
+
+
+## A basement under a building: dug out as a pit the size of its footprint, `levels` storeys deep. A raft of
+## concrete on piles under every column, retaining walls round the sides holding the earth back (fixed: the ground
+## holds them), inner columns on the grid, beams under each floor out to the walls, and the floors themselves, the
+## top one at street level. The building above stands on that floor; when it comes down hard enough, the floor gives
+## way and the rubble drops into the pit. Columns stand at cxs by czs (centre lines), CW square; only the inner ones go
+## down into the basement (the walls take the edges).
+static func basement(b: Structure.Builder, W: float, D: float, levels: int, cxs: Array, czs: Array, above: float, T: float, n: int) -> void:
+	const WALL := 0.4
+	# Below ground the columns (and the floor cells over them) are stouter than above: they carry the whole building.
+	var CW := maxf(above, 0.9)
+	var bottom := -levels * LEVEL
+	b.ground = bottom - RAFT
+	var inner_x: Array = cxs.slice(1, cxs.size() - 1)
+	var inner_z: Array = czs.slice(1, czs.size() - 1)
+	b.with_mat("concrete", func():
+		# Piles under every column line crossing, and the raft on them.
+		for x in cxs:
+			for z in czs:
+				b.box("post", x - 0.3, bottom - RAFT - 5.0, z - 0.3, 0.6, 5.0, 0.6, -1.0, true)
+		var rx := maxi(1, roundi(W / 4.0))
+		var rz := maxi(1, roundi(D / 4.0))
+		for i in rx:
+			for j in rz:
+				b.box("block", -W / 2 + i * W / rx, bottom - RAFT, -D / 2 + j * D / rz, W / rx, RAFT, D / rz, -1.0, true))
+	for k in levels:
+		var floor_y := -(k + 1) * LEVEL
+		var slab_top := -k * LEVEL
+		var h := slab_top - T - floor_y
+		b.with_mat("concrete", func():
+			# Retaining walls, a bay long each: front and back the full width, the sides between them.
+			var along := maxi(1, roundi(W / 4.0))
+			for i in along:
+				b.box("block", -W / 2 + i * W / along, floor_y, D / 2 - WALL, W / along, h, WALL, -1.0, true)
+				b.box("block", -W / 2 + i * W / along, floor_y, -D / 2, W / along, h, WALL, -1.0, true)
+			var across := maxi(1, roundi((D - 2 * WALL) / 4.0))
+			for j in across:
+				var z0 := -D / 2 + WALL + j * (D - 2 * WALL) / across
+				b.box("block", -W / 2, floor_y, z0, WALL, h, (D - 2 * WALL) / across, -1.0, true)
+				b.box("block", W / 2 - WALL, floor_y, z0, WALL, h, (D - 2 * WALL) / across, -1.0, true)
+			for x in inner_x:
+				for z in inner_z:
+					b.box("post", x - CW / 2, floor_y, z - CW / 2, CW, h, CW)
+			# Beams under the floor above, deep ones (a floor over a basement carries the street-level loads): along the
+			# inner grid lines, from wall to column to column to wall.
+			var stops_x: Array = [-W / 2 + WALL]
+			for x in inner_x:
+				stops_x.append(x - CW / 2)
+				stops_x.append(x + CW / 2)
+			stops_x.append(W / 2 - WALL)
+			var stops_z: Array = [-D / 2 + WALL]
+			for z in inner_z:
+				stops_z.append(z - CW / 2)
+				stops_z.append(z + CW / 2)
+			stops_z.append(D / 2 - WALL)
+			for z in inner_z:
+				for m in range(0, stops_x.size(), 2):
+					Buildings.beam_x(b, stops_x[m], stops_x[m + 1], z, slab_top - T, 0.9, 0.5)
+			for x in inner_x:
+				for m in range(0, stops_z.size(), 2):
+					Buildings.beam_z(b, stops_z[m], stops_z[m + 1], x, slab_top - T, 0.9, 0.5), true)
+		_slab_grid(b, W, D, slab_top - T, T, cxs, czs, CW, n)
 
 
 # ------------------------------------------------------------------ brick on a concrete frame
@@ -149,6 +259,9 @@ static func masonry(at: Vector2, lot: Vector2, detail: int, id_base: int, rng: R
 	var col_at_z := func(c: float, size: float) -> float: return minf(D / 2 - size, maxf(-D / 2, c - size / 2))
 	var inner_x: Array = xs.slice(1, nx)
 	var inner_z: Array = zs.slice(1, nz)
+	var levels := basement_levels(N + 1, rng)
+	if levels > 0:
+		basement(b, W, D, levels, xs.map(func(x): return col_at.call(x, CW) + CW / 2), zs.map(func(z): return col_at_z.call(z, CW) + CW / 2), CW, T, n)
 	var balcony_at := func(i: int) -> bool:
 		match balconies:
 			"all": return true
@@ -225,17 +338,17 @@ static func masonry(at: Vector2, lot: Vector2, detail: int, id_base: int, rng: R
 			b.box("block", -W / 2, roof, z0, 0.6, 0.9, (D - 1.2) / (nz * 2))
 			b.box("block", W / 2 - 0.6, roof, z0, 0.6, 0.9, (D - 1.2) / (nz * 2)))
 
-	# The hidden structure: footings, and beams under every floor.
-	for x in xs:
+	# The hidden structure: footings (or the basement under it all), and beams under every floor.
+	for x in (xs if levels == 0 else []):
 		for z in zs:
 			Buildings.footing(b, col_at.call(x, CW) - 0.4, col_at_z.call(z, CW) - 0.4, CW + 0.8, CW + 0.8)
-	for i in nx:
+	for i in (nx if levels == 0 else 0):
 		var x0: float = col_at.call(xs[i], CW) + CW + 0.4
 		var x1: float = col_at.call(xs[i + 1], CW) - 0.4
 		Buildings.footing(b, x0, -D / 2 - 0.15, x1 - x0, 0.8, 0.6)
 		if not shops:
 			Buildings.footing(b, x0, D / 2 - WALL - 0.3, x1 - x0, 0.8, 0.6)
-	for j in nz:
+	for j in (nz if levels == 0 else 0):
 		var z0: float = col_at_z.call(zs[j], CW) + CW + 0.4
 		var z1: float = col_at_z.call(zs[j + 1], CW) - 0.4
 		Buildings.footing(b, -W / 2 - 0.15, z0, 0.8, z1 - z0, 0.6)
@@ -349,7 +462,7 @@ static func masonry(at: Vector2, lot: Vector2, detail: int, id_base: int, rng: R
 	Buildings.fixtures(b, "panel")
 	var label := "Apartments" if balconies != "none" else ("Shops and flats" if shops else "Brick building")
 	return {"structure": b.finish(name, label), "size": Vector3(W, roof + 0.9, D), "drop_y": G + T + 1.6,
-		"kind": "masonry", "storeys": N + 1}
+		"kind": "masonry", "storeys": N + 1, "basement": levels}
 
 
 ## A solid ground-floor wall between two columns, from u0 to u1 along x (along_x) or z, at `plane` (its inner or outer
@@ -497,6 +610,9 @@ static func office(at: Vector2, lot: Vector2, detail: int, id_base: int, rng: Ra
 	var col_at_z := func(c: float, size: float) -> float: return minf(D / 2 - size, maxf(-D / 2, c - size / 2))
 	var cxs: Array = xs.map(func(x): return col_at.call(x, CW) + CW / 2)
 	var czs: Array = zs.map(func(z): return col_at_z.call(z, CW) + CW / 2)
+	var levels := basement_levels(N + 1, rng)
+	if levels > 0:
+		basement(b, W, D, levels, cxs, czs, CW, T, n)
 	var storey := func(s: int) -> float: return 0.0 if s == 0 else G + T + (s - 1) * (H + T)
 	var height := func(s: int) -> float: return G if s == 0 else H
 	for s in N + 1:
@@ -537,8 +653,8 @@ static func office(at: Vector2, lot: Vector2, detail: int, id_base: int, rng: Ra
 	b.with_mat("steel", func():
 		for k in rng.randi_range(2, 4):
 			b.box("block", -W / 2 + 1.2 + k * 1.7, roof, D / 2 - 2.4, 1.3, 0.9, 1.0))
-	# Footings under every column.
-	for x in xs:
+	# Footings under every column (or the basement under it all).
+	for x in (xs if levels == 0 else []):
 		for z in zs:
 			Buildings.footing(b, col_at.call(x, CW) - 0.4, col_at_z.call(z, CW) - 0.4, CW + 0.8, CW + 0.8)
 	# The bands over each floor's edge and beam, all round; fins up the front on the column lines.
@@ -565,7 +681,7 @@ static func office(at: Vector2, lot: Vector2, detail: int, id_base: int, rng: Ra
 		c.paint = spandrel)
 	Buildings.fixtures(b, "panel")
 	return {"structure": b.finish(name, "Offices"), "size": Vector3(W, roof + 0.7, D), "drop_y": G + T + 1.2,
-		"kind": "office", "storeys": N + 1}
+		"kind": "office", "storeys": N + 1, "basement": levels}
 
 
 ## A floor slab cut so that a cell lies exactly over each column: the column above stands squarely on it and it stands
@@ -582,6 +698,7 @@ static func _slab_grid(b: Structure.Builder, W: float, D: float, y: float, T: fl
 					var a: float = lines[k] + CW / 2
 					var e: float = lines[k + 1] - CW / 2
 					out.append(a + m * (e - a) / n)
+		out = out.map(func(v): return clampf(v, -half, half))
 		out.sort()
 		var clean: Array = []
 		for v in out:
