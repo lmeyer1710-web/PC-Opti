@@ -467,6 +467,40 @@ const facade = (): Painter => {
   }
 }
 
+/** Suspended ceiling tiles: 600 mm squares of mineral fibre laid in a white painted steel grid. The tiles sit a little
+ *  above the grid's flanges with a bevelled edge, and their faces carry the fine fissures and pinholes of pressed
+ *  mineral fibre. The grid is painted steel, slightly glossy, and catches a little grime along its joints; each tile
+ *  is its own shade, and here and there one is yellowed or has a faint brown ring where water once came through. */
+const ceilingTile = (): Painter => {
+  const fiss = fbm2(90, 30, 3, 181), pins = fbm(320, 1, 182), fine = fbm(256, 2, 183), blotch = fbm(4, 4, 184), ring = fbm(24, 3, 185)
+  return (u, v) => {
+    const T = 4
+    const fx = (u * T) % 1, fy = (v * T) % 1
+    const tx = Math.floor(u * T), ty = Math.floor(v * T)
+    const id = ((tx * 7 + ty * 13 + tx * ty * 3) % 11) / 11
+    const edge = Math.min(fx, 1 - fx, fy, 1 - fy)
+    // The grid: a flat painted flange 24 mm wide (0.02 of a tile on each side) standing proud of the tiles.
+    if (edge < 0.02) {
+      const k = 0.8 + (fine(u, v) - 0.5) * 0.04 - smooth(0.55, 0.9, blotch(u, v)) * 0.05
+      return { c: [k, k, k * 0.98], h: 0.85, r: 0.38 + (fine(u, v) - 0.5) * 0.06, m: 0.08 }
+    }
+    // The tile's bevelled edge drops into the grid, the face itself is flat with fissures and pinholes in it.
+    const bevel = smooth(0.06, 0.02, edge)
+    const f = fiss(u, v)
+    const crack = Math.abs(f - 0.5) < 0.012 ? 1 : 0
+    const pin = pins(u, v) > 0.86 ? 1 : 0
+    const k = 0.8 + (id - 0.5) * 0.03 + (fine(u, v) - 0.5) * 0.05 - crack * 0.05 - pin * 0.06 - bevel * 0.08
+    let c: Rgb = [k, k * 0.995, k * 0.97]
+    // One tile in eleven yellowed with age, one in nineteen with a faint water ring.
+    if (id > 0.9) c = mixRgb(c, [0.78, 0.72, 0.58], 0.35)
+    if ((tx * 5 + ty * 3) % 19 === 4) {
+      const d = Math.hypot(fx - 0.5, fy - 0.45) + (ring(u, v) - 0.5) * 0.12
+      c = mixRgb(c, [0.6, 0.48, 0.32], smooth(0.22, 0.27, d) * smooth(0.33, 0.27, d) * 0.6 + smooth(0.3, 0, d) * 0.12)
+    }
+    return { c, h: 0.6 - bevel * 0.35 - crack * 0.12 - pin * 0.18 + (fine(u, v) - 0.5) * 0.04, r: 0.92 - bevel * 0.05 }
+  }
+}
+
 const RECIPES: Record<SurfaceName, { size: number; metres: number; bump: number; make: (size: number) => Painter }> = {
   brick: { size: 2048, metres: 2, bump: 3.5, make: brick },
   brick_buff: { size: 2048, metres: 2, bump: 3.5, make: (n) => brick(n, BUFF_BRICK) },
@@ -487,6 +521,7 @@ const RECIPES: Record<SurfaceName, { size: number; metres: number; bump: number;
   bark: { size: 512, metres: 1, bump: 3, make: bark },
   facade: { size: 512, metres: 24, bump: 1, make: facade },
   grit: { size: 1024, metres: 0.25, bump: 2.5, make: grit },
+  ceiling_tile: { size: 1024, metres: 2.4, bump: 1.5, make: ceilingTile },
 }
 
 

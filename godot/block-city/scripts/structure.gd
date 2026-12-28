@@ -28,6 +28,9 @@ const MATERIALS := {
 	"aluminium": {"span": 4.0, "density": 2.7, "reach": 0.9, "safe_impact": 5.0},
 	# A light fixture: a thin metal housing and a plastic diffuser, light and easily knocked apart.
 	"fixture": {"span": 0.0, "density": 0.9, "reach": 1.2, "safe_impact": 1.0},
+	# Suspended ceiling tiles: pressed mineral fibre, a few kilos a square metre, the weakest thing in a building. A
+	# blast carries far through it and the lightest knock brings it down; it breaks into dust, not chunks.
+	"ceiling_tile": {"span": 0.6, "density": 0.3, "reach": 1.8, "safe_impact": 0.8},
 }
 
 ## How each material breaks, burns, sparks and throws dust: as its family does (yellow and engineering brick break as

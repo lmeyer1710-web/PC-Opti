@@ -51,6 +51,9 @@ func load_surfaces() -> void:
 		mats[name] = surface_material(name)
 	mats.aluminium = surface_material("aluminium", {"metallic": 0.9, "metal_map": 1.0, "grime_strength": 0.3})
 	mats.steel = surface_material("steel", {"metallic": 0.3, "metal_map": 1.0, "grime_strength": 0.5})
+	# Ceiling tiles indoors: an even white grid, so little of the large-scale mottling the outside surfaces get, and the
+	# grid's painted steel only faintly metallic (from the painted metal map).
+	mats.ceiling_tile = surface_material("ceiling_tile", {"macro_strength": 0.03, "metal_map": 1.0})
 	# Breaking up the repeat (see piece.gdshader): a second copy of the texture where it has no regular pattern,
 	# weathering on what stands outdoors, and parallax where the relief is deep.
 	for k in ["concrete", "stone", "sandstone", "granite"]:
