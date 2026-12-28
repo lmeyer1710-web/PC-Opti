@@ -27,6 +27,11 @@ var bearing := PackedByteArray()
 var holds := PackedByteArray()       ## 0 for glass and trim: held up by what they touch, holding nothing up
 var grounded := PackedByteArray()
 var hangs := PackedByteArray()       ## 1 for what is fixed under the piece above it (a light and its rod)
+## 1 for the insides (partitions, ceilings, furniture, lights: PieceWorld.is_interior). They are held up like
+## anything else, but they hold up nothing of the structure, only other insides, and their weight goes straight to
+## the structural piece they stand on (host) instead of being worked through the load pass one by one.
+var inner := PackedByteArray()
+var host := PackedInt32Array()
 var nb_start := PackedInt32Array()
 var nb := PackedInt32Array()
 var span_of := PackedFloat64Array()
@@ -74,10 +79,11 @@ const STRENGTH := {
 }
 
 
-func _init(p: Array[Structure.Piece], r: Array) -> void:
+## inside: which pieces are the insides (PieceWorld.interior); left out, they are told by PieceWorld.is_interior.
+func _init(p: Array[Structure.Piece], r: Array, inside := PackedByteArray()) -> void:
 	ranges = r
 	n = p.size()
-	pos.resize(n); size.resize(n); mass.resize(n); mat.resize(n); bearing.resize(n); grounded.resize(n); holds.resize(n); hangs.resize(n)
+	pos.resize(n); size.resize(n); mass.resize(n); mat.resize(n); bearing.resize(n); grounded.resize(n); holds.resize(n); hangs.resize(n); inner.resize(n)
 	nb_start.resize(n + 1)
 	for i in n:
 		var q := p[i]
@@ -89,10 +95,12 @@ func _init(p: Array[Structure.Piece], r: Array) -> void:
 		holds[i] = 0 if (q.trim or q.mat == "glass") else 1
 		grounded[i] = 1 if (q.anchored or q.bolted) else 0
 		hangs[i] = 1 if q.hangs else 0
+		inner[i] = inside[i] if inside.size() == n else (1 if PieceWorld.is_interior(q) else 0)
 		nb_start[i] = nb.size()
 		nb.append_array(q.neighbours)
 	nb_start[n] = nb.size()
 	util.resize(n)
+	_find_hosts()
 	for m in MAT_NAMES:
 		span_of.append(Structure.MATERIALS[m].span * SPAN_K)
 		bend_of.append(STRENGTH[m].bend)
@@ -214,6 +222,9 @@ func _support_pass(first: int, count: int, mask: PackedByteArray) -> PackedInt32
 			if hangs[j] and absf(bp.y + bsz.y / 2 - (ap.y - asz.y / 2)) < 0.04:
 				_hang_down(j, i, cost, best, done, order, parent, mask)
 				continue
+			# The insides hold up only other insides (a lamp on a desk, a panel beside the next): never the structure.
+			if inner[i] and not inner[j]:
+				continue
 			# What hangs holds up only what hangs under it: a ceiling's rod can't prop up the floor it hangs from, and a
 			# rod standing on its ceiling panel must not carry a way down from one slab, through the ceiling, to another.
 			if hangs[i]:
@@ -252,7 +263,16 @@ func _support_pass(first: int, count: int, mask: PackedByteArray) -> PackedInt32
 	load.resize(n)
 	var carried := PackedFloat64Array()   # weight arriving from above, for crushing
 	carried.resize(n)
-	var seq: Array = Array(order)
+	# The insides put their weight straight onto the structural piece they stand on, while both still stand.
+	var seq: Array = []
+	for i in order:
+		if not inner[i]:
+			seq.append(i)
+			continue
+		var h := host[i]
+		if h >= 0 and done[h]:
+			load[h] += mass[i]
+			carried[h] += mass[i]
 	seq.sort_custom(func(x, y):
 		var hx := pos[x].y - size[x].y / 2
 		var hy := pos[y].y - size[y].y / 2
@@ -340,12 +360,53 @@ func _support_pass(first: int, count: int, mask: PackedByteArray) -> PackedInt32
 		_strain(i, worst, failed)
 	# 3. Crushing: everything standing on a piece against its own cross-section.
 	for i in order:
-		if mat[i] == GLASS or carried[i] <= 0.0:
+		if mat[i] == GLASS or inner[i] or carried[i] <= 0.0:
 			continue
 		var crush := crush_of[mat[i]] * size[i].x * size[i].z * _strength(i)
 		_strain(i, carried[i] / crush, failed)
 		if carried[i] > crush and debug_support: print("crush ", MAT_NAMES[mat[i]], " load ", carried[i], " cap ", crush, " at ", pos[i])
 	return failed
+
+
+## For each interior piece, the structural piece its weight ends up on: the one it stands on, or failing that the host
+## of the interior piece it stands on (a lamp on a desk on a floor) or, for a panel held only at its sides, of the
+## one beside it. What hangs, and whatever finds no host, adds no weight (a light's few kilos go uncounted, as before).
+func _find_hosts() -> void:
+	host.resize(n)
+	host.fill(-1)
+	for i in n:
+		if not inner[i] or hangs[i]:
+			continue
+		for e in range(nb_start[i], nb_start[i + 1]):
+			var j := nb[e]
+			if not inner[j] and _rests_on(i, j):
+				host[i] = j
+				break
+	for pass_n in 8:
+		var changed := false
+		for i in n:
+			if not inner[i] or hangs[i] or host[i] >= 0:
+				continue
+			var side := -1
+			for e in range(nb_start[i], nb_start[i + 1]):
+				var j := nb[e]
+				if not inner[j] or host[j] < 0:
+					continue
+				if _rests_on(i, j):
+					side = host[j]
+					break
+				if side < 0:
+					side = host[j]
+			if side >= 0:
+				host[i] = side
+				changed = true
+		if not changed:
+			break
+
+
+## Whether piece b rests on top of piece a's upper face.
+func _rests_on(b: int, a: int) -> bool:
+	return pos[b].y > pos[a].y and absf(absf(pos[a].y - pos[b].y) - (size[a].y + size[b].y) / 2) < 0.04
 
 
 ## Marks piece j, hanging from `from` at `cost`, as held, and with it everything that hangs under it in turn (a rod,

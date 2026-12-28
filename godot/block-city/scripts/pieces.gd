@@ -83,6 +83,27 @@ var clusters: Array = []           # {body, members, offsets, joint, age, last_s
 var active: PackedInt32Array = PackedInt32Array()   # indices of clusters still falling (the rest are finished)
 var cluster_of: PackedInt32Array
 
+## The insides: partitions, ceiling tiles and what they hang from, furniture and light fixtures. They hold nothing of
+## the structure up, so they stay still bodies, drawn but not simulated, until something hits them or what holds them
+## goes. Loose, they don't collide with each other (they sit on their own collision layer and only look for the
+## structure, the ground and the rubble), they come to rest quickly, and when they break they go mostly to dust.
+var interior: PackedByteArray
+const INTERIOR_LAYER := 2
+## An interior piece knocked loose lies still for this long (s) before it hardens, far sooner than structural rubble.
+const INTERIOR_SETTLE := 0.3
+## The most interior pieces a physics step breaks with dust and chunks; past this they vanish under the dust already
+## thrown up, which costs nothing.
+const INTERIOR_DUST_PER_STEP := 24
+var _dust_step := -1
+var _dust_left := 0
+## True while destroy() reports an interior piece breaking, so the chunks it leaves are few, small and short-lived
+## (fragments.gd reads it).
+var breaking_interior := false
+
+
+static func is_interior(p: Structure.Piece) -> bool:
+	return p.part == "furniture" or p.hangs or p.mat in ["plaster", "ceiling_tile", "fabric", "fixture"]
+
 
 func build(w: World, list: Array[Structure]) -> void:
 	world = w
@@ -118,12 +139,30 @@ func build(w: World, list: Array[Structure]) -> void:
 	base_color.resize(n)
 	cluster_of.resize(n)
 	cluster_of.fill(-1)
+	interior.resize(n)
+	for i in n:
+		interior[i] = 1 if is_interior(pieces[i]) else 0
+	# A piece held only by the insides is one of them too: a door leaf hung in a partition.
+	var also := PackedInt32Array()
+	for i in n:
+		var p := pieces[i]
+		if interior[i] or p.anchored or p.bolted or p.neighbours.is_empty():
+			continue
+		var only_inside := true
+		for j in p.neighbours:
+			if not interior[j]:
+				only_inside = false
+				break
+		if only_inside:
+			also.append(i)
+	for i in also:
+		interior[i] = 1
 	slot_i.resize(n)
 	slot_mm.resize(n)
 	bodies.resize(n)
 	_make_meshes()
 	_make_bodies()
-	solver = StructureSolver.new(pieces, ranges)
+	solver = StructureSolver.new(pieces, ranges, interior)
 	solver.delayed = true
 	_prepare_sag()
 	_prepare_drop()
@@ -199,7 +238,10 @@ func _make_meshes() -> void:
 		var mi := MultiMeshInstance3D.new()
 		mi.multimesh = mm
 		mi.material_override = world.mats.get(m, world.mats.concrete)
-		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF if m == "glass" else GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+		# Glass casts no shadow; nor do ceiling tiles and light fittings, which sit under a slab that already does, so
+		# the sun's shadow maps skip a few thousand boxes nobody would see the shadows of.
+		var no_shadow: bool = m in ["glass", "ceiling_tile", "fixture"]
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF if no_shadow else GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 		add_child(mi)
 
 
@@ -223,6 +265,9 @@ func _make_bodies() -> void:
 		PhysicsServer3D.body_set_state(b, PhysicsServer3D.BODY_STATE_TRANSFORM, Transform3D(Basis(), p.pos))
 		PhysicsServer3D.body_set_param(b, PhysicsServer3D.BODY_PARAM_FRICTION, 0.8)
 		PhysicsServer3D.body_set_param(b, PhysicsServer3D.BODY_PARAM_BOUNCE, 0.0)
+		if interior[i]:
+			PhysicsServer3D.body_set_collision_layer(b, INTERIOR_LAYER)
+			PhysicsServer3D.body_set_collision_mask(b, 1)
 		bodies[i] = b
 		rid_to_piece[b] = i
 
@@ -266,6 +311,11 @@ func free_piece(i: int, vel := Vector3.ZERO, spin := Vector3.ZERO) -> void:
 	# slow a fall you would notice.
 	PhysicsServer3D.body_set_param(b, PhysicsServer3D.BODY_PARAM_LINEAR_DAMP, 0.06)
 	PhysicsServer3D.body_set_param(b, PhysicsServer3D.BODY_PARAM_ANGULAR_DAMP, 0.15)
+	if interior[i]:
+		# Furniture and light fittings knocked loose: heavily damped, so they tumble a little and lie still.
+		PhysicsServer3D.body_set_enable_continuous_collision_detection(b, false)
+		PhysicsServer3D.body_set_param(b, PhysicsServer3D.BODY_PARAM_LINEAR_DAMP, 0.5)
+		PhysicsServer3D.body_set_param(b, PhysicsServer3D.BODY_PARAM_ANGULAR_DAMP, 2.0)
 	_report(i, true)
 	PhysicsServer3D.body_set_state(b, PhysicsServer3D.BODY_STATE_LINEAR_VELOCITY, vel)
 	PhysicsServer3D.body_set_state(b, PhysicsServer3D.BODY_STATE_ANGULAR_VELOCITY, spin)
@@ -280,27 +330,43 @@ func free_piece(i: int, vel := Vector3.ZERO, spin := Vector3.ZERO) -> void:
 
 ## Takes a piece out altogether (blown to bits or shattered): its body goes and the effects take over.
 ## `debris` scales the chunks and dust it leaves (a clean cut leaves little, a shattered column a lot).
-func destroy(i: int, vel := Vector3.ZERO, debris := 1.0) -> void:
+func destroy(i: int, vel := Vector3.ZERO, debris := 1.0, where: Variant = null) -> void:
 	if not alive[i]:
 		return
-	if cluster_of[i] >= 0:
+	if cluster_of[i] >= 0 and where == null:
 		_shatter(cluster_of[i])
-	var t := transform_of(i)
+	var t: Transform3D = where if where != null else transform_of(i)
 	alive[i] = 0
 	PhysicsServer3D.body_set_space(bodies[i], RID())
 	if twins.has(i):
 		_unyield(i)
 	# Wake whatever was resting on it, or it would hang in the air (Jolt doesn't wake neighbours of a removed body).
-	for j in pieces[i].neighbours:
-		if alive[j] and moving[j]:
-			PhysicsServer3D.body_set_state(bodies[j], PhysicsServer3D.BODY_STATE_SLEEPING, false)
-		elif alive[j] and hardened[j]:
-			_wake(j)
+	# Nothing rests on the insides: loose interior pieces pass through each other, and the structure never stands
+	# on them.
+	if not interior[i]:
+		for j in pieces[i].neighbours:
+			if alive[j] and moving[j]:
+				PhysicsServer3D.body_set_state(bodies[j], PhysicsServer3D.BODY_STATE_SLEEPING, false)
+			elif alive[j] and hardened[j]:
+				_wake(j)
 	# It shrinks away over a quarter of a second under the dust instead of vanishing in one frame.
 	shrinking.append([i, 0.0, t])
 	stats.destroyed += 1
 	support_dirty = true
 	dirty[owner_of[i]] = true
+	if interior[i]:
+		# The insides break mostly into dust: a light puff and a chunk or two, and only for so many in one step.
+		var step := Engine.get_physics_frames()
+		if step != _dust_step:
+			_dust_step = step
+			_dust_left = INTERIOR_DUST_PER_STEP
+		if _dust_left <= 0:
+			return
+		_dust_left -= 1
+		breaking_interior = true
+		piece_destroyed.emit(i, t.origin, pieces[i].size, pieces[i].mat, vel, minf(debris, 0.45))
+		breaking_interior = false
+		return
 	piece_destroyed.emit(i, t.origin, pieces[i].size, pieces[i].mat, vel, debris)
 
 
@@ -851,19 +917,31 @@ func _fall(failed: PackedInt32Array) -> void:
 		# A big run is cut into sections about a storey high and a few metres across, so a falling building comes
 		# down floor by floor and wall by wall instead of as one rigid block.
 		var cells := {}
+		var bare := {}     # cells with nothing of the structure in them, only insides
 		for a in solid:
 			var c := Vector3i((pieces[a].pos / Vector3(CELL, 3.6, CELL)).floor())
 			if not cells.has(c):
 				cells[c] = PackedInt32Array()
+				bare[c] = true
 			cells[c].append(a)
+			if not interior[a]:
+				bare.erase(c)
 		var made := {}
 		for cell in cells:
 			var part: PackedInt32Array = cells[cell]
-			if part.size() >= CLUSTER_MIN:
+			if bare.has(cell):
+				# Insides with nothing of the structure falling with them (a ceiling whose slab went, furniture
+				# on a floor that broke up): they break where they are, mostly into dust.
+				for a in part:
+					destroy(a, Vector3(0, -1, 0), 0.4)
+			elif part.size() >= CLUSTER_MIN:
 				made[cell] = _make_cluster(part)
 			else:
 				for a in part:
-					free_piece(a, Vector3(0, -0.3, 0))
+					if interior[a]:
+						destroy(a, Vector3(0, -1, 0), 0.4)
+					else:
+						free_piece(a, Vector3(0, -0.3, 0))
 		_link_sections(made)
 
 
@@ -1010,6 +1088,10 @@ func _settle(dt: float) -> void:
 		else:
 			calm[i] = 0.0
 		var pos: Vector3 = (PhysicsServer3D.body_get_state(b, PhysicsServer3D.BODY_STATE_TRANSFORM) as Transform3D).origin
+		# A loose interior piece lying still hardens almost at once (see INTERIOR_SETTLE).
+		if interior[i] and calm[i] >= INTERIOR_SETTLE:
+			_harden(i)
+			continue
 		# Rubble that has landed low down hardens sooner (see SETTLE_TIME_LOW).
 		if landed_on[i] and pos.y < 6.0 and calm[i] >= SETTLE_TIME_LOW:
 			_harden(i)
@@ -1021,7 +1103,7 @@ func _settle(dt: float) -> void:
 		keep.append(i)
 		if not sleeping:
 			awake.append([speed, i])
-			if v.length() < CLUMP_SPEED and pos.y < 12.0 and not twins.has(i):
+			if v.length() < CLUMP_SPEED and pos.y < 12.0 and not twins.has(i) and not interior[i]:
 				var cell := Vector3i((pos / CLUMP_CELL).floor())
 				if not slow.has(cell):
 					slow[cell] = []
@@ -1147,7 +1229,7 @@ var twins := {}                    # piece -> {body, joint, slot, half (size), a
 
 func _can_yield(i: int) -> bool:
 	var p := pieces[i]
-	if p.mat != "steel" or spare_slots.is_empty() or twins.has(i) or cluster_of[i] >= 0:
+	if p.mat != "steel" or interior[i] or spare_slots.is_empty() or twins.has(i) or cluster_of[i] >= 0:
 		return false
 	var long := maxf(p.size.x, p.size.z)
 	return long >= YIELD_MIN_LENGTH and p.size.y < 0.7 and minf(p.size.x, p.size.z) < 0.7
@@ -1422,7 +1504,9 @@ func _make_cluster(members: PackedInt32Array, hinge := true) -> int:
 	var k := clusters.size()
 	for i in members:
 		var off := Transform3D(Basis(), _drawn_pos(i) - com)
-		PhysicsServer3D.body_add_shape(body, _shape_for(pieces[i].size), off)
+		# The insides ride along with the section they stand in, drawn with it but with no shape of their own.
+		if not interior[i]:
+			PhysicsServer3D.body_add_shape(body, _shape_for(pieces[i].size), off)
 		offsets.append(off)
 		PhysicsServer3D.body_set_space(bodies[i], RID())
 		moving[i] = 1
@@ -1441,8 +1525,10 @@ func _make_cluster(members: PackedInt32Array, hinge := true) -> int:
 	var contacts: Array = []
 	var holder := -1
 	for i in members:
+		if interior[i]:
+			continue
 		for j in pieces[i].neighbours:
-			if _still(j) and pieces[j].mat != "glass":
+			if _still(j) and pieces[j].mat != "glass" and not interior[j]:
 				contacts.append((pieces[i].pos + pieces[j].pos) * 0.5)
 				holder = j
 	var joint := RID()
@@ -1575,6 +1661,12 @@ func _shatter(k: int, landing := false) -> void:
 		if not alive[i]:
 			continue
 		var pt: Transform3D = t * c.offsets[n]
+		if interior[i]:
+			# The insides of a section breaking up go to dust where they are, rather than becoming bodies.
+			moving[i] = 0
+			stats.freed -= 1
+			destroy(i, v * 0.5, 0.4, pt)
+			continue
 		var b := bodies[i]
 		PhysicsServer3D.body_set_state(b, PhysicsServer3D.BODY_STATE_TRANSFORM, pt)
 		PhysicsServer3D.body_set_space(b, space)
@@ -1633,15 +1725,19 @@ func _process(dt: float) -> void:
 	_draw_sag(dt)
 	if not _darkening.is_empty():
 		_step_dark(dt)
-	for e in shrinking.duplicate():
-		e[1] += dt
-		var k: float = 1.0 - clampf(e[1] / 0.25, 0.0, 1.0)
-		var i: int = e[0]
-		var t: Transform3D = e[2]
-		var mm: MultiMesh = slot_mm[i]
-		mm.set_instance_transform(slot_i[i], Transform3D(t.basis.scaled_local(pieces[i].size * maxf(k, 0.0001)), t.origin))
-		if k <= 0.0:
-			shrinking.erase(e)
+	# Kept in a new list rather than erased one by one: a whole storey's insides can break in one step.
+	if not shrinking.is_empty():
+		var still_shrinking: Array = []
+		for e in shrinking:
+			e[1] += dt
+			var k: float = 1.0 - clampf(e[1] / 0.25, 0.0, 1.0)
+			var i: int = e[0]
+			var t: Transform3D = e[2]
+			var mm: MultiMesh = slot_mm[i]
+			mm.set_instance_transform(slot_i[i], Transform3D(t.basis.scaled_local(pieces[i].size * maxf(k, 0.0001)), t.origin))
+			if k > 0.0:
+				still_shrinking.append(e)
+		shrinking = still_shrinking
 	# The drawing follows the moving pieces (sleeping ones keep their last place).
 	for i in moving_list:
 		if not alive[i]:

@@ -265,6 +265,9 @@ func smash(pos: Vector3, size: Vector3, mat: String, vel: Vector3, debris := 1.0
 		spawned_this_step = 0
 	if spawned_this_step >= SPAWN_PER_STEP:
 		return
+	if pw and is_instance_valid(pw) and pw.breaking_interior:
+		_smash_interior(pos, size, mat, vel)
+		return
 	var fam := Structure.family(mat)
 	if fam == "brick":
 		_smash_bricks(pos, size, mat, vel, debris)
@@ -292,6 +295,33 @@ func smash(pos: Vector3, size: Vector3, mat: String, vel: Vector3, debris := 1.0
 		var heft := clampf(Structure.MATERIALS[mat].density * 0.6 * s * s * s * stretch.x * stretch.y * stretch.z, 0.08, 6.0)
 		var shapes := [[_shape(k, s, stretch), Transform3D.IDENTITY]]
 		_spawn(mat, k, shapes, Transform3D(basis, at), at, heft, s, stretch, vel, rng.randf_range(0.45, 0.8), s < 0.3)
+
+
+## The insides (a partition, a wardrobe, a desk) break mostly into dust (fx.gd): here only a small chunk or two, light,
+## knocking nothing loose, passing through other insides, and gone after INTERIOR_LIFE seconds instead of lying as
+## rubble.
+const INTERIOR_LIFE := 1.6
+func _smash_interior(pos: Vector3, size: Vector3, mat: String, vel: Vector3) -> void:
+	var n := 1 if rng.randf() < 0.7 else 2
+	spawned_this_step += n
+	var stretch := SPLINTER if mat == "wood" else (SLABBY if mat == "plaster" else Vector3.ONE)
+	var s := clampf(pow(size.x * size.y * size.z, 1.0 / 3.0) * 0.35, 0.08, 0.22)
+	for c in n:
+		var k := rng.randi_range(0, SHAPES - 1)
+		if Structure.family(mat) == "brick":
+			continue
+		var at := pos + Vector3(rng.randf_range(-0.4, 0.4) * size.x, rng.randf_range(-0.4, 0.4) * size.y, rng.randf_range(-0.4, 0.4) * size.z)
+		var basis := Basis(Vector3(rng.randf(), rng.randf(), rng.randf()).normalized(), rng.randf() * TAU)
+		var f := _spawn(mat, k, [[_shape(k, s, stretch), Transform3D.IDENTITY]], Transform3D(basis, at), at, 0.08, s, stretch, vel * 0.5, 0.6, false)
+		if f.is_empty():
+			continue
+		f.hitting = false
+		f.short = true
+		PhysicsServer3D.body_set_max_contacts_reported(f.body, 0)
+		PhysicsServer3D.body_set_collision_layer(f.body, PieceWorld.INTERIOR_LAYER)
+		PhysicsServer3D.body_set_collision_mask(f.body, 1)
+		PhysicsServer3D.body_set_param(f.body, PhysicsServer3D.BODY_PARAM_LINEAR_DAMP, 0.6)
+		PhysicsServer3D.body_set_param(f.body, PhysicsServer3D.BODY_PARAM_ANGULAR_DAMP, 2.0)
 
 
 ## Brick breaks along its mortar into more, smaller chunks than concrete: loose bricks, runs of a few in one course and
@@ -446,7 +476,16 @@ const FLING_SPEED := 9.0
 func _retire_oldest() -> void:
 	if live.is_empty():
 		return
-	var f: Dictionary = live.pop_front()
+	_retire(live.pop_front(), false)
+
+
+## Takes a chunk away: its body goes and its drawing is parked out of sight (and it comes off live, unless the caller
+## has already taken it off).
+func _retire(f: Dictionary, on_live := true) -> void:
+	if not f.body.is_valid():
+		return
+	if on_live:
+		live.erase(f)
 	PhysicsServer3D.free_rid(f.body)
 	f.still = true
 	f.body = RID()
@@ -472,6 +511,10 @@ func _physics_process(dt: float) -> void:
 			continue
 		var step := dt * 2.0
 		f.age += step
+		if f.get("short", false) and f.age > INTERIOR_LIFE:
+			_retire(f)
+			keep.pop_back()
+			continue
 		var st := PhysicsServer3D.body_get_direct_state(f.body)
 		if st == null:
 			continue
