@@ -549,6 +549,11 @@ func blast(at: Vector3, power := 1.0, kind := "standard") -> void:
 		elif d < 2.4 * reach:
 			var k := 1.0 - d / (2.4 * reach)
 			var push := shove * (3.0 + 11.0 * k) * throw / sqrt(maxf(p.mass, 0.3))
+			if push.y > 0.0 and _held_down(i):
+				# A piece with the building still standing on it (a column's upper length under its floor beam) can't be
+				# thrown upward through that weight: it goes out sideways. Thrown up, the hotel's freed column lengths
+				# struck its floor from below as the storeys began to turn, kicked the front up and split it off.
+				push.y = 0.0
 			if mode == "pull":
 				# Never thrown further in than the charge itself.
 				push = push.limit_length(d * 4.0 + 1.0)
@@ -568,6 +573,16 @@ func blast(at: Vector3, power := 1.0, kind := "standard") -> void:
 	# The structural check runs on the next physics step, once for all the charges set off together.
 	support_dirty = true
 	support_wait = 0.0
+
+
+## Whether something of the building still stands on piece i's top face (not glass, not the insides).
+func _held_down(i: int) -> bool:
+	var p := pieces[i]
+	var top := p.pos.y + p.size.y / 2
+	for j in p.neighbours:
+		if alive[j] and _still(j) and not interior[j] and pieces[j].mat != "glass" and absf(pieces[j].pos.y - pieces[j].size.y / 2 - top) < 0.06:
+			return true
+	return false
 
 
 ## A crack field's touch on one piece: it cracks (most near the charge, fading to nothing at the edge of its reach)
@@ -2182,7 +2197,9 @@ func _topple_sections(c: Dictionary) -> void:
 ## pushes the physics engine works out (each push against the weight of the body it moves, times the mass in tonnes),
 ## and is crushed when that load is more than its cross-section takes (as the structural check's crushing, under the
 ## dynamic load). A shopfront pane or a partition left standing under a leaning building gives at once instead of
-## propping it up, and the stumps on the pivot side give if the lean loads them past their strength, so the pivot drops
+## propping it up, and so does a loose piece it lands on (a charge at a column's foot knocks the column's upper lengths
+## loose, and they stay standing in place: as solid bodies they held the hotel up after its front had dropped a metre),
+## and the stumps on the pivot side give if the lean loads them past their strength, so the pivot drops
 ## toward the ground. The hinge stump's own load is what is left of the mass's weight and turning when the contacts'
 ## share is taken off: past its strength it crushes too; pulling down (the base's far edge has landed and the mass now
 ## turns about that toe, lifting off its stumps) it lets go, as a column cannot hold a building down.
@@ -2199,7 +2216,7 @@ func _topple_press(c: Dictionary, st: PhysicsDirectBodyState3D, dt: float) -> vo
 		up += maxf(imp.y, 0.0) * per_n
 		var other: RID = st.get_contact_collider(n)
 		var j: int = rid_to_piece.get(other, -1)
-		if j >= 0 and alive[j] and not moving[j]:
+		if j >= 0 and alive[j]:
 			load[j] = load.get(j, 0.0) + tonnes
 		elif j < 0 and tonnes > 0.02 * c.mass and (st.get_contact_local_position(n) - pivot_w).dot(c.out) > 1.0:
 			toe = true
@@ -2210,8 +2227,13 @@ func _topple_press(c: Dictionary, st: PhysicsDirectBodyState3D, dt: float) -> vo
 			cap = minf(cap, solver.crush_of[solver.mat[j]] * minf(q.size.x, q.size.z) * maxf(q.size.x, q.size.z))
 		if load[j] > cap:
 			stats.crushed += 1
-			free_piece(j, Vector3(0, -1, 0))
-		elif load[j] > 0.5 * cap:
+			if moving[j]:
+				# Already loose (the upper lengths of a column whose foot a charge took out, knocked free but still
+				# standing in its place): crushed to rubble under the mass instead of propping it up as a solid post.
+				destroy(j, Vector3(0, -1, 0), 0.6)
+			else:
+				free_piece(j, Vector3(0, -1, 0))
+		elif load[j] > 0.5 * cap and not moving[j]:
 			_hurt(j, 0.5 * (load[j] / cap - 0.5))
 	if not c.joint.is_valid():
 		return
@@ -2286,6 +2308,11 @@ func _step_topple(k: int, c: Dictionary, st: PhysicsDirectBodyState3D, dt: float
 		var body_m: float = PhysicsServer3D.body_get_param(c.body, PhysicsServer3D.BODY_PARAM_MASS)
 		var per: float = c.mass / maxf(body_m * dt, 1e-6)
 		for n in st.get_contact_count():
+			# A loose piece knocked up into the mass by the charges' blast (a column's upper length) is no load path:
+			# its knock is the body's own motion, already in the turning read above, not a push on one storey joint.
+			var j: int = rid_to_piece.get(st.get_contact_collider(n), -1)
+			if j >= 0 and moving[j]:
+				continue
 			var f: Vector3 = inv.basis * st.get_contact_impulse(n) * per
 			var r: Vector3 = inv * st.get_contact_local_position(n) - pl0
 			pushes.append([r.dot(out), r.y, f.dot(out), f.y])
