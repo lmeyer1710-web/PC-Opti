@@ -18,6 +18,9 @@ extends Node3D
 ## The headless modes (--capture, --bench) skip the menus and hide the UI, and run exactly as they always have.
 ##
 ## Screenshots without a window: godot --path godot/block-city -- --capture <folder> [--shot hotel|street|close|orbit] [--classic] [--seed <n>]
+## On a slow or software renderer add --fixed-fps 60 before the "--": each picture's name is then the true time after the
+## blast (blast-06s = 0.6 s), and the dust ages at the same rate as the physics. Without it each slow frame moves the
+## particles on by seconds while the physics moves at most two steps, so the dust in the pictures is too old and thin.
 
 
 var world: World
@@ -94,6 +97,9 @@ func _ready() -> void:
 	if capture_dir != "":
 		DirAccess.make_dir_recursive_absolute(capture_dir)
 		Engine.max_fps = 0
+		# A software-drawn capture runs at a frame every few seconds; without this the effects would think the game
+		# was struggling and drop most of their dust, and the pictures would show far less than a player sees.
+		fx.steady = true
 		schedule = {40: "before", 40 + 36: "blast-06s", 40 + 72: "collapse-12s", 40 + 150: "collapse-25s", 40 + 300: "settled-5s", 40 + 540: "settled-9s"}
 	if capture_dir != "" or bench:
 		# No menus and no HUD without a player: the screenshots and timings stay as they were.
