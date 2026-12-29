@@ -151,7 +151,9 @@ func _init(p: Array[Structure.Piece], r: Array, inside := PackedByteArray()) -> 
 	var joints: Array = []
 	for jn in Members.JOINT_NAMES:
 		var d: Dictionary = Members.JOINTS[jn].duplicate()
-		d.rot = JOINT_ROT[jn]
+		# A connection kind added later without its own figure here passes on bending stiffness in proportion to the
+		# bending strength it keeps (a pin none, a moment connection all of it).
+		d.rot = JOINT_ROT.get(jn, clampf(float(d.get("moment", 1.0)), 0.02, 1.0))
 		d.uni = 1 if jn in JOINT_UNI else 0
 		if jn == "mortar":
 			d.tension = MORTAR_BOND
