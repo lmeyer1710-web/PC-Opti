@@ -39,6 +39,7 @@ var decals: Decals              # stains, covers and markings on the street, gri
 var fragments: Fragments
 var debris: InteriorDebris
 var overlays: Overlays          # stress, load, load paths and the rest drawn over the block (scripts/overlays.gd)
+var loads: OuterLoads           # ground shock, soil under the footings, fire heat (scripts/loads.gd)
 var cables: Cables
 var wiring: Wiring
 var cam: Camera3D
@@ -75,6 +76,7 @@ var bench_last := 0
 var bench_t0 := 0
 var bench_phys0 := 0
 var bench_settled := -1.0
+var fire_capture := false    # --fire: with --capture, an office floor of the glass tower is set alight instead of charges
 var frame_arg := ""          # --frame / --classic-check: which structural check to use (see PieceWorld.check_kind)
 var overlay_arg := ""        # --overlay <mode>: with --capture, the pictures show that overlay (Overlays.MODES)
 const SETTINGS := "user://settings.cfg"
@@ -95,6 +97,7 @@ func _ready() -> void:
 			"--short": short_capture = true
 			"--still": still = true
 			"--whole-breaks": whole_breaks = true
+			"--fire": fire_capture = true
 			"--overlay":
 				# Two branches each added this option for captures (set on frame 2, and at start-up); a match takes
 				# only its first arm, so one arm sets both.
@@ -133,12 +136,17 @@ func _ready() -> void:
 	add_child(rig)
 	overlays = Overlays.new()
 	add_child(overlays)
+	loads = OuterLoads.new()
+	add_child(loads)
+	loads.fx = fx
+	loads.rumble.connect(func(at, v): _rumble(at, v))
 	build()
 	cam = Camera3D.new()
 	cam.fov = 55
 	cam.near = 0.3
 	cam.far = 900
 	add_child(cam)
+	loads.cam = cam
 	_make_overlay()
 	set_beyond(beyond)
 	set_preset(preset, false)
@@ -156,6 +164,9 @@ func _ready() -> void:
 			# Just the scene as built, as soon as the light has settled (a few frames for the bounced light and the
 			# haze), with nothing set off: quick to render without a graphics card.
 			schedule = {12: "before"}
+		elif fire_capture:
+			# A fire runs six times faster than in play here, so 8 s of pictures are 48 minutes of fire.
+			schedule = {40: "before", 40 + 120: "fire-12min", 40 + 300: "fire-30min", 40 + 480: "fire-48min"}
 		elif short_capture:
 			schedule = {40: "before", 40 + 36: "blast-06s", 40 + 150: "collapse-25s"}
 			if Charges.mode_of(capture_kind) == "weaken":
@@ -192,6 +203,8 @@ func build() -> void:
 	pieces.build(world, map.structures)
 	if overlays:
 		overlays.set_world(pieces)
+	if loads:
+		loads.set_world(pieces)
 	world.pave(map.lots, map.pits)
 	world.place_probes(map.structures, map.focus.at)
 	world.dig(map.pits)
@@ -251,6 +264,13 @@ func _shake(at: Vector3, impulse: float) -> void:
 		return
 	var d := maxf(cam.global_position.distance_to(at), 4.0)
 	shake = minf(shake + impulse / (d * d) * 0.06, 0.35)
+
+
+## The ground's shaking reaching the camera (OuterLoads): a heavy landing far off arrives a moment later as a low
+## rumble, felt more the harder the ground shakes where the camera stands.
+func _rumble(_at: Vector3, ppv: float) -> void:
+	if ppv > OuterLoads.SHOCK_FLOOR * 0.5:
+		shake = minf(shake + ppv * 0.0006, 0.35)
 
 
 func _apply_shake(dt: float) -> void:
@@ -624,6 +644,8 @@ func _set_off(due: Array) -> void:
 	for c in due:
 		var mode := Charges.mode_of(c.kind)
 		pieces.queue_blast(c.at, 1.0, c.kind)
+		if mode != "weaken":
+			loads.charge(c.at, 0.4 if mode == "crack" else (0.6 if c.echo else 1.0))
 		decals.blast(c.at, mode, clampi(Decals.MAX_DAMAGE / due.size(), 2, Decals.PER_BLAST))
 		if mode != "weaken" and mode != "crack":
 			fragments.blast(c.at, Charges.reach_for(c.kind, "concrete"))
@@ -716,14 +738,17 @@ func _capture_step() -> void:
 		rig.kind = capture_kind
 	if still and shot == "placed" and frame == 4:
 		_place_by_click([Vector2(0.38, 0.72), Vector2(0.55, 0.55), Vector2(0.7, 0.8)])
-	if frame == 30 and not still:
+	if frame == 30 and not still and not fire_capture:
 		if shot == "tower":
 			script_tower()
 		elif shot == "placed":
 			_place_by_click([Vector2(0.38, 0.72), Vector2(0.55, 0.55), Vector2(0.7, 0.8)])
 		else:
 			script_hotel()
-	if frame == 40 + 2:
+	if frame == 40 + 2 and fire_capture:
+		loads.fire_speed = 6.0
+		print("fire: ", loads.ignite_storey(pieces.structures[1].name if seed == 0 else map.focus.name, 6.0), " pieces alight")
+	elif frame == 40 + 2:
 		detonate()
 	if short_capture:
 		# A quick look draws only the frames round the ones it saves (the physics still runs every frame), so a
@@ -767,6 +792,7 @@ func _bench_step() -> void:
 		bench_phys0 = Engine.get_physics_frames()
 		for c in bench_charges:
 			pieces.queue_blast(c[0])
+			loads.charge(c[0])
 			fragments.blast(c[0])
 			debris.blast(c[0])
 		fx.charges(bench_charges.map(func(c): return c[0]))
@@ -810,6 +836,8 @@ func _bench_report(t: float) -> void:
 		fragments.local_stats.breaks, fragments.local_stats.total_ms, fragments.local_stats.stubs, fragments.local_stats.zone_chunks, fragments.local_stats.crumbs,
 		fragments.local_stats.grit, fragments.local_stats.bars, pieces.stats.crushed, " (whole breaks)" if whole_breaks else ""])
 	print("bench: interior parts %d (woken again %d), rubble woken when its support went %d" % [debris.stats.made, debris.stats.woken, pieces.stats.get("woken", 0)])
+	print("bench: outside loads %.1f ms all told, %.2f ms at most in one step; shocks %d, panes broken by shaking %d, footings settled %d and punched %d, burning %d" % [
+		loads.stats.ms, loads.stats.ms_peak, loads.stats.shocks, loads.stats.glass, loads.footings.filter(func(f): return f.settle > 0.0).size(), loads.stats.punched, loads.burning.size()])
 	print("bench: frames in ", ProjectSettings.globalize_path("user://bench.csv"))
 	_record_run({"peak_ms": worst[1], "peak_at_s": worst[0], "p95_ms": p95, "frames": bench_log.size(),
 		"over_20": over[20], "over_33": over[33], "over_50": over[50], "still_after_s": t,
