@@ -113,7 +113,7 @@ const SHAPES := {
 	"cut": {"label": "Cut", "about": "A narrow line straight into what it sits on: goes deep through one column or wall, hardly touches its neighbours.",
 		"ahead": 1.9, "side": 0.5, "behind": 0.3, "up": 0.7, "down": 0.7, "lift": 0.0, "core": 1.15},
 	"band": {"label": "Band", "about": "A flat, wide sheet: takes out a strip of a storey sideways, leaves the floors above and below.",
-		"ahead": 1.0, "side": 1.45, "behind": 0.8, "up": 0.45, "down": 0.45, "lift": 0.0, "core": 0.9},
+		"ahead": 1.0, "side": 1.6, "behind": 0.8, "up": 0.4, "down": 0.4, "lift": 0.0, "core": 0.9},
 	"heave": {"label": "Heave", "about": "Lifts upward: throws what it frees up and over, reaches further above it than below.",
 		"ahead": 1.0, "side": 1.0, "behind": 0.9, "up": 1.5, "down": 0.55, "lift": 0.9, "core": 0.85},
 }
@@ -242,7 +242,7 @@ func select_kind(k: String) -> void:
 ## Sets one part of the payload new charges get (size, shape, mix or pulses), kept inside its range. With charges
 ## given, it sets theirs too (the sequence view's picked charges), before they are fired.
 func set_payload(key: String, value, cs: Array = []) -> void:
-	if not PAYLOAD_DEFAULT.has(key):
+	if not PAYLOAD_DEFAULT.has(key) or (key == "shape" and not SHAPES.has(str(value))):
 		return
 	var v = clean_payload({key: value})[key]
 	var moved := false
