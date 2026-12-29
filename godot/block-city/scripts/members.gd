@@ -221,6 +221,10 @@ static func _steel(p: Structure.Piece) -> bool:
 	return Structure.family(p.mat) == "steel"
 
 
+static func _rank(role: String) -> int:
+	return {"joist": 0, "brace": 1, "beam": 2, "girder": 3, "deck": 4, "column": 5, "shear_wall": 6, "footing": 7, "pile_cap": 7}.get(role, 9)
+
+
 ## How two touching pieces are fixed together, from their members' roles and materials.
 static func joint_between(a: Structure.Piece, b: Structure.Piece) -> String:
 	if a.role == "" or b.role == "":
@@ -239,6 +243,10 @@ static func joint_between(a: Structure.Piece, b: Structure.Piece) -> String:
 		return "nailed"
 	var steel := _steel(a) or _steel(b)
 	if not steel:
+		# Timber is nailed (a joist built to sit on its beam bears on it instead).
+		if Structure.family(a.mat) == "wood" and Structure.family(b.mat) == "wood":
+			var lj := a.joint if _rank(ra) <= _rank(rb) else b.joint
+			return lj if lj != "" else "nailed"
 		# Concrete poured together, bars running through (precast pieces are grouted the same way here).
 		return "cast"
 	# A member built with its own connection (a welded moment frame, a seated joist) is fixed that way to what it meets;

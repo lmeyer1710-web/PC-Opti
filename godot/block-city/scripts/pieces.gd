@@ -2000,6 +2000,11 @@ func _step_clusters(dt: float) -> void:
 		var st := PhysicsServer3D.body_get_direct_state(c.body)
 		if st == null:
 			continue
+		# A section that slipped through the ground (struck it edge-on at speed) is broken up, and its pieces are
+		# tidied away as pieces below the world are; left whole it would fall for ever and keep the scene awake.
+		if st.transform.origin.y < -20:
+			_shatter(k)
+			continue
 		var speed := st.linear_velocity.length() + st.angular_velocity.length() * 2.0
 		# A section falling fast sheds dust and grit from its broken edges as it goes.
 		if st.linear_velocity.length() > 4.0 and _trail_budget > 0 and randf() < 0.35:

@@ -571,6 +571,102 @@ const ceilingTile = (): Painter => {
   }
 }
 
+/** Clay roof tiles: rows of interlocking pantiles, each course lapping the one below so its lower edge throws a dark
+ *  line of shadow, every tile a slightly different fired orange-red (a few darker, overburnt), the S-curve of each
+ *  pantile as a rolling ridge across the row, lichen and moss in pale green-grey patches gathered along the laps, and
+ *  soot and rain darkening it in streaks running down the slope. Tiles are 0.25 m wide, courses 0.2 m: a 2 m tile
+ *  holds 10 courses of 8. */
+const roofTile = (size: number): Painter => {
+  const k = Math.max(1, Math.round(size / 1024))
+  const ROWS = 5 * k, PER = 4 * k
+  const speck = fbm(96 * k, 5, 171), blotch = fbm(6 * k, 5, 172), streak = fbm2(12 * k, 2 * k, 4, 173), moss = fbm(24 * k, 5, 174), fine = fbm(320 * k, 3, 175)
+  const palette: Rgb[] = [[0.62, 0.3, 0.17], [0.68, 0.36, 0.2], [0.56, 0.27, 0.16], [0.72, 0.4, 0.24], [0.6, 0.33, 0.2], [0.5, 0.25, 0.16]]
+  return (u, v) => {
+    const row = Math.floor(v * ROWS), fy = v * ROWS - row
+    const off = row % 2 ? 0.5 : 0
+    const bx = u * PER + off, col = Math.floor(bx), fx = bx - col
+    const wrapped = ((col % PER) + PER) % PER
+    const s = Math.sin(row * 17.13 + wrapped * 61.7) * 43758.5453
+    const id = s - Math.floor(s)
+    // The pantile's roll: high along most of the tile, dipping into the channel near one edge.
+    const roll = Math.sin(fx * Math.PI * 2 - 0.6) * 0.5 + 0.5
+    // The lap: the bottom tenth of each course is the shadowed lower edge of the course above.
+    const lap = smooth(0.12, 0.0, fy)
+    const side = Math.min(fx, 1 - fx)
+    let c = palette[Math.floor(id * palette.length)]
+    c = scale(c, 0.82 + speck(u * 4, v * 4) * 0.3 + (blotch(u, v) - 0.5) * 0.28 + (fine(u, v) - 0.5) * 0.08 + roll * 0.12)
+    if (id > 0.95) c = scale(c, 0.68)
+    const lichen = smooth(0.62, 0.8, moss(u, v)) * (0.4 + lap * 0.6)
+    c = mixRgb(c, mixRgb([0.5, 0.52, 0.38], [0.72, 0.72, 0.62], fine(u * 2, v * 2)), lichen * 0.75)
+    const soot = smooth(0.4, 0.92, streak(u, v)) * 0.3
+    c = scale(c, (1 - soot) * (1 - lap * 0.62) * (side < 0.03 ? 0.7 : 1))
+    const h = 0.45 + roll * 0.35 + fy * 0.15 - lap * 0.4 + lichen * 0.06 + (fine(u, v) - 0.5) * 0.04
+    return { c, h, r: 0.72 + speck(u, v) * 0.14 + lichen * 0.16 - soot * 0.1 }
+  }
+}
+
+/** Asphalt shingles: three-tab strips laid in courses, each tab 0.33 m wide and 0.14 m showing, the slots between tabs
+ *  and the lower edge of each course in shadow, the mineral granules on top as a fine salt-and-pepper grain in two or
+ *  three greys, a few tabs a shade darker or bleached, granules worn off in places to the black asphalt, and algae
+ *  streaks running down the slope. */
+const shingle = (size: number): Painter => {
+  const k = Math.max(1, Math.round(size / 1024))
+  const ROWS = 7 * k, PER = 3 * k
+  const grain = fbm(512 * k, 2, 181), mid = fbm(64 * k, 4, 182), blotch = fbm(5 * k, 5, 183), streak = fbm2(10 * k, 2 * k, 4, 184), wear = fbm(32 * k, 5, 185)
+  return (u, v) => {
+    const row = Math.floor(v * ROWS), fy = v * ROWS - row
+    const off = (row % 3) / 3
+    const bx = u * PER + off, col = Math.floor(bx), fx = bx - col
+    const wrapped = ((col % PER) + PER) % PER
+    const s = Math.sin(row * 23.7 + wrapped * 41.3) * 43758.5453
+    const id = s - Math.floor(s)
+    const slot = Math.min(fx, 1 - fx) < 0.012 && fy > 0.25
+    const lap = smooth(0.1, 0.0, fy)
+    const g = grain(u, v)
+    let base = 0.2 + (g > 0.62 ? 0.16 : g < 0.38 ? -0.06 : 0) + (mid(u, v) - 0.5) * 0.08
+    base *= 0.9 + id * 0.2 + (blotch(u, v) - 0.5) * 0.25
+    let c: Rgb = [base * 1.02, base, base * 0.97]
+    const bare = smooth(0.74, 0.82, wear(u, v))
+    c = mixRgb(c, [0.07, 0.07, 0.075], bare * 0.8)
+    const algae = smooth(0.5, 0.95, streak(u, v)) * 0.35
+    c = mixRgb(c, [0.1, 0.11, 0.1], algae)
+    if (slot) return { c: scale(c, 0.25), h: 0.05, r: 0.95 }
+    c = scale(c, 1 - lap * 0.6)
+    return { c, h: 0.5 + fy * 0.25 - lap * 0.4 + (g - 0.5) * 0.12 - bare * 0.05, r: 0.88 - bare * 0.12 + (g - 0.5) * 0.08 }
+  }
+}
+
+/** Corrugated galvanised steel sheet: a sine-wave profile, ribs 76 mm apart running down the sheet, as raised and
+ *  shaded ridges in the height map; the zinc's crystalline spangle as faint patches of brighter and duller metal;
+ *  rows of fixings along the purlin lines; sheets 0.9 m wide meeting at a lap; white rust bloom and brown rust
+ *  streaking down from the fixings and laps where the coating has worn through. */
+const corrugated = (size: number): Painter => {
+  const k = Math.max(1, Math.round(size / 1024))
+  const RIBS = 12 * k, SHEETS = k
+  const spangle = fbm(40 * k, 3, 191), fine = fbm(256 * k, 2, 192), streak = fbm2(20 * k, 2 * k, 4, 193), patch = fbm(6 * k, 5, 194), bloom = fbm(18 * k, 4, 195)
+  return (u, v) => {
+    const wave = Math.sin(u * RIBS * Math.PI * 2) * 0.5 + 0.5
+    const fx = (u * SHEETS) % 1
+    const lapLine = Math.min(fx, 1 - fx) < 0.008
+    const fy = (v * 2) % 1
+    const screwRow = Math.abs(fy - 0.08) < 0.012 && wave > 0.9
+    const sp = spangle(u, v)
+    let k2 = 0.6 + (sp > 0.6 ? 0.06 : sp < 0.4 ? -0.05 : 0) + (fine(u, v) - 0.5) * 0.04 + (patch(u, v) - 0.5) * 0.1
+    let c: Rgb = [k2 * 0.97, k2, k2 * 1.02]
+    // Rust runs from each fixing row and lap downwards; white zinc bloom in broad soft patches.
+    const rustRun = smooth(0.6, 0.92, streak(u, v)) * smooth(0.6, 0.1, fy) * 0.7
+    const white = smooth(0.66, 0.85, bloom(u, v)) * 0.35
+    c = mixRgb(c, [0.82, 0.82, 0.8], white)
+    c = mixRgb(c, mixRgb([0.42, 0.2, 0.09], [0.62, 0.35, 0.15], fine(u * 3, v * 3)), rustRun)
+    // The ribs' sides face away from the sky: a touch darker in the valleys.
+    c = scale(c, 0.82 + wave * 0.22)
+    if (lapLine) c = scale(c, 0.45)
+    if (screwRow) return { c: [0.3, 0.3, 0.32], h: 0.98, r: 0.5, m: 0.6 }
+    const m = (1 - rustRun) * (1 - white * 0.6) * 0.85
+    return { c, h: 0.15 + wave * 0.75 + (fine(u, v) - 0.5) * 0.02, r: 0.35 + (1 - sp) * 0.12 + rustRun * 0.5 + white * 0.35, m }
+  }
+}
+
 const RECIPES: Record<SurfaceName, { size: number; metres: number; bump: number; make: (size: number) => Painter }> = {
   brick: { size: 2048, metres: 2, bump: 3.5, make: brick },
   brick_buff: { size: 2048, metres: 2, bump: 3.5, make: (n) => brick(n, BUFF_BRICK) },
@@ -595,6 +691,9 @@ const RECIPES: Record<SurfaceName, { size: number; metres: number; bump: number;
   plaster: { size: 1024, metres: 2.4, bump: 1.2, make: plaster },
   ceiling_tile: { size: 1024, metres: 2.4, bump: 1.5, make: ceilingTile },
   fabric: { size: 1024, metres: 0.6, bump: 1.2, make: fabric },
+  roof_tile: { size: 2048, metres: 2, bump: 3, make: roofTile },
+  shingle: { size: 2048, metres: 2.33, bump: 2.2, make: shingle },
+  corrugated: { size: 2048, metres: 1.82, bump: 4, make: corrugated },
 }
 
 

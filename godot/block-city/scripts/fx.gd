@@ -62,6 +62,7 @@ const DUST_COLORS := {
 	"plaster": Color(0.9, 0.89, 0.86),
 	"ceiling_tile": Color(0.88, 0.87, 0.84),
 	"fabric": Color(0.74, 0.72, 0.69),
+	"roof_tile": Color(0.7, 0.45, 0.33), "shingle": Color(0.35, 0.35, 0.34), "corrugated": Color(0.62, 0.62, 0.6),
 }
 
 

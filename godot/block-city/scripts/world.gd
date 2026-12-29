@@ -73,6 +73,11 @@ func load_surfaces() -> void:
 	mats.ceiling_tile = surface_material("ceiling_tile", {"macro_strength": 0.03, "metal_map": 1.0})
 	# Upholstery and mattresses: indoors, so no weathering; the weave is the detail.
 	mats.fabric = surface_material("fabric")
+	# The further building types' roofs and cladding: clay tiles and asphalt shingles weather like the walls; the
+	# corrugated sheet is galvanised (bare zinc, so metallic, from its painted metal map) with grime in its valleys.
+	mats.roof_tile = surface_material("roof_tile", {"grime_strength": 0.8, "parallax_depth": 0.03, "macro_strength": 0.12, "bevel_width": 0.01})
+	mats.shingle = surface_material("shingle", {"grime_strength": 0.6, "parallax_depth": 0.015, "bevel_width": 0.005})
+	mats.corrugated = surface_material("corrugated", {"metallic": 0.8, "metal_map": 1.0, "grime_strength": 0.5, "parallax_depth": 0.02, "bevel_width": 0.003})
 	# Breaking up the repeat (see piece.gdshader): a second copy of the texture where it has no regular pattern,
 	# weathering on what stands outdoors, and parallax where the relief is deep.
 	for k in ["concrete", "stone", "sandstone", "granite"]:

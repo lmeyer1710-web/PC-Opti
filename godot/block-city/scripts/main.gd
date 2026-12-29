@@ -64,6 +64,7 @@ var detonated_at := -1
 var schedule := {}           # frame -> file name
 var still := false           # --still: with --capture, only the frame before anything is set off
 var bench := false           # --bench: the whole block brought down at once, timed, no window needed
+var only_kind := ""          # --kind: a map of just one building of this kind (generator.gd), for renders and timings
 var bench_log: Array = []    # per frame: [seconds since the blast, frame ms, physics ms, awake pieces, awake chunks]
 var bench_last := 0
 var bench_t0 := 0
@@ -80,6 +81,7 @@ func _ready() -> void:
 			"--classic": beyond = false
 			"--detail": detail = int(args[i + 1])
 			"--seed": seed = int(args[i + 1])
+			"--kind": only_kind = args[i + 1]
 			"--bench": bench = true
 			"--kind": capture_kind = args[i + 1]
 			"--short": short_capture = true
@@ -87,6 +89,8 @@ func _ready() -> void:
 			"--preset":
 				if Quality.valid(args[i + 1]):
 					preset = args[i + 1]
+	if only_kind != "" and seed == 0:
+		seed = 1
 	world = World.new()
 	add_child(world)
 	fx = Fx.new()
@@ -154,7 +158,10 @@ func build() -> void:
 	untouched = true
 	if debris:
 		debris.clear()
-	map = Generator.map(seed, detail) if seed != 0 else Generator.classic(detail)
+	if only_kind != "":
+		map = Generator.map(seed, detail, [only_kind])
+	else:
+		map = Generator.map(seed, detail) if seed != 0 else Generator.classic(detail)
 	pieces.build(world, map.structures)
 	if overlays:
 		overlays.set_world(pieces)
