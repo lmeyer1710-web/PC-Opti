@@ -2,7 +2,8 @@ extends SceneTree
 ## Checks the reflection probes over the streets (World.place_probes): the game is started (main.tscn) on the classic
 ## block, then a seeded map is loaded (N) and the classic block is rebuilt (R). On each map: there is a probe in front
 ## of every glazed face of every building and no more than the reflection atlas holds; each is box projected, renders
-## once (UPDATE_ONCE), casts shadows, is not an interior, and sees from inside its own box, out in the street in front
+## once (UPDATE_ONCE, or in full every frame for a new map's first few drawn frames, so its facades never show the
+## probes' black cubes), casts shadows, is not an interior, and sees from inside its own box, out in the street in front
 ## of its face at window height; and every pane of glass on the outside of a building lies inside a probe's box, clear
 ## of the edges where it fades out. After a new map, the probes of the map before are gone and the new ones match it.
 ## Exits with an error code if any check fails.
@@ -68,6 +69,9 @@ func _check_map(what: String) -> void:
 	var atlas: int = ProjectSettings.get_setting("rendering/reflections/reflection_atlas/reflection_count")
 	_check(atlas >= World.PROBE_MAX, "the reflection atlas has a slot for every probe (%d)" % atlas)
 	_check(probes.size() == world.probe_faces.size(), "%s: one record per probe" % what)
+	# A new map's probes draw in full until a few frames have been drawn (headless draws none), then once.
+	var settling: bool = game.world._probe_full_until >= 0
+	var mode := ReflectionProbe.UPDATE_ALWAYS if settling else ReflectionProbe.UPDATE_ONCE
 	var named := {}
 	var settings_ok := true
 	var eyes_ok := true
@@ -76,7 +80,7 @@ func _check_map(what: String) -> void:
 		var f: Dictionary = world.probe_faces[k]
 		named[f.name] = true
 		if not (is_instance_valid(rp) and rp.is_inside_tree() and rp.box_projection and not rp.interior and rp.enable_shadows
-				and rp.update_mode == ReflectionProbe.UPDATE_ONCE and rp.max_distance >= 100.0):
+				and rp.update_mode == mode and rp.max_distance >= 100.0):
 			settings_ok = false
 			push_error("  probe %s is not set up as a street probe" % rp.name)
 		var box := AABB(rp.global_position - rp.size / 2, rp.size)
