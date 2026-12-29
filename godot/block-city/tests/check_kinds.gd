@@ -10,7 +10,7 @@ extends SceneTree
 ##   godot --headless --path godot/block-city --script res://tests/check_kinds.gd [-- --quick] [-- --ci] [-- --kind terrace]
 ## --ci checks two seeds instead of six (CI's time), and still cuts one of each kind.
 
-const KINDS := ["terrace", "house", "factory", "car_park", "shaped", "stepped"]
+const KINDS := ["terrace", "house", "factory", "car_park", "shaped", "stepped", "petal", "bays", "diagrid", "tapered", "leaning"]
 const SEEDS := [1, 2, 3, 5, 8, 13]
 const RUN_FOR := 30.0
 

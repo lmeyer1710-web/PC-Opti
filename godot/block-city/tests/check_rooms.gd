@@ -9,7 +9,7 @@ extends SceneTree
 
 const SEEDS := [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 42, 1234, 99991, 271828]
 ## The further kinds (more_buildings.gd), each built on every lot for these seeds as check_kinds.gd builds them.
-const KINDS := ["terrace", "house", "factory", "car_park", "shaped", "stepped"]
+const KINDS := ["terrace", "house", "factory", "car_park", "shaped", "stepped", "petal", "bays", "diagrid", "tapered", "leaning"]
 const KIND_SEEDS := [1, 2, 3, 5]
 ## Clear floor area (m^2) a room of each type may have; a guest room counts with its bathroom.
 const SIZES := {"bathroom": [1.6, 6.5], "wc": [1.5, 6.0], "bedroom": [6.5, 22.0], "guest_room": [14.0, 28.0],
