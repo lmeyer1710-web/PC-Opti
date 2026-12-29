@@ -65,6 +65,43 @@ static func make() -> Theme:
 	t.set_type_variation("KeyCap", "PanelContainer")
 	t.set_stylebox("panel", "KeyCap", box(Color(1, 1, 1, 0.10), 4, Vector4(6, 1, 6, 2), Color(1, 1, 1, 0.18)))
 
+	# The pop-out panels (UiWindow): a frame with no padding of its own (the title bar and body pad themselves), and
+	# the panels put inside one lose their own background.
+	t.set_type_variation("WindowPanel", "PanelContainer")
+	t.set_stylebox("panel", "WindowPanel", box(PANEL, 8, Vector4(0, 0, 0, 0), Color(1, 1, 1, 0.12)))
+	t.set_type_variation("FlatPanel", "PanelContainer")
+	t.set_stylebox("panel", "FlatPanel", StyleBoxEmpty.new())
+	t.set_type_variation("WindowTitle", "Label")
+	t.set_font_size("font_size", "WindowTitle", 13)
+	t.set_color("font_color", "WindowTitle", ACCENT.lightened(0.15))
+	t.set_type_variation("WindowBarButton", "Button")
+	t.set_font_size("font_size", "WindowBarButton", 13)
+	t.set_stylebox("normal", "WindowBarButton", box(Color(0, 0, 0, 0), 4, Vector4(4, 0, 4, 0)))
+	t.set_stylebox("hover", "WindowBarButton", box(Color(1, 1, 1, 0.12), 4, Vector4(4, 0, 4, 0)))
+	t.set_stylebox("pressed", "WindowBarButton", box(Color(1, 1, 1, 0.05), 4, Vector4(4, 0, 4, 0)))
+	t.set_color("font_color", "WindowBarButton", DIM)
+	t.set_color("font_hover_color", "WindowBarButton", Color.WHITE)
+
+	# The menu bar along the top and the menus that drop from it (GameMenuBar).
+	t.set_type_variation("MenuBarPanel", "PanelContainer")
+	t.set_stylebox("panel", "MenuBarPanel", box(Color(0.04, 0.045, 0.05, 0.9), 0, Vector4(8, 3, 8, 3), Color(0, 0, 0, 0)))
+	t.set_type_variation("DropPanel", "PanelContainer")
+	t.set_stylebox("panel", "DropPanel", box(Color(0.06, 0.065, 0.075, 0.98), 6, Vector4(4, 4, 4, 4), Color(1, 1, 1, 0.14)))
+	t.set_type_variation("MenuTitle", "Button")
+	t.set_font_size("font_size", "MenuTitle", 14)
+	t.set_stylebox("normal", "MenuTitle", box(Color(0, 0, 0, 0), 4, Vector4(10, 4, 10, 4)))
+	t.set_stylebox("hover", "MenuTitle", box(Color(1, 1, 1, 0.10), 4, Vector4(10, 4, 10, 4)))
+	t.set_stylebox("pressed", "MenuTitle", box(ACCENT * Color(1, 1, 1, 0.28), 4, Vector4(10, 4, 10, 4)))
+	t.set_stylebox("hover_pressed", "MenuTitle", box(ACCENT * Color(1, 1, 1, 0.34), 4, Vector4(10, 4, 10, 4)))
+	t.set_type_variation("MenuRow", "Button")
+	t.set_stylebox("normal", "MenuRow", box(Color(0, 0, 0, 0), 4, Vector4(6, 3, 8, 3)))
+	t.set_stylebox("hover", "MenuRow", box(ACCENT * Color(1, 1, 1, 0.22), 4, Vector4(6, 3, 8, 3)))
+	t.set_stylebox("pressed", "MenuRow", box(ACCENT * Color(1, 1, 1, 0.32), 4, Vector4(6, 3, 8, 3)))
+	t.set_stylebox("disabled", "MenuRow", box(Color(0, 0, 0, 0), 4, Vector4(6, 3, 8, 3)))
+	t.set_type_variation("MenuSection", "Label")
+	t.set_font_size("font_size", "MenuSection", 11)
+	t.set_color("font_color", "MenuSection", ACCENT * Color(1, 1, 1, 0.85))
+
 	# Type.
 	t.set_color("font_color", "Label", TEXT)
 	t.set_color("font_shadow_color", "Label", Color(0, 0, 0, 0.55))

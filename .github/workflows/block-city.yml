@@ -91,6 +91,8 @@ jobs:
         run: ~/godot/godot --headless --path godot/block-city --script res://tests/check_fracture.gd
       - name: Check the menus, the HUD and the charge panel work
         run: ~/godot/godot --headless --path godot/block-city --script res://tests/check_ui.gd
+      - name: Check the menu bar, the pop-out panels and the settings
+        run: ~/godot/godot --headless --path godot/block-city --script res://tests/check_menu.gd
       - name: Check the inventory and the demolition sequence plan the charges
         run: ~/godot/godot --headless --path godot/block-city --script res://tests/check_sequence.gd
       - name: Charge numbers, badges, toolbar and click tools
