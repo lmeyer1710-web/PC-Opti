@@ -21,7 +21,8 @@ extends Node3D
 ##
 ## The headless modes (--capture, --bench) skip the menus and hide the UI, and run exactly as they always have.
 ##
-## Screenshots without a window: godot --path godot/block-city -- --capture <folder> [--shot hotel|street|close|orbit] [--classic] [--seed <n>] [--topple]
+## Screenshots without a window: godot --path godot/block-city -- --capture <folder> [--shot hotel|street|close|orbit] [--classic] [--seed <n>] [--topple] [--cut <n>]
+## [--frame | --classic-check] [--overlay <mode>]
 ## [--kind <charge kind>] [--short]. --kind makes the scripted demolition's charges that kind; --short saves three frames
 ## (before, 0.6 s and 2.5 s after firing; a weakener also 7 s) instead of six, for a quick look at one kind.
 ## On a slow or software renderer add --fixed-fps 60 before the "--": each picture's name is then the true time after the
@@ -73,6 +74,9 @@ var bench_last := 0
 var bench_t0 := 0
 var bench_phys0 := 0
 var bench_settled := -1.0
+var frame_arg := ""          # --frame / --classic-check: which structural check to use (see PieceWorld.check_kind)
+var overlay_arg := ""        # --overlay <mode>: with --capture, the pictures show that overlay (Overlays.MODES)
+const SETTINGS := "user://settings.cfg"
 
 
 func _ready() -> void:
@@ -93,6 +97,15 @@ func _ready() -> void:
 			"--preset":
 				if Quality.valid(args[i + 1]):
 					preset = args[i + 1]
+			"--overlay": overlay_arg = args[i + 1]
+			"--frame": frame_arg = "frame"
+			"--classic-check": frame_arg = "classic"
+	# The structural check: the player's own choice (kept in user://settings.cfg), or what the command line says. The
+	# headless modes keep to the classic check unless asked, so their runs compare like for like.
+	if frame_arg != "":
+		PieceWorld.check_kind = frame_arg
+	elif capture_dir == "" and not bench and OS.get_environment("BLOCK_CITY_CHECK") == "":
+		PieceWorld.check_kind = _load_setting("structure", "check", PieceWorld.check_kind)
 	if only_kind != "" and seed == 0:
 		seed = 1
 	world = World.new()
@@ -124,6 +137,8 @@ func _ready() -> void:
 	set_beyond(beyond)
 	set_preset(preset, false)
 	place_camera(shot)
+	if overlay_arg != "":
+		overlays.set_mode(overlay_arg)
 	if capture_dir != "":
 		DirAccess.make_dir_recursive_absolute(capture_dir)
 		Engine.max_fps = 0
@@ -264,11 +279,35 @@ func do_action(id: String) -> void:
 		_ when id.begins_with("overlay:"):
 			overlays.set_mode(id.trim_prefix("overlay:"))
 			show_overlay(overlays.mode)
+		"check":
+			# The structural check: the real frame analysis or the classic quick one, switched on the block as it
+			# stands so the same cut can be compared under both.
+			if PieceWorld.check_kind != "frame" and not FrameSolver.available():
+				ui.hud.toast("The frame check isn't available in this build")
+				return
+			var now: String = pieces.set_check_kind("classic" if PieceWorld.check_kind == "frame" else "frame")
+			_save_setting("structure", "check", now)
+			ui.hud.set_toggle("check", now == "frame")
+			ui.hud.toast("Structure: frame analysis" if now == "frame" else "Structure: classic check")
 		"slow":
 			# Slow motion, to watch a collapse come down: a quarter speed, or back to full.
 			Engine.time_scale = 1.0 if Engine.time_scale < 1.0 else 0.25
 			ui.hud.set_toggle("slow", Engine.time_scale < 1.0)
 			ui.hud.toast("Slow motion on, a quarter speed" if Engine.time_scale < 1.0 else "Slow motion off")
+
+
+func _load_setting(section: String, key: String, default: Variant) -> Variant:
+	var c := ConfigFile.new()
+	if c.load(SETTINGS) != OK:
+		return default
+	return c.get_value(section, key, default)
+
+
+func _save_setting(section: String, key: String, value: Variant) -> void:
+	var c := ConfigFile.new()
+	c.load(SETTINGS)
+	c.set_value(section, key, value)
+	c.save(SETTINGS)
 
 
 ## Says which overlay is on, on the toolbar and its card.
@@ -436,6 +475,7 @@ func _make_overlay() -> void:
 	ui.action_requested.connect(do_action)
 	ui.hud.set_preset(preset)
 	ui.hud.set_toggle("graphics", beyond)
+	ui.hud.set_toggle("check", pieces != null and pieces.check_in_use() == "frame")
 	_show_seed()
 
 
@@ -495,6 +535,15 @@ func script_hotel() -> void:
 		# Topple it toward the warehouse across the square: every ground column but the back row (as check_topple cuts),
 		# so the storeys above lean south over the back row and go over as one mass.
 		for i in pieces.ground_columns("hotel", func(p): return p.pos.z > H.y - 2.2, 10):
+			var p: Structure.Piece = pieces.pieces[i]
+			add_charge(Vector3(p.pos.x, p.pos.y, p.pos.z + p.size.z / 2 + 0.3))
+		return
+	var args := OS.get_cmdline_user_args()
+	var k := args.find("--cut")
+	if k >= 0 and k + 1 < args.size():
+		# Only the first n columns along the front (--cut n): a partial cut that leaves the hotel standing, strained,
+		# to compare how the structural checks read it.
+		for i in pieces.ground_columns("hotel", func(p): return p.pos.z > H.y + 3, int(args[k + 1])):
 			var p: Structure.Piece = pieces.pieces[i]
 			add_charge(Vector3(p.pos.x, p.pos.y, p.pos.z + p.size.z / 2 + 0.3))
 		return
@@ -605,6 +654,7 @@ func _unhandled_input(e: InputEvent) -> void:
 			KEY_F2: do_action("quality")
 			KEY_F1: ui.hud.toggle_hints()
 			KEY_T: do_action("slow")
+			KEY_F: do_action("check")
 			KEY_O: do_action("overlay_back" if e.shift_pressed else "overlay")
 
 
@@ -776,6 +826,7 @@ func _record_run(results: Dictionary) -> void:
 		"headless": DisplayServer.get_name() == "headless",
 		"godot": Engine.get_version_info().string,
 		"physics_hz": Engine.physics_ticks_per_second,
+		"check": pieces.check_in_use() if pieces else PieceWorld.check_kind,
 		"results": results,
 	}
 	var path := "user://runs/run-%s.json" % stamp

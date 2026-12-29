@@ -12,9 +12,9 @@ extends Node3D
 ## shown()), at most ten times a second, and falling pieces are followed every frame in the supports mode. Off, it
 ## draws nothing and does no work at all.
 
-const MODES := ["off", "stress", "load", "paths", "joints", "shear", "bending", "members"]
+const MODES := ["off", "stress", "load", "paths", "joints", "shear", "bending", "members", "sag"]
 const NAMES := {"off": "Off", "stress": "Stress", "load": "Load carried", "paths": "Load paths", "joints": "Supports",
-	"shear": "Shear", "bending": "Bending", "members": "Members"}
+	"shear": "Shear", "bending": "Bending", "members": "Members", "sag": "Sag"}
 ## One line for the legend: what the colours mean.
 const HELP := {
 	"stress": "How hard each piece works: the worst of crushing, bending and shear, against what it holds",
@@ -24,6 +24,7 @@ const HELP := {
 	"shear": "Weight passed sideways through a joint, against what the joint holds",
 	"bending": "Bending at a piece's worst joint, against what that joint holds",
 	"members": "What each piece is in the building's frame: columns, beams, braces, walls, floors and foundations",
+	"sag": "How far each piece bows down between what holds it (frame check only; plastic hinges and cracks in their own colours)",
 }
 ## Members: the colour of each kind of member (Members.ROLES), grouped as the legend names them.
 const MEMBER_GROUPS := [
@@ -38,6 +39,10 @@ const MEMBER_GROUPS := [
 	["Foundations", Color(0.25, 0.7, 0.3), ["footing", "pile_cap", "grade_beam", "raft"]],
 ]
 const MEMBER_NONE := Color(0.35, 0.35, 0.4)
+## Sag: the ramp runs from none to this much bow (m), the frame check's own figure (FrameSolver.sag), not the drawn one.
+const SAG_FULL := 0.05
+const HINGE_COLOR := Color(0.2, 0.75, 1.0)
+const CRACK_COLOR := Color(0.85, 0.85, 0.85)
 ## The load ramp runs on a log scale between these (tonnes).
 const LOAD_MIN := 0.1
 const LOAD_MAX := 1000.0
@@ -198,6 +203,12 @@ func _rebuild() -> void:
 	var shear: PackedFloat32Array = s.get("shear", PackedFloat32Array())
 	var held: PackedInt32Array = s.get("holder", PackedInt32Array())
 	var over: Dictionary = s.get("over", {})
+	var sagged: PackedFloat32Array = s.get("sag", PackedFloat32Array())
+	var fl: PackedByteArray = s.get("flags", PackedByteArray())
+	if sagged.size() != n:
+		sagged = PackedFloat32Array(); sagged.resize(n)
+	if fl.size() != n:
+		fl = PackedByteArray(); fl.resize(n)
 	if load.size() != n:
 		load = PackedFloat32Array(); load.resize(n)
 		crush = load; bend = load; shear = load
@@ -235,6 +246,14 @@ func _rebuild() -> void:
 			"shear": c = ratio_color(shear[i])
 			"bending": c = ratio_color(bend[i])
 			"members": c = member_color(pw.pieces[i].role)
+			"sag":
+				# A yielded steel joint and a cracked face show as such; the rest by how far it bows.
+				if fl[i] & 1:
+					c = HINGE_COLOR
+				elif sagged[i] < 0.002 and fl[i] & 2:
+					c = CRACK_COLOR
+				else:
+					c = ratio_color(sagged[i] / SAG_FULL)
 			_:
 				var u := util[i]
 				c = JOINT_COLORS.giving if (u > 1.0 or over.has(i)) else (JOINT_COLORS.risk if u > AT_RISK else JOINT_COLORS.held)
@@ -402,4 +421,6 @@ static func legend(m: String) -> Array:
 			return [["Held", JOINT_COLORS.held], ["At risk", JOINT_COLORS.risk], ["Giving", JOINT_COLORS.giving], ["Falling", JOINT_COLORS.falling], ["Torn joint", TORN_COLOR]]
 		"members":
 			return MEMBER_GROUPS.map(func(g): return [g[0], g[1]]) + [["Not a member", MEMBER_NONE]]
+		"sag":
+			return [["0 cm", ratio_color(0.0)], ["2.5 cm", ratio_color(0.5)], ["5 cm and more", ratio_color(1.0)], ["Plastic hinge", HINGE_COLOR], ["Cracked", CRACK_COLOR]]
 	return []
