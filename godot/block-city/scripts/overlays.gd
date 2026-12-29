@@ -12,9 +12,9 @@ extends Node3D
 ## shown()), at most ten times a second, and falling pieces are followed every frame in the supports mode. Off, it
 ## draws nothing and does no work at all.
 
-const MODES := ["off", "stress", "load", "paths", "joints", "shear", "bending", "sag"]
+const MODES := ["off", "stress", "load", "paths", "joints", "shear", "bending", "members", "sag"]
 const NAMES := {"off": "Off", "stress": "Stress", "load": "Load carried", "paths": "Load paths", "joints": "Supports",
-	"shear": "Shear", "bending": "Bending", "sag": "Sag"}
+	"shear": "Shear", "bending": "Bending", "members": "Members", "sag": "Sag"}
 ## One line for the legend: what the colours mean.
 const HELP := {
 	"stress": "How hard each piece works: the worst of crushing, bending and shear, against what it holds",
@@ -23,8 +23,22 @@ const HELP := {
 	"joints": "Whether each piece is still held up, and the connections that have torn",
 	"shear": "Weight passed sideways through a joint, against what the joint holds",
 	"bending": "Bending at a piece's worst joint, against what that joint holds",
+	"members": "What each piece is in the building's frame: columns, beams, braces, walls, floors and foundations",
 	"sag": "How far each piece bows down between what holds it (frame check only; plastic hinges and cracks in their own colours)",
 }
+## Members: the colour of each kind of member (Members.ROLES), grouped as the legend names them.
+const MEMBER_GROUPS := [
+	["Columns", Color(0.2, 0.45, 0.95), ["column", "stud", "pile"]],
+	["Beams and girders", Color(0.15, 0.8, 0.85), ["girder", "beam", "joist", "rafter", "purlin", "ridge"]],
+	["Transfer girders, lintels", Color(0.95, 0.3, 0.85), ["transfer", "lintel"]],
+	["Braces", Color(1.0, 0.55, 0.1), ["brace"]],
+	["Shear and core walls", Color(0.6, 0.35, 0.95), ["shear_wall", "retaining_wall"]],
+	["Bearing walls", Color(0.85, 0.3, 0.2), ["bearing_wall"]],
+	["Infill", Color(0.6, 0.6, 0.6), ["infill", "sheathing"]],
+	["Floors", Color(0.95, 0.9, 0.55), ["deck"]],
+	["Foundations", Color(0.25, 0.7, 0.3), ["footing", "pile_cap", "grade_beam", "raft"]],
+]
+const MEMBER_NONE := Color(0.35, 0.35, 0.4)
 ## Sag: the ramp runs from none to this much bow (m), the frame check's own figure (FrameSolver.sag), not the drawn one.
 const SAG_FULL := 0.05
 const HINGE_COLOR := Color(0.2, 0.75, 1.0)
@@ -231,6 +245,7 @@ func _rebuild() -> void:
 			"load", "paths": c = load_color(load[i])
 			"shear": c = ratio_color(shear[i])
 			"bending": c = ratio_color(bend[i])
+			"members": c = member_color(pw.pieces[i].role)
 			"sag":
 				# A yielded steel joint and a cracked face show as such; the rest by how far it bows.
 				if fl[i] & 1:
@@ -364,6 +379,14 @@ static func _beam(a: Vector3, b: Vector3, th: float) -> Transform3D:
 	return Transform3D(Basis(x * th, d, z * th), (a + b) / 2)
 
 
+## The colour of a member of this role in the members overlay.
+static func member_color(role: String) -> Color:
+	for g in MEMBER_GROUPS:
+		if role in g[2]:
+			return g[1]
+	return MEMBER_NONE
+
+
 ## Green when idle, through yellow and orange, to red at its limit (1) and a deep red past it.
 static func ratio_color(r: float) -> Color:
 	if r >= 1.0:
@@ -396,6 +419,8 @@ static func legend(m: String) -> Array:
 			return [["0.1 t", load_color(0.1)], ["10 t", load_color(10.0)], ["1000 t", load_color(1000.0)]]
 		"joints":
 			return [["Held", JOINT_COLORS.held], ["At risk", JOINT_COLORS.risk], ["Giving", JOINT_COLORS.giving], ["Falling", JOINT_COLORS.falling], ["Torn joint", TORN_COLOR]]
+		"members":
+			return MEMBER_GROUPS.map(func(g): return [g[0], g[1]]) + [["Not a member", MEMBER_NONE]]
 		"sag":
 			return [["0 cm", ratio_color(0.0)], ["2.5 cm", ratio_color(0.5)], ["5 cm and more", ratio_color(1.0)], ["Plastic hinge", HINGE_COLOR], ["Cracked", CRACK_COLOR]]
 	return []

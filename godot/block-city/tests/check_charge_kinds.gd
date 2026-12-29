@@ -119,7 +119,9 @@ func _process(_d: float) -> bool:
 				phase = 0
 			return false
 		3:
-			if pw.alive[target]:
+			# Worn through: broken up, or (reinforced concrete, whose bars hold it until they yield, then let it go all
+			# at once) given way under its load and fallen.
+			if pw.alive[target] and pw._still(target):
 				_fail("weaken: the piece it sat on was still standing %.1f s later (damage %.2f)" % [Charges.WEAKEN_TIME + 1.0, pw.damage[target]])
 			else:
 				print("weaken: piece worn through within %.1f s" % (Charges.WEAKEN_TIME + 1.0))
