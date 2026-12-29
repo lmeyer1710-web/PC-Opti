@@ -169,6 +169,7 @@ func build() -> void:
 	if overlays:
 		overlays.set_world(pieces)
 	world.pave(map.lots, map.pits)
+	world.place_probes(map.structures, map.focus.at)
 	world.dig(map.pits)
 	world.furnish(map.structures, map.pits, map.power.get("poles", Buildings.POLES))
 	if decals:

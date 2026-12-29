@@ -5,7 +5,12 @@ shader_type spatial;
 // only takes a soft warm cast that falls off from the head of the window downwards. Farther off, where the real room
 // is a few pixels, an imagined room behind the pane (interior mapping: walls, floor and ceiling lit from a lamp in the
 // middle of its ceiling) stands in for it, so a lit window still reads as a room and not a flat cream panel.
-render_mode blend_mix, cull_disabled, depth_draw_opaque;
+// The reflection (from the street's reflection probes, world.place_probes, or the sky) is added at full strength over
+// what shows through: premultiplied blending, so only the glass's own faint diffuse and the rooms' light are scaled by
+// how much of the pane is "there" (ALPHA). With plain alpha blending the reflection was scaled down with the rest, to
+// a fifth face on, and the glass read as a milky grey sheet. Transparent surfaces get no screen-space reflections, so
+// the probes are what a window shows.
+render_mode blend_premul_alpha, cull_disabled, depth_draw_opaque;
 #include "res://shaders/box_mapped.gdshaderinc"
 uniform float opacity = 0.2;
 uniform vec3 room_light : source_color = vec3(1.0, 0.78, 0.5);
@@ -13,6 +18,9 @@ uniform float room_energy = 1.6;
 uniform float near_cast = 0.25;            // strength of the warm cast on lit glass seen close to
 uniform float room_from = 18.0;            // m: the imagined room fades in from here...
 uniform float room_full = 45.0;            // ...and has fully taken over here
+uniform float glass_rough_min = 0.02;      // polished float glass: a near-perfect mirror...
+uniform float glass_rough_max = 0.05;      // ...a little softer where the painted roughness map has dirt and wear
+uniform float glass_specular = 0.7;        // F0 seen face on (0.5 is the usual 4%); rises to 1 at grazing angles
 
 varying vec2 cuv;
 varying vec3 lpos;      // this point of the pane in its own frame, metres from its centre
@@ -102,9 +110,9 @@ void fragment() {
 	float r = texture(rough_tex, buv).g;
 	// Dim glass: most of the light that reaches the eye is what comes from the room behind, or the reflection.
 	ALBEDO = a * 0.35;
-	ROUGHNESS = clamp(r * rough_scale, 0.02, 1.0);
+	ROUGHNESS = mix(glass_rough_min, glass_rough_max, r);
 	METALLIC = metallic;
-	SPECULAR = 0.6;
+	SPECULAR = glass_specular;
 	ALPHA = opacity;
 	float dist = length(lpos - lcam);
 	float far = smoothstep(room_from, room_full, dist);
@@ -143,11 +151,14 @@ void fragment() {
 		EMISSION = day * far;
 		ALPHA = mix(opacity, 0.75, far);
 	}
-	// Glass reflects more and shows less of the room behind it the more steeply it is seen (Fresnel), so a street of
-	// windows seen along its length reads as reflections, and one seen face on as the rooms behind.
+	// Glass reflects more and lets less through the more steeply it is seen (Fresnel; the engine raises the reflection
+	// itself from SPECULAR), so a street of windows seen along its length reads as reflections and one seen face on as
+	// the rooms behind. What it lets through falls off with it: the pane covers more of what is behind it (ALPHA), but
+	// its own diffuse stays as it was (shown), so steep glass turns into a mirror of the street, not a grey sheet.
 	float fres = pow(1.0 - clamp(abs(dot(NORMAL, VIEW)), 0.0, 1.0), 4.0);
-	ALPHA = mix(ALPHA, 0.9, fres * 0.85);
-	SPECULAR = mix(0.6, 1.0, fres);
+	float shown = ALPHA;
+	ALPHA = mix(ALPHA, 0.95, fres * 0.85);
+	SPECULAR = mix(glass_specular, 1.0, fres);
 	EMISSION *= 1.0 - fres * 0.7;
 	float dmg = 1.0 - COLOR.a;
 	if (dmg > 0.02) {
@@ -155,6 +166,11 @@ void fragment() {
 		ALBEDO = mix(ALBEDO, vec3(0.85, 0.87, 0.88), c);
 		ROUGHNESS = mix(ROUGHNESS, 0.8, c);
 		ALPHA = mix(ALPHA, 0.95, c);
+		shown = mix(shown, 0.95, c);
 		EMISSION *= 1.0 - 0.6 * c;
 	}
+	// Premultiplied: the diffuse light is scaled by PREMUL_ALPHA_FACTOR, the emission (the rooms' light) by hand, so
+	// both come out as they did with plain blending; the reflection is left whole.
+	PREMUL_ALPHA_FACTOR = shown;
+	EMISSION *= ALPHA;
 }
