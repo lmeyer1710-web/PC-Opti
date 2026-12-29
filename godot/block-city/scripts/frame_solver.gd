@@ -118,6 +118,17 @@ func _init(p: Array[Structure.Piece], r: Array, inside := PackedByteArray()) -> 
 	for i in n:
 		tied[i] = 1 if p[i].bolted else 0
 	native.set_pieces(pos, size, mat, grounded, tied)
+	# The building's own reinforcing, as StructureSolver reads it: bending strength (bend_k) and concrete's pull
+	# through its bars (by its steel ratio against the usual one). StructureSolver's tie (a building's redundancy,
+	# scaling what its connections hold) stays out: redundancy is what the frame analysis works out for itself, as
+	# the load finds the other ways down, and scaling the connections as well would count it twice (the top storey
+	# of a building cut on one side tore apart before its first floor gave).
+	var tens_k := PackedFloat32Array()
+	tens_k.resize(n)
+	for i in n:
+		tens_k[i] = clampf(rebar[i] / Members.REBAR_REF, 0.3, 1.8) if rebar.size() == n and rebar[i] >= 0.0 else 1.0
+	native.set_piece_factors(bend_k if bend_k.size() == n else PackedFloat32Array(), tens_k,
+		PackedFloat32Array())
 	var ca := PackedInt32Array()
 	var cb := PackedInt32Array()
 	var ct := PackedInt32Array()
@@ -159,7 +170,9 @@ func _init(p: Array[Structure.Piece], r: Array, inside := PackedByteArray()) -> 
 			d.tension = MORTAR_BOND
 		joints.append(d)
 	native.set_joint_types(joints)
-	native.set_param("damage_weakens", DAMAGE_WEAKENS)
+	# Damage goes in as the strength StructureSolver gives it (_strength: reinforced concrete holds until its bars
+	# yield, plain concrete and masonry lose theirs faster), so both checks weaken a damaged piece alike.
+	native.set_param("damage_weakens", 1.0)
 
 
 func failures(which: Array, mask: PackedByteArray) -> PackedInt32Array:
@@ -267,7 +280,13 @@ func _support_pass(first: int, count: int, mask: PackedByteArray) -> PackedInt32
 	var keys := PackedInt64Array()
 	for k in torn:
 		keys.append(k)
-	var ok: bool = native.solve(active, loads, damage, keys, rank)
+	var lost := PackedFloat32Array()
+	if not damage.is_empty():
+		lost.resize(n)
+		for i in range(first, last):
+			if active[i] and damage.size() > i and damage[i] > 0.0:
+				lost[i] = 1.0 - _strength(i)
+	var ok: bool = native.solve(active, loads, lost, keys, rank)
 	frame_ms += native.get_last_ms()
 	frame_dofs = maxi(frame_dofs, native.get_last_dofs())
 	frame_solves += 1

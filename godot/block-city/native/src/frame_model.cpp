@@ -7,6 +7,7 @@ using namespace godot;
 void BlockFrame::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_pieces", "pos", "size", "mat", "grounded", "tied"), &BlockFrame::set_pieces);
 	ClassDB::bind_method(D_METHOD("set_contacts", "a", "b", "type", "weak"), &BlockFrame::set_contacts);
+	ClassDB::bind_method(D_METHOD("set_piece_factors", "bend_k", "tension_k", "tie"), &BlockFrame::set_piece_factors);
 	ClassDB::bind_method(D_METHOD("set_materials", "table"), &BlockFrame::set_materials);
 	ClassDB::bind_method(D_METHOD("set_joint_types", "table"), &BlockFrame::set_joint_types);
 	ClassDB::bind_method(D_METHOD("set_param", "name", "value"), &BlockFrame::set_param);
@@ -45,6 +46,13 @@ void BlockFrame::set_pieces(const PackedVector3Array &pos, const PackedVector3Ar
 		p[size_t(i)].tied = i < tied.size() && tied[i];
 	}
 	core.set_pieces(p);
+}
+
+void BlockFrame::set_piece_factors(const PackedFloat32Array &bend_k, const PackedFloat32Array &tension_k,
+		const PackedFloat32Array &tie) {
+	core.set_piece_factors(std::vector<float>(bend_k.ptr(), bend_k.ptr() + bend_k.size()),
+			std::vector<float>(tension_k.ptr(), tension_k.ptr() + tension_k.size()),
+			std::vector<float>(tie.ptr(), tie.ptr() + tie.size()));
 }
 
 void BlockFrame::set_contacts(const PackedInt32Array &a, const PackedInt32Array &b, const PackedInt32Array &type,
