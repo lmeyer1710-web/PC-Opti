@@ -81,6 +81,15 @@ var fail_at := {}
 ## only those that tore off), for the tests and the debug view.
 var tension_r := {}
 var span_of := PackedFloat64Array()
+## Per piece: how much further (or less far) than its material's span it reaches out, from how well its building is
+## tied together (Structure.Piece.tie): only the members that span (decks, beams, girders, joists, lintels, rafters).
+var reach_k := PackedFloat32Array()
+## Per piece: how well tied in its connections are (Structure.Piece.tie), scaling what they hold.
+var tie := PackedFloat32Array()
+## Per piece: its reinforcing (Structure.Piece.rebar, -1 none set), and its concrete's bending strength against an
+## ordinary member of its role (1 as reinforced as usual, less for less bar, 0.55 for plain concrete).
+var rebar := PackedFloat32Array()
+var bend_k := PackedFloat32Array()
 var bend_of := PackedFloat64Array()
 var crush_of := PackedFloat64Array()
 var shear_of := PackedFloat64Array()
@@ -159,6 +168,7 @@ func _init(p: Array[Structure.Piece], r: Array, inside := PackedByteArray()) -> 
 	n = p.size()
 	pos.resize(n); size.resize(n); mass.resize(n); mat.resize(n); bearing.resize(n); grounded.resize(n); holds.resize(n); hangs.resize(n); inner.resize(n)
 	infill.resize(n); frame.resize(n)
+	reach_k.resize(n); tie.resize(n); rebar.resize(n); bend_k.resize(n)
 	nb_start.resize(n + 1)
 	for i in n:
 		var q := p[i]
@@ -173,6 +183,14 @@ func _init(p: Array[Structure.Piece], r: Array, inside := PackedByteArray()) -> 
 		inner[i] = inside[i] if inside.size() == n else (1 if PieceWorld.is_interior(q) else 0)
 		infill[i] = 1 if q.role == "infill" else 0
 		frame[i] = 1 if q.role in Members.FRAME else 0
+		tie[i] = q.tie
+		reach_k[i] = clampf(q.tie, 1.0, 1.35) if q.role in SPANNING else 1.0
+		rebar[i] = q.rebar
+		bend_k[i] = 1.0
+		if q.rebar == 0.0:
+			bend_k[i] = 0.55
+		elif q.rebar > 0.0:
+			bend_k[i] = clampf(0.55 + 0.45 * q.rebar / float(Members.REBAR.get(q.role, Members.REBAR_REF)), 0.55, 1.4)
 		nb_start[i] = nb.size()
 		nb.append_array(q.neighbours)
 		if q.joints.size() == q.neighbours.size():
@@ -200,6 +218,15 @@ func _init(p: Array[Structure.Piece], r: Array, inside := PackedByteArray()) -> 
 ## Damage per piece (0 to 1) for the next run: a damaged piece keeps only part of its strength.
 var damage := PackedFloat32Array()
 const DAMAGE_WEAKENS := 0.7
+## Reinforced concrete under damage: the concrete round the bars cracks and spalls, but the bars hold the member
+## together and keep it carrying a share of its load (REBAR_HOLD, more for more bar) until the damage reaches the
+## point where they yield (REBAR_YIELD, later for more bar); past that it goes quickly. Plain concrete (rebar 0) has
+## nothing to hold it once it cracks and loses its strength faster than the rest (PLAIN_WEAKENS).
+const REBAR_HOLD := Vector2(0.3, 0.48)
+const REBAR_YIELD := Vector2(0.72, 0.86)
+const PLAIN_WEAKENS := 0.9
+## The members whose reach out from a support depends on how well the building is tied together (reach_k).
+const SPANNING := ["deck", "beam", "girder", "joist", "transfer", "lintel", "rafter", "purlin", "ridge"]
 
 ## For a worker thread: runs the check and keeps the answer in result.
 ## Extra weight (tonnes) landing on pieces right now: a falling floor hitting the one below loads it far more than
@@ -239,7 +266,42 @@ var _own_torn := false
 func _strength(i: int) -> float:
 	if damage.size() <= i:
 		return 1.0
-	return 1.0 - DAMAGE_WEAKENS * damage[i]
+	var d := damage[i]
+	var plain := 1.0 - DAMAGE_WEAKENS * d
+	var r := rebar[i]
+	if r < 0.0 or d <= 0.0:
+		return plain
+	if r == 0.0:
+		return maxf(1.0 - PLAIN_WEAKENS * d, 0.0)
+	return rebar_strength(d, r)
+
+
+## What a reinforced concrete member keeps of its strength at damage d with reinforcing r (see REBAR_HOLD).
+static func rebar_strength(d: float, r: float) -> float:
+	var k := clampf(r / Members.REBAR_REF, 0.3, 1.8)
+	var t := (k - 0.3) / 1.5
+	var hold := lerpf(REBAR_HOLD.x, REBAR_HOLD.y, t)
+	var yield_at := lerpf(REBAR_YIELD.x, REBAR_YIELD.y, t)
+	var plain := 1.0 - DAMAGE_WEAKENS * d
+	if d < yield_at:
+		return maxf(plain, hold)
+	return minf(plain, hold) * maxf(1.0 - (d - yield_at) / (1.0 - yield_at), 0.0)
+
+
+## Whether piece i's bars are what holds it now: reinforced concrete damaged past where its concrete alone would
+## carry less than the bars do, and not yet past where they yield. For the cracks drawn and the tests.
+func held_by_bars(i: int) -> bool:
+	if rebar[i] <= 0.0 or damage.size() <= i:
+		return false
+	var d := damage[i]
+	var k := clampf(rebar[i] / Members.REBAR_REF, 0.3, 1.8)
+	var t := (k - 0.3) / 1.5
+	return 1.0 - DAMAGE_WEAKENS * d < lerpf(REBAR_HOLD.x, REBAR_HOLD.y, t) and d < lerpf(REBAR_YIELD.x, REBAR_YIELD.y, t)
+
+
+## How much a connection between i and j holds, against its type's own figure: the less well tied of the two.
+func _tie(i: int, j: int) -> float:
+	return minf(tie[i], tie[j])
 
 
 ## Runs the check over the given buildings until nothing more fails (a collapse spreading), on a copy of which
@@ -380,7 +442,7 @@ func _support_pass(first: int, count: int, mask: PackedByteArray) -> PackedInt32
 			var top_of := _on_top(i, j)
 			var c2 := maxf(cost - STACK_RELIEF, 0.0) if top_of else cost + Vector2(ap.x - bp.x, ap.z - bp.z).length()
 			if not top_of:
-				var sp := span_of[mat[j]]
+				var sp := span_of[mat[j]] * reach_k[j]
 				if bearing[j]:
 					sp = maxf(sp, 1.0)
 				if c2 > sp + 0.01:
@@ -589,7 +651,7 @@ func _support_pass(first: int, count: int, mask: PackedByteArray) -> PackedInt32
 				# The connection itself: bolts, welds, a seat or nails pass only so much sideways before they let go,
 				# however strong the two members are.
 				var t: int = jt[u[3]]
-				if j_shear[t] >= 0.0 and part > j_shear[t] * _face_area(j, i) * _strength(i):
+				if j_shear[t] >= 0.0 and part > j_shear[t] * _face_area(j, i) * _strength(i) * _tie(i, j):
 					_break(i, j, t)
 				if sr > 1.0 and debug_support:
 					print("shear ", MAT_NAMES[mat[j]], "-", MAT_NAMES[mat[i]], " part ", part, " cap ", shear, " at ", bp)
@@ -602,10 +664,10 @@ func _support_pass(first: int, count: int, mask: PackedByteArray) -> PackedInt32
 			if u[2] == 1:
 				# Off-centre: how far its centre sits beyond the edge of what it rests on, bending its own section.
 				lever = Vector2(maxf(absf(bp.x - ap.x) - asz.x / 2, 0.0), maxf(absf(bp.z - ap.z) - asz.z / 2, 0.0)).length() * 2.0
-				hold = bend_of[mat[i]] * minf(bsz.x, bsz.z) * bsz.y * bsz.y / 6.0 * 3.0 * _strength(i)
+				hold = bend_of[mat[i]] * bend_k[i] * minf(bsz.x, bsz.z) * bsz.y * bsz.y / 6.0 * 3.0 * _strength(i)
 			else:
 				lever = Vector2(ap.x - bp.x, ap.z - bp.z).length()
-				hold = bend_of[mat[i]] * _section(j, i) * _strength(i)
+				hold = bend_of[mat[i]] * bend_k[i] * _section(j, i) * _strength(i)
 				if not meets[i] and not inner[i]:
 					hold *= CANTILEVER_K
 			var ratio := part * lever * 0.5 / maxf(hold, 1e-6)
@@ -630,7 +692,8 @@ func _support_pass(first: int, count: int, mask: PackedByteArray) -> PackedInt32
 			# member's whole strength, a bolted shear tab only part of it, a beam on a seat none (it slides off).
 			if u[2] == 2 and not meets[i] and not inner[i]:
 				var t2: int = jt[u[3]]
-				if j_moment[t2] < 1.0 and ratio > 0.05 and ratio > j_moment[t2]:
+				var jm := minf(j_moment[t2] * _tie(i, j), 1.0)
+				if jm < 1.0 and ratio > 0.05 and ratio > jm:
 					_break(i, j, t2)
 				# Bending at the root pulls the top of the joint apart and presses the bottom together: the pull is
 				# the moment over the lever between the two (two thirds of the joint's depth), taken by the top half of
@@ -639,7 +702,7 @@ func _support_pass(first: int, count: int, mask: PackedByteArray) -> PackedInt32
 				elif j_tension[t2] >= 0.0:
 					var depth := minf(ap.y + asz.y / 2, bp.y + bsz.y / 2) - maxf(ap.y - asz.y / 2, bp.y - bsz.y / 2)
 					var pull := m_root / maxf(depth * 0.67, 0.05)
-					var cap := j_tension[t2] * _face_area(j, i) * 0.5 * _strength(i)
+					var cap := j_tension[t2] * _face_area(j, i) * 0.5 * _strength(i) * _tie(i, j)
 					if pull > cap:
 						tension_r[i] = maxf(tension_r.get(i, 0.0), pull / maxf(cap, 1e-6))
 						_break(i, j, t2)

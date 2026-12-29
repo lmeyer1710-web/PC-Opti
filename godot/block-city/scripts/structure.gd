@@ -90,6 +90,16 @@ class Piece:
 	## The connection at each joint, one per neighbour in the same order (an index into Members.JOINT_NAMES): how the
 	## two pieces are fixed together, which sets what that joint holds before it lets go (StructureSolver).
 	var joints: PackedByteArray = PackedByteArray()
+	## Reinforcing steel in concrete, as the share of its cross-section that is bar (0.02 is a well-reinforced column, a
+	## floor slab under 0.01): -1 where nobody set it (what is not concrete, or concrete from before members had bars),
+	## which the solver treats as it always did. Reinforced concrete cracks under load or a blast but hangs on by its
+	## bars until they yield; plain concrete (0) is weaker in bending and lets go once it cracks (StructureSolver).
+	var rebar := -1.0
+	## How well the building is tied together where this piece meets the next (Structure.redundancy): 1 for an ordinary
+	## design, more where floors and connections are tied through so the load can find another way round a lost column,
+	## less for a building put up with only simple connections. Scales what its connections hold and how far its floors
+	## and beams can reach out to bridge a gap (StructureSolver).
+	var tie := 1.0
 
 
 var name: String
@@ -100,6 +110,14 @@ var pieces: Array[Piece] = []
 var rooms: Array = []
 var doors: Array = []
 var origin := Vector3.ZERO
+## How the building stands up (Members.SYSTEMS): the frame that carries its floors down and the one that keeps it
+## square against a sideways push, such as "rc_frame_masonry" or "steel_core". "" for what is not a building.
+var system := ""
+## How well it is tied together, as Structure.Piece.tie (Members.REDUNDANCY): "robust", "normal" or "minimal".
+var redundancy := "normal"
+## Where it stands on the ground: "pads" (a spread footing under each column), "strips" (under bearing walls),
+## "piles" (pile caps under columns), "raft" (a basement's raft on piles) or "".
+var foundation := ""
 
 
 class Builder:
@@ -114,6 +132,11 @@ class Builder:
 	var member := -1        ## the member new pieces belong to, while set
 	var joint := ""         ## the connection new pieces are fixed with, while set
 	var members := 0        ## members made so far
+	var tie := 1.0          ## Structure.Piece.tie for new pieces (Members.design sets it for the whole building)
+	var rebar := -1.0       ## reinforcing for new concrete pieces, -1: by their role (Members.REBAR) when finished
+	var system := ""        ## see Structure.system
+	var redundancy := "normal"
+	var foundation := ""
 	var pieces: Array[Piece] = []
 	var rooms: Array = []   ## set by InteriorWalls
 	var doors: Array = []
@@ -143,6 +166,8 @@ class Builder:
 		p.role = role
 		p.member = member
 		p.joint = joint
+		p.tie = tie
+		p.rebar = rebar
 		pieces.append(p)
 		return p
 
@@ -174,6 +199,10 @@ class Builder:
 		s.rooms = rooms
 		s.doors = doors
 		s.origin = origin
+		s.system = system
+		s.redundancy = redundancy
+		s.foundation = foundation
+		Members.reinforce(pieces)
 		Structure.connect_pieces(pieces)
 		Members.connect_joints(pieces)
 		return s

@@ -190,6 +190,20 @@ func build(w: World, list: Array[Structure]) -> void:
 	reporting.resize(n)
 	damage.resize(n)
 	drawn_damage.resize(n)
+	ductility.resize(n)
+	for i in n:
+		var q := pieces[i]
+		var fam := Structure.family(q.mat)
+		var duct := 1.0
+		if fam == "steel":
+			duct = DUCTILITY.steel
+		elif q.rebar > 0.0:
+			duct = DUCTILITY.rebar
+		elif fam == "wood":
+			duct = DUCTILITY.wood
+		elif fam in ["brick", "stone", "glass"] or q.rebar == 0.0:
+			duct = DUCTILITY.brittle
+		ductility[i] = duct
 	base_color.resize(n)
 	cluster_of.resize(n)
 	cluster_of.fill(-1)
@@ -866,6 +880,12 @@ func flush_pending() -> void:
 ## spreads storey by storey as the load moves onto what is left, instead of everything letting go in one step.
 const OVER_DELAY := 0.18
 const OVER_DELAY_MAX := 1.5
+## How long a piece just past its limit hangs on, by how it gives (ductility): steel bends and yields, reinforced
+## concrete cracks and hangs on its bars, timber creaks; plain concrete, masonry and glass snap. Scales its delay
+## before it gives while the building is still standing, up to the same longest delay for all (once it is coming down,
+## everything gives at once).
+const DUCTILITY := {"steel": 1.3, "rebar": 1.25, "wood": 1.15, "brittle": 0.85}
+var ductility := PackedFloat32Array()
 ## Floors draw a sag as they near their limit: none below SAG_FROM of their strength, SAG_MAX metres at the limit, and
 ## whatever stands on a sagging floor goes down with it. Drawing only: the bodies stay put, so it costs no physics.
 const SAG_FROM := 0.55
@@ -982,10 +1002,12 @@ func _take_strain(which: Array) -> void:
 	for i in solver.over:
 		if not _still(i):
 			continue
+		var duct: float = ductility[i] if ductility.size() > i else 1.0
 		var cap := OVER_DELAY_MAX
 		if _clock - last_fall.get(owner_of[i], -99.0) < COLLAPSE_WINDOW:
 			cap = COLLAPSE_DELAY_MAX
-		var t := clampf(OVER_DELAY / maxf(solver.over[i] - 1.0, 0.01), 0.05, cap)
+			duct = 1.0
+		var t := clampf(OVER_DELAY * duct / maxf(solver.over[i] - 1.0, 0.01), 0.05, cap)
 		if not pending.has(i):
 			straining.emit(pieces[i].pos - Vector3(0, pieces[i].size.y / 2, 0), pieces[i].mat)
 		pending[i] = minf(pending.get(i, INF), t)

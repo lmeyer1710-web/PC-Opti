@@ -140,6 +140,7 @@ static func chunks(detail: int) -> int:
 ## The front (with the shop windows) faces +z.
 static func hotel(at: Vector2, detail: int, id_base := 20000) -> Structure:
 	var b := Structure.Builder.new(at, id_base)
+	Members.design(b, "rc_frame_masonry", "normal", "pads")
 	const W := 14.4
 	const D := 10.0
 	const G := 4.2
@@ -197,7 +198,7 @@ static func hotel(at: Vector2, detail: int, id_base := 20000) -> Structure:
 				Members.infill(b, "brick", true, z, x0, x1, y0, 1.0, WALL, 1, 3)
 				Members.bearing_wall(b, "brick", true, z, x0, x1, y0 + H - 0.4, 0.4, WALL, 1, 3)
 				# A steel lintel over the window carries the bricks above it, bearing on the piers either side.
-				b.with_mat("steel", func(): Members.member(b, "beam", func(): b.box("beam", x0, y0 + H - 0.55, z, w, 0.15, WALL)))
+				b.with_mat("steel", func(): Members.member(b, "lintel", func(): b.box("beam", x0, y0 + H - 0.55, z, w, 0.15, WALL)))
 				b.with_mat("glass", func():
 					for c in 2:
 						b.box("board", x0 + c * w / 2, y0 + 1.0, z + (0.1 if front else 0.28), w / 2, H - 1.55, 0.12))
@@ -210,7 +211,7 @@ static func hotel(at: Vector2, detail: int, id_base := 20000) -> Structure:
 				var d := z1 - z0
 				Members.infill(b, "brick", false, x, z0, z1, y0, 1.0, WALL, 1, 4)
 				Members.bearing_wall(b, "brick", false, x, z0, z1, y0 + H - 0.4, 0.4, WALL, 1, 4)
-				b.with_mat("steel", func(): Members.member(b, "beam", func(): b.box("beam", x, y0 + H - 0.55, z0, WALL, 0.15, d)))
+				b.with_mat("steel", func(): Members.member(b, "lintel", func(): b.box("beam", x, y0 + H - 0.55, z0, WALL, 0.15, d)))
 				b.with_mat("glass", func():
 					for c in 2:
 						b.box("board", x + 0.19, y0 + 1.0, z0 + 0.2 + c * (d - 0.4) / 2, 0.12, H - 1.55, (d - 0.4) / 2))
@@ -247,9 +248,19 @@ static func hotel(at: Vector2, detail: int, id_base := 20000) -> Structure:
 	return b.finish("hotel", "Hotel")
 
 
-## The hotel's hidden structure: footings under the column grid and the back wall, and concrete beams under every floor
-## between the inner columns and from them out to the walls, so each floor's weight goes slab, beam, column, footing.
+## The hotel's hidden structure: footings under the column grid and the back wall, tied together by grade beams; and
+## concrete beams under every floor between the inner columns and from them out to the walls, so each floor's weight
+## goes slab, beam, column, footing. (Deep transfer girders on the ground-floor columns under the bearing walls were
+## tried, Members.transfer: cast to the columns, they landed on the stumps of a charged front row and propped the
+## storeys above up, so a hotel blown at the front no longer went over onto the warehouse. The slab's edge carries the
+## walls instead, as it always did.)
 static func hotel_structure(b: Structure.Builder, xs: Array, zs: Array, col_at: Callable, col_at_z: Callable, G: float, H: float, T: float, N: int, WALL: float, W: float, D: float) -> void:
+	var pxs: Array = []
+	var pzs: Array = []
+	for x in xs:
+		pxs.append(col_at.call(x, 0.8) + 0.4)
+	for z in zs:
+		pzs.append(col_at_z.call(z, 0.8) + 0.4)
 	for x in xs:
 		for z in zs:
 			var cx: float = col_at.call(x, 0.8)
@@ -260,6 +271,8 @@ static func hotel_structure(b: Structure.Builder, xs: Array, zs: Array, col_at: 
 		var x0: float = col_at.call(xs[i], 0.8) + 1.2
 		var x1: float = col_at.call(xs[i + 1], 0.8) - 0.4
 		footing(b, x0, -D / 2 - 0.15, x1 - x0, 0.8, 0.6)
+	# Grade beams between the pads (the back line already has its strip footing).
+	Members.grade_beams(b, pxs, pzs, 1.6, [pzs[0]])
 	b.with_mat("concrete", func():
 		# Under the first floor: along the middle line between the ground columns, and across from the middle columns
 		# to the front and back ones.
@@ -410,6 +423,7 @@ static func widen(gaps: Array, m: float) -> Array:
 ## core in the middle that carries much of the weight, concrete floors, and a glass curtain wall all round.
 static func glass_tower(at: Vector2, detail: int, id_base := 30000) -> Structure:
 	var b := Structure.Builder.new(at, id_base, detail)
+	Members.design(b, "steel_core", "robust", "pads")
 	const S := 10.8
 	const H := 3.2
 	const T := 0.4
@@ -464,6 +478,17 @@ static func glass_tower(at: Vector2, detail: int, id_base := 30000) -> Structure
 				b.box("beam", -S / 2, yf, a0 + z_in, C, T, w - w_in)
 				b.box("beam", S / 2 - C, yf, a0 + z_in, C, T, w - w_in), "bolted"), true)
 		slab(b, -S / 2 + C, -S / 2 + C, S - 2 * C, S - 2 * C, yf, T, 3 * n, 3 * n)
+		# Steel floor beams under the slab from the core out to the perimeter columns, on the column lines either side
+		# of the core: the slab spans between them, and they tie the frame to the core that keeps it square (a shear
+		# tab at the core's cast-in plate, another at the column). Each pair at a corner meets at a right angle, the
+		# one along x framing into the side of the one along z.
+		b.with_mat("steel", func():
+			for sx in [-1.0, 1.0]:
+				for sz in [-1.0, 1.0]:
+					Members.beam(b, false, minf(sz * 1.8, sz * (S / 2 - C)), maxf(sz * 1.8, sz * (S / 2 - C)), sx * 1.8, yf, FLOOR_BEAM, 0.3)
+					var e0: float = sx * (1.8 + 0.15)
+					var e1: float = sx * (S / 2 - C)
+					Members.beam(b, true, minf(e0, e1), maxf(e0, e1), sz * 1.8, yf, FLOOR_BEAM, 0.3), true)
 	# A lattice mast on the roof.
 	var roof := N * (H + T)
 	b.with_mat("steel", func():
@@ -471,12 +496,17 @@ static func glass_tower(at: Vector2, detail: int, id_base := 30000) -> Structure
 			for xz in [[-0.6, -0.6], [0.4, -0.6], [-0.6, 0.4], [0.4, 0.4]]:
 				b.box("post", xz[0], roof + k * 1.5, xz[1], 0.2, 1.3, 0.2)
 			b.box("board", -0.6, roof + k * 1.5 + 1.3, -0.6, 1.2, 0.2, 1.2))
-	# Footings: a pad under each perimeter column and a raft under the core.
+	# Footings: a pad under each perimeter column and a raft under the core, the perimeter pads tied by grade beams.
 	for x in lines:
 		for z in lines:
 			if absf(x) > 2 or absf(z) > 2:
 				footing(b, at0.call(x) - 0.4, at0.call(z) - 0.4, C + 0.8, C + 0.8)
 	footing(b, -2.2, -2.2, 4.4, 4.4, 1.2)
+	var pc: Array = lines.map(func(l): return at0.call(l) + C / 2)
+	for e in [pc[0], pc[3]]:
+		for i in 3:
+			Members.grade_beam(b, true, pc[i] + 0.6, pc[i + 1] - 0.6, e)
+			Members.grade_beam(b, false, pc[i] + 0.6, pc[i + 1] - 0.6, e)
 	# Fins: steel mullions outside the glass on every column line, each running down in front of the ring beam below,
 	# so the faces read as a curtain wall rather than flat sheets. They sit on the columns, not on the glass: a fin
 	# the glass hung from would be overloaded by it.
@@ -500,14 +530,19 @@ static func glass_tower(at: Vector2, detail: int, id_base := 30000) -> Structure
 	for s in N:
 		tower_floors.append({"y0": s * (H + T), "h": H, "ground": s == 0})
 	Interiors.fit_out(b, {"kind": "office", "W": S, "D": S, "wall": C, "xs": lines, "zs": lines, "col": C, "floors": tower_floors,
-		"beam": 0.0, "core": Rect2(-1.8, -1.8, 3.6, 3.6), "front": "+z"})
+		"beam": FLOOR_BEAM, "core": Rect2(-1.8, -1.8, 3.6, 3.6), "front": "+z"})
 	fixtures(b, "panel")
 	return b.finish("glass tower", "Office tower")
+
+
+## How deep the office tower's steel floor beams are.
+const FLOOR_BEAM := 0.35
 
 
 ## A four-level concrete car park: columns on a grid, slab decks, and a low wall round each deck.
 static func garage(at: Vector2, detail: int, id_base := 40000) -> Structure:
 	var b := Structure.Builder.new(at, id_base, detail)
+	Members.design(b, "rc_flat_slab", "normal", "pads")
 	const W := 16.0
 	const D := 12.0
 	const H := 2.7
@@ -558,6 +593,7 @@ static func garage(at: Vector2, detail: int, id_base := 40000) -> Structure:
 	for x in xs:
 		for z in zs:
 			footing(b, pos.call(x, W / 2) - 0.4, pos.call(z, D / 2) - 0.4, C + 0.8, C + 0.8)
+	Members.grade_beams(b, xs.map(func(x): return pos.call(x, W / 2) + C / 2), zs.map(func(z): return pos.call(z, D / 2) + C / 2), C + 0.8)
 	var deck_floors: Array = []
 	for s in N:
 		deck_floors.append({"y0": s * (H + T), "h": H, "ground": s == 0})
@@ -583,6 +619,8 @@ static func warehouse_course(a: float, z: float, c: int, brick: float, put: Call
 ## beams across the building and boards along it.
 static func warehouse(at: Vector2, detail: int, id_base := 50000) -> Structure:
 	var b := Structure.Builder.new(at, id_base, detail)
+	Members.design(b, "bearing_masonry", "normal", "strips")
+	var walls_from := b.pieces.size()
 	const L := 15.0
 	const D := 9.0
 	const WALL := 0.45
@@ -615,6 +653,11 @@ static func warehouse(at: Vector2, detail: int, id_base := 50000) -> Structure:
 			for x in [-L / 2, L / 2 - WALL]:
 				warehouse_course(-D / 2 + WALL, D / 2 - WALL, c + 1, BRICK, func(u0: float, u1: float):
 					b.box("block", x, y, u0, WALL, COURSE, u1 - u0)), true)
+	# Each of the four walls is one load-bearing member, mortared to the next at the corners.
+	Members.tag(b, walls_from, "bearing_wall", func(p: Structure.Piece) -> String:
+		if absf(absf(p.pos.z - b.origin.z) - (D / 2 - WALL / 2)) < 0.01:
+			return "z%d" % signi(p.pos.z - b.origin.z)
+		return "x%d" % signi(p.pos.x - b.origin.x), "mortar")
 	# Glass in the openings, and a steel lintel over each, carrying the bricks above.
 	for z in [-D / 2, D / 2 - WALL]:
 		for win in windows:
@@ -623,14 +666,16 @@ static func warehouse(at: Vector2, detail: int, id_base := 50000) -> Structure:
 			b.with_mat("glass", func():
 				b.box("board", a, 3 * COURSE, z + 0.17, (e - a) / 2, 5 * COURSE, 0.1)
 				b.box("board", a + (e - a) / 2, 3 * COURSE, z + 0.17, (e - a) / 2, 5 * COURSE, 0.1))
-			b.with_mat("steel", func(): b.box("beam", a - 0.5, 8 * COURSE, z, e - a + 1, COURSE, WALL), true)
+			b.with_mat("steel", func(): Members.member(b, "lintel", func(): b.box("beam", a - 0.5, 8 * COURSE, z, e - a + 1, COURSE, WALL)), true)
 	# The roof: timber beams across the building resting on the long walls, boards along it on top.
 	var top := COURSES * COURSE
+	# Each beam is a joist bearing on the wall tops; the boards are the roof deck, nailed down to them.
 	b.with_mat("wood", func():
 		for i in 6:
-			b.box("beam", -L / 2 + 0.6 + i * ((L - 1.6) / 5), top, -D / 2, 0.4, 0.5, D)
-		for k in 6:
-			b.run("board", -L / 2, top + 0.5, -D / 2 + k * (D / 6), L, 0.15, D / 6, true))
+			Members.member(b, "joist", func(): b.box("beam", -L / 2 + 0.6 + i * ((L - 1.6) / 5), top, -D / 2, 0.4, 0.5, D), "bearing")
+		Members.member(b, "deck", func():
+			for k in 6:
+				b.run("board", -L / 2, top + 0.5, -D / 2 + k * (D / 6), L, 0.15, D / 6, true), "nailed"))
 	# Strip footings under all four walls.
 	for k in 3:
 		footing(b, -L / 2 - 0.2 + k * (L + 0.4) / 3, -D / 2 - 0.2, (L + 0.4) / 3, WALL + 0.4, 0.6)
@@ -679,6 +724,8 @@ static func church_course(a: float, e: float, c: int, block: float, gaps: Array,
 ## The front (with the door and the tower) faces -z.
 static func church(at: Vector2, detail: int, id_base := 60000) -> Structure:
 	var b := Structure.Builder.new(at, id_base, detail)
+	Members.design(b, "bearing_stone", "normal", "strips")
+	var nave_from := b.pieces.size()
 	const W := 10.5
 	const L := 18.0
 	const T := 0.75
@@ -727,6 +774,15 @@ static func church(at: Vector2, detail: int, id_base := 60000) -> Structure:
 				b.box("block", x, 8 * C, a - 0.45, T, C, e - a + 0.9)
 		b.box("block", -1.6, 4 * C, -L / 2, 3.2, C, T)
 		b.box("block", -1.2, 8 * C, L / 2 - T, 2.4, C, T), true)
+	# The nave's four walls, each one load-bearing member; the stones over the openings are lintels.
+	var lintel_from := b.pieces.size() - 2 - 2 * windows.size()
+	Members.tag(b, nave_from, "bearing_wall", func(p: Structure.Piece) -> String:
+		var dx := p.pos.x - b.origin.x
+		var dz := p.pos.z - b.origin.z
+		if absf(absf(dx) - (W / 2 - T / 2)) < 0.01:
+			return "x%d" % signi(dx)
+		return "z%d" % signi(dz), "mortar")
+	Members.tag(b, lintel_from, "lintel", func(p: Structure.Piece) -> String: return str(p.id), "mortar")
 	b.with_mat("glass", func():
 		for x in [-W / 2 + 0.3, W / 2 - 0.42]:
 			for win in windows:
@@ -736,14 +792,16 @@ static func church(at: Vector2, detail: int, id_base := 60000) -> Structure:
 		b.box("board", -0.7, 2 * C, L / 2 - 0.45, 1.4, 6 * C, 0.12))
 	# The roof: beams across on the wall tops, then boards along the nave, each layer narrower, up to a ridge.
 	var top := COURSES * C
+	# The tie beams bear on the wall tops; the boards are the roof's purlins, each layer one member nailed to the next.
 	b.with_mat("wood", func():
 		for i in 8:
-			b.box("beam", -W / 2, top, -L / 2 + 0.2 + i * ((L - 0.8) / 7), W, 0.45, 0.4)
+			Members.member(b, "joist", func(): b.box("beam", -W / 2, top, -L / 2 + 0.2 + i * ((L - 0.8) / 7), W, 0.45, 0.4), "bearing")
 		for k in 5:
 			var w := W * (1 - k * 0.19)
 			var n := maxi(1, roundi(w / 2.2))
-			for i in n:
-				b.run("board", -w / 2 + i * w / n, top + 0.45 + k * 0.5, -L / 2, L, 0.5, w / n, false))
+			Members.member(b, "purlin", func():
+				for i in n:
+					b.run("board", -w / 2 + i * w / n, top + 0.45 + k * 0.5, -L / 2, L, 0.5, w / n, false), "nailed"))
 	b.part = "tower"
 	# The tower: a square of thick walls in front of the nave, an open arch on each side near the top for the bell.
 	const S := 4.5

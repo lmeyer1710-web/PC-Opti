@@ -27,7 +27,8 @@ extends Node3D
 ## On a slow or software renderer add --fixed-fps 60 before the "--": each picture's name is then the true time after the
 ## blast (blast-06s = 0.6 s), and the dust ages at the same rate as the physics. Without it each slow frame moves the
 ## particles on by seconds while the physics moves at most two steps, so the dust in the pictures is too old and thin.
-## Add --topple to the scripted hotel shot to cut it from one side and watch it go over.
+## Add --topple to the scripted hotel shot to cut it from one side and watch it go over. --overlay <mode> draws one of
+## the overlays (Overlays.MODES: members shows the frame, stress, load paths and the rest what the check sees).
 
 
 var world: World
@@ -57,6 +58,7 @@ var capture_dir := ""
 var shot := "hotel"
 var capture_kind := ""          # --kind: the charge kind the scripted demolitions use in a capture
 var short_capture := false      # --short: three frames instead of six
+var capture_overlay := ""       # --overlay <mode>: draw that overlay (Overlays.MODES) in a capture, e.g. members
 var seed := 0                # 0: the classic block; any other: a map made from it (Generator)
 var map := {}                # the map in use (Generator.classic or Generator.map)
 var untouched := true        # nothing has gone off on this map since it was built
@@ -87,6 +89,7 @@ func _ready() -> void:
 			"--kind": capture_kind = args[i + 1]
 			"--short": short_capture = true
 			"--still": still = true
+			"--overlay": capture_overlay = args[i + 1]
 			"--preset":
 				if Quality.valid(args[i + 1]):
 					preset = args[i + 1]
@@ -649,6 +652,8 @@ func _menu_orbit(dt: float) -> void:
 
 
 func _capture_step() -> void:
+	if frame == 2 and capture_overlay != "":
+		overlays.set_mode(capture_overlay)
 	if frame == 30 and not still and Charges.KINDS.has(capture_kind):
 		rig.kind = capture_kind
 	if still and shot == "placed" and frame == 4:
