@@ -16,7 +16,7 @@ uniform float squash = 1.0;
 // instead of half its height being buried in the street.
 uniform float lift = 0.0;
 // How far the puff's colour is pulled down in its thick, shaded middle.
-uniform float core_shade = 0.5;
+uniform float core_shade = 0.3;
 
 varying vec3 tint;
 varying float alpha;
@@ -74,6 +74,6 @@ void fragment() {
 	ALBEDO = tint * (0.62 + 0.25 * n) * (1.0 - core_shade * thick * (1.0 - life * 0.5));
 	BACKLIGHT = tint * 0.18;
 	// A little light bounced about inside the dust, so a cloud in shade is grey-brown, not black smoke, and not white.
-	EMISSION = tint * 0.06 * (0.6 + 0.4 * n);
+	EMISSION = tint * 0.1 * (0.6 + 0.4 * n);
 	ALPHA = clamp(shape * alpha * soft, 0.0, 1.0);
 }

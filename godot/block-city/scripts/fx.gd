@@ -235,10 +235,10 @@ func _dust_process() -> ParticleProcessMaterial:
 	pm.scale_min = 0.7
 	pm.scale_max = 1.5
 	# Billows out: small and dense as it leaves, several times the size by the time it thins away.
-	pm.scale_curve = _curve([Vector2(0, 0.3), Vector2(0.2, 0.95), Vector2(0.6, 1.7), Vector2(1, 2.4)])
+	pm.scale_curve = _curve([Vector2(0, 0.5), Vector2(0.2, 1.05), Vector2(0.6, 1.75), Vector2(1, 2.4)])
 	var g := Gradient.new()
 	g.set_color(0, Color(1, 1, 1, 0.0))
-	g.add_point(0.03, Color(1, 1, 1, 0.95))
+	g.add_point(0.03, Color(1, 1, 1, 0.8))
 	g.add_point(0.4, Color(1, 1, 1, 0.65))
 	g.set_color(g.get_point_count() - 1, Color(1, 1, 1, 0.0))
 	var gt := GradientTexture1D.new()
@@ -315,7 +315,7 @@ func _billow_texture() -> NoiseTexture2D:
 const DUST_EARTH := Color(0.5, 0.43, 0.35)
 
 func _earthy(c: Color) -> Color:
-	var e := c.lerp(DUST_EARTH, 0.68)
+	var e := c.lerp(DUST_EARTH, 0.75)
 	var shade := rng.randf_range(0.82, 1.04)
 	var brown := rng.randf_range(0.0, 0.06)
 	return Color(e.r * shade, e.g * shade * (1.0 - brown * 0.5), e.b * shade * (1.0 - brown), c.a)
