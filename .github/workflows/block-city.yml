@@ -106,6 +106,8 @@ jobs:
         run: ~/godot/godot --headless --path godot/block-city --script res://tests/check_topple_charges.gd
       - name: Check every further building kind stands on every lot and comes down when cut
         run: ~/godot/godot --headless --path godot/block-city --script res://tests/check_kinds.gd -- --ci
+      - name: Check the reflection probes cover every glazed face, on the classic block and a seed, and follow a new map
+        run: ~/godot/godot --headless --path godot/block-city --script res://tests/check_probes.gd
       - name: Export for Windows
         run: |
           mkdir -p godot/block-city/build
