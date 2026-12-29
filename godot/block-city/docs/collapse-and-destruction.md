@@ -357,9 +357,11 @@ height-based occlusion of the parallax; brick chunks textured to their own brick
 Every building is now put up the way its kind really is, and says so (`Structure.system`, `Members.SYSTEMS`), so
 each kind fails in its own way.
 
-- **Systems by kind.** The hotel: a concrete frame at street level with deep transfer girders on the front and back
-  ground-floor columns carrying the brick bearing walls above over the shop windows (girders along the short sides too
-  held the storeys up on the back row after a cut and kept the hotel from toppling, so the side walls bear on the slab). The office tower: a steel frame round a
+- **Systems by kind.** The hotel: a concrete frame at street level, brick bearing walls above on the slab's edge
+  and steel lintels, its footings tied by grade beams. Deep transfer girders over the shop windows (`Members.transfer`)
+  were tried and taken out: cast to the columns, they landed on the stumps of a charged front row and propped the
+  storeys up, so the hotel stopped going over onto the warehouse (14 of 16 runs, and 12 of 32 without its grade
+  beams; 32 of 32 without them). The office tower: a steel frame round a
   concrete core, with steel floor beams from the core to the columns. The car park: concrete columns and slabs on
   down-stand beams. The warehouse and the terraces: brick bearing walls with steel lintels and a timber roof (joists
   bearing on the walls, the deck nailed down). The church: stone bearing walls with stone lintels, tie beams and
@@ -396,7 +398,7 @@ each kind fails in its own way.
   plate, its ends, section, area, second moments, modulus, bars, tie) and a connection between every two members that
   touch (its kind, middle, face area, fixity from its bending share, shear and pull).
 
-Test: `tests/check_systems.gd` (each classic building's system, transfer girders, grade beams, the tower's base plates,
+Test: `tests/check_systems.gd` (each classic building's system, grade beams, the tower's base plates,
 splices and shear tabs, bars by role; a cracked plain column gives, a reinforced one hangs on until its bars yield; a
 shear tab tears at 2 t when minimal and 4.25 t when tied through; seeds of every office system and redundancy stand
 untouched with no new member overlapping anything; the frame model's elements and connection kinds).

@@ -1,6 +1,6 @@
 extends SceneTree
 ## Checks the buildings' structural systems (members.gd, Dec 29): each classic building is built the way its kind is
-## (the hotel's concrete frame with transfer girders over the shop windows and grade beams between its footings, the
+## (the hotel's concrete frame with grade beams between its footings, the
 ## office tower's steel frame on base plates and splices round its core with steel floor beams on shear tabs, the car
 ## park's grade beams, the warehouse's and church's bearing walls, lintels and timber roofs); the seeds give offices
 ## of all three systems (moment frame, X braces, chevrons), each brace on gussets, and buildings of every redundancy,
@@ -59,8 +59,6 @@ func _classic() -> void:
 		if not Members.SYSTEMS.has(s.system):
 			_fail("%s's system %s is not described" % [n, s.system])
 	var hotel: Structure = by["hotel"]
-	if _count(hotel, "transfer") != 8:
-		_fail("the hotel has %d transfer girder pieces, not 8" % _count(hotel, "transfer"))
 	if _count(hotel, "grade_beam") < 10:
 		_fail("the hotel has only %d grade beam pieces" % _count(hotel, "grade_beam"))
 	var tower: Structure = by["glass tower"]

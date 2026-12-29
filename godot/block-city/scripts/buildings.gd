@@ -159,13 +159,12 @@ static func hotel(at: Vector2, detail: int, id_base := 20000) -> Structure:
 		for x in xs:
 			for z in zs:
 				column(b, col_at.call(x, 0.8), 0, col_at_z.call(z, 0.8), 0.8, G, 0.8, 3), true)
-	# Shop windows in every bay of the front and the two sides, a brick wall at the back. The front ones stop under the
-	# transfer girder that carries the brick wall above (hotel_structure).
+	# Shop windows in every bay of the front and the two sides, a brick wall at the back.
 	b.with_mat("glass", func():
 		for i in 4:
 			var x0: float = xs[i] + (0.8 if i == 0 else 0.4)
 			var x1: float = xs[i + 1] - (0.8 if i == 3 else 0.4)
-			b.box("board", x0, 0, D / 2 - 0.5, x1 - x0, G - TRANSFER, 0.12)
+			b.box("board", x0, 0, D / 2 - 0.5, x1 - x0, G, 0.12)
 		for x in [-W / 2 + 0.34, W / 2 - 0.46]:
 			for j in 2:
 				var z0: float = zs[j] + (0.8 if j == 0 else 0.4)
@@ -175,7 +174,7 @@ static func hotel(at: Vector2, detail: int, id_base := 20000) -> Structure:
 	for i in 4:
 		var x0: float = xs[i] + (0.8 if i == 0 else 0.4)
 		var x1: float = xs[i + 1] - (0.8 if i == 3 else 0.4)
-		Members.infill(b, "brick", true, -D / 2 + 0.15, x0, x1, 0, G - TRANSFER, WALL, 5, maxi(2, roundi((x1 - x0) / 0.95)))
+		Members.infill(b, "brick", true, -D / 2 + 0.15, x0, x1, 0, G, WALL, 5, maxi(2, roundi((x1 - x0) / 0.95)))
 	slab(b, -W / 2, -D / 2, W, D, G, T, 4 * n, 2 * n)
 
 	for s in N:
@@ -249,15 +248,12 @@ static func hotel(at: Vector2, detail: int, id_base := 20000) -> Structure:
 	return b.finish("hotel", "Hotel")
 
 
-## How deep the hotel's transfer girders are: the deep concrete beams on the ground-floor columns that carry the brick
-## walls of the storeys above over the shop windows.
-const TRANSFER := 0.6
-
-
-## The hotel's hidden structure: footings under the column grid and the back wall, tied together by grade beams; deep
-## transfer girders on the front and back ground-floor columns, carrying the brick bearing walls above over the
-## shop windows; and concrete beams under every floor between the inner columns and from them out to the walls, so
-## each floor's weight goes slab, beam, column, footing.
+## The hotel's hidden structure: footings under the column grid and the back wall, tied together by grade beams; and
+## concrete beams under every floor between the inner columns and from them out to the walls, so each floor's weight
+## goes slab, beam, column, footing. (Deep transfer girders on the ground-floor columns under the bearing walls were
+## tried, Members.transfer: cast to the columns, they landed on the stumps of a charged front row and propped the
+## storeys above up, so a hotel blown at the front no longer went over onto the warehouse. The slab's edge carries the
+## walls instead, as it always did.)
 static func hotel_structure(b: Structure.Builder, xs: Array, zs: Array, col_at: Callable, col_at_z: Callable, G: float, H: float, T: float, N: int, WALL: float, W: float, D: float) -> void:
 	var pxs: Array = []
 	var pzs: Array = []
@@ -270,22 +266,13 @@ static func hotel_structure(b: Structure.Builder, xs: Array, zs: Array, col_at: 
 			var cx: float = col_at.call(x, 0.8)
 			var cz: float = col_at_z.call(z, 0.8)
 			footing(b, cx - 0.4, cz - 0.4, 1.6, 1.6)
-	# Grade beams between the pads (the back line already has its strip footing).
-	Members.grade_beams(b, pxs, pzs, 1.6, [pzs[0]])
-	# Transfer girders on the ground-floor columns under the front and back bearing walls, between the columns. The
-	# short side walls bear on the slab's edge (side girders too, cast to the back columns, held the storeys above up
-	# on the back row long after the front had gone, so a cut hotel went over late or not at all).
-	b.with_mat("concrete", func():
-		for i in 4:
-			var x0: float = col_at.call(xs[i], 0.8) + 0.8
-			var x1: float = col_at.call(xs[i + 1], 0.8)
-			Members.transfer(b, true, x0, x1, D / 2 - WALL / 2, G, TRANSFER, WALL)
-			Members.transfer(b, true, x0, x1, -D / 2 + WALL / 2, G, TRANSFER, WALL), true)
 	# The back wall's strip footing, between the column pads.
 	for i in 4:
 		var x0: float = col_at.call(xs[i], 0.8) + 1.2
 		var x1: float = col_at.call(xs[i + 1], 0.8) - 0.4
 		footing(b, x0, -D / 2 - 0.15, x1 - x0, 0.8, 0.6)
+	# Grade beams between the pads (the back line already has its strip footing).
+	Members.grade_beams(b, pxs, pzs, 1.6, [pzs[0]])
 	b.with_mat("concrete", func():
 		# Under the first floor: along the middle line between the ground columns, and across from the middle columns
 		# to the front and back ones.
