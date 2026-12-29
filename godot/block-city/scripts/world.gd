@@ -106,6 +106,41 @@ func load_surfaces() -> void:
 	mats.steel.set_shader_parameter("bevel_width", 0.006)
 	mats.aluminium.set_shader_parameter("bevel_width", 0.004)
 	mats.plaster.set_shader_parameter("bevel_width", 0.008)
+	# Chipped edges and knocked corners (see piece.gdshader's chip_amount), and what the broken inside looks like:
+	# concrete and stone take the most and the biggest bites and are paler where broken, brick smaller ones and oranger,
+	# pavers a few, timber the odd splinter (paler, yellower wood), plaster a nick or two showing the grey-brown backing.
+	# Steel and aluminium don't chip; their paint wears through on the arrises instead (edge_metal).
+	for k in ["concrete", "stone", "sandstone", "granite", "precast"]:
+		mats[k].set_shader_parameter("chip_amount", 0.35)
+		mats[k].set_shader_parameter("chip_size", 0.035)
+		mats[k].set_shader_parameter("corner_chance", 0.35)
+		mats[k].set_shader_parameter("corner_size", 0.09)
+		mats[k].set_shader_parameter("chip_tint", Vector3(1.12, 1.1, 1.06))
+	mats.sandstone.set_shader_parameter("chip_tint", Vector3(1.12, 1.07, 0.98))
+	mats.granite.set_shader_parameter("chip_tint", Vector3(1.06, 1.05, 1.04))
+	for k in ["brick", "brick_buff", "brick_dark"]:
+		mats[k].set_shader_parameter("chip_amount", 0.4)
+		mats[k].set_shader_parameter("chip_size", 0.02)
+		mats[k].set_shader_parameter("corner_chance", 0.4)
+		mats[k].set_shader_parameter("corner_size", 0.045)
+		mats[k].set_shader_parameter("chip_tint", Vector3(1.1, 0.97, 0.88))
+	mats.pavers.set_shader_parameter("chip_amount", 0.25)
+	mats.pavers.set_shader_parameter("chip_size", 0.015)
+	mats.pavers.set_shader_parameter("corner_chance", 0.25)
+	mats.pavers.set_shader_parameter("corner_size", 0.03)
+	mats.pavers.set_shader_parameter("chip_tint", Vector3(1.08, 1.06, 1.03))
+	mats.wood.set_shader_parameter("chip_amount", 0.15)
+	mats.wood.set_shader_parameter("chip_size", 0.012)
+	mats.wood.set_shader_parameter("corner_chance", 0.15)
+	mats.wood.set_shader_parameter("corner_size", 0.02)
+	mats.wood.set_shader_parameter("chip_tint", Vector3(1.25, 1.15, 0.95))
+	mats.plaster.set_shader_parameter("chip_amount", 0.1)
+	mats.plaster.set_shader_parameter("chip_size", 0.01)
+	mats.plaster.set_shader_parameter("corner_chance", 0.1)
+	mats.plaster.set_shader_parameter("corner_size", 0.02)
+	mats.plaster.set_shader_parameter("chip_tint", Vector3(0.85, 0.8, 0.74))
+	mats.steel.set_shader_parameter("edge_metal", 0.5)
+	mats.aluminium.set_shader_parameter("edge_metal", 0.3)
 	# The materials seen close up carry the fine detail layer.
 	for name in ["brick", "concrete", "wood", "stone", "brick_buff", "brick_dark", "sandstone", "granite", "precast"]:
 		if mats.has(name):
