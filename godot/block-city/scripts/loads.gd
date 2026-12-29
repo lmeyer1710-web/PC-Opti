@@ -294,7 +294,15 @@ const SHAKE_SINK := 0.00004   # m per mm/s over that
 ## How often (s) the footings are looked at.
 const SOIL_EVERY := 0.2
 
-var footings: Array = []      # {piece, area, on: PackedInt32Array, capacity, settle, at, punched}
+## Where each footing's ultimate bearing capacity (tonnes per square metre) comes from, for ground types and
+## foundation kinds worked out elsewhere: a Callable taking the footing's entry (below) and the pressure under it as
+## built, and returning its capacity, or a negative number to keep the design rule here (SOIL_FS, SOIL_MIN, PILE_K).
+## Set before the first structural check has been read (the design is made on the first soil step).
+var capacity_from: Callable
+## One entry per footing or pile cap with something bearing on it: piece (its index), area (m2, plan), on (the
+## grounded pieces standing on it), capacity (t/m2, ultimate), settle (m so far), at (its centre at ground level),
+## punched, pile (a pile cap), over (s spent past capacity), share (pressure over capacity at the last look).
+var footings: Array = []
 var _soil_clock := 0.0
 var _designed := false
 
@@ -315,7 +323,7 @@ func _find_footings() -> void:
 		if on.is_empty():
 			continue
 		footings.append({"piece": i, "area": p.size.x * p.size.z, "on": on, "capacity": 0.0, "settle": 0.0,
-			"at": Vector3(p.pos.x, 0.0, p.pos.z), "punched": false, "pile": p.role == "pile_cap", "over": 0.0})
+			"at": Vector3(p.pos.x, 0.0, p.pos.z), "punched": false, "pile": p.role == "pile_cap", "over": 0.0, "share": 0.0})
 
 
 ## The pressure (tonnes per square metre) under footing f now: what the pieces on it carry to the ground, by the
@@ -335,8 +343,13 @@ func _design() -> void:
 		return
 	_designed = true
 	for f in footings:
+		var built := pressure(f)
 		var floor_q := SOIL_MIN * (PILE_K if f.pile else 1.0)
-		f.capacity = maxf(pressure(f) * SOIL_FS, floor_q)
+		f.capacity = maxf(built * SOIL_FS, floor_q)
+		if capacity_from.is_valid():
+			var own: float = capacity_from.call(f, built)
+			if own > 0.0:
+				f.capacity = own
 
 
 func _step_soil(dt: float) -> void:
@@ -439,6 +452,10 @@ const FLAME_EVERY := 4.0
 var heat_from: Callable
 ## Same, for how deep each burning piece has charred (mm): {piece: mm}. Optional with heat_from.
 var char_from: Callable
+## Where a material's own fire behaviour comes from, when the materials have it (real fire ratings): a Callable taking
+## a piece index and returning its heating time constant in fire seconds (how fast it follows the gas round it), or a
+## negative number to keep HEAT_TAU's figure.
+var tau_from: Callable
 
 ## Runs fires this much faster again (the --fire capture, which a software renderer can only draw a few seconds of).
 var fire_speed := 1.0
@@ -554,6 +571,10 @@ func _step_heat(dt: float) -> void:
 		var p := pw.pieces[j]
 		var fam := Structure.family(p.mat)
 		var tau: float = HEAT_TAU.get(p.mat, HEAT_TAU.get(fam, 3000.0))
+		if tau_from.is_valid():
+			var own: float = tau_from.call(j)
+			if own > 0.0:
+				tau = own
 		var g: float = FLAME_T if burning.has(j) else gas.get(j, AMBIENT)
 		var t: float = temp[j]
 		t += (g - t) * (1.0 - exp(-fire_s / tau))
