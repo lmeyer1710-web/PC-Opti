@@ -4,7 +4,7 @@ extends SceneTree
 ## the hotel and the map is built again (R) part way through the collapse, while sections are falling, chunks are
 ## flying and a structural check may still be running on another core. What is there afterwards must match the first
 ## count exactly: physics bodies in the world, nodes under the game, chunks and the instances drawing them, dust clouds,
-## flashes, scorch marks, dust patches, fires, trails, charges and broken cables. Then the same on seeded maps: one is
+## flashes, scorch marks, dust patches, decals, fires, trails, charges and broken cables. Then the same on seeded maps: one is
 ## brought down and a second seed is loaded (N) mid-collapse, and that must match the second seed built from clean.
 ## Exits with an error code if anything is left over.
 
@@ -96,6 +96,8 @@ func _count() -> Dictionary:
 		"dust pockets": fx.pockets.size(),
 		"scorch marks": fx.scorches.size(),
 		"dust patches": fx.dust_decals.size(),
+		"decals": game.decals.count(),
+		"decals hidden": game.decals.placed.filter(func(d): return not d.visible).size(),
 		"fires": fx.burning.size(),
 		"trickles": fx.trickles.size(),
 		"late puffs": fx.late_puffs.size(),
