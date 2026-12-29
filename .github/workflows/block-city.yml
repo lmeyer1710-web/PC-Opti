@@ -58,6 +58,8 @@ jobs:
         run: ~/godot/godot --headless --path godot/block-city --script res://tests/check_structure.gd
       - name: Check the charge plan goes off in order
         run: ~/godot/godot --headless --path godot/block-city --script res://tests/check_charges.gd
+      - name: Check every charge kind does what it says
+        run: ~/godot/godot --headless --path godot/block-city --script res://tests/check_charge_kinds.gd
       - name: Check no two pieces overlap
         run: ~/godot/godot --headless --path godot/block-city --script res://tests/check_overlap.gd
       - name: Check the lights follow the wiring
@@ -98,6 +100,8 @@ jobs:
         run: ~/godot/godot --headless --path godot/block-city --script res://tests/check_breakup.gd
       - name: Check the stress, load and load path overlays draw, follow a cut and leave nothing when off
         run: ~/godot/godot --headless --path godot/block-city --script res://tests/check_overlays.gd
+      - name: Check real charges on the hotel's front and middle columns topple it onto the warehouse
+        run: ~/godot/godot --headless --path godot/block-city --script res://tests/check_topple_charges.gd
       - name: Check every further building kind stands on every lot and comes down when cut
         run: ~/godot/godot --headless --path godot/block-city --script res://tests/check_kinds.gd -- --ci
       - name: Export for Windows
