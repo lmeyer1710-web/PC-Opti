@@ -35,7 +35,7 @@ public:
 	void set_param(const String &name, double value);
 	void reset_state();
 	bool solve(const PackedByteArray &active, const PackedFloat64Array &loads, const PackedFloat32Array &damage,
-			const PackedInt64Array &torn);
+			const PackedInt64Array &torn, const PackedInt32Array &rank);
 
 	PackedFloat32Array get_util() const;
 	PackedFloat32Array get_crush() const;

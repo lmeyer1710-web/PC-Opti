@@ -11,7 +11,7 @@ void BlockFrame::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_joint_types", "table"), &BlockFrame::set_joint_types);
 	ClassDB::bind_method(D_METHOD("set_param", "name", "value"), &BlockFrame::set_param);
 	ClassDB::bind_method(D_METHOD("reset_state"), &BlockFrame::reset_state);
-	ClassDB::bind_method(D_METHOD("solve", "active", "loads", "damage", "torn"), &BlockFrame::solve);
+	ClassDB::bind_method(D_METHOD("solve", "active", "loads", "damage", "torn", "rank"), &BlockFrame::solve);
 	ClassDB::bind_method(D_METHOD("get_util"), &BlockFrame::get_util);
 	ClassDB::bind_method(D_METHOD("get_crush"), &BlockFrame::get_crush);
 	ClassDB::bind_method(D_METHOD("get_bend"), &BlockFrame::get_bend);
@@ -112,12 +112,13 @@ void BlockFrame::set_param(const String &name, double v) {
 void BlockFrame::reset_state() { core.reset_state(); }
 
 bool BlockFrame::solve(const PackedByteArray &active, const PackedFloat64Array &loads, const PackedFloat32Array &damage,
-		const PackedInt64Array &torn) {
+		const PackedInt64Array &torn, const PackedInt32Array &rank) {
 	std::vector<uint8_t> act(active.ptr(), active.ptr() + active.size());
 	std::vector<double> ld(loads.ptr(), loads.ptr() + loads.size());
 	std::vector<float> dm(damage.ptr(), damage.ptr() + damage.size());
 	std::vector<int64_t> tk(torn.ptr(), torn.ptr() + torn.size());
-	return core.solve_pieces(act, ld, dm, tk);
+	std::vector<int32_t> rk(rank.ptr(), rank.ptr() + rank.size());
+	return core.solve_pieces(act, ld, dm, tk, rk);
 }
 
 #define PER_PIECE_F(name, field)                                \

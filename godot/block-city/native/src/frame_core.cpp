@@ -219,6 +219,13 @@ void FrameCore::face_geometry(Contact &c) const {
 	c.w1 = std::max(ext[a1], 0.02);
 	c.w2 = std::max(ext[a2], 0.02);
 	c.vertical = ax == 1;
+	// Two boxes that only touch along a thin strip (a board's edge against a stud, two cladding sheets at a corner)
+	// are not joined by that strip the way a member's end is joined to what it frames into: the face is a small part
+	// of both their cross-sections there. It shares stiffness in proportion, so it carries little.
+	double sec_a = a.size[a1] * a.size[a2], sec_b = b.size[a1] * b.size[a2];
+	double share = c.w1 * c.w2 / std::max(std::min(sec_a, sec_b), 1e-9);
+	if (share < 0.2)
+		c.weak *= std::clamp(share / 0.2, 0.05, 1.0);
 }
 
 void FrameCore::set_contacts(const std::vector<Contact> &c) {
@@ -278,7 +285,7 @@ struct Side {
 } // namespace
 
 bool FrameCore::solve_pieces(const std::vector<uint8_t> &active, const std::vector<double> &loads,
-		const std::vector<float> &damage, const std::vector<int64_t> &torn_keys) {
+		const std::vector<float> &damage, const std::vector<int64_t> &torn_keys, const std::vector<int32_t> &rank) {
 	auto t0 = std::chrono::steady_clock::now();
 	const size_t np = pieces.size();
 	result.assign(np, PieceResult());
@@ -507,6 +514,8 @@ bool FrameCore::solve_pieces(const std::vector<uint8_t> &active, const std::vect
 		broken.clear();
 		bool changed = false;
 		std::vector<double> best_comp(np, 0.0);
+		std::vector<double> best_hold(np, -1.0);
+		const bool ranked = rank.size() >= np;
 		auto apply = [&](int i, const Side &s, const V3 &at) {
 			PieceResult &pr = result[size_t(i)];
 			pr.crush = std::max(pr.crush, float(s.crush));
@@ -570,7 +579,6 @@ bool FrameCore::solve_pieces(const std::vector<uint8_t> &active, const std::vect
 					result[size_t(i)].hinge = 1;
 				if (inner_crack.count(hk))
 					result[size_t(i)].cracked = 1;
-				best_comp[size_t(i)] = std::max(best_comp[size_t(i)], std::max(-f.N, 0.0));
 				continue;
 			}
 			if (tg.kind == GROUND) {
@@ -734,7 +742,18 @@ bool FrameCore::solve_pieces(const std::vector<uint8_t> &active, const std::vect
 			if (upper >= 0) {
 				result[size_t(upper)].load = std::max(result[size_t(upper)].load, float(comp));
 				result[size_t(lower)].load = std::max(result[size_t(lower)].load, float(comp));
-				if (comp > best_comp[size_t(upper)]) {
+				if (ranked) {
+					// The way down follows the reach search's order, so it always ends at the ground.
+					int32_t ra = rank[size_t(c.a)], rb = rank[size_t(c.b)];
+					if (ra != rb) {
+						int hi = ra > rb ? c.a : c.b, lo = ra > rb ? c.b : c.a;
+						double mag = std::max(comp, std::max(-f.N, 0.0));
+						if (mag > best_hold[size_t(hi)]) {
+							best_hold[size_t(hi)] = mag;
+							result[size_t(hi)].holder = lo;
+						}
+					}
+				} else if (comp > best_comp[size_t(upper)]) {
 					best_comp[size_t(upper)] = comp;
 					result[size_t(upper)].holder = lower;
 				}

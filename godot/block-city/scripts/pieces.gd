@@ -122,7 +122,7 @@ var solver: StructureSolver
 static var check_kind := "frame" if OS.get_environment("BLOCK_CITY_CHECK") == "frame" else "classic"
 ## Frame check: how much the real sag is drawn larger than it is (it is centimetres, too little to see from the street
 ## until a floor nears failure), and the most drawn.
-const FRAME_SAG_DRAW := 3.0
+const FRAME_SAG_DRAW := 8.0
 const FRAME_SAG_MAX := 0.35
 
 ## Clusters: a run of pieces that loses its support together (a stretch of floor, a section of wall) falls as one

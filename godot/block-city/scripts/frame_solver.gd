@@ -60,6 +60,9 @@ const INFILL_GAP := 0.1
 ## a little more stress in an untouched building than the building really has. Every material holds this much more
 ## than StructureSolver.STRENGTH says, so both checks agree that what is built stands.
 const RESERVE := 1.1
+## Cladding sheets meet the next sheet only at a lapped edge with a few screws: each is carried by the frame it is
+## fixed to, not by its neighbour, so sheet to sheet they share only this much of a full joint's stiffness.
+const SHEET_LAP := 0.05
 ## A piece that moves further than this (m) under its own weight is not held (it turns on a pin, or hangs on a face
 ## that can't hold it): it fails straight away, like a piece with no way down.
 const LOOSE := 0.75
@@ -129,7 +132,12 @@ func _init(p: Array[Structure.Piece], r: Array, inside := PackedByteArray()) -> 
 			ca.append(i)
 			cb.append(j)
 			ct.append(jt[e])
-			cw.append(INFILL_GAP if (infill[i] and frame[j]) or (infill[j] and frame[i]) else 1.0)
+			var wk := 1.0
+			if (infill[i] and frame[j]) or (infill[j] and frame[i]):
+				wk = INFILL_GAP
+			elif p[i].role == "sheathing" and p[j].role == "sheathing":
+				wk = SHEET_LAP
+			cw.append(wk)
 	native.set_contacts(ca, cb, ct, cw)
 	var mats: Array = []
 	for m in MAT_NAMES:
@@ -180,6 +188,8 @@ func _support_pass(first: int, count: int, mask: PackedByteArray) -> PackedInt32
 	var done := PackedByteArray()
 	done.resize(n)
 	var queue := PackedInt32Array()
+	var rank := PackedInt32Array()
+	rank.resize(n)
 	for i in range(first, last):
 		if mask[i] and grounded[i] and not skip[i]:
 			done[i] = 1
@@ -218,6 +228,7 @@ func _support_pass(first: int, count: int, mask: PackedByteArray) -> PackedInt32
 			if bp.y + bsz.y / 2 <= ap.y - asz.y / 2 + 0.03:
 				continue
 			done[j] = 1
+			rank[j] = rank[i] + 1
 			queue.append(j)
 	var failed := PackedInt32Array()
 	for i in range(first, last):
@@ -254,7 +265,7 @@ func _support_pass(first: int, count: int, mask: PackedByteArray) -> PackedInt32
 	var keys := PackedInt64Array()
 	for k in torn:
 		keys.append(k)
-	var ok: bool = native.solve(active, loads, damage, keys)
+	var ok: bool = native.solve(active, loads, damage, keys, rank)
 	frame_ms += native.get_last_ms()
 	frame_dofs = maxi(frame_dofs, native.get_last_dofs())
 	frame_solves += 1

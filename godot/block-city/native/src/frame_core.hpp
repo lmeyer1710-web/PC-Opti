@@ -175,8 +175,11 @@ public:
 
 	// Solves the pieces marked active (1) under the given loads (tonnes, down; one per piece). Torn contacts carry
 	// nothing. strength: 1 - damage share per piece (empty: all whole). Returns false if the factorisation failed.
+	// rank: steps from the ground along the way the reach search found (0 on the ground), so the piece each one
+	// hands its weight to is always nearer the ground and the load paths drawn never go round in circles.
 	bool solve_pieces(const std::vector<uint8_t> &active, const std::vector<double> &loads,
-			const std::vector<float> &damage, const std::vector<int64_t> &torn_keys);
+			const std::vector<float> &damage, const std::vector<int64_t> &torn_keys,
+			const std::vector<int32_t> &rank = {});
 
 	static int64_t key(int a, int b) { return int64_t(a < b ? a : b) * 1000003 + (a < b ? b : a); }
 

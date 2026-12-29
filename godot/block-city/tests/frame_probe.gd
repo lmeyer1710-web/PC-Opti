@@ -21,11 +21,22 @@ func _process(_d: float) -> bool:
 		return false
 	var seed := 0
 	var top := 8
+	var kind := ""
+	var lot := -1
 	var args := OS.get_cmdline_user_args()
 	for i in args.size():
 		if args[i] == "--seed": seed = int(args[i + 1])
 		if args[i] == "--top": top = int(args[i + 1])
-	var map: Dictionary = Generator.map(seed, 1) if seed != 0 else Generator.classic(1)
+		if args[i] == "--kind": kind = args[i + 1]
+		if args[i] == "--lot": lot = int(args[i + 1])
+	var map: Dictionary = Generator.map(maxi(seed, 1), 1, [kind]) if kind != "" else (Generator.map(seed, 1) if seed != 0 else Generator.classic(1))
+	if lot >= 0:
+		# One kind alone on one lot, built exactly as check_kinds builds it.
+		var rng := RandomNumberGenerator.new()
+		rng.seed = hash([seed, kind, lot])
+		var m: Dictionary = Generator.build(kind, Generator.LOTS[lot], Generator.LOT_SIZE[lot], 1, 20000, rng, kind)
+		var only: Array[Structure] = [m.structure]
+		map = {"structures": only}
 	var t0 := Time.get_ticks_msec()
 	pw.build(get_root().get_child(0).get_child(0), map.structures)
 	print("built in ", Time.get_ticks_msec() - t0, " ms; check in use: ", pw.check_in_use())
