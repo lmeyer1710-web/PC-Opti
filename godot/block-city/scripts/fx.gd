@@ -924,10 +924,10 @@ func _pocket(at: Vector3, strength: float, base: Color) -> void:
 	var fm := FogMaterial.new()
 	fm.density = 0.0
 	var earth := base.lerp(DUST_EARTH, 0.5)
-	fm.albedo = earth.lightened(0.15)
-	# Fine dust scatters light into itself, so it isn't dark smoke where the building shades it, but it stays
-	# grey-brown rather than glowing white.
-	fm.emission = earth * 0.22
+	fm.albedo = earth.lightened(0.3)
+	# Fine dust scatters light into itself: enough light of its own that a pocket in a wall's shadow stays a pale
+	# grey-brown haze, not a sooty smear, without glowing white in the sun.
+	fm.emission = earth * 0.45
 	fm.edge_fade = 0.8
 	fm.density_texture = noise_pool[rng.randi() % noise_pool.size()]
 	fv.material = fm
