@@ -25,7 +25,7 @@ var slivers: GPUParticles3D
 ## of material, each coloured by its process material, with a spread of shades from its initial colour ramp.
 ## chips and grit above are the concrete family's; _chips_for and _grit_for pick by material.
 const TINTS := {
-	"concrete": Color(0.6, 0.58, 0.55), "brick": Color(0.56, 0.31, 0.22), "stone": Color(0.66, 0.6, 0.5),
+	"concrete": Color(0.6, 0.58, 0.55), "brick": Color(0.47, 0.25, 0.18), "stone": Color(0.66, 0.6, 0.5),
 	"wood": Color(0.6, 0.46, 0.31), "steel": Color(0.42, 0.42, 0.43), "plaster": Color(0.84, 0.83, 0.79),
 }
 var chips_by := {}

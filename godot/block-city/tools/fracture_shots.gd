@@ -109,7 +109,7 @@ func _setup() -> void:
 	cam.make_current()
 	# Column A, broken near its foot by a blow from in front (the bars bow out the way it pushed).
 	_member("column", Vector3(-0.2, 1.1, 3.3), Vector3(0.0, 0.8, 0.0), Vector3(0, -0.85, 0), Vector3(0, -1.0, -1.5))
-	_member("timber", Vector3(9.6, 1.9, 2.6), Vector3(9.6, 2.7, 0.0), Vector3(0.1, 0, 0), Vector3(0, -2.0, 0))
+	_member("timber", Vector3(9.6, 1.5, 3.4), Vector3(9.6, 1.8, 0.0), Vector3(0.1, 0, 0), Vector3(0, -2.0, 0))
 	_member("brick", Vector3(15.1, 1.5, 2.6), Vector3(14.37, 1.3, 0.0), Vector3(0, 0.1, 0), Vector3(0, 0, -3.0))
 	_member("slab", Vector3(19.8, 0.9, 3.0), Vector3(19.9, 2.2, 0.0), Vector3(0.2, 0, 0.1), Vector3(0, -6.0, 0))
 	queue.append(["do", func(): quit(0)])

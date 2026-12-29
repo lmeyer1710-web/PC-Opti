@@ -481,7 +481,16 @@ func local_break(xform: Transform3D, rest: Vector3, size: Vector3, mat: String, 
 		# What isn't held falls: with part of the blow (the zone took most of it) and a slight turn away from the break.
 		var away := (c - zone.get_center()).normalized()
 		var v := Vector3.ZERO if held else vel * 0.25 + basis * away * 0.4
-		var f := _spawn_stub(stub_key, mat, Transform3D(basis, xform * c), rest + c, sb.size, v, held, 0.25 + 0.35 * dmg)
+		# Its cracks gather at its broken end (piece.gdshader's hot spot): where on its longest side that end is.
+		var hot := -1.0
+		var la := 0
+		for k in 3:
+			if sb.size[k] > sb.size[la]:
+				la = k
+		for e in pl.ends:
+			if e[0] == n and absf((e[1] as Vector3)[la]) > 0.5:
+				hot = 1.0 if (e[1] as Vector3)[la] > 0.0 else 0.0
+		var f := _spawn_stub(stub_key, mat, Transform3D(basis, xform * c), rest + c, sb.size, v, held, 0.4 + 0.35 * dmg, hot)
 		made.append(f)
 		local_stats.stubs += 1
 	# The broken ends, each drawn on the stub it belongs to.
@@ -562,7 +571,7 @@ func _reinforced(piece: int) -> bool:
 
 ## One stub: a whole part of a broken piece, drawn from its material's unit box at its size, textured from `custom`
 ## (where its centre stood as built). `held`: it stays where it is, a still body, until what holds it goes.
-func _spawn_stub(key: String, mat: String, xform: Transform3D, custom: Vector3, size: Vector3, vel: Vector3, held: bool, damage: float) -> Dictionary:
+func _spawn_stub(key: String, mat: String, xform: Transform3D, custom: Vector3, size: Vector3, vel: Vector3, held: bool, damage: float, hot := -1.0) -> Dictionary:
 	var got := _take_slots(key, 1)
 	if got.is_empty():
 		return {}
@@ -577,7 +586,9 @@ func _spawn_stub(key: String, mat: String, xform: Transform3D, custom: Vector3, 
 	var mm: MultiMesh = mms[key]
 	var shade := rng.randf_range(0.9, 1.0)
 	mm.set_instance_color(slot, Color(shade, shade, shade, 1.0 - damage))
-	mm.set_instance_custom_data(slot, Color(custom.x, custom.y, custom.z, 0.0))
+	# Weathering 0, and the hot spot packed above it as PieceWorld._set_hot packs it.
+	var w := 0.0 if hot < 0.0 else 2.0 * (1 + roundi(hot * 31.0))
+	mm.set_instance_custom_data(slot, Color(custom.x, custom.y, custom.z, w))
 	var f := {"body": b, "key": key, "slot": slot, "scale": 1.0, "stretch": size, "hitting": not held, "mass": heft, "calm": 0.0,
 		"still": false, "age": 0.0, "drawn": false, "custom": custom, "stub": true}
 	live.append(f)
@@ -694,6 +705,12 @@ func _crumble(xf: Transform3D, zsize: Vector3, rest: Vector3, mat: String, fam: 
 		if not f.is_empty():
 			spawned_this_step += 1
 			local_stats.zone_chunks += 1
+			# Crushed concrete mostly spills out and drops round the foot of what broke, rather than flying off: the
+			# blow's share and a little outward from the break, not _throw's full scatter.
+			var out := (at - pos)
+			out.y = 0.0
+			var v := vel * rng.randf_range(0.3, 0.8) + out.normalized() * rng.randf_range(0.3, 1.4) + Vector3(0, rng.randf_range(-0.5, 0.8), 0)
+			PhysicsServer3D.body_set_state(f.body, PhysicsServer3D.BODY_STATE_LINEAR_VELOCITY, v)
 	var before := spawned_this_step
 	_crumbs(pos, _world_size(xf.basis, zsize), mat, vel, 1.0, clampi(int(volume * 150), 5, 12))
 	local_stats.crumbs += spawned_this_step - before
