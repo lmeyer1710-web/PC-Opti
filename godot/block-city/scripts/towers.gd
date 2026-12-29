@@ -1260,7 +1260,8 @@ static func petal(at: Vector2, lot: Vector2, detail: int, id_base: int, rng: Ran
 		var f: float = round_of.call(c)
 		# And so does each piece of the decks' outer edge, outside the ring: an open deck's edge has its own columns.
 		var outer := c.length() > Rc + 0.4
-		if (f > 0.12 and f < 0.88 and not outer) or solid.grow(0.6).has_point(c) or c.length() > Rs:
+		var foot := Rect2(c.x - CW / 2, c.y - CW / 2, CW, CW)
+		if (f > 0.12 and f < 0.88 and not outer) or foot.grow(0.05).intersects(solid) or c.length() > Rs:
 			continue
 		# Unless it has one under it already, or another stands too close to fit one.
 		var clear := true
