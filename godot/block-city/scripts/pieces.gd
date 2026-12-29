@@ -1788,8 +1788,10 @@ var torn_by := {}
 ## a steel member broken up later, when it lands or is struck, still kinks at that joint.
 var gave_at := {}
 
-## Keeps the connections the last check tore (StructureSolver.broken) as torn from now on, and has the buildings they
-## were in checked again: what the member held may have no other way down.
+## Keeps the connections the last check tore (StructureSolver.broken) as torn from now on. The check itself runs on
+## until nothing more lets go, so what a torn member held has already been followed down; only when it stopped at its
+## last pass are the buildings the connections were in checked again. (Checking them again every time cost a whole
+## extra check after every check that tore something, finding nothing new.)
 func _adopt_broken() -> void:
 	for i in solver.fail_at:
 		gave_at[i] = solver.fail_at[i]
@@ -1798,6 +1800,8 @@ func _adopt_broken() -> void:
 			continue
 		torn[key] = true
 		torn_by[key] = solver.broken[key]
+		if solver.converged:
+			continue
 		var a: int = key / 1000003
 		if a >= 0 and a < pieces.size():
 			dirty[owner_of[a]] = true

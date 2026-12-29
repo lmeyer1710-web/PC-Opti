@@ -3,7 +3,7 @@ extends SceneTree
 ## and must stand untouched (nothing unsupported, nothing comes loose, nothing overloaded) with no two pieces
 ## overlapping. Then, unless --quick, one of each kind is cut twice and the physics run: its whole ground storey (most
 ## of the building must come down), and its left half with the middle line of columns (how much follows is printed:
-## that depends on the frame).
+## that depends on the frame; the stepped tower, whose weight then lies outside what is left, must go over).
 ## Prints each kind's piece count, the solver's time for the whole building, and for the cut how long until nothing
 ## was moving (frame times come from main.gd's --bench, with --kind). Exits with an error code if anything fails.
 ##
@@ -214,6 +214,12 @@ func _physics_process(dt: float) -> bool:
 	# can hang a long way off what is left): printed, not judged.
 	if cut_how == "all" and share < 0.5:
 		push_error("%s did not come down when its whole ground storey was cut" % cut_kind)
+		bad += 1
+	# The stepped tower (seed 7, lot 0) is a narrow steel frame: cut along its left half and middle columns, the weight
+	# of the 13 storeys over them lies outside the one line of columns left, so it must go over that way (StructureSolver
+	# ._section_tip). Before, its welded beams held 95% of it out over the cut.
+	if cut_how == "half" and cut_kind == "stepped" and share < 0.5:
+		push_error("the stepped tower cut along its left half still stood out over the cut")
 		bad += 1
 	pw.queue_free()
 	pw = null

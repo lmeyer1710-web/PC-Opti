@@ -71,6 +71,9 @@ var j_tension := PackedFloat64Array()
 ## whole (it falls if it has no other way down) rather than being overloaded and broken up.
 var broken := {}
 var _broke_now := false
+## Whether the last run went on until nothing more failed or let go (false when it stopped at its last pass): the
+## connections it tore have then already been followed through, and need no second check of their own.
+var converged := false
 ## Where each piece overloaded in the last run gave: the middle of the joint face where it bent or sheared worst (piece
 ## -> world point). A steel member broken up there kinks at that joint, not at its middle (Fragments._smash_steel).
 var fail_at := {}
@@ -250,6 +253,7 @@ func failures(which: Array, mask: PackedByteArray) -> PackedInt32Array:
 	fail_at.clear()
 	tension_r.clear()
 	_own_torn = false
+	converged = false
 	for k in which:
 		for i in range(ranges[k][0], ranges[k][0] + ranges[k][1]):
 			util[i] = 0.0
@@ -263,6 +267,7 @@ func failures(which: Array, mask: PackedByteArray) -> PackedInt32Array:
 		for i in _over_now:
 			over[i] = maxf(over.get(i, 0.0), _over_now[i])
 		if failed.is_empty() and not _broke_now:
+			converged = true
 			break
 		for i in failed:
 			if mask[i]:
@@ -769,6 +774,13 @@ func _rigid_tip(first: int, last: int, mask: PackedByteArray) -> PackedByteArray
 		if debug_tip:
 			print("tip group ", group.size(), " h ", y1 - y0, " centre ", c, " outline ", lo, " - ", hi2)
 		if cxz.distance_to(edge) <= TIP_MARGIN:
+			# Standing on its footprint as a whole, it may still go over higher up: a storey cut on one side leaves
+			# only its other side's columns and walls carrying everything above them (see _section_tip).
+			var t := _section_tip(group, y1)
+			if not t.is_empty():
+				for i in t.members:
+					skip[i] = 1
+				topples.append(t)
 			continue
 		# The pivot: the point of the supports' outline nearest the centre, at the top of the supports standing there.
 		var top := 0.0
@@ -787,6 +799,89 @@ func _rigid_tip(first: int, last: int, mask: PackedByteArray) -> PackedByteArray
 			print("topple: ", members.size(), " pieces, centre ", c, " pivot ", edge, " at ", top)
 		topples.append({"members": members, "pivot": Vector3(edge.x, top, edge.y), "dir": (cxz - edge).normalized()})
 	return skip
+
+
+## Toppling at a storey: the part standing on its footprint as a whole is cut across, just above the foot of each of its
+## columns and walls (the bearing pieces at least SECTION_MIN_H tall), and what lies above each cut is weighed against
+## the outline of the bearing pieces crossing it. Above a storey whose columns are gone along one side, the weight of
+## the floors over the missing half sits outside what is left: the part above goes over as one mass, turning on the
+## top of that storey's remaining columns, instead of hanging off them by its welded beams. An intact building's
+## columns and walls span its whole plan at every storey, so nothing of it goes over. Returns the topple ({members,
+## pivot, dir}, as _rigid_tip) of the lowest such storey, or {} when every one holds.
+const SECTION_MIN_H := 1.0
+const SECTION_UP := 0.06     # m above the foot of a column where the cut is taken
+
+func _section_tip(group: PackedInt32Array, y_top: float) -> Dictionary:
+	var feet := PackedFloat64Array()
+	var cols := PackedInt32Array()
+	for i in group:
+		if inner[i] or not holds[i] or not bearing[i] or size[i].y < 0.25:
+			continue
+		cols.append(i)
+		if size[i].y >= SECTION_MIN_H and not grounded[i]:
+			feet.append(snappedf(pos[i].y - size[i].y / 2, 0.1))
+	if feet.size() < 2:
+		return {}
+	feet.sort()
+	var levels := PackedFloat64Array()
+	for h in feet:
+		if levels.is_empty() or h > levels[levels.size() - 1] + 0.05:
+			if y_top - h >= TOPPLE_HEIGHT:
+				levels.append(h)
+	if levels.is_empty():
+		return {}
+	# The weight above each cut: every piece is added to the band between the cuts its centre lies between, and the
+	# bands summed from the top down.
+	var k := levels.size()
+	var bm := PackedFloat64Array(); bm.resize(k)
+	var bx := PackedFloat64Array(); bx.resize(k)
+	var bz := PackedFloat64Array(); bz.resize(k)
+	var bn := PackedInt32Array(); bn.resize(k)
+	for i in group:
+		var b := levels.bsearch(pos[i].y - SECTION_UP) - 1
+		if b < 0:
+			continue
+		bm[b] += mass[i]
+		bx[b] += mass[i] * pos[i].x
+		bz[b] += mass[i] * pos[i].z
+		if not inner[i]:
+			bn[b] += 1
+	var m := 0.0
+	var cx := 0.0
+	var cz := 0.0
+	var count := 0
+	var above_m := PackedFloat64Array(); above_m.resize(k)
+	var above_c := PackedVector2Array(); above_c.resize(k)
+	var above_n := PackedInt32Array(); above_n.resize(k)
+	for b in range(k - 1, -1, -1):
+		m += bm[b]; cx += bx[b]; cz += bz[b]; count += bn[b]
+		above_m[b] = m
+		above_c[b] = Vector2(cx, cz) / maxf(m, 1e-9)
+		above_n[b] = count
+	for b in k:
+		if above_n[b] < TOPPLE_MIN_PIECES or above_m[b] <= 0.0:
+			continue
+		var h := levels[b] + SECTION_UP
+		var lo := Vector2(INF, INF)
+		var hi2 := Vector2(-INF, -INF)
+		for i in cols:
+			if pos[i].y - size[i].y / 2 < h and pos[i].y + size[i].y / 2 > h:
+				lo = lo.min(Vector2(pos[i].x - size[i].x / 2, pos[i].z - size[i].z / 2))
+				hi2 = hi2.max(Vector2(pos[i].x + size[i].x / 2, pos[i].z + size[i].z / 2))
+		if lo.x == INF:
+			continue   # nothing bearing crosses this cut: what is above hangs, which the reach search sorts out
+		var c := above_c[b]
+		var edge := c.clamp(lo, hi2)
+		if c.distance_to(edge) <= TIP_MARGIN:
+			continue
+		var members := PackedInt32Array()
+		for i in group:
+			if pos[i].y > h:
+				members.append(i)
+		if debug_support or debug_tip:
+			print("topple at a storey: ", members.size(), " pieces above ", h, ", centre ", c, " outside ", lo, " - ", hi2)
+		return {"members": members, "pivot": Vector3(edge.x, h, edge.y), "dir": (c - edge).normalized()}
+	return {}
 
 
 ## For each interior piece, the structural piece its weight ends up on: the one it stands on, or failing that the host
