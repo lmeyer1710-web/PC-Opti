@@ -70,6 +70,8 @@ var bench_last := 0
 var bench_t0 := 0
 var bench_phys0 := 0
 var bench_settled := -1.0
+var frame_arg := ""          # --frame / --classic-check: which structural check to use (see PieceWorld.check_kind)
+const SETTINGS := "user://settings.cfg"
 
 
 func _ready() -> void:
@@ -89,6 +91,14 @@ func _ready() -> void:
 			"--preset":
 				if Quality.valid(args[i + 1]):
 					preset = args[i + 1]
+			"--frame": frame_arg = "frame"
+			"--classic-check": frame_arg = "classic"
+	# The structural check: the player's own choice (kept in user://settings.cfg), or what the command line says. The
+	# headless modes keep to the classic check unless asked, so their runs compare like for like.
+	if frame_arg != "":
+		PieceWorld.check_kind = frame_arg
+	elif capture_dir == "" and not bench and OS.get_environment("BLOCK_CITY_CHECK") == "":
+		PieceWorld.check_kind = _load_setting("structure", "check", PieceWorld.check_kind)
 	if only_kind != "" and seed == 0:
 		seed = 1
 	world = World.new()
@@ -252,11 +262,35 @@ func do_action(id: String) -> void:
 		_ when id.begins_with("overlay:"):
 			overlays.set_mode(id.trim_prefix("overlay:"))
 			show_overlay(overlays.mode)
+		"check":
+			# The structural check: the real frame analysis or the classic quick one, switched on the block as it
+			# stands so the same cut can be compared under both.
+			if PieceWorld.check_kind != "frame" and not FrameSolver.available():
+				ui.hud.toast("The frame check isn't available in this build")
+				return
+			var now: String = pieces.set_check_kind("classic" if PieceWorld.check_kind == "frame" else "frame")
+			_save_setting("structure", "check", now)
+			ui.hud.set_toggle("check", now == "frame")
+			ui.hud.toast("Structure: frame analysis" if now == "frame" else "Structure: classic check")
 		"slow":
 			# Slow motion, to watch a collapse come down: a quarter speed, or back to full.
 			Engine.time_scale = 1.0 if Engine.time_scale < 1.0 else 0.25
 			ui.hud.set_toggle("slow", Engine.time_scale < 1.0)
 			ui.hud.toast("Slow motion on, a quarter speed" if Engine.time_scale < 1.0 else "Slow motion off")
+
+
+func _load_setting(section: String, key: String, default: Variant) -> Variant:
+	var c := ConfigFile.new()
+	if c.load(SETTINGS) != OK:
+		return default
+	return c.get_value(section, key, default)
+
+
+func _save_setting(section: String, key: String, value: Variant) -> void:
+	var c := ConfigFile.new()
+	c.load(SETTINGS)
+	c.set_value(section, key, value)
+	c.save(SETTINGS)
 
 
 ## Says which overlay is on, on the toolbar and its card.
@@ -424,6 +458,7 @@ func _make_overlay() -> void:
 	ui.action_requested.connect(do_action)
 	ui.hud.set_preset(preset)
 	ui.hud.set_toggle("graphics", beyond)
+	ui.hud.set_toggle("check", pieces != null and pieces.check_in_use() == "frame")
 	_show_seed()
 
 
@@ -592,6 +627,7 @@ func _unhandled_input(e: InputEvent) -> void:
 			KEY_F2: do_action("quality")
 			KEY_F1: ui.hud.toggle_hints()
 			KEY_T: do_action("slow")
+			KEY_F: do_action("check")
 			KEY_O: do_action("overlay_back" if e.shift_pressed else "overlay")
 
 
@@ -761,6 +797,7 @@ func _record_run(results: Dictionary) -> void:
 		"headless": DisplayServer.get_name() == "headless",
 		"godot": Engine.get_version_info().string,
 		"physics_hz": Engine.physics_ticks_per_second,
+		"check": pieces.check_in_use() if pieces else PieceWorld.check_kind,
 		"results": results,
 	}
 	var path := "user://runs/run-%s.json" % stamp

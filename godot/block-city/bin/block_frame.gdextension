@@ -1,0 +1,12 @@
+; The frame solver (native/): a real frame analysis of the buildings, in C++. When the library for this system is
+; missing, the game runs on with the structural check in GDScript (FrameSolver.available() is false).
+[configuration]
+entry_symbol = "block_frame_init"
+compatibility_minimum = "4.5"
+reloadable = false
+
+[libraries]
+linux.debug.x86_64 = "res://bin/libblock_frame.linux.template_release.x86_64.so"
+linux.release.x86_64 = "res://bin/libblock_frame.linux.template_release.x86_64.so"
+windows.debug.x86_64 = "res://bin/libblock_frame.windows.template_release.x86_64.dll"
+windows.release.x86_64 = "res://bin/libblock_frame.windows.template_release.x86_64.dll"

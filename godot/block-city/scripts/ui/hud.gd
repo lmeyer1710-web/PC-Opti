@@ -28,7 +28,7 @@ const HINTS := [
 	["B", "Fire", "fire", "accent"],
 	["T", "Slow motion", "slow", "toggle"], ["R", "Rebuild", "rebuild", "|"], ["N", "New map", "new_map", ""],
 	["M", "Classic block", "classic", ""],
-	["G", "Extra graphics", "graphics", "toggle"], ["O", "Overlay", "overlay", ""], ["F2", "Quality", "quality", "|"], ["Esc", "Menu", "menu", ""],
+	["G", "Extra graphics", "graphics", "toggle"], ["F", "Frame check", "check", "toggle"], ["O", "Overlay", "overlay", ""], ["F2", "Quality", "quality", "|"], ["Esc", "Menu", "menu", ""],
 	["F1", "Hide", "hide", ""]]
 const TOOL_HELP := {
 	"tool_place": "Click a wall, column or floor to place a charge there",

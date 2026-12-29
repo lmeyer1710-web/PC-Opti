@@ -1,0 +1,6 @@
+# Build output (scons)
+*.o
+*.os
+*.obj
+.sconsign.dblite
+test_core

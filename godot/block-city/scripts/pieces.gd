@@ -115,6 +115,15 @@ const SHATTER_KEEP := 0.5
 ## How often the structural check may run while things are falling (seconds).
 const SUPPORT_EVERY := 0.1
 var solver: StructureSolver
+## Which structural check runs: "classic" (StructureSolver: weight passed down piece by piece, a quick estimate) or
+## "frame" (FrameSolver: a real frame analysis in C++, when its extension is there). Set before a block is built, or
+## switched while it stands with set_check_kind. Main keeps the choice in the player's settings. The environment
+## variable BLOCK_CITY_CHECK=frame starts every block with the frame check (to run the tests on it).
+static var check_kind := "frame" if OS.get_environment("BLOCK_CITY_CHECK") == "frame" else "classic"
+## Frame check: how much the real sag is drawn larger than it is (it is centimetres, too little to see from the street
+## until a floor nears failure), and the most drawn.
+const FRAME_SAG_DRAW := 3.0
+const FRAME_SAG_MAX := 0.35
 
 ## Clusters: a run of pieces that loses its support together (a stretch of floor, a section of wall) falls as one
 ## body, the way a real slab comes down in one piece, instead of as a shower of separate bricks. If it is still
@@ -216,8 +225,7 @@ func build(w: World, list: Array[Structure]) -> void:
 	bodies.resize(n)
 	_make_meshes()
 	_make_bodies()
-	solver = StructureSolver.new(pieces, ranges, interior)
-	solver.delayed = true
+	solver = _make_solver()
 	_prepare_sag()
 	_prepare_drop()
 	# The floors' sag as built (a floor carrying a lot already bends a little), drawn from the start.
@@ -227,6 +235,37 @@ func build(w: World, list: Array[Structure]) -> void:
 	pending.clear()
 	for i in sag_target:
 		sag[i] = sag_target[i]
+
+
+func _make_solver() -> StructureSolver:
+	var s: StructureSolver
+	if check_kind == "frame" and FrameSolver.available():
+		s = FrameSolver.new(pieces, ranges, interior)
+	else:
+		s = StructureSolver.new(pieces, ranges, interior)
+	s.delayed = true
+	return s
+
+
+## The structural check in use: "frame" or "classic" ("frame" only when its extension is there).
+func check_in_use() -> String:
+	return "frame" if solver is FrameSolver else "classic"
+
+
+## Switches the structural check while the block stands: everything still standing is checked again by the new one,
+## with what has torn and what is damaged kept. Returns the check now in use.
+func set_check_kind(kind: String) -> String:
+	check_kind = kind
+	if solver == null:
+		return check_in_use()
+	if _task >= 0:
+		WorkerThreadPool.wait_for_task_completion(_task)
+		_task = -1
+	solver = _make_solver()
+	for k in structures.size():
+		dirty[k] = true
+	check_support()
+	return check_in_use()
 
 
 static func lit(id: int) -> bool:
@@ -997,7 +1036,10 @@ func _take_strain(which: Array) -> void:
 				sag_target.erase(i)
 				continue
 			var own := 0.0
-			if _flat(pieces[i]):
+			if solver is FrameSolver:
+				# The frame check knows how far each piece really bows: draw that, made larger so it shows.
+				own = minf((solver as FrameSolver).sag[i] * FRAME_SAG_DRAW, FRAME_SAG_MAX)
+			elif _flat(pieces[i]):
 				own = SAG_MAX * smoothstep(SAG_FROM, 1.0, solver.util[i])
 			var from_below := 0.0
 			var nb := 0

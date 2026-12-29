@@ -1,0 +1,7 @@
+# Built by native/SConstruct (in CI for every build and release); never committed.
+*.so
+*.dll
+*.dylib
+*.exp
+*.lib
+*.pdb

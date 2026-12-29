@@ -46,6 +46,19 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - name: Install the C++ build tools for the frame solver
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq mingw-w64 libeigen3-dev
+          pip install --quiet scons
+      - name: Cache godot-cpp
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/godot-cpp
+          key: godot-cpp-${{ hashFiles('godot/block-city/native/build.sh') }}
+      - name: Build the frame solver for Linux and Windows (and check its maths)
+        run: godot/block-city/native/build.sh linux windows
       - name: Paint the textures
         # The surface textures are painted from code (tools/paint_textures.ts) rather than kept in the repository:
         # at 2048 pixels they come to about 180 MB of PNG, and they are the same on every run.
@@ -106,13 +119,24 @@ jobs:
         run: ~/godot/godot --headless --path godot/block-city --script res://tests/check_topple_charges.gd
       - name: Check every further building kind stands on every lot and comes down when cut
         run: ~/godot/godot --headless --path godot/block-city --script res://tests/check_kinds.gd -- --ci
+      - name: Check the frame solver loads, matches beam theory in the game, and every building stands under it
+        run: ~/godot/godot --headless --path godot/block-city --script res://tests/check_frame.gd
+      - name: Check the block stands and falls when cut, and the hotel topples onto the warehouse, under the frame solver
+        env:
+          BLOCK_CITY_CHECK: frame
+        run: |
+          ~/godot/godot --headless --path godot/block-city --script res://tests/check_structure.gd
+          ~/godot/godot --headless --path godot/block-city --script res://tests/check_topple_charges.gd
       - name: Export for Windows
         run: |
           mkdir -p godot/block-city/build
           ~/godot/godot --headless --path godot/block-city --export-release "Windows Desktop" build/BlockCity.exe
           ls -la godot/block-city/build
+          test -f godot/block-city/build/libblock_frame.windows.template_release.x86_64.dll
       - uses: actions/upload-artifact@v4
         with:
           name: BlockCity-windows
-          path: godot/block-city/build/BlockCity.exe
+          path: |
+            godot/block-city/build/BlockCity.exe
+            godot/block-city/build/libblock_frame.windows.template_release.x86_64.dll
           retention-days: 14
