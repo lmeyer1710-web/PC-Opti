@@ -95,11 +95,14 @@ func _ready() -> void:
 			"--short": short_capture = true
 			"--still": still = true
 			"--whole-breaks": whole_breaks = true
-			"--overlay": capture_overlay = args[i + 1]
+			"--overlay":
+				# Two branches each added this option for captures (set on frame 2, and at start-up); a match takes
+				# only its first arm, so one arm sets both.
+				capture_overlay = args[i + 1]
+				overlay_arg = args[i + 1]
 			"--preset":
 				if Quality.valid(args[i + 1]):
 					preset = args[i + 1]
-			"--overlay": overlay_arg = args[i + 1]
 			"--frame": frame_arg = "frame"
 			"--classic-check": frame_arg = "classic"
 	# The structural check: the player's own choice (kept in user://settings.cfg), or what the command line says. The
