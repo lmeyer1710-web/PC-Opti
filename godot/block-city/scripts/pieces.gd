@@ -55,7 +55,7 @@ var support_dirty := false
 var support_wait := 0.0
 var settle_timer := 0.0
 var shrinking: Array = []          # [index, age]: destroyed pieces shrinking away under the dust
-var stats := {"freed": 0, "destroyed": 0, "hardened": 0, "awake": 0, "clumps": 0, "yielded": 0, "physics_ms": 0.0, "support_ms": 0.0}
+var stats := {"freed": 0, "destroyed": 0, "hardened": 0, "awake": 0, "clumps": 0, "yielded": 0, "struck": 0, "toppled": 0, "crushed": 0, "physics_ms": 0.0, "support_ms": 0.0}
 
 ## Settle and harden: a fallen piece that has stayed nearly still for this long stops being simulated and becomes a
 ## still body where it lies (so a whole block of rubble costs almost nothing). A new blast or a hard hit wakes it.
@@ -627,6 +627,7 @@ func _poll_support() -> void:
 	WorkerThreadPool.wait_for_task_completion(_task)
 	_task = -1
 	_last_check_ms = solver.last_ms
+	_topple_all(solver.topples)
 	var still := PackedInt32Array()
 	for i in solver.result:
 		if _still(i):
@@ -645,7 +646,9 @@ func check_support() -> void:
 	solver.damage = damage.duplicate()
 	solver.impact = impact_load.duplicate()
 	solver.torn = torn.duplicate()
-	_fall(solver.failures(which, _still_mask()))
+	var failed := solver.failures(which, _still_mask())
+	_topple_all(solver.topples)
+	_fall(failed)
 	_last_check_ms = solver.last_ms
 	_take_strain(which)
 	_check_drop(which)
@@ -968,6 +971,34 @@ func _fall(failed: PackedInt32Array) -> void:
 			cells[c].append(a)
 			if not interior[a]:
 				bare.erase(c)
+		# A few pieces alone in a cell (a roof tank's frame, a parapet's end, a beam's tail) go with the section of a
+		# cell beside, under or over them that they are joined to, rather than coming loose by themselves ahead of
+		# the storeys they stand on.
+		var cell_of := {}
+		for cell in cells:
+			for a in cells[cell]:
+				cell_of[a] = cell
+		for cell in cells.keys():
+			var part: PackedInt32Array = cells[cell]
+			if bare.has(cell) or part.size() >= CLUSTER_MIN:
+				continue
+			var into: Variant = null
+			for a in part:
+				for j in pieces[a].neighbours:
+					if cell_of.has(j) and cell_of[j] != cell and cells.has(cell_of[j]) and cells[cell_of[j]].size() >= CLUSTER_MIN \
+							and not bare.has(cell_of[j]):
+						into = cell_of[j]
+						break
+				if into != null:
+					break
+			if into == null:
+				continue
+			var dest: PackedInt32Array = cells[into]
+			dest.append_array(part)
+			cells[into] = dest
+			for a in part:
+				cell_of[a] = into
+			cells.erase(cell)
 		var made := {}
 		for cell in cells:
 			var part: PackedInt32Array = cells[cell]
@@ -1568,7 +1599,7 @@ var links: Array = []              # [joint, cluster a, cluster b]
 
 func _link_sections(made: Dictionary) -> void:
 	for cell in made:
-		for step in [Vector3i(1, 0, 0), Vector3i(0, 0, 1)]:
+		for step in [Vector3i(1, 0, 0), Vector3i(0, 0, 1), Vector3i(0, 1, 0)]:
 			var other: Vector3i = cell + step
 			if not made.has(other):
 				continue
@@ -1580,6 +1611,17 @@ func _link_sections(made: Dictionary) -> void:
 				continue
 			var ta: Transform3D = PhysicsServer3D.body_get_state(a.body, PhysicsServer3D.BODY_STATE_TRANSFORM)
 			var tb: Transform3D = PhysicsServer3D.body_get_state(b.body, PhysicsServer3D.BODY_STATE_TRANSFORM)
+			if step.y == 1:
+				# A storey over a storey: held fast to the one under it while they fall, as the frame of a real building
+				# holds its floors together, so the upper storeys drop as one mass instead of the lighter top ones
+				# drifting apart first. The joint goes when the section under it breaks up where it lands, so the mass
+				# breaks from the bottom, storey by storey, as each one hits.
+				var mid := (ta.origin + tb.origin) * 0.5
+				var lj := PhysicsServer3D.joint_create()
+				PhysicsServer3D.joint_make_generic_6dof(lj, a.body, Transform3D(Basis(), ta.affine_inverse() * mid), b.body, Transform3D(Basis(), tb.affine_inverse() * mid))
+				PhysicsServer3D.joint_disable_collisions_between_bodies(lj, true)
+				links.append([lj, ka, kb])
+				continue
 			# The shared edge: on the cell boundary between them, at the height of the two sections.
 			var pivot := (ta.origin + tb.origin) * 0.5
 			if step.x == 1:
@@ -1717,7 +1759,11 @@ func _step_clusters(dt: float) -> void:
 			_trail_budget -= 1
 			var m: int = c.members[randi() % c.members.size()]
 			shedding.emit(st.transform * c.offsets[c.members.find(m)].origin, pieces[m].mat, st.linear_velocity)
-		if c.joint.is_valid():
+		if c.has("topple"):
+			_topple_press(c, st, dt)
+			if _step_topple(k, c, st, dt):
+				continue
+		elif c.joint.is_valid():
 			var bent := st.transform.basis.get_rotation_quaternion().get_angle()
 			if bent > HINGE_BREAK or c.age > HINGE_MAX_TIME:
 				PhysicsServer3D.free_rid(c.joint)
@@ -1725,14 +1771,32 @@ func _step_clusters(dt: float) -> void:
 				hinge_torn.emit(st.transform.origin)
 		# A hard landing breaks it into its pieces; so does coming to rest (then the pieces harden as rubble).
 		var hit := false
+		var stump: int = c.get("stump", -1)
 		for n in st.get_contact_count():
 			var other: RID = st.get_contact_collider(n)
 			if rid_to_piece.has(other):
 				var j: int = rid_to_piece[other]
 				if alive[j] and not moving[j]:
 					var q := pieces[j]
+					# A toppling mass resting on its own stumps is not striking them.
+					if owner_of[j] == stump and q.pos.y < c.get("pivot_y", 0.0) + 0.5:
+						continue
 					var heft := clampf(c.mass / maxf(q.mass, 0.05), 0.0, 4.0)
-					if c.last_speed * sqrt(heft) > Structure.MATERIALS[q.mat].safe_impact * IMPACT_K:
+					# What it strikes takes damage by the energy of the blow: the falling mass's share of it, at the speed
+					# of the point that hits (a turning mass's far end moves far faster than its middle), against what
+					# the piece's material takes unhurt. A toppled building hitting the one beside it cracks and breaks
+					# what it lands on, and the structural check decides what that brings down.
+					var hv: Vector3 = c.get("last_v", Vector3.ZERO) + (c.get("last_w", Vector3.ZERO) as Vector3).cross(st.get_contact_local_position(n) - st.transform.origin)
+					var safe_v: float = Structure.MATERIALS[q.mat].safe_impact * IMPACT_K
+					var share: float = c.mass / maxi(st.get_contact_count(), 1)
+					var blow := 0.5 * share * hv.length_squared() * HIT_HURT / (maxf(q.mass, 0.05) * safe_v * safe_v)
+					if solver.debug_tip and c.has("topple") and owner_of[j] != stump:
+						print("topple struck %s piece %d (%.1f t): hv %.1f, share %.0f t, blow %.3f, last_speed %.1f" % [q.mat, j, q.mass, hv.length(), share, blow, c.last_speed])
+					if blow > 0.05 and q.mat != "glass":
+						_hurt(j, minf(blow, 1.0))
+						if owner_of[j] != stump:
+							stats.struck += 1
+					if c.last_speed * sqrt(heft) > Structure.MATERIALS[q.mat].safe_impact * IMPACT_K or blow > 1.0:
 						free_piece(j, st.linear_velocity * 0.3)
 					elif c.last_speed > 1.0:
 						# A falling section landing on a floor loads it with far more than its weight at rest: if
@@ -1747,13 +1811,32 @@ func _step_clusters(dt: float) -> void:
 			for m in c.members:
 				total += pieces[m].mass
 			_note_resting(-1 - k, st, total)
-		if hit and c.last_speed > SHATTER_SPEED and not c.joint.is_valid():
+		var hard: bool = c.last_speed > SHATTER_SPEED
+		if c.has("topple"):
+			# A toppling mass is never off what it stands on, so its speed says nothing of a landing: it lands hard
+			# when what it comes down on takes its motion, the speed its motion and turning lose in one step (from
+			# their energy, turning counted at its radius of gyration). Rocking over a landed edge keeps most of it,
+			# and only its storey joints (_step_topple) may break it there; slapping down flat spends it all.
+			var w: Dictionary = c.whole
+			var wm: float = maxf(w.m, 1e-6)
+			var rg2: float = maxf((w.uu + w.hh) / wm - (w.u * w.u + w.h * w.h) / (wm * wm), 1.0)
+			var lw: Vector3 = c.get("last_w", st.angular_velocity)
+			var lv: Vector3 = c.get("last_v", st.linear_velocity)
+			var lost := (lv.length_squared() + rg2 * lw.length_squared()) - (st.linear_velocity.length_squared() + rg2 * st.angular_velocity.length_squared())
+			hard = sqrt(maxf(lost, 0.0)) > SHATTER_SPEED * TOPPLE_LAND
+			if solver.debug_tip and sqrt(maxf(lost, 0.0)) > 0.5:
+				var upv := st.transform.basis.y
+				print("topple %d lost speed at %.2f s: lean %.1f deg, lost %.2f m/s, v %.2f, w %.2f, contacts %d, pieces %d" % [k, c.age, rad_to_deg(atan2(upv.dot(c.out), upv.y)), sqrt(maxf(lost, 0.0)), st.linear_velocity.length(), st.angular_velocity.length(), st.get_contact_count(), c.members.size()])
+		if hit and hard and not c.joint.is_valid():
 			landed.emit(st.transform.origin, c.mass, c.last_speed)
 			_shatter(k, true)
 			continue
 		# A section (or a clump of rubble) that has come down on something without breaking up slides and slumps no
 		# further than loose rubble would (see RUBBLE_DRAG). One still swinging on its hinge is left to swing.
-		if hit and not c.joint.is_valid():
+		# A toppling mass is not rubble: its centre moves sideways because it turns about the edge it has landed on or
+		# sinks into the stumps it crushed, even while turning slowly, and drag there stops it turning over. The
+		# physics engine's own friction holds it where it slides; it gets rubble drag once it has broken up.
+		if hit and not c.joint.is_valid() and not c.has("topple"):
 			var lv := st.linear_velocity
 			var side := _rubble_side(Vector2(lv.x, lv.z), dt)
 			st.linear_velocity = Vector3(side.x, lv.y, side.y)
@@ -1768,6 +1851,391 @@ func _step_clusters(dt: float) -> void:
 		else:
 			c.calm = 0.0
 		c.last_speed = st.linear_velocity.length()
+		c.last_v = st.linear_velocity
+		c.last_w = st.angular_velocity
+
+
+## Toppling (StructureSolver.topples): a tall part of a building whose centre of mass has gone past the edge of what
+## still holds it turns over as one mass about that edge, pinned there by a hinge to the stumps it stood on. While it
+## turns, the bending in each storey joint from its own weight and the turning is worked out (as for a tall chimney
+## falling, which breaks about a third of the way up); a joint bent past its strength splits the mass there, and the
+## part above flies on alone. The hinge lets go when the lean passes TOPPLE_RELEASE (its base slides off the stumps) or
+## the stumps it turns on are gone (a later charge, or crushed). Where it lands, what it strikes takes damage by the
+## energy of the blow (HIT_HURT).
+## A toppling mass breaks up on landing when what it lands on takes this much of SHATTER_SPEED from its motion in one
+## step (see _step_clusters).
+const TOPPLE_LAND := 1.0
+## Off its hinge, how much of each step's measured turning and motion a toppling mass's storey joints feel (the rest
+## carried from the steps before): a joint feels the knocks of a mass grinding down onto its crushed storey averaged
+## over a few tenths of a second, not the physics engine's one-step contact spikes against the storey landed below it
+## (at 0.15 those spikes split the hotel storey by storey at 14 degrees of lean, and it sank instead of going over).
+const TOPPLE_SMOOTH := 0.05
+const TOPPLE_RELEASE := 0.95       # radians of lean at which the hinge lets go
+## How far (m, along the lean) from the pivot's line the stumps that share the hinge's load stand.
+const HINGE_ROW := 1.0
+const TOPPLE_MAX_TIME := 8.0
+## How much of a storey joint's strength resists the bending of a toppling mass: shear strength (the pull a joint
+## takes) times each wall's and column's cross-section times its distance from the joint's middle line.
+const TOPPLE_K := 1.0
+## Damage done by a falling mass's blow, per unit of the energy it brings against what the struck piece takes unhurt
+## (its mass times its safe knock speed squared).
+const HIT_HURT := 0.05
+
+
+func _topple_all(list: Array) -> void:
+	for t in list:
+		var solid := PackedInt32Array()
+		for i in t.members:
+			if not _still(i):
+				continue
+			if pieces[i].mat == "glass":
+				destroy(i, Vector3(0, -1, 0))
+			else:
+				solid.append(i)
+		if solid.size() < CLUSTER_MIN:
+			for i in solid:
+				free_piece(i)
+			continue
+		_make_topple(solid, t.pivot, t.dir)
+
+
+func _make_topple(members: PackedInt32Array, pivot: Vector3, dir: Vector2) -> int:
+	var k := _make_cluster(members, false)
+	var c: Dictionary = clusters[k]
+	var out := Vector3(dir.x, 0, dir.y).normalized()
+	var axis := out.cross(Vector3.UP).normalized()
+	# The stump it turns on: the still piece of the same building nearest the pivot.
+	var stump := -1
+	var near := INF
+	var own := owner_of[members[0]]
+	for i in range(ranges[own][0], ranges[own][0] + ranges[own][1]):
+		if _still(i) and not interior[i] and pieces[i].mat != "glass":
+			var d := pieces[i].pos.distance_to(pivot - Vector3(0, pieces[i].size.y / 2, 0))
+			if d < near:
+				near = d
+				stump = i
+	# The hinge stands for the whole row of stumps along the edge it turns on, not the one it is pinned to: every still
+	# wall and column of the same building whose top is at the pivot and that stands within HINGE_ROW of the pivot's
+	# line (across the lean) shares its load.
+	var row := PackedInt32Array()
+	for i in range(ranges[own][0], ranges[own][0] + ranges[own][1]):
+		var q := pieces[i]
+		if not _still(i) or interior[i] or q.mat == "glass" or _flat(q):
+			continue
+		var d3 := q.pos - pivot
+		if absf(q.pos.y + q.size.y / 2 - pivot.y) < 0.6 and absf(d3.x * out.x + d3.z * out.z) < HINGE_ROW:
+			row.append(i)
+	if stump >= 0 and not row.has(stump):
+		row.append(stump)
+	var t: Transform3D = PhysicsServer3D.body_get_state(c.body, PhysicsServer3D.BODY_STATE_TRANSFORM)
+	if stump >= 0 and near < 3.0:
+		var basis := Basis(axis.cross(Vector3.UP), Vector3.UP, axis).orthonormalized()
+		var joint := PhysicsServer3D.joint_create()
+		PhysicsServer3D.joint_make_hinge(joint, c.body, Transform3D(basis, pivot - t.origin), bodies[stump], Transform3D(basis, pivot - pieces[stump].pos))
+		PhysicsServer3D.joint_disable_collisions_between_bodies(joint, true)
+		c.joint = joint
+	PhysicsServer3D.body_set_param(c.body, PhysicsServer3D.BODY_PARAM_ANGULAR_DAMP, 0.02)
+	PhysicsServer3D.body_set_max_contacts_reported(c.body, 32)
+	c.topple = true
+	c.stump = own
+	c.stump_piece = stump
+	c.hinge_row = row
+	c.pivot_y = pivot.y
+	c.pivot_local = pivot - t.origin
+	c.out = out
+	c.axis = axis
+	_topple_sections(c)
+	stats.toppled += 1
+	return k
+
+
+## Works out, for a toppling mass, the storey joints it may break at: for each, the mass above it and its first and
+## second moments (along the lean and up from the pivot, in the mass's own frame), and how much bending the joint holds.
+func _topple_sections(c: Dictionary) -> void:
+	var pl: Vector3 = c.pivot_local
+	var out: Vector3 = c.out
+	var levels := {}
+	for n in c.members.size():
+		var i: int = c.members[n]
+		if interior[i] or not _flat(pieces[i]):
+			continue
+		var top: float = c.offsets[n].origin.y - pl.y + pieces[i].size.y / 2
+		if top > 1.0:
+			levels[snappedf(top, 0.1)] = true
+	# Slab tops a few centimetres apart are one storey joint (a slab and the edge beam beside it): kept as the lowest,
+	# or a joint with only a sliver of wall on it would split the mass at the first step.
+	var tops: Array = levels.keys()
+	tops.sort()
+	var kept: Array = []
+	for s in tops:
+		if kept.is_empty() or s - kept[-1] > 0.15:
+			kept.append(s)
+	var whole := {"m": 0.0, "u": 0.0, "h": 0.0, "uu": 0.0, "hh": 0.0, "uh": 0.0}
+	var secs: Array = []
+	for s in kept:
+		secs.append({"s": s, "m": 0.0, "u": 0.0, "h": 0.0, "uu": 0.0, "hh": 0.0, "uh": 0.0, "cap": 0.0})
+	for n in c.members.size():
+		var i: int = c.members[n]
+		var r: Vector3 = c.offsets[n].origin - pl
+		var u := r.dot(out)
+		var h := r.y
+		var mm := pieces[i].mass
+		var bottom := h - pieces[i].size.y / 2
+		var all: Array = [whole]
+		for sec in secs:
+			if bottom >= sec.s - 0.16:
+				all.append(sec)
+		for a in all:
+			a.m += mm; a.u += mm * u; a.h += mm * h; a.uu += mm * u * u; a.hh += mm * h * h; a.uh += mm * u * h
+	# Each joint's strength: the walls and columns standing on it.
+	for sec in secs:
+		var area := 0.0
+		var au := 0.0
+		var joint: Array = []
+		for n in c.members.size():
+			var i: int = c.members[n]
+			var p := pieces[i]
+			if interior[i] or _flat(p):
+				continue
+			var r: Vector3 = c.offsets[n].origin - pl
+			if r.y - p.size.y / 2 < sec.s - 0.06 or r.y - p.size.y / 2 > sec.s + 0.16:
+				continue
+			var a: float = p.size.x * p.size.z
+			joint.append([r.dot(out), a * solver.shear_of[solver.mat[i]]])
+			area += a * solver.shear_of[solver.mat[i]]
+			au += a * solver.shear_of[solver.mat[i]] * r.dot(out)
+		if joint.is_empty():
+			sec.cap = -1.0
+			continue
+		var mid := au / area
+		sec.mid = mid
+		for jt in joint:
+			sec.cap += TOPPLE_K * jt[1] * absf(jt[0] - mid)
+	c.whole = whole
+	c.secs = secs
+
+
+## What a toppling mass rests or presses on carries its share of the mass's weight and turning, read from the contact
+## pushes the physics engine works out (each push against the weight of the body it moves, times the mass in tonnes),
+## and is crushed when that load is more than its cross-section takes (as the structural check's crushing, under the
+## dynamic load). A shopfront pane or a partition left standing under a leaning building gives at once instead of
+## propping it up, and the stumps on the pivot side give if the lean loads them past their strength, so the pivot drops
+## toward the ground. The hinge stump's own load is what is left of the mass's weight and turning when the contacts'
+## share is taken off: past its strength it crushes too; pulling down (the base's far edge has landed and the mass now
+## turns about that toe, lifting off its stumps) it lets go, as a column cannot hold a building down.
+func _topple_press(c: Dictionary, st: PhysicsDirectBodyState3D, dt: float) -> void:
+	var body_m: float = PhysicsServer3D.body_get_param(c.body, PhysicsServer3D.BODY_PARAM_MASS)
+	var per_n: float = c.mass / maxf(body_m * 9.8 * dt, 1e-6)   # tonnes carried per unit of contact impulse
+	var load := {}
+	var up := 0.0
+	var toe := false
+	var pivot_w: Vector3 = st.transform * (c.pivot_local as Vector3)
+	for n in st.get_contact_count():
+		var imp := st.get_contact_impulse(n)
+		var tonnes := imp.length() * per_n
+		up += maxf(imp.y, 0.0) * per_n
+		var other: RID = st.get_contact_collider(n)
+		var j: int = rid_to_piece.get(other, -1)
+		if j >= 0 and alive[j] and not moving[j]:
+			load[j] = load.get(j, 0.0) + tonnes
+		elif j < 0 and tonnes > 0.02 * c.mass and (st.get_contact_local_position(n) - pivot_w).dot(c.out) > 1.0:
+			toe = true
+	for j in load:
+		var q := pieces[j]
+		var cap: float = solver.crush_of[solver.mat[j]] * q.size.x * q.size.z * solver._strength(j)
+		if q.mat == "glass" or interior[j]:
+			cap = minf(cap, solver.crush_of[solver.mat[j]] * minf(q.size.x, q.size.z) * maxf(q.size.x, q.size.z))
+		if load[j] > cap:
+			stats.crushed += 1
+			free_piece(j, Vector3(0, -1, 0))
+		elif load[j] > 0.5 * cap:
+			_hurt(j, 0.5 * (load[j] / cap - 0.5))
+	if not c.joint.is_valid():
+		return
+	# The hinge's share: the mass's weight and the force its turning takes (from how its motion changed this step), less
+	# what the contacts carry.
+	var acc: Vector3 = (st.linear_velocity - (c.get("last_v", st.linear_velocity) as Vector3)) / maxf(dt, 1e-6)
+	var hinge: float = c.mass * (acc.y + 9.8) / 9.8 - up
+	c.hinge_load = lerpf(c.get("hinge_load", 0.0), hinge, 0.3)
+	var sp: int = c.stump_piece
+	# The first steps, before the contacts beside it have taken up their share, say nothing of the hinge's own load.
+	# The row of stumps carries it together; past their joint strength, the one it is pinned to gives first.
+	if c.age > 0.1 and sp >= 0 and _still(sp):
+		var cap := 0.0
+		for j in c.get("hinge_row", PackedInt32Array([sp])):
+			if _still(j):
+				var q := pieces[j]
+				cap += solver.crush_of[solver.mat[j]] * q.size.x * q.size.z * solver._strength(j)
+		if c.hinge_load > cap:
+			if solver.debug_tip:
+				print("topple hinge row crushed: load %.0f t, row %d pieces hold %.0f t" % [c.hinge_load, c.hinge_row.size(), cap])
+			stats.crushed += 1
+			free_piece(sp, Vector3(0, -1, 0))
+	if toe and c.hinge_load < 0.0:
+		c.toe = true
+
+
+## One step of a toppling mass: lets go of the hinge when it is time, and splits the mass at a storey joint bent past
+## its strength. Returns true if the mass has been broken up altogether this step.
+func _step_topple(k: int, c: Dictionary, st: PhysicsDirectBodyState3D, dt: float) -> bool:
+	var up := st.transform.basis.y
+	var out: Vector3 = c.out
+	var lean := atan2(up.dot(out), up.y)
+	if c.joint.is_valid():
+		var sp: int = c.stump_piece
+		if lean > TOPPLE_RELEASE or c.age > TOPPLE_MAX_TIME or sp < 0 or not _still(sp) or c.get("toe", false):
+			if solver.debug_tip:
+				print("topple hinge let go at %.2f s: lean %.1f deg, stump %s, toe %s, hinge load %.0f t of %.0f t" % [c.age, rad_to_deg(lean), sp >= 0 and _still(sp), c.get("toe", false), c.get("hinge_load", 0.0), c.mass])
+			PhysicsServer3D.free_rid(c.joint)
+			c.joint = RID()
+			hinge_torn.emit(st.transform * c.pivot_local)
+			return false
+	# Bending at each storey joint, in the mass's own frame (u along the lean, h up from the pivot): gravity, less the
+	# acceleration of turning about the pivot (alpha) and the pull of the turn (omega squared).
+	var w: Dictionary = c.whole
+	var g := 9.8
+	var ip: float = w.uu + w.hh
+	var om: float = st.angular_velocity.dot(c.axis)
+	var om2 := om * om
+	var alpha: float = g * (w.u * cos(lean) + w.h * sin(lean)) / maxf(ip, 1e-6)
+	# Off its hinge (rocking on a landed edge, sinking into crushed stumps, struck by what it falls on) the mass is no
+	# longer turning about a fixed point: its turning and the motion of its centre are read from how they changed this
+	# step (smoothed over a few steps, as a joint feels a blow over a few hundredths of a second, not in one step), the
+	# point it was pinned at then has an acceleration of its own (ap), and what it presses on pushes back on each
+	# joint's part above through the contacts (each push against the weight of the body, times the mass in tonnes).
+	var free: bool = not c.joint.is_valid()
+	var apu := 0.0
+	var aph := 0.0
+	var pushes: Array = []
+	var pl0: Vector3 = c.pivot_local
+	if free:
+		var a_raw := (om - float(c.get("last_om", om))) / maxf(dt, 1e-6)
+		c.alpha_s = lerpf(float(c.get("alpha_s", a_raw)), a_raw, TOPPLE_SMOOTH)
+		alpha = c.alpha_s
+		var acc_raw: Vector3 = (st.linear_velocity - (c.get("last_v", st.linear_velocity) as Vector3)) / maxf(dt, 1e-6)
+		c.acc_s = (c.get("acc_s", acc_raw) as Vector3).lerp(acc_raw, TOPPLE_SMOOTH)
+		var inv := st.transform.affine_inverse()
+		var al: Vector3 = inv.basis * (c.acc_s as Vector3)
+		var uc: float = w.u / maxf(w.m, 1e-6)
+		var hc: float = w.h / maxf(w.m, 1e-6)
+		apu = al.dot(out) - alpha * hc + om2 * uc
+		aph = al.y + alpha * uc + om2 * hc
+		var body_m: float = PhysicsServer3D.body_get_param(c.body, PhysicsServer3D.BODY_PARAM_MASS)
+		var per: float = c.mass / maxf(body_m * dt, 1e-6)
+		for n in st.get_contact_count():
+			var f: Vector3 = inv.basis * st.get_contact_impulse(n) * per
+			var r: Vector3 = inv * st.get_contact_local_position(n) - pl0
+			pushes.append([r.dot(out), r.y, f.dot(out), f.y])
+	c.last_om = om
+	var worst := 1.0
+	var at: Dictionary = {}
+	for sec in c.secs:
+		if sec.cap <= 0.0 or sec.m <= 0.0:
+			continue
+		var us: float = sec.mid
+		var s: float = sec.s
+		var mom: float = -g * cos(lean) * (sec.u - us * sec.m) + alpha * (sec.uu - us * sec.u) + om2 * (sec.uh - us * sec.h) \
+			- g * sin(lean) * (sec.h - s * sec.m) + alpha * (sec.hh - s * sec.h) - om2 * (sec.uh - s * sec.u) \
+			- (sec.u - us * sec.m) * aph + (sec.h - s * sec.m) * apu
+		for pu in pushes:
+			if pu[1] >= s:
+				mom += (pu[0] - us) * pu[3] - (pu[1] - s) * pu[2]
+		var ratio: float = absf(mom) / g / sec.cap
+		if ratio > worst:
+			worst = ratio
+			at = sec
+	if solver.debug_tip and c.age < 0.05:
+		var best := 0.0
+		for sec in c.secs:
+			if sec.cap > 0.0 and sec.m > 0.0:
+				var us: float = sec.mid
+				var s: float = sec.s
+				var mom: float = -g * cos(lean) * (sec.u - us * sec.m) + alpha * (sec.uu - us * sec.u) - g * sin(lean) * (sec.h - s * sec.m) + alpha * (sec.hh - s * sec.h)
+				print("  joint %.1f m: ratio %.2f" % [s, absf(mom) / g / sec.cap])
+	if at.is_empty():
+		return false
+	# Split: what stands on the joint and above flies on as its own section; the rest keeps turning on its hinge.
+	var pl: Vector3 = c.pivot_local
+	var upper := PackedInt32Array()
+	var lower_m := PackedInt32Array()
+	var lower_o: Array = []
+	var upper_o: Array = []
+	for n in c.members.size():
+		var i: int = c.members[n]
+		var r: Vector3 = c.offsets[n].origin - pl
+		if r.y - pieces[i].size.y / 2 >= at.s - 0.16:
+			upper.append(i)
+			upper_o.append(c.offsets[n])
+		else:
+			lower_m.append(i)
+			lower_o.append(c.offsets[n])
+	if upper.size() < CLUSTER_MIN or lower_m.size() < CLUSTER_MIN:
+		at.cap = -1.0
+		return false
+	if solver.debug_tip:
+		print("topple split at %.2f s: lean %.1f deg, joint %.1f m up, %d of %d pieces fly on" % [c.age, rad_to_deg(lean), at.s, upper.size(), c.members.size()])
+	hinge_torn.emit(st.transform * (pl + Vector3(0, at.s, 0)))
+	_split_off(k, c, st, upper, upper_o, pl + Vector3(0, at.s, 0))
+	PhysicsServer3D.body_clear_shapes(c.body)
+	var total := 0.0
+	for n in lower_m.size():
+		var i: int = lower_m[n]
+		total += pieces[i].mass
+		if not interior[i]:
+			PhysicsServer3D.body_add_shape(c.body, _shape_for(pieces[i].size), lower_o[n])
+	c.members = lower_m
+	c.offsets = lower_o
+	c.mass = total
+	PhysicsServer3D.body_set_param(c.body, PhysicsServer3D.BODY_PARAM_MASS, clampf(total * 0.5, 2.0, 40.0))
+	_topple_sections(c)
+	return false
+
+
+## A part breaking off a falling section: its own body, placed and moving exactly as it was.
+func _split_off(k: int, c: Dictionary, st: PhysicsDirectBodyState3D, members: PackedInt32Array, offs: Array, base := Vector3.ZERO) -> void:
+	var t: Transform3D = st.transform
+	var total := 0.0
+	var lc := Vector3.ZERO
+	for n in members.size():
+		total += pieces[members[n]].mass
+		lc += (offs[n] as Transform3D).origin * pieces[members[n]].mass
+	lc /= maxf(total, 1e-6)
+	var body := PhysicsServer3D.body_create()
+	PhysicsServer3D.body_set_mode(body, PhysicsServer3D.BODY_MODE_RIGID)
+	var nk := clusters.size()
+	var offsets: Array = []
+	for n in members.size():
+		var off := Transform3D((offs[n] as Transform3D).basis, (offs[n] as Transform3D).origin - lc)
+		if not interior[members[n]]:
+			PhysicsServer3D.body_add_shape(body, _shape_for(pieces[members[n]].size), off)
+		offsets.append(off)
+		cluster_of[members[n]] = nk
+	PhysicsServer3D.body_set_param(body, PhysicsServer3D.BODY_PARAM_MASS, clampf(total * 0.5, 2.0, 40.0))
+	PhysicsServer3D.body_set_param(body, PhysicsServer3D.BODY_PARAM_FRICTION, 0.8)
+	PhysicsServer3D.body_set_param(body, PhysicsServer3D.BODY_PARAM_BOUNCE, 0.0)
+	PhysicsServer3D.body_set_param(body, PhysicsServer3D.BODY_PARAM_ANGULAR_DAMP, 0.02)
+	PhysicsServer3D.body_set_max_contacts_reported(body, 8)
+	PhysicsServer3D.body_set_space(body, space)
+	var bt := t * Transform3D(Basis(), lc)
+	PhysicsServer3D.body_set_state(body, PhysicsServer3D.BODY_STATE_TRANSFORM, bt)
+	PhysicsServer3D.body_set_state(body, PhysicsServer3D.BODY_STATE_LINEAR_VELOCITY, st.linear_velocity + st.angular_velocity.cross(bt.origin - t.origin))
+	PhysicsServer3D.body_set_state(body, PhysicsServer3D.BODY_STATE_ANGULAR_VELOCITY, st.angular_velocity)
+	rid_to_cluster[body] = nk
+	active.append(nk)
+	var nc := {"body": body, "members": members, "offsets": offsets, "joint": RID(), "age": c.age, "last_speed": c.last_speed, "calm": 0.0, "mass": total, "stump": c.stump, "pivot_y": c.pivot_y}
+	clusters.append(nc)
+	# Broken off a toppling mass, it turns over on as a toppling mass of its own, about the joint it broke at, and its
+	# own storey joints may split it again.
+	if c.has("topple"):
+		PhysicsServer3D.body_set_max_contacts_reported(body, 32)
+		nc.topple = true
+		nc.stump_piece = -1
+		nc.pivot_local = base - lc
+		nc.out = c.out
+		nc.axis = c.axis
+		nc.last_v = PhysicsServer3D.body_get_state(body, PhysicsServer3D.BODY_STATE_LINEAR_VELOCITY)
+		nc.last_w = st.angular_velocity
+		_topple_sections(nc)
 
 
 signal hinge_torn(pos: Vector3)

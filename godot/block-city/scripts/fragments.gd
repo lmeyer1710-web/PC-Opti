@@ -661,6 +661,15 @@ func blast(at: Vector3, power := 1.0) -> void:
 			PhysicsServer3D.body_set_state(f.body, PhysicsServer3D.BODY_STATE_LINEAR_VELOCITY, dir * (12.0 * (1.0 - d / (5.0 * power))))
 
 
+## The map built again: every chunk goes, its body freed and its drawing parked, and every instance is free again.
+func clear() -> void:
+	for f in live:
+		_retire(f, false)
+	live.clear()
+	awake_list.clear()
+	_just_still.clear()
+
+
 func _exit_tree() -> void:
 	for f in live:
 		PhysicsServer3D.free_rid(f.body)

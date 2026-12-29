@@ -13,6 +13,27 @@ extends RefCounted
 const SPAN_K := 1.0
 ## How much of a support's reach a piece standing squarely on it takes back (metres).
 const STACK_RELIEF := 0.8
+## How much of the moment summed along an overhang (weight times its lever arm back to the joint) a sideways joint
+## feels against its bending strength. 1 is the plain sum; the per-joint check beside it is unchanged.
+const MOMENT_K := 1.0
+## A connected part of a building tips over when its centre of mass lies further than this (metres) outside the
+## outline of what it stands on at the ground.
+const TIP_MARGIN := 0.3
+## A true cantilever is weaker at its root than a span is at its supports. In a span the weight on each side of a
+## support balances the other and the floor runs on past it, so the joint mostly passes weight down; at the root of an
+## overhang that reaches out to a free edge nothing balances it, the top of the joint is pulled apart and it cracks
+## open there first. A sideways joint whose load comes only from pieces that lead out to a free edge, never from a part
+## held up from somewhere else as well, keeps this much of its bending strength.
+const CANTILEVER_K := 0.5
+## A tall part of a building toppling: when a connected part at least this tall (metres, top to bottom) has its centre
+## of mass outside what still stands under it, it goes over as one stiff mass, turning about the edge of its remaining
+## supports nearest that centre, instead of its floors first peeling off one by one wherever they reach out too far. A
+## building's frame of floors and walls is stiff as a whole even where one floor alone could not carry itself.
+const TOPPLE_HEIGHT := 8.0
+const TOPPLE_MIN_PIECES := 40
+## Toppling parts found by the last run: {members, pivot (world point on the supports' edge, at their top), dir (the
+## way it leans, x and z)}. Their members are among the failures; the falling code turns them as one mass.
+var topples: Array = []
 
 ## Every piece, copied into flat arrays when the block is built: reading objects from a worker thread is slow in
 ## GDScript, plain arrays are not.
@@ -37,8 +58,10 @@ var nb := PackedInt32Array()
 var span_of := PackedFloat64Array()
 var bend_of := PackedFloat64Array()
 var crush_of := PackedFloat64Array()
+var shear_of := PackedFloat64Array()
 var ranges: Array
 var debug_support := false
+var debug_tip := false
 var dbg_parent := PackedInt32Array()
 var dbg_best := PackedFloat64Array()
 var last_ms := 0.0
@@ -56,26 +79,29 @@ var delayed := false
 ## How strong each material is, in game units tuned so the buildings stand with room to spare and fail the way real
 ## ones do. crush: tonnes per square metre of cross-section a piece carries straight down. bend: how hard a sideways
 ## joint resists bending, per unit of its section (width times depth squared over six, as for a real beam), so a deep
-## joint holds far more than a thin one. Concrete's reinforcing bars make it many times brick or stone.
+## joint holds far more than a thin one. Concrete's reinforcing bars make it many times brick or stone. shear: tonnes
+## per square metre of joint face that a piece hanging off a neighbour sideways can pass through that joint before it
+## shears off: a tenth or so of concrete's crushing strength (its bars help here too), only a few per cent of brick's
+## and stone's, whose mortar is what gives.
 const STRENGTH := {
-	"concrete": {"crush": 1800.0, "bend": 1500.0},
-	"steel": {"crush": 6000.0, "bend": 90000.0},
-	"wood": {"crush": 450.0, "bend": 3200.0},
-	"brick": {"crush": 950.0, "bend": 160.0},
-	"stone": {"crush": 750.0, "bend": 320.0},
-	"glass": {"crush": 60.0, "bend": 5.0},
-	"fixture": {"crush": 40.0, "bend": 4.0},
-	"brick_buff": {"crush": 800.0, "bend": 140.0},
-	"brick_dark": {"crush": 1500.0, "bend": 220.0},
-	"sandstone": {"crush": 600.0, "bend": 260.0},
-	"granite": {"crush": 1600.0, "bend": 480.0},
-	"precast": {"crush": 2100.0, "bend": 1800.0},
-	"aluminium": {"crush": 2500.0, "bend": 30000.0},
+	"concrete": {"crush": 1800.0, "bend": 1500.0, "shear": 220.0},
+	"steel": {"crush": 6000.0, "bend": 90000.0, "shear": 3600.0},
+	"wood": {"crush": 450.0, "bend": 3200.0, "shear": 120.0},
+	"brick": {"crush": 950.0, "bend": 160.0, "shear": 40.0},
+	"stone": {"crush": 750.0, "bend": 320.0, "shear": 45.0},
+	"glass": {"crush": 60.0, "bend": 5.0, "shear": 10.0},
+	"fixture": {"crush": 40.0, "bend": 4.0, "shear": 5.0},
+	"brick_buff": {"crush": 800.0, "bend": 140.0, "shear": 34.0},
+	"brick_dark": {"crush": 1500.0, "bend": 220.0, "shear": 60.0},
+	"sandstone": {"crush": 600.0, "bend": 260.0, "shear": 36.0},
+	"granite": {"crush": 1600.0, "bend": 480.0, "shear": 90.0},
+	"precast": {"crush": 2100.0, "bend": 1800.0, "shear": 260.0},
+	"aluminium": {"crush": 2500.0, "bend": 30000.0, "shear": 1500.0},
 	# Partitions carry nothing but themselves and the wall over a door, so they need little strength, and they have
 	# little.
-	"plaster": {"crush": 120.0, "bend": 60.0},
-	"ceiling_tile": {"crush": 8.0, "bend": 1.5},
-	"fabric": {"crush": 30.0, "bend": 3.0},
+	"plaster": {"crush": 120.0, "bend": 60.0, "shear": 12.0},
+	"ceiling_tile": {"crush": 8.0, "bend": 1.5, "shear": 1.0},
+	"fabric": {"crush": 30.0, "bend": 3.0, "shear": 4.0},
 }
 
 
@@ -105,6 +131,7 @@ func _init(p: Array[Structure.Piece], r: Array, inside := PackedByteArray()) -> 
 		span_of.append(Structure.MATERIALS[m].span * SPAN_K)
 		bend_of.append(STRENGTH[m].bend)
 		crush_of.append(STRENGTH[m].crush)
+		shear_of.append(STRENGTH[m].shear)
 
 
 ## Damage per piece (0 to 1) for the next run: a damaged piece keeps only part of its strength.
@@ -139,6 +166,7 @@ func failures(which: Array, mask: PackedByteArray) -> PackedInt32Array:
 	var t0 := Time.get_ticks_usec()
 	var all := PackedInt32Array()
 	over.clear()
+	topples.clear()
 	for k in which:
 		for i in range(ranges[k][0], ranges[k][0] + ranges[k][1]):
 			util[i] = 0.0
@@ -189,8 +217,9 @@ func _support_pass(first: int, count: int, mask: PackedByteArray) -> PackedInt32
 		parent.fill(-1)
 	hc.clear()
 	hi.clear()
+	var skip := _rigid_tip(first, last, mask)
 	for i in range(first, last):
-		if mask[i] and grounded[i]:
+		if mask[i] and grounded[i] and not skip[i]:
 			best[i] = 0.0
 			_push(0.0, i)
 	while not hi.is_empty():
@@ -208,7 +237,7 @@ func _support_pass(first: int, count: int, mask: PackedByteArray) -> PackedInt32
 		var asz := size[i]
 		for e in range(nb_start[i], nb_start[i + 1]):
 			var j := nb[e]
-			if done[j] or not mask[j]:
+			if done[j] or not mask[j] or skip[j]:
 				continue
 			if not torn.is_empty() and torn.has(mini(i, j) * 1000003 + maxi(i, j)):
 				continue
@@ -254,6 +283,14 @@ func _support_pass(first: int, count: int, mask: PackedByteArray) -> PackedInt32
 	for i in range(first, last):
 		if mask[i] and not done[i]:
 			failed.append(i)
+	# The insides go with the structural piece they stand on: once their floor has gone they don't hang on, sideways,
+	# from the partitions and ceilings of the rooms beside them.
+	for i in range(first, last):
+		var h := host[i]
+		if mask[i] and done[i] and inner[i] and h >= first and h < last and not done[h]:
+			done[i] = 0
+			failed.append(i)
+	_tip_over(first, last, mask, done, failed)
 	# 2. Weight. Each piece passes its own weight and everything resting on it down to what holds it: shared among
 	#    everything it stands squarely on (a slab on three columns puts a third on each), or, if it stands squarely
 	#    on nothing, among what it rests on off-centre and the neighbours it hangs off, nearer a support than itself.
@@ -263,6 +300,22 @@ func _support_pass(first: int, count: int, mask: PackedByteArray) -> PackedInt32
 	load.resize(n)
 	var carried := PackedFloat64Array()   # weight arriving from above, for crushing
 	carried.resize(n)
+	# Where each piece's load sits: the load-weighted sum of where its weight came from (x and z), so the weight a
+	# long overhang passes back towards its support keeps its lever arm as it goes, and the root joint feels the
+	# whole moment instead of only the last piece's.
+	var mx := PackedFloat64Array()
+	mx.resize(n)
+	var mz := PackedFloat64Array()
+	mz.resize(n)
+	# The same for the part of the load that arrives sideways, from pieces further out: that weight hangs at the far
+	# face as a point load, while the piece's own weight and what rests on it is spread along it, so at its first
+	# joint only half its lever arm counts (as for a real beam under an even load).
+	var ls := PackedFloat64Array()
+	ls.resize(n)
+	var sx := PackedFloat64Array()
+	sx.resize(n)
+	var sz := PackedFloat64Array()
+	sz.resize(n)
 	# The insides put their weight straight onto the structural piece they stand on, while both still stand.
 	var seq: Array = []
 	for i in order:
@@ -273,12 +326,19 @@ func _support_pass(first: int, count: int, mask: PackedByteArray) -> PackedInt32
 		if h >= 0 and done[h]:
 			load[h] += mass[i]
 			carried[h] += mass[i]
+			mx[h] += mass[i] * pos[i].x
+			mz[h] += mass[i] * pos[i].z
 	seq.sort_custom(func(x, y):
 		var hx := pos[x].y - size[x].y / 2
 		var hy := pos[y].y - size[y].y / 2
 		if absf(hx - hy) > 0.01:
 			return hx > hy
 		return best[x] > best[y])
+	# Whether the weight passing through each piece comes, at least in part, from a run of pieces that meets another
+	# held part (the middle of a span, where the weight splits both ways). Zero means everything hanging off it leads
+	# out to a free edge: a true cantilever (see CANTILEVER_K).
+	var meets := PackedByteArray()
+	meets.resize(n)
 	var at := PackedInt32Array()
 	at.resize(n)
 	at.fill(-1)
@@ -287,9 +347,13 @@ func _support_pass(first: int, count: int, mask: PackedByteArray) -> PackedInt32
 	for k in seq.size():
 		var i: int = seq[k]
 		load[i] += mass[i]
+		mx[i] += mass[i] * pos[i].x
+		mz[i] += mass[i] * pos[i].z
 		if impact.has(i):
 			load[i] += impact[i]
 			carried[i] += impact[i]
+			mx[i] += impact[i] * pos[i].x
+			mz[i] += impact[i] * pos[i].z
 		if grounded[i] or hangs[i]:
 			continue   # standing on the ground: the ground takes it (a hanging light's few kilos go uncounted)
 		var bp := pos[i]
@@ -325,20 +389,79 @@ func _support_pass(first: int, count: int, mask: PackedByteArray) -> PackedInt32
 				square_total += w
 		if holders.is_empty():
 			continue
+		# A span or a cantilever? Piece i lies in a span when something beside it on the far side from what holds it is
+		# not hanging off it (held from elsewhere, or itself splitting its weight back the other way), or when it hangs
+		# off holders on opposite sides.
+		if not inner[i] and not meets[i]:
+			var low: Array = []
+			for e in range(nb_start[i], nb_start[i + 1]):
+				var j := nb[e]
+				if not done[j] or not holds[j] or hangs[j] or inner[j]:
+					continue
+				# Something further from the ground than i by the reach search can still hold it up, if it stands
+				# squarely on something of its own (a post at the far end of a beam): it is not hanging off i.
+				if best[j] > best[i] + 1e-6 and not _stands(j, done):
+					continue
+				if not torn.is_empty() and torn.has(mini(i, j) * 1000003 + maxi(i, j)):
+					continue
+				var ap := pos[j]
+				var asz := size[j]
+				if ap.y + asz.y / 2 < bp.y - bsz.y / 2 + 0.03 or ap.y - asz.y / 2 > bp.y + bsz.y / 2 - 0.03:
+					continue   # under it or over it, not beside it
+				var d := Vector2(ap.x - bp.x, ap.z - bp.z)
+				if d.length() > 1e-4:
+					low.append(d.normalized())
+			# What it rests on off-centre holds it up too: a beam with a wall at one end and a column under the other
+			# spans between them.
+			for u in holders:
+				if u[2] == 1:
+					var d := Vector2(pos[u[0]].x - bp.x, pos[u[0]].z - bp.z)
+					if d.length() > 1e-4:
+						low.append(d.normalized())
+			for u in holders:
+				if u[2] == 0 or meets[i]:
+					continue
+				var hd := Vector2(pos[u[0]].x - bp.x, pos[u[0]].z - bp.z)
+				if hd.length() < 1e-4:
+					continue
+				hd = hd.normalized()
+				for d in low:
+					if hd.dot(d) < -0.3:
+						meets[i] = 1
+						break
 		# Something standing squarely on supports gives them all its weight (a brick on the course below doesn't
 		# hang off the bricks beside it); only what has nothing squarely under it leans on the rest.
 		var only_square := square_total > 0.0
 		if only_square:
 			total = square_total
 		var worst := 0.0
+		var cx := mx[i] / maxf(load[i], 1e-9)
+		var cz := mz[i] / maxf(load[i], 1e-9)
 		for u in holders:
 			if only_square and u[2] != 0:
 				continue
 			var j: int = u[0]
 			var part: float = load[i] * u[1] / total
 			load[j] += part
+			mx[j] += part * cx
+			mz[j] += part * cz
+			if u[2] == 2:
+				if meets[i]:
+					meets[j] = 1
+				ls[j] += part
+				sx[j] += part * cx
+				sz[j] += part * cz
 			if u[2] < 2:
 				carried[j] += part
+			if u[2] == 2 and mat[i] != GLASS:
+				# Shear: everything piece i passes sideways into j goes through the face where they meet, and that face
+				# holds only so much before it slides off.
+				var shear := shear_of[mat[i]] * _face_area(j, i) * _strength(i)
+				var sr := part / maxf(shear, 1e-6)
+				if sr > worst:
+					worst = sr
+				if sr > 1.0 and debug_support:
+					print("shear ", MAT_NAMES[mat[j]], "-", MAT_NAMES[mat[i]], " part ", part, " cap ", shear, " at ", bp)
 			if u[2] == 0 or mat[i] == GLASS:
 				continue
 			var ap := pos[j]
@@ -352,7 +475,24 @@ func _support_pass(first: int, count: int, mask: PackedByteArray) -> PackedInt32
 			else:
 				lever = Vector2(ap.x - bp.x, ap.z - bp.z).length()
 				hold = bend_of[mat[i]] * _section(j, i) * _strength(i)
+				if not meets[i] and not inner[i]:
+					hold *= CANTILEVER_K
 			var ratio := part * lever * 0.5 / maxf(hold, 1e-6)
+			if u[2] == 2:
+				# The moment at this joint from all the weight hanging beyond it: that weight times how far out from
+				# the joint its centre lies, measured along the way from j to i. Along an overhang made of many
+				# pieces this grows towards the root, so a long one gives where it meets its support.
+				var dir := Vector2(bp.x - ap.x, bp.z - ap.z)
+				if dir.length() > 1e-4:
+					dir = dir.normalized()
+					var lo := (ap - asz / 2).max(bp - bsz / 2)
+					var hi2 := (ap + asz / 2).min(bp + bsz / 2)
+					var joint := (lo + hi2) / 2
+					var jv := Vector2(joint.x, joint.z)
+					var spread := (Vector2(mx[i] - sx[i], mz[i] - sz[i]) - jv * (load[i] - ls[i])).dot(dir) * 0.5
+					var hung := (Vector2(sx[i], sz[i]) - jv * ls[i]).dot(dir)
+					var moment := maxf(spread + hung, 0.0) * part / maxf(load[i], 1e-9)
+					ratio = maxf(ratio, moment * MOMENT_K / maxf(hold, 1e-6))
 			if ratio > worst:
 				worst = ratio
 			if ratio > 1.0 and debug_support:
@@ -366,6 +506,137 @@ func _support_pass(first: int, count: int, mask: PackedByteArray) -> PackedInt32
 		_strain(i, carried[i] / crush, failed)
 		if carried[i] > crush and debug_support: print("crush ", MAT_NAMES[mat[i]], " load ", carried[i], " cap ", crush, " at ", pos[i])
 	return failed
+
+
+## Tip-over: every connected part of the building that still stands (pieces joined to each other, including the
+## insides and glass) has its centre of mass checked against the outline (the bounding rectangle, in x and z) of its
+## pieces that stand on the ground. Groups made only of the insides are left alone. If the centre lies outside it by more than TIP_MARGIN the whole part topples:
+## all of it fails at once, and the falling code breaks it into sections. One breadth-first walk, so O(n).
+func _tip_over(first: int, last: int, mask: PackedByteArray, done: PackedByteArray, failed: PackedInt32Array) -> void:
+	var seen := PackedByteArray()
+	seen.resize(last - first)
+	var group := PackedInt32Array()
+	for s0 in range(first, last):
+		if seen[s0 - first] or not mask[s0] or not done[s0]:
+			continue
+		group.clear()
+		group.append(s0)
+		seen[s0 - first] = 1
+		var k := 0
+		var m := 0.0
+		var cx := 0.0
+		var cz := 0.0
+		var lo := Vector2(INF, INF)
+		var hi2 := Vector2(-INF, -INF)
+		var structural := false
+		while k < group.size():
+			var i := group[k]
+			k += 1
+			if not inner[i]:
+				structural = true
+			m += mass[i]
+			cx += mass[i] * pos[i].x
+			cz += mass[i] * pos[i].z
+			if grounded[i]:
+				lo = lo.min(Vector2(pos[i].x - size[i].x / 2, pos[i].z - size[i].z / 2))
+				hi2 = hi2.max(Vector2(pos[i].x + size[i].x / 2, pos[i].z + size[i].z / 2))
+			for e in range(nb_start[i], nb_start[i + 1]):
+				var j := nb[e]
+				if j < first or j >= last or seen[j - first] or not mask[j] or not done[j]:
+					continue
+				if not torn.is_empty() and torn.has(mini(i, j) * 1000003 + maxi(i, j)):
+					continue
+				seen[j - first] = 1
+				group.append(j)
+		# A piece of furniture or fittings on its own (a barrier arm on its post) is fixed where it stands.
+		if m <= 0.0 or lo.x == INF or not structural:
+			continue
+		var c := Vector2(cx, cz) / m
+		var out := Vector2(maxf(maxf(lo.x - c.x, c.x - hi2.x), 0.0), maxf(maxf(lo.y - c.y, c.y - hi2.y), 0.0)).length()
+		if out <= TIP_MARGIN:
+			continue
+		if debug_support:
+			print("tip over: ", group.size(), " pieces, centre ", c, " outside ", lo, " - ", hi2, " by ", out)
+		for i in group:
+			done[i] = 0
+			failed.append(i)
+
+
+## Toppling, before anything else: every connected part of the building still standing (whatever its floors could
+## reach on their own) has its centre of mass checked against the outline of its pieces on the ground. A tall one whose
+## centre lies more than TIP_MARGIN outside goes over as one mass (see TOPPLE_HEIGHT): it is recorded in topples, and
+## its pieces are marked so the rest of the check leaves them out (they fail). Its pieces on the ground are not part of
+## it: they are the stumps it turns on. Returns the marks.
+func _rigid_tip(first: int, last: int, mask: PackedByteArray) -> PackedByteArray:
+	var skip := PackedByteArray()
+	skip.resize(n)
+	var seen := PackedByteArray()
+	seen.resize(last - first)
+	var group := PackedInt32Array()
+	for s0 in range(first, last):
+		if seen[s0 - first] or not mask[s0] or not grounded[s0] or not holds[s0]:
+			continue
+		group.clear()
+		group.append(s0)
+		seen[s0 - first] = 1
+		var k := 0
+		var m := 0.0
+		var c := Vector3.ZERO
+		var lo := Vector2(INF, INF)
+		var hi2 := Vector2(-INF, -INF)
+		var y0 := INF
+		var y1 := -INF
+		var structural := 0
+		while k < group.size():
+			var i := group[k]
+			k += 1
+			if not inner[i]:
+				structural += 1
+			m += mass[i]
+			c += mass[i] * pos[i]
+			y0 = minf(y0, pos[i].y - size[i].y / 2)
+			y1 = maxf(y1, pos[i].y + size[i].y / 2)
+			# A piece on the ground holds the part up only if something of it stands on that piece: a footing whose
+			# column has gone holds up nothing.
+			if grounded[i] and holds[i] and _carries(i, mask):
+				lo = lo.min(Vector2(pos[i].x - size[i].x / 2, pos[i].z - size[i].z / 2))
+				hi2 = hi2.max(Vector2(pos[i].x + size[i].x / 2, pos[i].z + size[i].z / 2))
+			if not holds[i]:
+				continue
+			for e in range(nb_start[i], nb_start[i + 1]):
+				var j := nb[e]
+				if j < first or j >= last or seen[j - first] or not mask[j]:
+					continue
+				if not torn.is_empty() and torn.has(mini(i, j) * 1000003 + maxi(i, j)):
+					continue
+				seen[j - first] = 1
+				group.append(j)
+		if structural < TOPPLE_MIN_PIECES or y1 - y0 < TOPPLE_HEIGHT or m <= 0.0 or lo.x == INF:
+			continue
+		c /= m
+		var cxz := Vector2(c.x, c.z)
+		var edge := cxz.clamp(lo, hi2)
+		if debug_tip:
+			print("tip group ", group.size(), " h ", y1 - y0, " centre ", c, " outline ", lo, " - ", hi2)
+		if cxz.distance_to(edge) <= TIP_MARGIN:
+			continue
+		# The pivot: the point of the supports' outline nearest the centre, at the top of the supports standing there.
+		var top := 0.0
+		var members := PackedInt32Array()
+		for i in group:
+			if grounded[i]:
+				if not holds[i] or not _carries(i, mask):
+					continue
+				var d := Vector2(maxf(absf(pos[i].x - edge.x) - size[i].x / 2, 0.0), maxf(absf(pos[i].z - edge.y) - size[i].z / 2, 0.0)).length()
+				if d < 1.5:
+					top = maxf(top, pos[i].y + size[i].y / 2)
+				continue
+			members.append(i)
+			skip[i] = 1
+		if debug_support:
+			print("topple: ", members.size(), " pieces, centre ", c, " pivot ", edge, " at ", top)
+		topples.append({"members": members, "pivot": Vector3(edge.x, top, edge.y), "dir": (cxz - edge).normalized()})
+	return skip
 
 
 ## For each interior piece, the structural piece its weight ends up on: the one it stands on, or failing that the host
@@ -402,6 +673,27 @@ func _find_hosts() -> void:
 				changed = true
 		if not changed:
 			break
+
+
+## Whether anything still standing rests on piece i's top face.
+func _carries(i: int, mask: PackedByteArray) -> bool:
+	for e in range(nb_start[i], nb_start[i + 1]):
+		var j := nb[e]
+		if mask[j] and holds[j] and not inner[j] and _rests_on(j, i):
+			if torn.is_empty() or not torn.has(mini(i, j) * 1000003 + maxi(i, j)):
+				return true
+	return false
+
+
+## Whether piece j stands squarely on something still held up (a post on the floor under it).
+func _stands(j: int, done: PackedByteArray) -> bool:
+	if grounded[j]:
+		return true
+	for e in range(nb_start[j], nb_start[j + 1]):
+		var m := nb[e]
+		if done[m] and holds[m] and not inner[m] and _on_top(m, j):
+			return true
+	return false
 
 
 ## Whether piece b rests on top of piece a's upper face.

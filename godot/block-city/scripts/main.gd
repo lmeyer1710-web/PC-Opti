@@ -25,6 +25,7 @@ extends Node3D
 ## On a slow or software renderer add --fixed-fps 60 before the "--": each picture's name is then the true time after the
 ## blast (blast-06s = 0.6 s), and the dust ages at the same rate as the physics. Without it each slow frame moves the
 ## particles on by seconds while the physics moves at most two steps, so the dust in the pictures is too old and thin.
+## Add --topple to the scripted hotel shot to cut it from one side and watch it go over.
 
 
 var world: World
@@ -117,14 +118,18 @@ func _ready() -> void:
 
 
 func build() -> void:
-	if pieces:
-		pieces.queue_free()
-	if cables:
-		cables.queue_free()
-	if wiring:
-		wiring.queue_free()
+	# What was there goes now, not at the end of the frame: taken out of the tree at once, the old block frees its bodies
+	# (waiting for any structural check still running on another core, whose result is dropped) and runs no more steps,
+	# so nothing it does after this lands on the new map, and its rubble never shares a physics step with it.
+	for old in [pieces, cables, wiring]:
+		if old != null and is_instance_valid(old):
+			if old.get_parent() == self:
+				remove_child(old)
+			old.queue_free()
 	if rig:
 		rig.clear()
+	if fragments:
+		fragments.clear()
 	pieces = PieceWorld.new()
 	add_child(pieces)
 	untouched = true
@@ -425,6 +430,13 @@ func script_hotel() -> void:
 		script_map()
 		return
 	var H: Vector2 = Buildings.SITES.hotel
+	if OS.get_cmdline_user_args().has("--topple"):
+		# Topple it toward the warehouse across the square: every ground column but the back row (as check_topple cuts),
+		# so the storeys above lean south over the back row and go over as one mass.
+		for i in pieces.ground_columns("hotel", func(p): return p.pos.z > H.y - 2.2, 10):
+			var p: Structure.Piece = pieces.pieces[i]
+			add_charge(Vector3(p.pos.x, p.pos.y, p.pos.z + p.size.z / 2 + 0.3))
+		return
 	# The five columns along the front and the three in the middle of the building, as a demolition crew would.
 	var cols := pieces.ground_columns("hotel", func(p): return p.pos.z > H.y + 3, 5)
 	cols += pieces.ground_columns("hotel", func(p): return absf(p.pos.z - H.y) < 1 and absf(p.pos.x - H.x) < 5, 3)
