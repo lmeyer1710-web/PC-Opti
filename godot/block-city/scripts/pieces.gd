@@ -34,6 +34,7 @@ var landed_on: PackedByteArray     # 1 once a loose piece has come down on somet
 var creeping: PackedByteArray      # 1 while landed rubble creeps too slowly for rubble drag (see CREEP_DAMP)
 var jit_at: PackedVector3Array     # where landed rubble was when it last moved more than JITTER_BOX (see JITTER_TIME)
 var jit_t: PackedFloat32Array      # seconds since then, or -1 before it has landed
+var slide_t: PackedFloat32Array    # seconds landed rubble has kept slower than SLIDE_SPEED (see SLIDE_TIME)
 var damage: PackedFloat32Array     # 0 to 1: what a piece has taken (blasts near it, hard knocks); weakens it for good
 var drawn_damage: PackedFloat32Array   # what its surface shows: its damage, or how hard it is working, whichever is more
 var base_color: PackedColorArray
@@ -91,6 +92,16 @@ const CREEP_ANGULAR_DAMP := 4.0
 ## and hardens where it is. Rubble really sliding or rolling down a heap leaves the box long before that.
 const JITTER_BOX := 0.25
 const JITTER_TIME := 1.5
+## Sliding rubble: with creeping damped and shaking rubble hardened, the last piece awake in the hotel bench was usually
+## one landed piece sliding steadily down a steep rubble slope at 0.4 to 0.7 m/s, too fast to count as calm and moving
+## too far to count as shaking, for seconds after everything round it had stopped. Real broken concrete and brick on a
+## heap catches and stops long before that. So landed loose rubble that has stayed slower than SLIDE_SPEED (m/s) for
+## SLIDE_TIME (s) has come to rest wherever it has got to, however far it moved, and hardens there. A fall off a ledge
+## or a tumble down the heap is faster than that and starts the count again. Pieces riding a falling section, a topple
+## or a clump, steel hinge pairs and interior pieces keep their own rules; if what the piece lies on goes later, it is
+## woken again (_lost, _run_audit).
+const SLIDE_SPEED := 0.7
+const SLIDE_TIME := 2.0
 ## Rubble keeps to a heap. Real rubble is jagged: broken slabs and bricks catch on each other and on the ground, and a
 ## heap of them barely slides, where smooth boxes would skate and topple outwards across the square. So once a loose
 ## piece (or a falling section) has come down on something, its sideways speed is taken off at this rate (per second)
@@ -174,6 +185,8 @@ func build(w: World, list: Array[Structure]) -> void:
 	jit_at.resize(n)
 	jit_t.resize(n)
 	jit_t.fill(-1.0)
+	slide_t.resize(n)
+	slide_t.fill(0.0)
 	reporting.resize(n)
 	damage.resize(n)
 	drawn_damage.resize(n)
@@ -362,6 +375,7 @@ func free_piece(i: int, vel := Vector3.ZERO, spin := Vector3.ZERO, at: Variant =
 	landed_on[i] = 0
 	creeping[i] = 0
 	jit_t[i] = -1.0
+	slide_t[i] = 0.0
 	if p.mat == "glass":
 		destroy(i, vel)
 		return
@@ -1351,6 +1365,15 @@ func _settle(dt: float) -> void:
 				if jit_t[i] >= JITTER_TIME and v.length() < REST_SPEED and not twins.has(i):
 					_harden(i)
 					continue
+		# Landed rubble sliding slowly for long enough hardens where it has got to (see SLIDE_TIME).
+		if landed_on[i] and not interior[i] and not twins.has(i) and cluster_of[i] < 0:
+			if v.length() < SLIDE_SPEED:
+				slide_t[i] += dt
+				if slide_t[i] >= SLIDE_TIME:
+					_harden(i)
+					continue
+			else:
+				slide_t[i] = 0.0
 		# Landed rubble up in the wreck hardens as soon (see SETTLE_TIME above SETTLE_TIME_LOW).
 		if calm[i] >= SETTLE_TIME and (sleeping or landed_on[i] or pos.y < 6.0 or calm[i] >= SETTLE_TIME * 4):
 			_harden(i)
