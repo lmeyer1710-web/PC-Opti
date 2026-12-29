@@ -6,7 +6,9 @@
 //
 // Run from the repo root:  node --experimental-strip-types godot/block-city/tools/paint_textures.ts
 // Writes godot/block-city/textures/<name>_albedo.png, _normal.png and _rough.png (metalness in red, roughness in green, ambient
-// occlusion in blue), plus surfaces.json (metres per tile).
+// occlusion in blue), plus surfaces.json (metres per tile). The surfaces with deep relief (see HEIGHT) also get _h.png: the
+// height alone in the red channel, which the shaders' parallax steps through several times a pixel. Its .import asks
+// for high quality (BC7): the plain setting gives BC1, whose few levels show as terraces in the steps.
 import { writeFileSync, mkdirSync } from "node:fs"
 import { deflateSync } from "node:zlib"
 import { dirname, join } from "node:path"
@@ -185,7 +187,9 @@ const brick = (size: number, kind: BrickKind = RED_BRICK): Painter => {
     const wet = smooth(0.55, 0.9, damp(u, v)) * 0.12
     if (edge < ragged) {
       const m = 0.52 + speck(u, v) * 0.22
-      return { c: scale([m * kind.mortar[0], m * kind.mortar[1], m * kind.mortar[2]], 1 - soot * 0.65 - wet), h: 0.06 + speck(u, v) * 0.14, r: 0.98 }
+      // A tooled joint: hollowed in the middle and rising to meet the brick at each side, set well back from the face.
+      const t = edge / ragged
+      return { c: scale([m * kind.mortar[0], m * kind.mortar[1], m * kind.mortar[2]], 1 - soot * 0.65 - wet), h: 0.1 + t * t * 0.2 + speck(u, v) * 0.08, r: 0.98 }
     }
     let c = palette[Math.floor(id * palette.length)]
     c = scale(c, 0.8 + speck(u * 5, v * 5) * 0.38 + (blotch(u, v) - 0.5) * 0.3 + (fine(u, v) - 0.5) * 0.1)
@@ -196,7 +200,9 @@ const brick = (size: number, kind: BrickKind = RED_BRICK): Painter => {
     // Corners and edges chipped back into the brick.
     const chipAmt = smooth(ragged * 1.8, ragged * 0.4, edge) * 0.3 * kind.chip
     if (kind === BUFF_BRICK && fine(u * 3, v * 3) > 0.8) c = scale(c, 0.55)     // clinker flecks
-    return { c: scale(c, 1 - chipAmt - wet), h: 0.8 + speck(u * 3, v * 3) * 0.2 - pit - chipAmt * 0.45, r: 0.75 + kind.rough + speck(u, v) * 0.2 + chipAmt * 0.18 - wet * 0.25 }
+    // The brick's arrises are rounded a little from the kiln, so its face falls away towards the joint.
+    const arris = smooth(ragged * 2.6, ragged, edge) * 0.12
+    return { c: scale(c, 1 - chipAmt - wet), h: 0.8 + speck(u * 3, v * 3) * 0.2 - pit - chipAmt * 0.45 - arris, r: 0.75 + kind.rough + speck(u, v) * 0.2 + chipAmt * 0.18 - wet * 0.25 }
   }
 }
 
@@ -214,12 +220,14 @@ const concrete = (): Painter => {
     const below = (v + 0.5) % 1
     const rain = smooth(0.45, 0.92, streak(u, v)) * smooth(0.0, 0.9, below) * 0.24
     const tx = (u * 6) % 1, ty = (v * 3 + 0.15) % 1
-    const tie = Math.hypot(tx - 0.5, (ty - 0.5) * 0.4) < 0.045
+    const tieD = Math.hypot(tx - 0.5, (ty - 0.5) * 0.4), tie = tieD < 0.045
     const cr = Math.abs(crackN(u, v) - 0.5) < 0.004 && blotch(u * 3, v * 3) > 0.48
     const pit = pits(u, v) > 0.75 || fine(u * 4, v * 4) > 0.9
     k = k + seam - rain - (tie ? 0.32 : 0) - (cr ? 0.35 : 0) - (pit ? 0.16 : 0)
     const c: Rgb = [k * 1.03, k, k * 0.94]
-    return { c, h: 0.65 + (grain(u, v) - 0.5) * 0.25 + seam - (tie ? 0.5 : 0) - (cr ? 0.45 : 0) - (pit ? 0.3 : 0), r: 0.84 + (grain(u * 3, v * 3) - 0.5) * 0.16 - rain * 0.5 + (pit ? 0.1 : 0) }
+    // Tie holes are cones (the plastic cone left in the wall when the form came off), pits are shallow dishes.
+    const tieDepth = smooth(0.05, 0.015, tieD) * 0.55, pitDepth = Math.max(smooth(0.73, 0.82, pits(u, v)), smooth(0.89, 0.95, fine(u * 4, v * 4))) * 0.3
+    return { c, h: 0.65 + (grain(u, v) - 0.5) * 0.25 + seam - tieDepth - (cr ? 0.45 : 0) - pitDepth, r: 0.84 + (grain(u * 3, v * 3) - 0.5) * 0.16 - rain * 0.5 + (pit ? 0.1 : 0) }
   }
 }
 
@@ -463,7 +471,7 @@ const glass = (): Painter => {
 
 /** Old asphalt: aggregate in a dark binder, pale worn patches, black tar seams, oil stains, cracks. */
 const asphalt = (): Painter => {
-  const agg = fbm(160, 1, 71), wear = fbm(4, 4, 72), crack = fbm(5, 5, 73), oil = fbm(3, 3, 74)
+  const agg = fbm(160, 1, 71), wear = fbm(4, 4, 72), crack = fbm(5, 5, 73), oil = fbm(3, 3, 74), chips = fbm(420, 1, 75)
   return (u, v) => {
     let k = 0.2 + (wear(u, v) - 0.5) * 0.12
     const stone = agg(u, v)
@@ -471,7 +479,9 @@ const asphalt = (): Painter => {
     k -= smooth(0.6, 0.85, oil(u, v)) * 0.08
     const cr = Math.abs(crack(u, v) - 0.5) < 0.005
     if (cr) k = 0.07
-    return { c: [k * 1.02, k, k * 0.97], h: 0.5 + (stone - 0.5) * 0.4 - (cr ? 0.4 : 0), r: 0.9 - smooth(0.6, 0.85, oil(u, v)) * 0.3 }
+    // The coarse stones stand proud of the worn binder, rounded on top; fine chips fill between them.
+    const h = 0.38 + smooth(0.5, 0.85, stone) * 0.42 + smooth(0.55, 0.8, chips(u, v)) * 0.12 - (cr ? 0.35 : 0)
+    return { c: [k * 1.02, k, k * 0.97], h, r: 0.9 - smooth(0.6, 0.85, oil(u, v)) * 0.3 }
   }
 }
 
@@ -483,7 +493,7 @@ const pavers = (): Painter => {
     const id = ((Math.floor(u * N) * 13 + Math.floor(v * N) * 7) % 11) / 11
     const edge = Math.min(fx, 1 - fx, fy, 1 - fy)
     const k = 0.56 + (id - 0.5) * 0.12 + (grain(u, v) - 0.5) * 0.12 + (blotch(u, v) - 0.5) * 0.12 - smooth(0.55, 0.92, stain(u, v)) * 0.15 + (fine(u, v) - 0.5) * 0.05
-    if (edge < 0.018) return { c: [0.2, 0.19, 0.18], h: 0.08, r: 1 }
+    if (edge < 0.018) return { c: [0.2, 0.19, 0.18], h: 0.08 + (edge / 0.018) * 0.12, r: 1 }
     const wear = smooth(0.06, 0.012, edge) * 0.25
     return { c: [k * 1.04, k, k * 0.93], h: 0.72 + (grain(u, v) - 0.5) * 0.18 - wear, r: 0.82 + fine(u, v) * 0.1 }
   }
@@ -722,6 +732,17 @@ function png(rgba: Uint8ClampedArray, size: number, alpha = false): Buffer {
   return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk("IHDR", ihdr), chunk("IDAT", deflateSync(raw, { level: 9 })), chunk("IEND", new Uint8Array())])
 }
 
+/** The surfaces whose relief is deep enough for the shaders' parallax: mortar joints, block joints, tie holes and pits,
+ *  stones in the asphalt, joints between slabs, the laps of tiles and shingles, the corrugations. */
+const HEIGHT = new Set(["brick", "brick_buff", "brick_dark", "sandstone", "stone", "concrete", "precast", "asphalt", "pavers", "roof_tile", "shingle", "corrugated"])
+
+/** The height field alone, in the red channel of an RGB file (green and blue left black). */
+function heights(p: Painted): Uint8ClampedArray {
+  const n = p.size, out = new Uint8ClampedArray(n * n * 4)
+  for (let i = 0; i < n * n; i++) { out[i * 4] = clamp01(p.height[i]) * 255; out[i * 4 + 3] = 255 }
+  return out
+}
+
 const out = join(dirname(fileURLToPath(import.meta.url)), "..", "textures")
 mkdirSync(out, { recursive: true })
 const metres: Record<string, number> = {}
@@ -732,6 +753,7 @@ for (const [name, r] of Object.entries(RECIPES)) {
   writeFileSync(join(out, `${name}_normal.png`), png(normals(p, r.bump), r.size))
   occlusion(p, Math.max(2, Math.round(r.size / 160)), 2.2)
   writeFileSync(join(out, `${name}_rough.png`), png(p.rough, r.size, true))
+  if (HEIGHT.has(name)) writeFileSync(join(out, `${name}_h.png`), png(heights(p), r.size))
   metres[name] = r.metres
   console.log("painted", name, r.size)
 }

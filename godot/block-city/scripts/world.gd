@@ -60,6 +60,10 @@ func load_surfaces() -> void:
 			"rough": load("res://textures/%s_rough.png" % name),
 			"metres": float(metres[name]),
 		}
+		# The surfaces with deep relief also have their height alone, for the parallax steps.
+		var h := "res://textures/%s_h.png" % name
+		if ResourceLoader.exists(h):
+			surfaces[name]["height"] = load(h)
 	# Pieces of buildings and scenery boxes, one material each (the web version's PIECE_MATS and decor).
 	for name in ["brick", "concrete", "stone", "wood", "pavers", "grass", "bark", "asphalt", "brick_buff", "brick_dark", "sandstone", "granite", "precast"]:
 		mats[name] = surface_material(name)
@@ -93,6 +97,26 @@ func load_surfaces() -> void:
 	mats.brick.set_shader_parameter("parallax_depth", 0.03)
 	mats.stone.set_shader_parameter("parallax_depth", 0.035)
 	mats.pavers.set_shader_parameter("parallax_depth", 0.015)
+	# Concrete's tie holes and pits, and the chamfered joints and pinholes of precast panels, as real recesses.
+	mats.concrete.set_shader_parameter("parallax_depth", 0.02)
+	mats.precast.set_shader_parameter("parallax_depth", 0.012)
+	# The painted height for the parallax steps, wherever there is one.
+	for k in mats.keys():
+		if surfaces.has(k) and surfaces[k].has("height"):
+			mats[k].set_shader_parameter("height_tex", surfaces[k].height)
+	# Bricks, blocks and slabs each borrow their face from another unit of the tile (see box_mapped.gdshaderinc's
+	# shuffle_cells): units across and courses down one painted tile, and the bond's shift. A 2048 brick tile holds 8
+	# bricks by 32 courses; limestone 2 blocks by 4 courses; pavers 4 by 4 slabs; precast 2 by 2 panels.
+	for k in ["brick", "brick_buff", "brick_dark"]:
+		mats[k].set_shader_parameter("shuffle_cells", Vector2(8, 32))
+		mats[k].set_shader_parameter("shuffle_bond", 0.5)
+	mats.stone.set_shader_parameter("shuffle_cells", Vector2(2, 4))
+	mats.stone.set_shader_parameter("shuffle_bond", 0.5)
+	mats.pavers.set_shader_parameter("shuffle_cells", Vector2(4, 4))
+	mats.precast.set_shader_parameter("shuffle_cells", Vector2(2, 2))
+	# Broad changes of roughness on what stands outdoors.
+	for k in ["brick", "concrete", "stone", "brick_buff", "brick_dark", "sandstone", "granite", "precast", "pavers"]:
+		mats[k].set_shader_parameter("macro_rough_strength", 0.15)
 	mats.brick.set_shader_parameter("macro_strength", 0.14)
 	mats.brick.set_shader_parameter("mortar_cracks", true)
 	# Rounded arrises (see piece.gdshader's bevel_width), in metres: cast stone and concrete worn round by a few
@@ -106,6 +130,41 @@ func load_surfaces() -> void:
 	mats.steel.set_shader_parameter("bevel_width", 0.006)
 	mats.aluminium.set_shader_parameter("bevel_width", 0.004)
 	mats.plaster.set_shader_parameter("bevel_width", 0.008)
+	# Chipped edges and knocked corners (see piece.gdshader's chip_amount), and what the broken inside looks like:
+	# concrete and stone take the most and the biggest bites and are paler where broken, brick smaller ones and oranger,
+	# pavers a few, timber the odd splinter (paler, yellower wood), plaster a nick or two showing the grey-brown backing.
+	# Steel and aluminium don't chip; their paint wears through on the arrises instead (edge_metal).
+	for k in ["concrete", "stone", "sandstone", "granite", "precast"]:
+		mats[k].set_shader_parameter("chip_amount", 0.35)
+		mats[k].set_shader_parameter("chip_size", 0.035)
+		mats[k].set_shader_parameter("corner_chance", 0.35)
+		mats[k].set_shader_parameter("corner_size", 0.09)
+		mats[k].set_shader_parameter("chip_tint", Vector3(1.12, 1.1, 1.06))
+	mats.sandstone.set_shader_parameter("chip_tint", Vector3(1.12, 1.07, 0.98))
+	mats.granite.set_shader_parameter("chip_tint", Vector3(1.06, 1.05, 1.04))
+	for k in ["brick", "brick_buff", "brick_dark"]:
+		mats[k].set_shader_parameter("chip_amount", 0.4)
+		mats[k].set_shader_parameter("chip_size", 0.02)
+		mats[k].set_shader_parameter("corner_chance", 0.4)
+		mats[k].set_shader_parameter("corner_size", 0.045)
+		mats[k].set_shader_parameter("chip_tint", Vector3(1.1, 0.97, 0.88))
+	mats.pavers.set_shader_parameter("chip_amount", 0.25)
+	mats.pavers.set_shader_parameter("chip_size", 0.015)
+	mats.pavers.set_shader_parameter("corner_chance", 0.25)
+	mats.pavers.set_shader_parameter("corner_size", 0.03)
+	mats.pavers.set_shader_parameter("chip_tint", Vector3(1.08, 1.06, 1.03))
+	mats.wood.set_shader_parameter("chip_amount", 0.15)
+	mats.wood.set_shader_parameter("chip_size", 0.012)
+	mats.wood.set_shader_parameter("corner_chance", 0.15)
+	mats.wood.set_shader_parameter("corner_size", 0.02)
+	mats.wood.set_shader_parameter("chip_tint", Vector3(1.25, 1.15, 0.95))
+	mats.plaster.set_shader_parameter("chip_amount", 0.1)
+	mats.plaster.set_shader_parameter("chip_size", 0.01)
+	mats.plaster.set_shader_parameter("corner_chance", 0.1)
+	mats.plaster.set_shader_parameter("corner_size", 0.02)
+	mats.plaster.set_shader_parameter("chip_tint", Vector3(0.85, 0.8, 0.74))
+	mats.steel.set_shader_parameter("edge_metal", 0.5)
+	mats.aluminium.set_shader_parameter("edge_metal", 0.3)
 	# The materials seen close up carry the fine detail layer.
 	for name in ["brick", "concrete", "wood", "stone", "brick_buff", "brick_dark", "sandstone", "granite", "precast"]:
 		if mats.has(name):
@@ -136,8 +195,9 @@ func load_surfaces() -> void:
 	g.shader = glass_shader
 	apply_surface(g, "glass")
 	g.set_shader_parameter("tint", Color8(0x9d, 0xb8, 0xc4))
-	g.set_shader_parameter("metallic", 0.3)
-	g.set_shader_parameter("rough_scale", 0.6)
+	# Glass is a dielectric: no metal, so the reflection keeps the colours of what it reflects (0.3 tinted it with the
+	# pane's albedo and dulled it); its roughness is set in the shader (glass_rough_min/max), near a mirror.
+	g.set_shader_parameter("metallic", 0.0)
 	mats.glass = g
 	var f := ShaderMaterial.new()
 	f.shader = load("res://shaders/fixture.gdshader")
@@ -257,29 +317,179 @@ func make_light_and_air() -> void:
 	var we := WorldEnvironment.new()
 	we.environment = env
 	add_child(we)
-	# One reflection probe over the square, so glass and wet street reflect the buildings round them where the
-	# screen-space reflections can't see (anything off screen or behind something). It renders once, and again
-	# whenever refresh_reflections() is called, after the block is rebuilt and once a collapse has come to rest.
-	probe = ReflectionProbe.new()
-	probe.size = Vector3(110, 45, 110)
-	probe.position = Vector3(0, 6, 0)
-	probe.origin_offset = Vector3(0, -4, 0)   # seen from street level
-	probe.box_projection = true
-	probe.interior = false
-	probe.enable_shadows = true
-	probe.update_mode = ReflectionProbe.UPDATE_ONCE
-	probe.max_distance = 300
-	probe.mesh_lod_threshold = 4.0
-	add_child(probe)
+	# The reflection probes (one in front of each glazed face, see place_probes) are laid out per map.
 
 
-var probe: ReflectionProbe
+# ------------------------------------------------------------------ reflections
+## Glass doesn't get the screen-space reflections at all (they are drawn for opaque surfaces only), and they could
+## only show what is on screen anyway, so a window would reflect nothing but the sky's flat colour and read milky. So
+## every glazed face of every building gets a reflection probe of its own: a box over the street in front of it, from
+## a metre inside the facade out to the face of the building across the street (or a typical street's width where
+## there is none), as long as the face and a few metres past each corner, and a little higher than the taller of the
+## two. Box projection makes a reflection land where it would really be: the building across the street is drawn on
+## the far wall of the box, at its real distance, so it slides past properly as the camera moves instead of hanging
+## at infinity. Each one sees from street level at about the height of the lower windows, rendered once (the walls,
+## the street and the sky round it) and again whenever refresh_reflections() is called: after the block is rebuilt
+## and once a collapse has come to rest. The engine renders probes that update once one face per frame and one probe
+## at a time, so a refresh of all of them is spread over a couple of seconds, never landing in a single frame; they
+## are queued with the faces of the building the camera looks at first.
+##
+## Cost: at most PROBE_MAX probes (the classic block needs 13, a seeded map a few to a dozen), each a 512 px cube in the
+## reflection atlas (project.godot: 24 slots, about 17 MB each in half floats with its mip chain, so about 400 MB of
+## video memory). Updating one is six renders of the scene within max_distance (shadows on, meshes at a coarser LOD)
+## plus the mip filter, one face per frame; nothing at all after that until the next refresh.
+const PROBE_MAX := 24
+const PROBE_STREET := 22.0      # m: canyon depth in front of a face with nothing across from it
+const PROBE_MIN_DEPTH := 8.0
+const PROBE_MAX_DEPTH := 34.0
+const PROBE_BACK := 2.5         # m the box reaches behind the facade, so even recessed panes sit inside it
+const PROBE_SIDE := 4.0         # m the box runs past each corner of the face
+const PROBE_BLEND := 1.0        # m over which a probe fades out towards the edges of its box
+
+var probes: Array[ReflectionProbe] = []
+## One entry per probe, for checks: {name: the structure's name, normal: the face's outward normal, glass: panes on
+## the face, box: the probe's box (AABB, world space), facade: the face's own box (AABB: its panes)}.
+var probe_faces: Array = []
 var _probe_nudge := false
 
-## Draws the reflection probe again (it only renders when something about it changes).
+
+## Lays out the reflection probes for a map: one in front of each face of each building that carries glass. Called
+## whenever the map is built (main.build), it takes away the probes of the map before. focus: the ground position
+## (x, z) of the building the camera starts on, whose faces render first.
+func place_probes(structures: Array, focus := Vector2.ZERO) -> void:
+	for p in probes:
+		if is_instance_valid(p):
+			p.queue_free()
+	probes.clear()
+	probe_faces.clear()
+	# Every building's box, and what of it stands up as a wall something could be reflected from.
+	var boxes: Array = []      # [name, lo, hi, structure]
+	for s in structures:
+		if s.name == "pole" or s.pieces.is_empty():
+			continue
+		var lo := Vector3(INF, INF, INF)
+		var hi := -lo
+		for q in s.pieces:
+			lo = lo.min(q.pos - q.size / 2)
+			hi = hi.max(q.pos + q.size / 2)
+		boxes.append([s.name, lo, hi, s])
+	var walls: Array = []      # footprints tall and broad enough to stand across a street from a face
+	for b in boxes:
+		var sz: Vector3 = b[2] - b[1]
+		if sz.y > 5.0 and sz.x * sz.z > 30.0 and b[0] != "crane":
+			walls.append(b)
+	var faces: Array = []
+	for b in boxes:
+		var lo: Vector3 = b[1]
+		var hi: Vector3 = b[2]
+		for axis in [0, 2]:
+			for sgn in [-1.0, 1.0]:
+				var face: float = hi[axis] if sgn > 0 else lo[axis]
+				# Panes on this face: upright, thin through the face, within two metres of it.
+				var n := 0
+				var flo := Vector3(INF, INF, INF)
+				var fhi := -flo
+				for q in b[3].pieces:
+					if q.mat != "glass" or q.size[axis] > minf(q.size.y, q.size[2 - axis]):
+						continue
+					if (q.pos[axis] - face) * sgn < -2.0:
+						continue
+					n += 1
+					flo = flo.min(q.pos - q.size / 2)
+					fhi = fhi.max(q.pos + q.size / 2)
+				if n == 0:
+					continue
+				faces.append(_probe_face(b, axis, sgn, face, n, AABB(flo, fhi - flo), walls))
+	# Too many faces for the atlas: keep the most glazed. Then the building the camera starts on first.
+	if faces.size() > PROBE_MAX:
+		faces.sort_custom(func(a, b): return a.glass > b.glass)
+		faces.resize(PROBE_MAX)
+	faces.sort_custom(func(a, b):
+		return Vector2(a.box.get_center().x, a.box.get_center().z).distance_to(focus) < Vector2(b.box.get_center().x, b.box.get_center().z).distance_to(focus))
+	for f in faces:
+		var box: AABB = f.box
+		var rp := ReflectionProbe.new()
+		rp.name = "Reflections %s %s" % [f.name, _face_name(f.normal)]
+		rp.position = box.get_center()
+		rp.size = box.size
+		rp.origin_offset = f.eye - box.get_center()
+		rp.box_projection = true
+		rp.interior = false
+		rp.enable_shadows = true
+		rp.blend_distance = PROBE_BLEND
+		rp.update_mode = ReflectionProbe.UPDATE_ONCE
+		rp.max_distance = 300
+		rp.mesh_lod_threshold = 4.0
+		rp.intensity = 1.0
+		# The street's own ambient light comes from the sky and the bounce (SDFGI); the probe only reflects.
+		rp.ambient_mode = ReflectionProbe.AMBIENT_DISABLED
+		add_child(rp)
+		probes.append(rp)
+		probe_faces.append({"name": f.name, "normal": f.normal, "glass": f.glass, "box": box, "facade": f.facade})
+
+
+## The probe in front of one face: its box over the street and where it sees from (both world space).
+func _probe_face(b: Array, axis: int, sgn: float, face: float, panes: int, facade: AABB, walls: Array) -> Dictionary:
+	var lo: Vector3 = b[1]
+	var hi: Vector3 = b[2]
+	var along := 2 - axis
+	# Across the street: the nearest wall in front of the face that overlaps it along its length.
+	var depth := INF
+	var across_h := 0.0
+	for w in walls:
+		if w[0] == b[0]:
+			continue
+		var wlo: Vector3 = w[1]
+		var whi: Vector3 = w[2]
+		if whi[along] < lo[along] - PROBE_SIDE or wlo[along] > hi[along] + PROBE_SIDE:
+			continue
+		var gap: float = (wlo[axis] - face) if sgn > 0 else (face - whi[axis])
+		if gap > 1.0 and gap < depth:
+			depth = gap
+			across_h = whi.y if gap <= PROBE_MAX_DEPTH else 0.0
+	if depth == INF:
+		depth = PROBE_STREET
+	depth = clampf(depth, PROBE_MIN_DEPTH, PROBE_MAX_DEPTH)
+	# The box: from behind the facade out to just short of the face across (so the glass over there is left to its
+	# own probe), past each corner, from just under the street to above the taller building.
+	var top := clampf(maxf(hi.y, across_h) + 6.0, 14.0, 80.0)
+	var a := face - sgn * PROBE_BACK
+	var c := face + sgn * (depth - 0.3)
+	var blo := Vector3.ZERO
+	var bhi := Vector3.ZERO
+	blo[axis] = minf(a, c)
+	bhi[axis] = maxf(a, c)
+	blo[along] = lo[along] - PROBE_SIDE
+	bhi[along] = hi[along] + PROBE_SIDE
+	blo.y = -1.0
+	bhi.y = top
+	var box := AABB(blo, bhi - blo)
+	# Seen from the street, a little out from the facade, at about the height of the lower windows.
+	var eye := Vector3.ZERO
+	eye[axis] = face + sgn * minf(depth * 0.4, 8.0)
+	eye[along] = (lo[along] + hi[along]) / 2
+	eye.y = clampf(hi.y * 0.25, 2.5, 8.0)
+	var normal := Vector3.ZERO
+	normal[axis] = sgn
+	return {"name": b[0], "normal": normal, "glass": panes, "box": box, "eye": eye, "facade": facade}
+
+
+func _face_name(n: Vector3) -> String:
+	if n.x > 0.5:
+		return "east"
+	if n.x < -0.5:
+		return "west"
+	return "south" if n.z > 0.5 else "north"
+
+
+## Draws the reflection probes again (a probe that updates once only renders when something about it changes, so
+## each is nudged by a centimetre and back). The engine takes them one at a time, in the order nudged.
 func refresh_reflections() -> void:
 	_probe_nudge = not _probe_nudge
-	probe.size = Vector3(110, 45, 110) + Vector3.ONE * (0.01 if _probe_nudge else 0.0)
+	for k in probes.size():
+		var rp := probes[k]
+		if is_instance_valid(rp):
+			rp.size = probe_faces[k].box.size + Vector3.ONE * (0.01 if _probe_nudge else 0.0)
 
 
 ## The settings that go beyond the web version: light that bounces round the whole block (SDFGI) and real volumes of
@@ -354,6 +564,8 @@ func make_ground() -> void:
 	gm.set_shader_parameter("normal_tex", s.normal)
 	gm.set_shader_parameter("rough_tex", s.rough)
 	gm.set_shader_parameter("metres", s.metres)
+	if s.has("height"):
+		gm.set_shader_parameter("height_tex", s.height)
 	var noise := FastNoiseLite.new()
 	noise.noise_type = FastNoiseLite.TYPE_VALUE_CUBIC
 	noise.frequency = 1.0 / 16.0
