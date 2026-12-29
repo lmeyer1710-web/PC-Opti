@@ -4,8 +4,12 @@ extends Node3D
 ##
 ## The game opens on the main menu (scripts/ui/: play the classic block, a new random map, or choose one by its seed).
 ##
-## Controls: hold the right mouse button and use WASD (Q/E down/up, Shift faster) to fly; left click puts a charge where
-## the cross-hair points (Ctrl+click takes one away); I opens the inventory (everything that can be placed: pick what
+## Controls: everything below has a button on the HUD's toolbar, so the game plays with the mouse alone; the keys are
+## shortcuts. Hold the right mouse button and use WASD (Q/E down/up, Shift faster) to fly; a left click does what the
+## click tool in use does: Place puts a charge where the cross-hair points, Remove takes away the charge clicked (or
+## the nearest one to the spot), Pick picks the charge clicked and opens the sequence with it (Ctrl+click always
+## removes, Shift+click always picks, adding to the picked ones). Every charge shows its group's colour and its number
+## in the firing order on a badge over it. I opens the inventory (everything that can be placed: pick what
 ## a click places); Tab opens the charge panel (kind, group, each group's delay and how far apart its charges go off);
 ## L opens the demolition sequence (every charge on a time axis: group, reorder, time and preview them); B fires; T plays it in slow motion; R builds the block again; G turns the settings beyond the web version
 ## (bounced light and volumetric dust) on and off; F2 cycles the quality preset; F1 hides the key hints; Esc pauses
@@ -17,13 +21,18 @@ extends Node3D
 ##
 ## The headless modes (--capture, --bench) skip the menus and hide the UI, and run exactly as they always have.
 ##
-## Screenshots without a window: godot --path godot/block-city -- --capture <folder> [--shot hotel|street|close|orbit] [--classic] [--seed <n>] [--topple]
+## Screenshots without a window: godot --path godot/block-city -- --capture <folder> [--shot hotel|street|close|orbit] [--classic] [--seed <n>]
+## On a slow or software renderer add --fixed-fps 60 before the "--": each picture's name is then the true time after the
+## blast (blast-06s = 0.6 s), and the dust ages at the same rate as the physics. Without it each slow frame moves the
+## particles on by seconds while the physics moves at most two steps, so the dust in the pictures is too old and thin.
+## Add --topple to the scripted hotel shot to cut it from one side and watch it go over.
 
 
 var world: World
 var pieces: PieceWorld
 var fx: Fx
 var fragments: Fragments
+var debris: InteriorDebris
 var cables: Cables
 var wiring: Wiring
 var cam: Camera3D
@@ -78,6 +87,9 @@ func _ready() -> void:
 	add_child(fragments)
 	fragments.setup(world)
 	fragments.flung.connect(fx.streak)
+	debris = InteriorDebris.new()
+	add_child(debris)
+	debris.setup(world)
 	fx.frags = fragments
 	rig = Charges.new()
 	add_child(rig)
@@ -94,6 +106,9 @@ func _ready() -> void:
 	if capture_dir != "":
 		DirAccess.make_dir_recursive_absolute(capture_dir)
 		Engine.max_fps = 0
+		# A software-drawn capture runs at a frame every few seconds; without this the effects would think the game
+		# was struggling and drop most of their dust, and the pictures would show far less than a player sees.
+		fx.steady = true
 		schedule = {40: "before", 40 + 36: "blast-06s", 40 + 72: "collapse-12s", 40 + 150: "collapse-25s", 40 + 300: "settled-5s", 40 + 540: "settled-9s"}
 	if capture_dir != "" or bench:
 		# No menus and no HUD without a player: the screenshots and timings stay as they were.
@@ -118,6 +133,8 @@ func build() -> void:
 	pieces = PieceWorld.new()
 	add_child(pieces)
 	untouched = true
+	if debris:
+		debris.clear()
 	map = Generator.map(seed, detail) if seed != 0 else Generator.classic(detail)
 	pieces.build(world, map.structures)
 	world.pave(map.lots, map.pits)
@@ -127,6 +144,10 @@ func build() -> void:
 		fx.burst(pos, size, mat, vel, debris)
 		fragments.smash(pos, size, mat, vel, debris))
 	pieces.thudded.connect(fx.thud)
+	pieces.interior_broken.connect(func(_i, xf, size, mat, color, vel): debris.smash(xf, size, mat, color, vel))
+	pieces.support_gone.connect(func(boxes):
+		fragments.wake_boxes(boxes)
+		debris.wake_boxes(boxes))
 	pieces.piece_freed.connect(func(i):
 		var q: Structure.Piece = pieces.pieces[i]
 		fx.break_face(q.pos, q.size, q.mat))
@@ -182,6 +203,64 @@ func set_beyond(on: bool) -> void:
 	beyond = on
 	world.set_beyond(on)
 	fx.volumes = on
+	if ui:
+		ui.hud.set_toggle("graphics", on)
+
+
+## The game's own actions, the same whether a key or a toolbar button asked for them (see Hud.HINTS).
+func do_action(id: String) -> void:
+	match id:
+		"fire": detonate()
+		"rebuild": rebuild()
+		"new_map": load_seed(randi_range(1, 999999))
+		"classic": load_seed(0)
+		"graphics":
+			set_beyond(not beyond)
+			ui.hud.toast("Extra graphics on" if beyond else "Extra graphics off")
+		"quality": set_preset(Quality.next(preset))
+		"slow":
+			# Slow motion, to watch a collapse come down: a quarter speed, or back to full.
+			Engine.time_scale = 1.0 if Engine.time_scale < 1.0 else 0.25
+			ui.hud.set_toggle("slow", Engine.time_scale < 1.0)
+			ui.hud.toast("Slow motion on, a quarter speed" if Engine.time_scale < 1.0 else "Slow motion off")
+
+
+## The charge whose marker or badge is under this point of the screen (within a small radius), nearest first, or null.
+## Badges show through walls, so a charge inside a building can be clicked from outside it.
+func charge_at_screen(p: Vector2, radius := 22.0) -> Charges.Charge:
+	var best: Charges.Charge = null
+	var d := radius
+	for c in rig.list:
+		if cam.is_position_behind(c.at):
+			continue
+		for at in [c.at, c.at + Vector3(0, Charges.BADGE_LIFT, 0)]:
+			var e := cam.unproject_position(at).distance_to(p)
+			if e < d:
+				d = e
+				best = c
+	return best
+
+
+## A left click on the block, as the click tool in use (or Ctrl and Shift) says.
+func click_at(p: Vector2, ctrl := false, shift := false) -> void:
+	var tool := ui.tool if ui else "tool_place"
+	if shift or (tool == "tool_pick" and not ctrl):
+		ui.pick_charge(charge_at_screen(p), shift)
+		return
+	if ctrl or tool == "tool_remove":
+		var c := charge_at_screen(p)
+		if c:
+			rig.remove(c)
+			return
+	var from := cam.project_ray_origin(p)
+	var to := from + cam.project_ray_normal(p) * 300
+	var hit := get_world_3d().direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(from, to))
+	if not hit:
+		return
+	if ctrl or tool == "tool_remove":
+		rig.remove_near(hit.position)
+	else:
+		add_charge(hit.position + hit.normal * 0.15)
 
 
 func set_preset(name: String, by_player := true) -> void:
@@ -293,7 +372,9 @@ func _make_overlay() -> void:
 	ui.new_map.connect(func(): load_seed(randi_range(1, 999999)))
 	ui.rebuild.connect(rebuild)
 	ui.quit_game.connect(func(): get_tree().quit())
+	ui.action_requested.connect(do_action)
 	ui.hud.set_preset(preset)
+	ui.hud.set_toggle("graphics", beyond)
 	_show_seed()
 
 
@@ -419,6 +500,7 @@ func _set_off(due: Array) -> void:
 	for c in due:
 		pieces.queue_blast(c.at, 1.0, c.kind)
 		fragments.blast(c.at, Charges.reach_for(c.kind, "concrete"))
+		debris.blast(c.at, Charges.reach_for(c.kind, "concrete"))
 	fx.charges(due.map(func(c): return c.at))
 	detonated_at = frame
 	untouched = false
@@ -439,29 +521,17 @@ func _unhandled_input(e: InputEvent) -> void:
 		pitch = clampf(pitch - e.relative.y * LOOK_SENSITIVITY, -LOOK_PITCH_LIMIT, LOOK_PITCH_LIMIT)
 		cam.rotation = Vector3(pitch, yaw, 0)
 	elif e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_LEFT:
-		var from := cam.project_ray_origin(e.position)
-		var to := from + cam.project_ray_normal(e.position) * 300
-		var hit := get_world_3d().direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(from, to))
-		if hit:
-			if e.ctrl_pressed:
-				rig.remove_near(hit.position)
-			else:
-				add_charge(hit.position + hit.normal * 0.15)
+		click_at(e.position, e.ctrl_pressed, e.shift_pressed)
 	elif e is InputEventKey and e.pressed and not e.echo:
 		match e.keycode:
-			KEY_B: detonate()
-			KEY_R: rebuild()
-			KEY_N: load_seed(randi_range(1, 999999))
-			KEY_M: load_seed(0)
-			KEY_G:
-				set_beyond(not beyond)
-				ui.hud.toast("Extra graphics on" if beyond else "Extra graphics off")
-			KEY_F2: set_preset(Quality.next(preset))
+			KEY_B: do_action("fire")
+			KEY_R: do_action("rebuild")
+			KEY_N: do_action("new_map")
+			KEY_M: do_action("classic")
+			KEY_G: do_action("graphics")
+			KEY_F2: do_action("quality")
 			KEY_F1: ui.hud.toggle_hints()
-			KEY_T:
-				# Slow motion, to watch a collapse come down: a quarter speed, or back to full.
-				Engine.time_scale = 1.0 if Engine.time_scale < 1.0 else 0.25
-				ui.hud.toast("Slow motion on, a quarter speed" if Engine.time_scale < 1.0 else "Slow motion off")
+			KEY_T: do_action("slow")
 
 
 var reflections_stale := false   # something has come down since the reflections were last drawn
@@ -551,6 +621,7 @@ func _bench_step() -> void:
 		for c in bench_charges:
 			pieces.queue_blast(c[0])
 			fragments.blast(c[0])
+			debris.blast(c[0])
 		fx.charges(bench_charges.map(func(c): return c[0]))
 		bench_charges.clear()
 		detonated_at = frame
@@ -562,7 +633,7 @@ func _bench_step() -> void:
 	var t := (now - bench_t0) / 1e6
 	var awake := pieces.awake_count()
 	var game_t := (Engine.get_physics_frames() - bench_phys0) / 60.0
-	if awake == 0 and fragments.stats.awake == 0 and bench_settled < 0:
+	if awake == 0 and fragments.stats.awake == 0 and debris.stats.awake == 0 and bench_settled < 0 and pieces.blast_queue.is_empty() and game_t > 0.5:
 		bench_settled = game_t
 	bench_log.append([t, ms, Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS) * 1000.0, awake, fragments.stats.awake])
 	if bench_settled >= 0.0 or t > 40.0:
@@ -588,6 +659,7 @@ func _bench_report(t: float) -> void:
 	f.store_line("t,frame_ms,physics_ms,awake_pieces,awake_chunks")
 	for e in bench_log:
 		f.store_line("%.3f,%.2f,%.2f,%d,%d" % e)
+	print("bench: interior parts %d (woken again %d), rubble woken when its support went %d" % [debris.stats.made, debris.stats.woken, pieces.stats.get("woken", 0)])
 	print("bench: frames in ", ProjectSettings.globalize_path("user://bench.csv"))
 	_record_run({"peak_ms": worst[1], "peak_at_s": worst[0], "p95_ms": p95, "frames": bench_log.size(),
 		"over_20": over[20], "over_33": over[33], "over_50": over[50], "still_after_s": t,

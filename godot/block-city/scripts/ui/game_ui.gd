@@ -8,11 +8,19 @@ extends Control
 ## the UI's own keys itself: Esc opens the pause menu, or closes whatever menu or view is on top; Tab shows and hides
 ## the charge panel, I the inventory and L the demolition sequence; Delete takes away the charges picked in the
 ## sequence. A key pressed while typing in a text field goes to the field, never to the game.
+##
+## Every one of those keys, and every game key, has a button on the HUD's toolbar: the UI's own it handles here, and
+## the game's (fire, slow motion, rebuild, new map, classic block, extra graphics, quality) it passes to main.gd as
+## action_requested, which runs the same code as the key. It also holds the click tool in use: place a charge, take
+## one away, or pick one to plan it in the sequence.
 
 signal load_map(map_seed: int)   # build this seed's map (0: the classic block)
 signal new_map               # build a map from a new random seed
 signal rebuild               # build the map in use again
 signal quit_game
+signal action_requested(id: String)   # a toolbar button for something main.gd does (see Hud.HINTS)
+
+const TOOLS := ["tool_place", "tool_remove", "tool_pick"]
 
 var hud: Hud
 var panel: ChargePanel
@@ -22,6 +30,7 @@ var menu: MainMenu
 var picker: MapPicker
 var pause: PauseMenu
 var _picker_from := ""       # what the picker goes back to: "menu", "pause" or "" (the game)
+var tool := "tool_place"     # what a left click on the block does: place, remove or pick a charge
 
 
 func _init() -> void:
@@ -55,6 +64,7 @@ func setup(rig: Charges, detail: int) -> void:
 	hud.setup(rig)
 	hud.inventory_pressed.connect(toggle_inventory)
 	hud.sequence_pressed.connect(toggle_sequence)
+	hud.action.connect(_on_action)
 	panel.open_sequence.connect(func(): show_sequence(true))
 	panel.open_inventory.connect(func(): show_inventory(true))
 	inventory.picked.connect(func(id): hud.toast("Placing: %s" % Placeables.find(id).get("name", "")))
@@ -147,12 +157,54 @@ func show_sequence(open: bool) -> void:
 	sequence.visible = open
 	if open:
 		sequence.refresh()
+		# Shrink to fit its rows, then stretch back across the screen (reset_size alone would leave it only as wide as
+		# its contents).
 		sequence.reset_size()
+		sequence.offset_left = 12
+		sequence.offset_right = -12
 	hud.set_docked(open, sequence.get_combined_minimum_size().y)
 
 
 func toggle_sequence() -> void:
 	show_sequence(not sequence.visible)
+
+
+## What a toolbar button does: the UI's own actions here, the game's passed on to main.gd.
+func _on_action(id: String) -> void:
+	match id:
+		"inventory": toggle_inventory()
+		"panel": toggle_panel()
+		"sequence": toggle_sequence()
+		"hide": hud.toggle_hints()
+		"menu": open_pause()
+		"tool_place", "tool_remove", "tool_pick": set_tool(id)
+		_: action_requested.emit(id)
+
+
+## Sets what a left click on the block does, and says so.
+func set_tool(id: String) -> void:
+	if not TOOLS.has(id):
+		return
+	var was := tool
+	tool = id
+	hud.set_tool(id)
+	if id != was:
+		hud.toast({"tool_place": "Click to place charges", "tool_remove": "Click a charge to take it away",
+			"tool_pick": "Click a charge to pick it"}[id])
+
+
+## A charge clicked in the world with the Pick tool (or Shift+click): the sequence opens with it picked, so it can be
+## put in a group, moved sooner or later, or taken away. With add, it joins (or leaves) the charges already picked.
+## Clicking nothing with the Pick tool lets go of them all.
+func pick_charge(c: Charges.Charge, add := false) -> void:
+	if c == null:
+		if not add:
+			sequence.pick([])
+		return
+	if not sequence.visible:
+		show_sequence(true)
+	sequence.pick([c], add)
+	hud.toast("Charge %d picked" % c.number if sequence.selected.has(c) else "Charge %d let go" % c.number)
 
 
 ## A menu covers the game: game keys and clicks are off until it closes.
