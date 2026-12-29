@@ -60,6 +60,10 @@ func load_surfaces() -> void:
 			"rough": load("res://textures/%s_rough.png" % name),
 			"metres": float(metres[name]),
 		}
+		# The surfaces with deep relief also have their height alone, for the parallax steps.
+		var h := "res://textures/%s_h.png" % name
+		if ResourceLoader.exists(h):
+			surfaces[name]["height"] = load(h)
 	# Pieces of buildings and scenery boxes, one material each (the web version's PIECE_MATS and decor).
 	for name in ["brick", "concrete", "stone", "wood", "pavers", "grass", "bark", "asphalt", "brick_buff", "brick_dark", "sandstone", "granite", "precast"]:
 		mats[name] = surface_material(name)
@@ -93,6 +97,26 @@ func load_surfaces() -> void:
 	mats.brick.set_shader_parameter("parallax_depth", 0.03)
 	mats.stone.set_shader_parameter("parallax_depth", 0.035)
 	mats.pavers.set_shader_parameter("parallax_depth", 0.015)
+	# Concrete's tie holes and pits, and the chamfered joints and pinholes of precast panels, as real recesses.
+	mats.concrete.set_shader_parameter("parallax_depth", 0.02)
+	mats.precast.set_shader_parameter("parallax_depth", 0.012)
+	# The painted height for the parallax steps, wherever there is one.
+	for k in mats.keys():
+		if surfaces.has(k) and surfaces[k].has("height"):
+			mats[k].set_shader_parameter("height_tex", surfaces[k].height)
+	# Bricks, blocks and slabs each borrow their face from another unit of the tile (see box_mapped.gdshaderinc's
+	# shuffle_cells): units across and courses down one painted tile, and the bond's shift. A 2048 brick tile holds 8
+	# bricks by 32 courses; limestone 2 blocks by 4 courses; pavers 4 by 4 slabs; precast 2 by 2 panels.
+	for k in ["brick", "brick_buff", "brick_dark"]:
+		mats[k].set_shader_parameter("shuffle_cells", Vector2(8, 32))
+		mats[k].set_shader_parameter("shuffle_bond", 0.5)
+	mats.stone.set_shader_parameter("shuffle_cells", Vector2(2, 4))
+	mats.stone.set_shader_parameter("shuffle_bond", 0.5)
+	mats.pavers.set_shader_parameter("shuffle_cells", Vector2(4, 4))
+	mats.precast.set_shader_parameter("shuffle_cells", Vector2(2, 2))
+	# Broad changes of roughness on what stands outdoors.
+	for k in ["brick", "concrete", "stone", "brick_buff", "brick_dark", "sandstone", "granite", "precast", "pavers"]:
+		mats[k].set_shader_parameter("macro_rough_strength", 0.15)
 	mats.brick.set_shader_parameter("macro_strength", 0.14)
 	mats.brick.set_shader_parameter("mortar_cracks", true)
 	# Rounded arrises (see piece.gdshader's bevel_width), in metres: cast stone and concrete worn round by a few
@@ -389,6 +413,8 @@ func make_ground() -> void:
 	gm.set_shader_parameter("normal_tex", s.normal)
 	gm.set_shader_parameter("rough_tex", s.rough)
 	gm.set_shader_parameter("metres", s.metres)
+	if s.has("height"):
+		gm.set_shader_parameter("height_tex", s.height)
 	var noise := FastNoiseLite.new()
 	noise.noise_type = FastNoiseLite.TYPE_VALUE_CUBIC
 	noise.frequency = 1.0 / 16.0

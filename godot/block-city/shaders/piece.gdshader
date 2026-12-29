@@ -18,8 +18,9 @@ uniform float grime_strength = 0.0;
 // metal_map 1 reads metalness from the red channel of rough_tex (bare metal where paint is chipped or scratched)
 // instead of the even metallic value.
 uniform float metal_map = 0.0;
-// Parallax from the height in rough_tex's alpha: deep mortar joints and stone faces shift with the view as real
-// relief does. One extra sample, faded out with distance. 0 turns it off.
+// Parallax occlusion from the painted height (height_tex, see box_mapped.gdshaderinc's parallax_uv): deep mortar
+// joints, tie holes and stone faces shift with the view and hide their far sides as real relief does, the steps faded
+// out with distance. The relief's depth in metres; 0 turns it off.
 uniform float parallax_depth = 0.0;
 // Rounded arrises. Every piece is a sharp box, which is what makes a building read as a stack of flat boxes. Within
 // bevel_width metres of a face's edge the shading normal tips over towards the next face, as on a real arris worn round,
@@ -207,16 +208,15 @@ float fbm3(vec2 p) {
 void fragment() {
 	float dist = -VERTEX.z;
 	vec2 uv = buv;
+	vec2 duvx = dFdx(buv);
+	vec2 duvy = dFdy(buv);
 	if (parallax_depth > 0.0) {
-		float fade = 1.0 - smoothstep(6.0, 18.0, dist);
-		if (fade > 0.0) {
-			vec3 tv = vec3(dot(VIEW, TANGENT), dot(VIEW, BINORMAL), dot(VIEW, NORMAL));
-			float h = texture(rough_tex, uv).a;
-			vec2 off = tv.xy / max(tv.z, 0.3) * (h - 0.5) * parallax_depth * fade / metres;
-			uv += vec2(off.x, off.y * vsign);
-		}
+		vec3 tv = vec3(dot(VIEW, TANGENT), dot(VIEW, BINORMAL), dot(VIEW, NORMAL));
+		uv = parallax_uv(buv, tv, vsign, dist, duvx, duvy, parallax_depth);
 	}
 	float dmg = 1.0 - COLOR.a;
+	// Where this brick or slab borrows its face from in the tile (see shuffle_cells); uv itself stays unshuffled.
+	vec2 suv = shuffle_uv(uv);
 	// The rounded arris (see bevel_width): how far into the edge band this point is along each of the face's two axes,
 	// in the same order as the face's tangent and binormal (see box_uv), 0 inside the band and 1 on the edge itself.
 	vec2 edge = vec2(0.0);
@@ -331,9 +331,9 @@ void fragment() {
 			NORMAL = normalize(mix(n_round, n_chip, chip));
 		}
 	}
-	vec3 alb = texture(albedo_tex, uv).rgb;
-	vec4 rs = texture(rough_tex, uv);           // metal in red, roughness in green, sky occlusion in blue, height in alpha
-	vec3 nm = detailed_normal(normal_tex, uv, dist);
+	vec3 alb = textureGrad(albedo_tex, suv, duvx, duvy).rgb;
+	vec4 rs = textureGrad(rough_tex, suv, duvx, duvy);           // metal in red, roughness in green, sky occlusion in blue, height in alpha
+	vec3 nm = detailed_normal_grad(normal_tex, suv, uv, duvx, duvy, dist);
 	if (anti_tile > 0.0) {
 		float w = smoothstep(0.38, 0.62, fbm3(rest_pos.xz * 0.09 + vec2(rest_pos.y * 0.11, rest_pos.y * 0.07))) * anti_tile;
 		if (w > 0.01) {
@@ -349,7 +349,7 @@ void fragment() {
 	float m2 = vnoise(rest_pos.xz * 0.021 + vec2(5.3, rest_pos.y * 0.02));
 	vec3 macro = vec3(1.0 + (m - 0.5) * 2.0 * macro_strength) * mix(vec3(0.97, 0.99, 1.03), vec3(1.03, 1.0, 0.96), m2);
 	ALBEDO = alb * tint.rgb * COLOR.rgb * building * macro;
-	ROUGHNESS = clamp(rs.g * rough_scale, 0.02, 1.0);
+	ROUGHNESS = clamp(rs.g * rough_scale * macro_rough(rest_pos), 0.02, 1.0);
 	AO = rs.b;
 	NORMAL_MAP = nm;
 	NORMAL_MAP_DEPTH = normal_strength;
