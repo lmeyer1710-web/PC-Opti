@@ -72,6 +72,7 @@ var bench_t0 := 0
 var bench_phys0 := 0
 var bench_settled := -1.0
 var frame_arg := ""          # --frame / --classic-check: which structural check to use (see PieceWorld.check_kind)
+var overlay_arg := ""        # --overlay <mode>: with --capture, the pictures show that overlay (Overlays.MODES)
 const SETTINGS := "user://settings.cfg"
 
 
@@ -92,6 +93,7 @@ func _ready() -> void:
 			"--preset":
 				if Quality.valid(args[i + 1]):
 					preset = args[i + 1]
+			"--overlay": overlay_arg = args[i + 1]
 			"--frame": frame_arg = "frame"
 			"--classic-check": frame_arg = "classic"
 	# The structural check: the player's own choice (kept in user://settings.cfg), or what the command line says. The
@@ -131,6 +133,8 @@ func _ready() -> void:
 	set_beyond(beyond)
 	set_preset(preset, false)
 	place_camera(shot)
+	if overlay_arg != "":
+		overlays.set_mode(overlay_arg)
 	if capture_dir != "":
 		DirAccess.make_dir_recursive_absolute(capture_dir)
 		Engine.max_fps = 0
