@@ -292,3 +292,19 @@ func _check_fire() -> void:
 		if ld.temp.get(steel, 20.0) < 400.0 or pw.damage[steel] < 0.2:
 			_fail("a steel member beside a burning office should heat past 400 C and weaken")
 	_drop(pair)
+	# Heat handed in by another system (heat_from): this file only weakens what it heats, and lights nothing itself.
+	pair = _fresh()
+	pw = pair[0]
+	ld = pair[1]
+	var beam := -1
+	for i in pw.pieces.size():
+		if Structure.family(pw.pieces[i].mat) == "steel" and pw.solver.holds[i] and not pw.interior[i]:
+			beam = i
+			break
+	ld.heat_from = func(): return {beam: 650.0}
+	ld.ignite_at(pw.pieces[beam].pos, 3.0)
+	ld._step_heat(OuterLoads.HEAT_EVERY)
+	print("(4) steel at 650 C handed in from outside: damage %.2f (strength left %.2f), fires of its own %d" % [pw.damage[beam], OuterLoads.steel_strength(650.0), ld.burning.size()])
+	if absf(pw.damage[beam] - (1.0 - OuterLoads.steel_strength(650.0)) / StructureSolver.DAMAGE_WEAKENS) > 0.03 or not ld.burning.is_empty():
+		_fail("heat handed in from another system should weaken the steel by the curve and start no fire here")
+	_drop(pair)

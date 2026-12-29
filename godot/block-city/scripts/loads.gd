@@ -432,6 +432,14 @@ const HEAT_EVERY := 0.25
 ## A burning piece shows flames (through Fx, which draws at most a handful) this often (s) while it burns.
 const FLAME_EVERY := 4.0
 
+## When another system owns the fire (its spread, burning and flames), it hands its per-piece heat here: a Callable
+## taking nothing and returning {piece: temperature C} for every piece warmer than ambient. Then this file keeps only
+## what heat does to strength (steel by the Eurocode curve, timber by the section its char leaves, glass and concrete)
+## and spreads, burns and draws nothing itself. Unset, it runs its own fire as below.
+var heat_from: Callable
+## Same, for how deep each burning piece has charred (mm): {piece: mm}. Optional with heat_from.
+var char_from: Callable
+
 ## Runs fires this much faster again (the --fire capture, which a software renderer can only draw a few seconds of).
 var fire_speed := 1.0
 var temp := {}          # piece -> temperature (C), for pieces warmer than ambient
@@ -439,8 +447,10 @@ var burning := {}       # piece -> {char: mm charred, flame: s to next flame}
 var _heat_clock := 0.0
 
 
-## Sets piece i alight (if it burns).
+## Sets piece i alight (if it burns). Does nothing when another system owns the fire (heat_from).
 func ignite(i: int) -> void:
+	if heat_from.is_valid():
+		return
 	if pw == null or i < 0 or i >= pw.pieces.size() or not pw.alive[i] or burning.has(i):
 		return
 	var fam := Structure.family(pw.pieces[i].mat)
@@ -507,6 +517,9 @@ func _step_heat(dt: float) -> void:
 		return
 	var step := _heat_clock
 	_heat_clock = 0.0
+	if heat_from.is_valid():
+		_external_heat()
+		return
 	if burning.is_empty() and temp.is_empty():
 		return
 	var fire_s := step * FIRE_TIME * fire_speed
@@ -553,6 +566,28 @@ func _step_heat(dt: float) -> void:
 		if pw.alive[i]:
 			_burn(i, fire_s, step)
 	stats.burning = burning.size()
+
+
+## Heat from the system that owns the fire: only its effect on strength is worked out here.
+func _external_heat() -> void:
+	var heat: Dictionary = heat_from.call()
+	var chars: Dictionary = char_from.call() if char_from.is_valid() else {}
+	temp = heat
+	stats.heated = heat.size()
+	for j in heat:
+		if j < 0 or j >= pw.pieces.size() or not pw.alive[j]:
+			continue
+		var p := pw.pieces[j]
+		var fam := Structure.family(p.mat)
+		if fam == "wood" or p.mat == "fabric":
+			if chars.has(j) and pw._still(j):
+				var half := minf(minf(p.size.x, p.size.y), p.size.z) * 500.0
+				var left := 1.0 - minf(float(chars[j]) / maxf(half, 1.0), 1.0)
+				var want := clampf((1.0 - left * left) / StructureSolver.DAMAGE_WEAKENS, 0.0, 1.0)
+				if want > pw.damage[j] + 0.02:
+					pw._hurt(j, want - pw.damage[j])
+			continue
+		_heat_effect(j, float(heat[j]), fam)
 
 
 ## What heat at t C does to piece j.
@@ -688,7 +723,7 @@ func _step(dt: float) -> void:
 	if not footings.is_empty():
 		_step_soil(dt)
 	var t3 := Time.get_ticks_usec()
-	if not burning.is_empty() or not temp.is_empty():
+	if not burning.is_empty() or not temp.is_empty() or heat_from.is_valid():
 		_step_heat(dt)
 	var t4 := Time.get_ticks_usec()
 	if profile:

@@ -750,8 +750,8 @@ func _capture_step() -> void:
 		print("fire: ", loads.ignite_storey(pieces.structures[1].name if seed == 0 else map.focus.name, 6.0), " pieces alight")
 	elif frame == 40 + 2:
 		detonate()
-	if short_capture:
-		# A quick look draws only the frames round the ones it saves (the physics still runs every frame), so a
+	if short_capture or fire_capture:
+		# A quick look (and the fire, which runs for hundreds of frames) draws only the frames round the ones it saves (the physics still runs every frame), so a
 		# software renderer isn't drawing hundreds of frames nobody sees. Each saved frame gets a few drawn frames
 		# before it for the lighting and fog to catch up (more before the first).
 		var draw := false
