@@ -21,6 +21,7 @@ var clear_all_button: Button
 var sequence_button: Button
 var inventory_button: Button
 var group_hint: ButtonGroup
+var payload: PayloadEditor
 
 
 func setup(r: Charges) -> void:
@@ -67,6 +68,12 @@ func setup(r: Charges) -> void:
 	box.add_child(kind_pick)
 	kind_about = UiTheme.label("", "DimLabel")
 	box.add_child(kind_about)
+
+	# What each new charge carries: size, shape, mix and pulses (a block of its own, so another panel can hold it).
+	box.add_child(HSeparator.new())
+	payload = PayloadEditor.new()
+	box.add_child(payload)
+	payload.setup(rig)
 
 	# The groups: pick the one clicks go into, and set each one's delay and spacing.
 	box.add_child(HSeparator.new())

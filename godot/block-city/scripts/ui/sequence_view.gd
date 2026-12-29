@@ -17,6 +17,9 @@ extends PanelContainer
 
 const LANE := 32.0
 
+## Sent whenever the view refreshes, so a panel acting on the picked charges (the payload block) can follow.
+signal picked_changed
+
 var rig: Charges
 var track: SequenceTrack
 var selected: Array = []          # the picked charges
@@ -340,6 +343,7 @@ func refresh() -> void:
 	info.text = describe()
 	_light()
 	track.queue_redraw()
+	picked_changed.emit()
 
 
 ## A line on what is picked, or on the plan as a whole.
@@ -350,8 +354,9 @@ func describe() -> String:
 		return "No charges placed yet. Click the block to place some, then plan their order here."
 	if selected.size() == 1:
 		var c: Charges.Charge = selected[0]
-		var line := "Charge %d: %s, group %d, %s of %d in its group, goes off %.2f s after Fire" % [c.number,
-			Placeables.short_name(c.kind), c.group + 1, ordinal(rig.index_in_group(c) + 1), rig.count(c.group), rig.time_of(c)]
+		var line := "Charge %d: %s (%s), group %d, %s of %d in its group, goes off %.2f s after Fire" % [c.number,
+			Placeables.short_name(c.kind), Charges.describe_payload(c.kind, c.payload), c.group + 1,
+			ordinal(rig.index_in_group(c) + 1), rig.count(c.group), rig.time_of(c)]
 		var with := rig.together_with(c)
 		if not with.is_empty():
 			line += ", together with " + ", ".join(with.map(func(o): return str(o.number)))
@@ -524,8 +529,9 @@ class SequenceTrack extends Control:
 	func _get_tooltip(p: Vector2) -> String:
 		var c := charge_at(p)
 		if c:
-			return "Charge %d: %s, group %d, %s in its group, goes off %.2f s after Fire" % [c.number,
-				Placeables.short_name(c.kind), c.group + 1, SequenceView.ordinal(view.rig.index_in_group(c) + 1), view.rig.time_of(c)]
+			return "Charge %d: %s (%s), group %d, %s in its group, goes off %.2f s after Fire" % [c.number,
+				Placeables.short_name(c.kind), Charges.describe_payload(c.kind, c.payload), c.group + 1,
+				SequenceView.ordinal(view.rig.index_in_group(c) + 1), view.rig.time_of(c)]
 		if grip_at(p) >= 0:
 			return "Drag to change how far apart group %d's charges go off" % (grip_at(p) + 1)
 		if bar_at(p) >= 0:

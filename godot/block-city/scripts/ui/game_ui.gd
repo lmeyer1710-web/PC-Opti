@@ -59,6 +59,10 @@ func setup(rig: Charges, detail: int) -> void:
 	add_child(sequence)
 	sequence.setup(rig)
 	sequence.visible = false
+	# The payload block's "Give to picked" acts on the charges picked in the sequence view while it is open.
+	panel.payload.picked = func(): return sequence.selected if sequence.visible else []
+	sequence.picked_changed.connect(panel.payload.refresh)
+	sequence.visibility_changed.connect(panel.payload.refresh)
 	hud = Hud.new()
 	add_child(hud)
 	hud.setup(rig)
