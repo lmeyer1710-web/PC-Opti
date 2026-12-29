@@ -12,8 +12,11 @@ uniform sampler2D depth_tex : hint_depth_texture, filter_linear;
 uniform sampler2D billow_tex : filter_linear_mipmap, repeat_enable;
 // Below 1 the puff is drawn lower than it is wide: the rolling dust along the ground is a flat, wide bank.
 uniform float squash = 1.0;
+// Metres (at the particle's starting size) the quad is lifted, so a bank sitting on the ground shows above it
+// instead of half its height being buried in the street.
+uniform float lift = 0.0;
 // How far the puff's colour is pulled down in its thick, shaded middle.
-uniform float core_shade = 0.45;
+uniform float core_shade = 0.5;
 
 varying vec3 tint;
 varying float alpha;
@@ -31,7 +34,7 @@ void vertex() {
 	vec4 c = VIEW_MATRIX * vec4(MODEL_MATRIX[3].xyz, 1.0);
 	MODELVIEW_MATRIX = mat4(vec4(1, 0, 0, 0), vec4(0, 1, 0, 0), vec4(0, 0, 1, 0), c);
 	vec2 v = VERTEX.xy;
-	v.y *= squash;
+	v.y = v.y * squash + lift;
 	VERTEX = vec3(v * sc, 0.0);
 	NORMAL = vec3(0.0, 0.0, 1.0);
 	tint = COLOR.rgb;
@@ -53,14 +56,14 @@ void fragment() {
 	float n = fbm(q);
 	float d = r / edge;
 	// Young dust is dense with a crisp lumpy edge; old dust is thin and ragged, eaten away from the edges in.
-	float inner = mix(0.5, 0.05, life);
+	float inner = mix(0.3, 0.0, life);
 	float shape = 1.0 - smoothstep(inner, 1.0, d);
-	shape *= smoothstep(0.18 + 0.32 * life, 0.65, n + 0.35 * (1.0 - d));
+	shape *= smoothstep(0.05 + 0.3 * life, 0.62, n + 0.4 * (1.0 - d));
 	// Soft against whatever is behind.
 	float depth = texture(depth_tex, SCREEN_UV).r;
 	vec4 world = INV_PROJECTION_MATRIX * vec4(SCREEN_UV * 2.0 - 1.0, depth, 1.0);
 	float scene_z = -world.z / world.w;
-	float soft = clamp((scene_z - (-VERTEX.z)) / 2.0, 0.0, 1.0);
+	float soft = clamp((scene_z - (-VERTEX.z)) / 1.2, 0.0, 1.0);
 	// Light: a rounded normal for the puff as a whole, bent by the folds (from the slope of the noise), so each bulge
 	// catches the sun on one side and shades on the other.
 	float e = 0.02;
@@ -68,7 +71,7 @@ void fragment() {
 	NORMAL = normalize(vec3(p.x * 1.3 - grad.x * 0.05, -p.y * 1.3 + grad.y * 0.05, 0.75));
 	// Thick middle shaded (light doesn't get through it), thin edges brighter.
 	float thick = clamp(1.0 - d, 0.0, 1.0) * (0.5 + 0.5 * n);
-	ALBEDO = tint * (0.72 + 0.28 * n) * (1.0 - core_shade * thick * (1.0 - life * 0.5));
+	ALBEDO = tint * (0.62 + 0.25 * n) * (1.0 - core_shade * thick * (1.0 - life * 0.5));
 	BACKLIGHT = tint * 0.18;
 	// A little light bounced about inside the dust, so a cloud in shade is grey-brown, not black smoke, and not white.
 	EMISSION = tint * 0.06 * (0.6 + 0.4 * n);
