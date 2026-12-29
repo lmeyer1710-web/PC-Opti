@@ -6,7 +6,9 @@
 //
 // Run from the repo root:  node --experimental-strip-types godot/block-city/tools/paint_textures.ts
 // Writes godot/block-city/textures/<name>_albedo.png, _normal.png and _rough.png (metalness in red, roughness in green, ambient
-// occlusion in blue), plus surfaces.json (metres per tile).
+// occlusion in blue), plus surfaces.json (metres per tile). The surfaces with deep relief (see HEIGHT) also get _h.png: the
+// height alone in the red channel, which the shaders' parallax steps through several times a pixel. Its .import asks
+// for high quality (BC7): the plain setting gives BC1, whose few levels show as terraces in the steps.
 import { writeFileSync, mkdirSync } from "node:fs"
 import { deflateSync } from "node:zlib"
 import { dirname, join } from "node:path"
@@ -185,7 +187,9 @@ const brick = (size: number, kind: BrickKind = RED_BRICK): Painter => {
     const wet = smooth(0.55, 0.9, damp(u, v)) * 0.12
     if (edge < ragged) {
       const m = 0.52 + speck(u, v) * 0.22
-      return { c: scale([m * kind.mortar[0], m * kind.mortar[1], m * kind.mortar[2]], 1 - soot * 0.65 - wet), h: 0.06 + speck(u, v) * 0.14, r: 0.98 }
+      // A tooled joint: hollowed in the middle and rising to meet the brick at each side, set well back from the face.
+      const t = edge / ragged
+      return { c: scale([m * kind.mortar[0], m * kind.mortar[1], m * kind.mortar[2]], 1 - soot * 0.65 - wet), h: 0.1 + t * t * 0.2 + speck(u, v) * 0.08, r: 0.98 }
     }
     let c = palette[Math.floor(id * palette.length)]
     c = scale(c, 0.8 + speck(u * 5, v * 5) * 0.38 + (blotch(u, v) - 0.5) * 0.3 + (fine(u, v) - 0.5) * 0.1)
@@ -196,7 +200,9 @@ const brick = (size: number, kind: BrickKind = RED_BRICK): Painter => {
     // Corners and edges chipped back into the brick.
     const chipAmt = smooth(ragged * 1.8, ragged * 0.4, edge) * 0.3 * kind.chip
     if (kind === BUFF_BRICK && fine(u * 3, v * 3) > 0.8) c = scale(c, 0.55)     // clinker flecks
-    return { c: scale(c, 1 - chipAmt - wet), h: 0.8 + speck(u * 3, v * 3) * 0.2 - pit - chipAmt * 0.45, r: 0.75 + kind.rough + speck(u, v) * 0.2 + chipAmt * 0.18 - wet * 0.25 }
+    // The brick's arrises are rounded a little from the kiln, so its face falls away towards the joint.
+    const arris = smooth(ragged * 2.6, ragged, edge) * 0.12
+    return { c: scale(c, 1 - chipAmt - wet), h: 0.8 + speck(u * 3, v * 3) * 0.2 - pit - chipAmt * 0.45 - arris, r: 0.75 + kind.rough + speck(u, v) * 0.2 + chipAmt * 0.18 - wet * 0.25 }
   }
 }
 
@@ -214,12 +220,14 @@ const concrete = (): Painter => {
     const below = (v + 0.5) % 1
     const rain = smooth(0.45, 0.92, streak(u, v)) * smooth(0.0, 0.9, below) * 0.24
     const tx = (u * 6) % 1, ty = (v * 3 + 0.15) % 1
-    const tie = Math.hypot(tx - 0.5, (ty - 0.5) * 0.4) < 0.045
+    const tieD = Math.hypot(tx - 0.5, (ty - 0.5) * 0.4), tie = tieD < 0.045
     const cr = Math.abs(crackN(u, v) - 0.5) < 0.004 && blotch(u * 3, v * 3) > 0.48
     const pit = pits(u, v) > 0.75 || fine(u * 4, v * 4) > 0.9
     k = k + seam - rain - (tie ? 0.32 : 0) - (cr ? 0.35 : 0) - (pit ? 0.16 : 0)
     const c: Rgb = [k * 1.03, k, k * 0.94]
-    return { c, h: 0.65 + (grain(u, v) - 0.5) * 0.25 + seam - (tie ? 0.5 : 0) - (cr ? 0.45 : 0) - (pit ? 0.3 : 0), r: 0.84 + (grain(u * 3, v * 3) - 0.5) * 0.16 - rain * 0.5 + (pit ? 0.1 : 0) }
+    // Tie holes are cones (the plastic cone left in the wall when the form came off), pits are shallow dishes.
+    const tieDepth = smooth(0.05, 0.015, tieD) * 0.55, pitDepth = Math.max(smooth(0.73, 0.82, pits(u, v)), smooth(0.89, 0.95, fine(u * 4, v * 4))) * 0.3
+    return { c, h: 0.65 + (grain(u, v) - 0.5) * 0.25 + seam - tieDepth - (cr ? 0.45 : 0) - pitDepth, r: 0.84 + (grain(u * 3, v * 3) - 0.5) * 0.16 - rain * 0.5 + (pit ? 0.1 : 0) }
   }
 }
 
@@ -264,6 +272,31 @@ const wood = (): Painter => {
     const c: Rgb = scale(mixRgb([0.68, 0.5, 0.32], [0.58, 0.52, 0.44], smooth(0.35, 0.85, shade(u, v))), k * tone * 1.6)
     if (seam) return { c: scale(c, 0.3), h: 0.04, r: 1 }
     return { c, h, r: 0.72 + (g - 0.5) * 0.22 + grainFine(u, v) * 0.1 }
+  }
+}
+
+/** A power pole's timber: one round log, weathered grey-brown where the preservative has faded, with the grain running
+ *  along u (the length of the pole; piece.gdshader turns it to run up a post), long drying checks (cracks) along the
+ *  grain, and no board seams. */
+const pole = (): Painter => {
+  const grain = fbm2(3, 160, 4, 61), streak = fbm2(2, 24, 4, 62), blotch = fbm(5, 4, 63), check = fbm2(2, 40, 3, 64), fine = fbm(256, 2, 65), nail = rng(66)
+  const nails = Array.from({ length: 5 }, () => ({ u: nail(), v: nail() }))
+  return (u, v) => {
+    const g = grain(u, v), st = streak(u, v), b = blotch(u, v)
+    // Faded silver-grey on the weather side of the wood, darker brown where the preservative is still in it.
+    let c: Rgb = mixRgb([0.3, 0.24, 0.18], [0.5, 0.46, 0.4], smooth(0.3, 0.75, b))
+    c = scale(c, 0.78 + (g - 0.5) * 0.45 + (st - 0.5) * 0.3 + (fine(u, v) - 0.5) * 0.08)
+    // A few long checks: thin dark cracks along the grain, opening and closing along their length.
+    const ck = Math.abs(check(u, v) - 0.5)
+    const crack = smooth(0.012, 0.003, ck) * smooth(0.45, 0.6, streak(u * 1.0 + 0.31, v))
+    c = scale(c, 1 - crack * 0.75)
+    let h = 0.55 + (g - 0.5) * 0.25 - crack * 0.4
+    // Old nails and staple holes where notices were once pinned up.
+    for (const n of nails) {
+      const d = Math.hypot(((u - n.u + 1.5) % 1) - 0.5, (((v - n.v + 1.5) % 1) - 0.5) * 2)
+      if (d < 0.006) { c = [0.2, 0.15, 0.12]; h -= 0.2 }
+    }
+    return { c, h, r: 0.86 + (g - 0.5) * 0.1 + crack * 0.1 }
   }
 }
 
@@ -438,7 +471,7 @@ const glass = (): Painter => {
 
 /** Old asphalt: aggregate in a dark binder, pale worn patches, black tar seams, oil stains, cracks. */
 const asphalt = (): Painter => {
-  const agg = fbm(160, 1, 71), wear = fbm(4, 4, 72), crack = fbm(5, 5, 73), oil = fbm(3, 3, 74)
+  const agg = fbm(160, 1, 71), wear = fbm(4, 4, 72), crack = fbm(5, 5, 73), oil = fbm(3, 3, 74), chips = fbm(420, 1, 75)
   return (u, v) => {
     let k = 0.2 + (wear(u, v) - 0.5) * 0.12
     const stone = agg(u, v)
@@ -446,7 +479,9 @@ const asphalt = (): Painter => {
     k -= smooth(0.6, 0.85, oil(u, v)) * 0.08
     const cr = Math.abs(crack(u, v) - 0.5) < 0.005
     if (cr) k = 0.07
-    return { c: [k * 1.02, k, k * 0.97], h: 0.5 + (stone - 0.5) * 0.4 - (cr ? 0.4 : 0), r: 0.9 - smooth(0.6, 0.85, oil(u, v)) * 0.3 }
+    // The coarse stones stand proud of the worn binder, rounded on top; fine chips fill between them.
+    const h = 0.38 + smooth(0.5, 0.85, stone) * 0.42 + smooth(0.55, 0.8, chips(u, v)) * 0.12 - (cr ? 0.35 : 0)
+    return { c: [k * 1.02, k, k * 0.97], h, r: 0.9 - smooth(0.6, 0.85, oil(u, v)) * 0.3 }
   }
 }
 
@@ -458,7 +493,7 @@ const pavers = (): Painter => {
     const id = ((Math.floor(u * N) * 13 + Math.floor(v * N) * 7) % 11) / 11
     const edge = Math.min(fx, 1 - fx, fy, 1 - fy)
     const k = 0.56 + (id - 0.5) * 0.12 + (grain(u, v) - 0.5) * 0.12 + (blotch(u, v) - 0.5) * 0.12 - smooth(0.55, 0.92, stain(u, v)) * 0.15 + (fine(u, v) - 0.5) * 0.05
-    if (edge < 0.018) return { c: [0.2, 0.19, 0.18], h: 0.08, r: 1 }
+    if (edge < 0.018) return { c: [0.2, 0.19, 0.18], h: 0.08 + (edge / 0.018) * 0.12, r: 1 }
     const wear = smooth(0.06, 0.012, edge) * 0.25
     return { c: [k * 1.04, k, k * 0.93], h: 0.72 + (grain(u, v) - 0.5) * 0.18 - wear, r: 0.82 + fine(u, v) * 0.1 }
   }
@@ -546,6 +581,102 @@ const ceilingTile = (): Painter => {
   }
 }
 
+/** Clay roof tiles: rows of interlocking pantiles, each course lapping the one below so its lower edge throws a dark
+ *  line of shadow, every tile a slightly different fired orange-red (a few darker, overburnt), the S-curve of each
+ *  pantile as a rolling ridge across the row, lichen and moss in pale green-grey patches gathered along the laps, and
+ *  soot and rain darkening it in streaks running down the slope. Tiles are 0.25 m wide, courses 0.2 m: a 2 m tile
+ *  holds 10 courses of 8. */
+const roofTile = (size: number): Painter => {
+  const k = Math.max(1, Math.round(size / 1024))
+  const ROWS = 5 * k, PER = 4 * k
+  const speck = fbm(96 * k, 5, 171), blotch = fbm(6 * k, 5, 172), streak = fbm2(12 * k, 2 * k, 4, 173), moss = fbm(24 * k, 5, 174), fine = fbm(320 * k, 3, 175)
+  const palette: Rgb[] = [[0.62, 0.3, 0.17], [0.68, 0.36, 0.2], [0.56, 0.27, 0.16], [0.72, 0.4, 0.24], [0.6, 0.33, 0.2], [0.5, 0.25, 0.16]]
+  return (u, v) => {
+    const row = Math.floor(v * ROWS), fy = v * ROWS - row
+    const off = row % 2 ? 0.5 : 0
+    const bx = u * PER + off, col = Math.floor(bx), fx = bx - col
+    const wrapped = ((col % PER) + PER) % PER
+    const s = Math.sin(row * 17.13 + wrapped * 61.7) * 43758.5453
+    const id = s - Math.floor(s)
+    // The pantile's roll: high along most of the tile, dipping into the channel near one edge.
+    const roll = Math.sin(fx * Math.PI * 2 - 0.6) * 0.5 + 0.5
+    // The lap: the bottom tenth of each course is the shadowed lower edge of the course above.
+    const lap = smooth(0.12, 0.0, fy)
+    const side = Math.min(fx, 1 - fx)
+    let c = palette[Math.floor(id * palette.length)]
+    c = scale(c, 0.82 + speck(u * 4, v * 4) * 0.3 + (blotch(u, v) - 0.5) * 0.28 + (fine(u, v) - 0.5) * 0.08 + roll * 0.12)
+    if (id > 0.95) c = scale(c, 0.68)
+    const lichen = smooth(0.62, 0.8, moss(u, v)) * (0.4 + lap * 0.6)
+    c = mixRgb(c, mixRgb([0.5, 0.52, 0.38], [0.72, 0.72, 0.62], fine(u * 2, v * 2)), lichen * 0.75)
+    const soot = smooth(0.4, 0.92, streak(u, v)) * 0.3
+    c = scale(c, (1 - soot) * (1 - lap * 0.62) * (side < 0.03 ? 0.7 : 1))
+    const h = 0.45 + roll * 0.35 + fy * 0.15 - lap * 0.4 + lichen * 0.06 + (fine(u, v) - 0.5) * 0.04
+    return { c, h, r: 0.72 + speck(u, v) * 0.14 + lichen * 0.16 - soot * 0.1 }
+  }
+}
+
+/** Asphalt shingles: three-tab strips laid in courses, each tab 0.33 m wide and 0.14 m showing, the slots between tabs
+ *  and the lower edge of each course in shadow, the mineral granules on top as a fine salt-and-pepper grain in two or
+ *  three greys, a few tabs a shade darker or bleached, granules worn off in places to the black asphalt, and algae
+ *  streaks running down the slope. */
+const shingle = (size: number): Painter => {
+  const k = Math.max(1, Math.round(size / 1024))
+  const ROWS = 7 * k, PER = 3 * k
+  const grain = fbm(512 * k, 2, 181), mid = fbm(64 * k, 4, 182), blotch = fbm(5 * k, 5, 183), streak = fbm2(10 * k, 2 * k, 4, 184), wear = fbm(32 * k, 5, 185)
+  return (u, v) => {
+    const row = Math.floor(v * ROWS), fy = v * ROWS - row
+    const off = (row % 3) / 3
+    const bx = u * PER + off, col = Math.floor(bx), fx = bx - col
+    const wrapped = ((col % PER) + PER) % PER
+    const s = Math.sin(row * 23.7 + wrapped * 41.3) * 43758.5453
+    const id = s - Math.floor(s)
+    const slot = Math.min(fx, 1 - fx) < 0.012 && fy > 0.25
+    const lap = smooth(0.1, 0.0, fy)
+    const g = grain(u, v)
+    let base = 0.2 + (g > 0.62 ? 0.16 : g < 0.38 ? -0.06 : 0) + (mid(u, v) - 0.5) * 0.08
+    base *= 0.9 + id * 0.2 + (blotch(u, v) - 0.5) * 0.25
+    let c: Rgb = [base * 1.02, base, base * 0.97]
+    const bare = smooth(0.74, 0.82, wear(u, v))
+    c = mixRgb(c, [0.07, 0.07, 0.075], bare * 0.8)
+    const algae = smooth(0.5, 0.95, streak(u, v)) * 0.35
+    c = mixRgb(c, [0.1, 0.11, 0.1], algae)
+    if (slot) return { c: scale(c, 0.25), h: 0.05, r: 0.95 }
+    c = scale(c, 1 - lap * 0.6)
+    return { c, h: 0.5 + fy * 0.25 - lap * 0.4 + (g - 0.5) * 0.12 - bare * 0.05, r: 0.88 - bare * 0.12 + (g - 0.5) * 0.08 }
+  }
+}
+
+/** Corrugated galvanised steel sheet: a sine-wave profile, ribs 76 mm apart running down the sheet, as raised and
+ *  shaded ridges in the height map; the zinc's crystalline spangle as faint patches of brighter and duller metal;
+ *  rows of fixings along the purlin lines; sheets 0.9 m wide meeting at a lap; white rust bloom and brown rust
+ *  streaking down from the fixings and laps where the coating has worn through. */
+const corrugated = (size: number): Painter => {
+  const k = Math.max(1, Math.round(size / 1024))
+  const RIBS = 12 * k, SHEETS = k
+  const spangle = fbm(40 * k, 3, 191), fine = fbm(256 * k, 2, 192), streak = fbm2(20 * k, 2 * k, 4, 193), patch = fbm(6 * k, 5, 194), bloom = fbm(18 * k, 4, 195)
+  return (u, v) => {
+    const wave = Math.sin(u * RIBS * Math.PI * 2) * 0.5 + 0.5
+    const fx = (u * SHEETS) % 1
+    const lapLine = Math.min(fx, 1 - fx) < 0.008
+    const fy = (v * 2) % 1
+    const screwRow = Math.abs(fy - 0.08) < 0.012 && wave > 0.9
+    const sp = spangle(u, v)
+    let k2 = 0.6 + (sp > 0.6 ? 0.06 : sp < 0.4 ? -0.05 : 0) + (fine(u, v) - 0.5) * 0.04 + (patch(u, v) - 0.5) * 0.1
+    let c: Rgb = [k2 * 0.97, k2, k2 * 1.02]
+    // Rust runs from each fixing row and lap downwards; white zinc bloom in broad soft patches.
+    const rustRun = smooth(0.6, 0.92, streak(u, v)) * smooth(0.6, 0.1, fy) * 0.7
+    const white = smooth(0.66, 0.85, bloom(u, v)) * 0.35
+    c = mixRgb(c, [0.82, 0.82, 0.8], white)
+    c = mixRgb(c, mixRgb([0.42, 0.2, 0.09], [0.62, 0.35, 0.15], fine(u * 3, v * 3)), rustRun)
+    // The ribs' sides face away from the sky: a touch darker in the valleys.
+    c = scale(c, 0.82 + wave * 0.22)
+    if (lapLine) c = scale(c, 0.45)
+    if (screwRow) return { c: [0.3, 0.3, 0.32], h: 0.98, r: 0.5, m: 0.6 }
+    const m = (1 - rustRun) * (1 - white * 0.6) * 0.85
+    return { c, h: 0.15 + wave * 0.75 + (fine(u, v) - 0.5) * 0.02, r: 0.35 + (1 - sp) * 0.12 + rustRun * 0.5 + white * 0.35, m }
+  }
+}
+
 const RECIPES: Record<SurfaceName, { size: number; metres: number; bump: number; make: (size: number) => Painter }> = {
   brick: { size: 2048, metres: 2, bump: 3.5, make: brick },
   brick_buff: { size: 2048, metres: 2, bump: 3.5, make: (n) => brick(n, BUFF_BRICK) },
@@ -557,6 +688,7 @@ const RECIPES: Record<SurfaceName, { size: number; metres: number; bump: number;
   concrete: { size: 2048, metres: 2.4, bump: 2.6, make: concrete },
   stone: { size: 2048, metres: 1.6, bump: 3, make: stone },
   wood: { size: 1024, metres: 1.2, bump: 3, make: wood },
+  pole: { size: 1024, metres: 2.0, bump: 3, make: pole },
   steel: { size: 1024, metres: 1.5, bump: 2.4, make: steel },
   glass: { size: 256, metres: 2, bump: 0, make: glass },
   asphalt: { size: 2048, metres: 4, bump: 2, make: asphalt },
@@ -569,6 +701,9 @@ const RECIPES: Record<SurfaceName, { size: number; metres: number; bump: number;
   plaster: { size: 1024, metres: 2.4, bump: 1.2, make: plaster },
   ceiling_tile: { size: 1024, metres: 2.4, bump: 1.5, make: ceilingTile },
   fabric: { size: 1024, metres: 0.6, bump: 1.2, make: fabric },
+  roof_tile: { size: 2048, metres: 2, bump: 3, make: roofTile },
+  shingle: { size: 2048, metres: 2.33, bump: 2.2, make: shingle },
+  corrugated: { size: 2048, metres: 1.82, bump: 4, make: corrugated },
 }
 
 
@@ -597,6 +732,17 @@ function png(rgba: Uint8ClampedArray, size: number, alpha = false): Buffer {
   return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk("IHDR", ihdr), chunk("IDAT", deflateSync(raw, { level: 9 })), chunk("IEND", new Uint8Array())])
 }
 
+/** The surfaces whose relief is deep enough for the shaders' parallax: mortar joints, block joints, tie holes and pits,
+ *  stones in the asphalt, joints between slabs, the laps of tiles and shingles, the corrugations. */
+const HEIGHT = new Set(["brick", "brick_buff", "brick_dark", "sandstone", "stone", "concrete", "precast", "asphalt", "pavers", "roof_tile", "shingle", "corrugated"])
+
+/** The height field alone, in the red channel of an RGB file (green and blue left black). */
+function heights(p: Painted): Uint8ClampedArray {
+  const n = p.size, out = new Uint8ClampedArray(n * n * 4)
+  for (let i = 0; i < n * n; i++) { out[i * 4] = clamp01(p.height[i]) * 255; out[i * 4 + 3] = 255 }
+  return out
+}
+
 const out = join(dirname(fileURLToPath(import.meta.url)), "..", "textures")
 mkdirSync(out, { recursive: true })
 const metres: Record<string, number> = {}
@@ -607,6 +753,7 @@ for (const [name, r] of Object.entries(RECIPES)) {
   writeFileSync(join(out, `${name}_normal.png`), png(normals(p, r.bump), r.size))
   occlusion(p, Math.max(2, Math.round(r.size / 160)), 2.2)
   writeFileSync(join(out, `${name}_rough.png`), png(p.rough, r.size, true))
+  if (HEIGHT.has(name)) writeFileSync(join(out, `${name}_h.png`), png(heights(p), r.size))
   metres[name] = r.metres
   console.log("painted", name, r.size)
 }

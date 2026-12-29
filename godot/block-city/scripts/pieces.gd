@@ -31,6 +31,10 @@ var moving: PackedByteArray        # 1 while a piece is a rigid body
 var hardened: PackedByteArray      # 1 once fallen rubble has settled and turned back into a still body
 var calm: PackedFloat32Array       # seconds a moving piece has been nearly still
 var landed_on: PackedByteArray     # 1 once a loose piece has come down on something (see RUBBLE_DRAG)
+var creeping: PackedByteArray      # 1 while landed rubble creeps too slowly for rubble drag (see CREEP_DAMP)
+var jit_at: PackedVector3Array     # where landed rubble was when it last moved more than JITTER_BOX (see JITTER_TIME)
+var jit_t: PackedFloat32Array      # seconds since then, or -1 before it has landed
+var slide_t: PackedFloat32Array    # seconds landed rubble has kept slower than SLIDE_SPEED (see SLIDE_TIME)
 var damage: PackedFloat32Array     # 0 to 1: what a piece has taken (blasts near it, hard knocks); weakens it for good
 var drawn_damage: PackedFloat32Array   # what its surface shows: its damage, or how hard it is working, whichever is more
 var base_color: PackedColorArray
@@ -55,7 +59,7 @@ var support_dirty := false
 var support_wait := 0.0
 var settle_timer := 0.0
 var shrinking: Array = []          # [index, age]: destroyed pieces shrinking away under the dust
-var stats := {"freed": 0, "destroyed": 0, "hardened": 0, "awake": 0, "clumps": 0, "yielded": 0, "struck": 0, "toppled": 0, "crushed": 0, "physics_ms": 0.0, "support_ms": 0.0}
+var stats := {"freed": 0, "destroyed": 0, "hardened": 0, "awake": 0, "clumps": 0, "yielded": 0, "struck": 0, "toppled": 0, "crushed": 0, "local": 0, "physics_ms": 0.0, "support_ms": 0.0}
 
 ## Settle and harden: a fallen piece that has stayed nearly still for this long stops being simulated and becomes a
 ## still body where it lies (so a whole block of rubble costs almost nothing). A new blast or a hard hit wakes it.
@@ -66,6 +70,38 @@ const AWAKE_BUDGET := 2200
 ## Rubble that has landed settles sooner than a piece still up in the air: low down and nearly still for this long, it
 ## hardens where it lies, so a heap stops spreading once it has come to rest instead of creeping outwards for seconds.
 const SETTLE_TIME_LOW := 0.75
+## Rubble that has landed up in the wreck (on a floor still standing, a stair, a heap high in the building) hardens
+## after SETTLE_TIME like rubble on the ground. It used to wait four times as long unless the physics engine had put it
+## to sleep, and the engine keeps a whole heap awake while any one piece in it still moves: in the hotel bench the last
+## seconds before everything was still were pieces lying at 7 to 9 m with no speed at all, awake for 3 to 4.5 s, waiting
+## for SETTLE_TIME * 4. If what it lies on goes later, it is woken again (_lost, _run_audit), so hardening it early
+## keeps nothing up that should fall.
+## Creeping rubble: below REPORT_SPEED a landed piece is off the list of pieces given rubble drag each step, and on a
+## heap's slope it used to slide and roll on at 0.3 to 1 m/s for two or three seconds (a beam working its way down a
+## pile from 6 m to 3.5 m), where real broken concrete and brick, jagged and catching on everything, stops within a
+## moment. So landed rubble creeping slower than REPORT_SPEED is damped this hard (per second, linear and turning) until
+## it rests or is knocked to more than REPORT_SPEED * 1.25 again, when it gets its ordinary air drag back. A fall or a
+## tumble off a ledge is faster than that and is not touched.
+const CREEP_DAMP := 4.0
+const CREEP_ANGULAR_DAMP := 4.0
+## Jittering rubble: a piece wedged among still rubble (or half sunk into a heap that hardened round it) can be pushed
+## to and fro by the physics engine for seconds without ever getting slow enough to count as calm, going nowhere. In
+## the hotel bench, once creeping was damped, the last piece awake was a brick from a bearing wall lying at 0.5 m that
+## shook at 0.2 to 0.9 m/s (turning at 0.5 to 1.8 rad/s) for over three seconds. So landed rubble slower than
+## REST_SPEED that has stayed within JITTER_BOX (m) of one place for JITTER_TIME (s) has come to rest, however it shakes,
+## and hardens where it is. Rubble really sliding or rolling down a heap leaves the box long before that.
+const JITTER_BOX := 0.25
+const JITTER_TIME := 1.5
+## Sliding rubble: with creeping damped and shaking rubble hardened, the last piece awake in the hotel bench was usually
+## one landed piece sliding steadily down a steep rubble slope at 0.4 to 0.7 m/s, too fast to count as calm and moving
+## too far to count as shaking, for seconds after everything round it had stopped. Real broken concrete and brick on a
+## heap catches and stops long before that. So landed loose rubble that has stayed slower than SLIDE_SPEED (m/s) for
+## SLIDE_TIME (s) has come to rest wherever it has got to, however far it moved, and hardens there. A fall off a ledge
+## or a tumble down the heap is faster than that and starts the count again. Pieces riding a falling section, a topple
+## or a clump, steel hinge pairs and interior pieces keep their own rules; if what the piece lies on goes later, it is
+## woken again (_lost, _run_audit).
+const SLIDE_SPEED := 0.7
+const SLIDE_TIME := 2.0
 ## Rubble keeps to a heap. Real rubble is jagged: broken slabs and bricks catch on each other and on the ground, and a
 ## heap of them barely slides, where smooth boxes would skate and topple outwards across the square. So once a loose
 ## piece (or a falling section) has come down on something, its sideways speed is taken off at this rate (per second)
@@ -79,6 +115,15 @@ const SHATTER_KEEP := 0.5
 ## How often the structural check may run while things are falling (seconds).
 const SUPPORT_EVERY := 0.1
 var solver: StructureSolver
+## Which structural check runs: "classic" (StructureSolver: weight passed down piece by piece, a quick estimate) or
+## "frame" (FrameSolver: a real frame analysis in C++, when its extension is there). Set before a block is built, or
+## switched while it stands with set_check_kind. Main keeps the choice in the player's settings. The environment
+## variable BLOCK_CITY_CHECK=frame starts every block with the frame check (to run the tests on it).
+static var check_kind := "frame" if OS.get_environment("BLOCK_CITY_CHECK") == "frame" else "classic"
+## Frame check: how much the real sag is drawn larger than it is (it is centimetres, too little to see from the street
+## until a floor nears failure), and the most drawn.
+const FRAME_SAG_DRAW := 8.0
+const FRAME_SAG_MAX := 0.35
 
 ## Clusters: a run of pieces that loses its support together (a stretch of floor, a section of wall) falls as one
 ## body, the way a real slab comes down in one piece, instead of as a shower of separate bricks. If it is still
@@ -144,9 +189,30 @@ func build(w: World, list: Array[Structure]) -> void:
 	hardened.fill(0)
 	calm.resize(n)
 	landed_on.resize(n)
+	creeping.resize(n)
+	creeping.fill(0)
+	jit_at.resize(n)
+	jit_t.resize(n)
+	jit_t.fill(-1.0)
+	slide_t.resize(n)
+	slide_t.fill(0.0)
 	reporting.resize(n)
 	damage.resize(n)
 	drawn_damage.resize(n)
+	ductility.resize(n)
+	for i in n:
+		var q := pieces[i]
+		var fam := Structure.family(q.mat)
+		var duct := 1.0
+		if fam == "steel":
+			duct = DUCTILITY.steel
+		elif q.rebar > 0.0:
+			duct = DUCTILITY.rebar
+		elif fam == "wood":
+			duct = DUCTILITY.wood
+		elif fam in ["brick", "stone", "glass"] or q.rebar == 0.0:
+			duct = DUCTILITY.brittle
+		ductility[i] = duct
 	base_color.resize(n)
 	cluster_of.resize(n)
 	cluster_of.fill(-1)
@@ -173,8 +239,7 @@ func build(w: World, list: Array[Structure]) -> void:
 	bodies.resize(n)
 	_make_meshes()
 	_make_bodies()
-	solver = StructureSolver.new(pieces, ranges, interior)
-	solver.delayed = true
+	solver = _make_solver()
 	_prepare_sag()
 	_prepare_drop()
 	# The floors' sag as built (a floor carrying a lot already bends a little), drawn from the start.
@@ -184,6 +249,37 @@ func build(w: World, list: Array[Structure]) -> void:
 	pending.clear()
 	for i in sag_target:
 		sag[i] = sag_target[i]
+
+
+func _make_solver() -> StructureSolver:
+	var s: StructureSolver
+	if check_kind == "frame" and FrameSolver.available():
+		s = FrameSolver.new(pieces, ranges, interior)
+	else:
+		s = StructureSolver.new(pieces, ranges, interior)
+	s.delayed = true
+	return s
+
+
+## The structural check in use: "frame" or "classic" ("frame" only when its extension is there).
+func check_in_use() -> String:
+	return "frame" if solver is FrameSolver else "classic"
+
+
+## Switches the structural check while the block stands: everything still standing is checked again by the new one,
+## with what has torn and what is damaged kept. Returns the check now in use.
+func set_check_kind(kind: String) -> String:
+	check_kind = kind
+	if solver == null:
+		return check_in_use()
+	if _task >= 0:
+		WorkerThreadPool.wait_for_task_completion(_task)
+		_task = -1
+	solver = _make_solver()
+	for k in structures.size():
+		dirty[k] = true
+	check_support()
+	return check_in_use()
 
 
 static func lit(id: int) -> bool:
@@ -330,6 +426,9 @@ func free_piece(i: int, vel := Vector3.ZERO, spin := Vector3.ZERO, at: Variant =
 	hardened[i] = 0
 	calm[i] = 0.0
 	landed_on[i] = 0
+	creeping[i] = 0
+	jit_t[i] = -1.0
+	slide_t[i] = 0.0
 	if p.mat == "glass":
 		destroy(i, vel)
 		return
@@ -390,8 +489,6 @@ func destroy(i: int, vel := Vector3.ZERO, debris := 1.0, where: Variant = null) 
 				PhysicsServer3D.body_set_state(bodies[j], PhysicsServer3D.BODY_STATE_SLEEPING, false)
 			elif alive[j] and hardened[j]:
 				_wake(j)
-	# It shrinks away over a quarter of a second under the dust instead of vanishing in one frame.
-	shrinking.append([i, 0.0, t])
 	stats.destroyed += 1
 	support_dirty = true
 	dirty[owner_of[i]] = true
@@ -402,14 +499,79 @@ func destroy(i: int, vel := Vector3.ZERO, debris := 1.0, where: Variant = null) 
 			_dust_step = step
 			_dust_left = INTERIOR_DUST_PER_STEP
 		if _dust_left <= 0:
+			shrinking.append([i, 0.0, t])
 			return
 		_dust_left -= 1
+		shrinking.append([i, 0.0, t])
 		breaking_interior = true
 		piece_destroyed.emit(i, t.origin, pieces[i].size, pieces[i].mat, vel, minf(debris, 0.45))
 		breaking_interior = false
 		interior_broken.emit(i, t, pieces[i].size, pieces[i].mat, base_color[i], vel)
 		return
+	smash_at = fail_point(i)
+	breaking = i
+	breaking_xform = t
+	broke_locally = false
 	piece_destroyed.emit(i, t.origin, pieces[i].size, pieces[i].mat, vel, debris)
+	smash_at = null
+	breaking = -1
+	if broke_locally:
+		# Broken only where it gave (Fragments.local_break): its whole parts are standing in its place already, so it
+		# goes at once instead of shrinking under the dust.
+		(slot_mm[i] as MultiMesh).set_instance_transform(slot_i[i], HIDDEN)
+		stats.local += 1
+	else:
+		# It shrinks away over a quarter of a second under the dust instead of vanishing in one frame.
+		shrinking.append([i, 0.0, t])
+
+
+## The piece destroy() is breaking up right now and how it stood, while it reports it (piece_destroyed), so the chunks
+## can break it only where it gave (Fragments.local_break), which sets broke_locally.
+var breaking := -1
+var breaking_xform := Transform3D()
+var broke_locally := false
+
+
+## Where a piece being broken up gave, for the steel that bends there (Fragments._smash_steel), in the piece's own
+## frame at rest (offset from its centre): the point of a charge's blast nearest it while that blast is breaking it,
+## or else the joint where the structural check last found it overloaded (gave_at). null when
+## neither is known: the bend then falls somewhere along its middle.
+var smash_at: Variant = null
+var _blast_from: Variant = null
+
+func fail_point(i: int) -> Variant:
+	var p: Structure.Piece = pieces[i]
+	if _blast_from != null:
+		var lo := p.pos - p.size / 2
+		var hi := p.pos + p.size / 2
+		return (_blast_from as Vector3).clamp(lo, hi) - p.pos
+	if gave_at.has(i):
+		return (gave_at[i] as Vector3) - p.pos
+	if hot_at.has(i):
+		return hot_at[i]
+	return null
+
+
+## Where each damaged piece's cracks gather (an offset from its centre, in its own frame): the point nearest the charge
+## that cracked it, the joint where the structural check found it overloaded, or, for an upright piece crushed by what it
+## carries, a spot near its head or foot. Its cracks are drawn thickest there and fade along it (piece.gdshader), and when
+## it breaks it breaks there (fail_point, Fragments.local_break), so a column cracks, then crumbles, in the same place.
+var hot_at := {}
+
+func _set_hot(i: int, local: Vector3) -> void:
+	var p := pieces[i]
+	if p.mat == "glass" or p.mat == "fixture" or interior[i]:
+		return
+	hot_at[i] = local.clamp(-p.size * 0.5, p.size * 0.5)
+	var a := 0
+	for k in 3:
+		if p.size[k] > p.size[a]:
+			a = k
+	var t := clampf(0.5 + (hot_at[i] as Vector3)[a] / p.size[a], 0.0, 1.0)
+	# INSTANCE_CUSTOM.w carries the building's weathering (0 to 1) plus twice the spot's place along the piece's
+	# longest side in 32 steps (1 to 32); the shader takes them apart again.
+	var w := wear_of(p.id) + 2.0 * (1 + roundi(t * 31.0))
+	(slot_mm[i] as MultiMesh).set_instance_custom_data(slot_i[i], Color(p.pos.x, p.pos.y, p.pos.z, w))
 
 
 ## A charge going off at `at`. Pieces right next to it are destroyed, pieces near it are thrown, and glass further out
@@ -438,13 +600,20 @@ func _run_blasts() -> void:
 
 
 func blast(at: Vector3, power := 1.0, kind := "standard") -> void:
-	var throw: float = Charges.KINDS.get(kind, Charges.KINDS.standard).throw
-	for k in active.duplicate():
-		var c: Dictionary = clusters[k]
-		if c.body.is_valid():
-			var t: Transform3D = PhysicsServer3D.body_get_state(c.body, PhysicsServer3D.BODY_STATE_TRANSFORM)
-			if t.origin.distance_to(at) < 8.0 * power:
-				_shatter(k)
+	var info: Dictionary = Charges.KINDS.get(kind, Charges.KINDS.standard)
+	var throw: float = info.throw
+	var mode := Charges.mode_of(kind)
+	if mode == "weaken":
+		_start_weaken(at, power, kind)
+		return
+	_blast_from = at
+	if mode != "crack":
+		for k in active.duplicate():
+			var c: Dictionary = clusters[k]
+			if c.body.is_valid():
+				var t: Transform3D = PhysicsServer3D.body_get_state(c.body, PhysicsServer3D.BODY_STATE_TRANSFORM)
+				if t.origin.distance_to(at) < 8.0 * power:
+					_shatter(k)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = int(at.x * 1000 + at.z * 7)
 	# Nearest first, so what stands right by the charge is broken before it decides what shelters the pieces behind.
@@ -464,6 +633,16 @@ func blast(at: Vector3, power := 1.0, kind := "standard") -> void:
 		if dist < limit[p.mat]:
 			keys.append((int(dist * 1000.0) << 20) | i)
 	keys.sort()
+	# A ram throws one way: away from the charge, through the solid piece nearest it (the one it sits against).
+	var ram := Vector3.ZERO
+	if mode == "ram":
+		for key in keys:
+			var i0: int = key & 0xFFFFF
+			if pieces[i0].mat != "glass":
+				ram = transform_of(i0).origin - at
+				break
+		ram.y = 0.0
+		ram = ram.normalized() if ram.length() > 0.01 else Vector3(0, 0, -1)
 	var space_state := get_world_3d().direct_space_state if is_inside_tree() else null
 	var rays := 0
 	for key in keys:
@@ -479,17 +658,42 @@ func blast(at: Vector3, power := 1.0, kind := "standard") -> void:
 			rays += 1
 			if _sheltered(space_state, at, i, c):
 				reach *= SHELTER
+		if mode == "crack":
+			_crack_piece(i, d, reach, dir)
+			continue
+		var hit := dir                # which way what it breaks flies
+		var shove := (dir + Vector3(0, 0.35, 0)).normalized()
+		if mode == "ram":
+			# Behind the charge (the side it was placed from) a ram only cracks; past it, everything goes one way.
+			if dir.dot(ram) < -0.2 and d > 0.15:
+				if d < 2.4 * reach and p.mat != "glass":
+					_hurt(i, 0.3 * (1.0 - d / (2.4 * reach)))
+				continue
+			hit = (ram + dir * 0.3).normalized()
+			shove = (ram + Vector3(0, 0.15, 0)).normalized()
+		elif mode == "pull":
+			# Drawn in towards the charge and a little down, so a collapse folds in on itself and the pile stays tight.
+			hit = -dir
+			shove = (-dir + Vector3(0, -0.15, 0)).normalized()
 		if d < 0.55 * reach:
-			destroy(i, dir * 16.0 * (1.0 - d / (0.55 * reach) * 0.5))
+			destroy(i, hit * 16.0 * (1.0 - d / (0.55 * reach) * 0.5) * (0.5 if mode == "pull" else 1.0))
 		elif d < 2.4 * reach:
 			var k := 1.0 - d / (2.4 * reach)
-			var push := (dir + Vector3(0, 0.35, 0)).normalized() * (3.0 + 11.0 * k) * throw / sqrt(maxf(p.mass, 0.3))
+			var push := shove * (3.0 + 11.0 * k) * throw / sqrt(maxf(p.mass, 0.3))
+			if push.y > 0.0 and _held_down(i):
+				# A piece with the building still standing on it (a column's upper length under its floor beam) can't be
+				# thrown upward through that weight: it goes out sideways. Thrown up, the hotel's freed column lengths
+				# struck its floor from below as the storeys began to turn, kicked the front up and split it off.
+				push.y = 0.0
+			if mode == "pull":
+				# Never thrown further in than the charge itself.
+				push = push.limit_length(d * 4.0 + 1.0)
 			_hurt(i, 0.5 + 0.5 * k)
 			if Structure.family(p.mat) == "wood" and rng.randf() < 0.35 * k + 0.1:
 				ignited.emit(i)
 			free_piece(i, push, Vector3(rng.randf_range(-1, 1), rng.randf_range(-1, 1), rng.randf_range(-1, 1)) * 4.0 * k)
 		elif p.mat == "glass" and d < 7.0 * reach / Structure.MATERIALS.glass.reach * (1.0 + 0.5 * damage[i]):
-			destroy(i, dir * (8.0 * (1.0 - d / (7.0 * power)) + 1.0))
+			destroy(i, hit * (8.0 * (1.0 - d / (7.0 * power)) + 1.0))
 		elif p.mat == "glass" and d < 11.0 * reach / Structure.MATERIALS.glass.reach:
 			# Further out, glass cracks instead of bursting (and a cracked pane bursts more easily next time).
 			var g := 7.0 * reach / Structure.MATERIALS.glass.reach
@@ -497,9 +701,92 @@ func blast(at: Vector3, power := 1.0, kind := "standard") -> void:
 		elif d < 4.0 * reach and p.mat != "glass":
 			# Further out the blast doesn't move a piece but cracks it, and it keeps only part of its strength.
 			_hurt(i, 0.55 * (1.0 - (d - 2.4 * reach) / (1.6 * reach)))
+	_blast_from = null
 	# The structural check runs on the next physics step, once for all the charges set off together.
 	support_dirty = true
 	support_wait = 0.0
+
+
+## Whether something of the building still stands on piece i's top face (not glass, not the insides).
+func _held_down(i: int) -> bool:
+	var p := pieces[i]
+	var top := p.pos.y + p.size.y / 2
+	for j in p.neighbours:
+		if alive[j] and _still(j) and not interior[j] and pieces[j].mat != "glass" and absf(pieces[j].pos.y - pieces[j].size.y / 2 - top) < 0.06:
+			return true
+	return false
+
+
+## A crack field's touch on one piece: it cracks (most near the charge, fading to nothing at the edge of its reach)
+## but is never knocked loose, so whatever then falls, falls because cracked pieces kept too little strength. Glass
+## still shatters near it. CRACK_MOST is the most it takes in one go: two pieces both cracked that hard tear apart
+## where they meet (TEAR_AT), so a crack field right on a joint can still part it.
+const CRACK_MOST := 0.7
+
+func _crack_piece(i: int, d: float, reach: float, dir: Vector3) -> void:
+	var p := pieces[i]
+	if p.mat == "glass":
+		var g := 7.0 * reach / Structure.MATERIALS.glass.reach
+		if d < g * 0.6:
+			destroy(i, dir * 4.0)
+		elif d < g * 1.5:
+			_hurt(i, 0.8 * (1.0 - d / (g * 1.5)))
+		return
+	if d < 4.0 * reach:
+		_hurt(i, CRACK_MOST * (1.0 - d / (4.0 * reach)))
+
+
+## Weakeners at work: each eats away at the pieces right by it for Charges.WEAKEN_TIME seconds, a little at a time
+## (four times a second, so the structural check isn't asked for every physics step), and a piece worn right through
+## breaks where it stands. What it held up then falls the usual way.
+const WEAKEN_TICK := 0.25
+const WEAKEN_REACH := 0.9          # metres from the charge, times the material's reach and the kind's power
+var weakening: Array = []          # {at, left, tick, pieces: PackedInt32Array, rate: PackedFloat32Array}
+
+func _start_weaken(at: Vector3, power: float, kind: String) -> void:
+	var ids := PackedInt32Array()
+	var rate := PackedFloat32Array()
+	for i in _near(at, 3.0):
+		if not alive[i] or pieces[i].mat == "glass":
+			continue
+		var p := pieces[i]
+		var c := p.pos if _still(i) and cluster_of[i] < 0 else transform_of(i).origin
+		var q := (at - c).abs() - p.size / 2
+		var d := Vector3(maxf(q.x, 0), maxf(q.y, 0), maxf(q.z, 0)).length()
+		var r: float = WEAKEN_REACH * Structure.MATERIALS[p.mat].reach * power * Charges.reach_for(kind, p.mat)
+		if d < r:
+			ids.append(i)
+			# The piece it touches is worn through in four to six seconds (sooner the closer it sits); pieces further
+			# off are only worn part way, and the ones at the edge only crack.
+			rate.append(1.4 / Charges.WEAKEN_TIME * (1.0 - 0.6 * d / r))
+	if not ids.is_empty():
+		weakening.append({"at": at, "left": Charges.WEAKEN_TIME, "tick": 0.0, "pieces": ids, "rate": rate})
+
+
+func _step_weaken(dt: float) -> void:
+	for n in range(weakening.size() - 1, -1, -1):
+		var w: Dictionary = weakening[n]
+		w.left -= dt
+		w.tick += dt
+		if w.tick < WEAKEN_TICK and w.left > 0.0:
+			continue
+		var step: float = w.tick
+		w.tick = 0.0
+		var ids: PackedInt32Array = w.pieces
+		var rate: PackedFloat32Array = w.rate
+		var shown := false
+		for k in ids.size():
+			var i := ids[k]
+			if not alive[i]:
+				continue
+			_hurt(i, rate[k] * step)
+			if not shown:
+				shown = true
+				weakening_tick.emit(w.at, pieces[i].mat)
+			if damage[i] >= 0.999 and _still(i):
+				destroy(i, Vector3(0, -1.0, 0), 0.6)
+		if w.left <= 0.0:
+			weakening.remove_at(n)
 
 
 ## How far a kind of charge can reach anything at all: glass shattering, or damage to the material it works best on.
@@ -626,6 +913,7 @@ func _poll_support() -> void:
 		return
 	WorkerThreadPool.wait_for_task_completion(_task)
 	_task = -1
+	_adopt_broken()
 	_last_check_ms = solver.last_ms
 	_topple_all(solver.topples)
 	var still := PackedInt32Array()
@@ -647,6 +935,7 @@ func check_support() -> void:
 	solver.impact = impact_load.duplicate()
 	solver.torn = torn.duplicate()
 	var failed := solver.failures(which, _still_mask())
+	_adopt_broken()
 	_topple_all(solver.topples)
 	_fall(failed)
 	_last_check_ms = solver.last_ms
@@ -673,6 +962,12 @@ func flush_pending() -> void:
 ## spreads storey by storey as the load moves onto what is left, instead of everything letting go in one step.
 const OVER_DELAY := 0.18
 const OVER_DELAY_MAX := 1.5
+## How long a piece just past its limit hangs on, by how it gives (ductility): steel bends and yields, reinforced
+## concrete cracks and hangs on its bars, timber creaks; plain concrete, masonry and glass snap. Scales its delay
+## before it gives while the building is still standing, up to the same longest delay for all (once it is coming down,
+## everything gives at once).
+const DUCTILITY := {"steel": 1.3, "rebar": 1.25, "wood": 1.15, "brittle": 0.85}
+var ductility := PackedFloat32Array()
 ## Floors draw a sag as they near their limit: none below SAG_FROM of their strength, SAG_MAX metres at the limit, and
 ## whatever stands on a sagging floor goes down with it. Drawing only: the bodies stay put, so it costs no physics.
 const SAG_FROM := 0.55
@@ -789,10 +1084,12 @@ func _take_strain(which: Array) -> void:
 	for i in solver.over:
 		if not _still(i):
 			continue
+		var duct: float = ductility[i] if ductility.size() > i else 1.0
 		var cap := OVER_DELAY_MAX
 		if _clock - last_fall.get(owner_of[i], -99.0) < COLLAPSE_WINDOW:
 			cap = COLLAPSE_DELAY_MAX
-		var t := clampf(OVER_DELAY / maxf(solver.over[i] - 1.0, 0.01), 0.05, cap)
+			duct = 1.0
+		var t := clampf(OVER_DELAY * duct / maxf(solver.over[i] - 1.0, 0.01), 0.05, cap)
 		if not pending.has(i):
 			straining.emit(pieces[i].pos - Vector3(0, pieces[i].size.y / 2, 0), pieces[i].mat)
 		pending[i] = minf(pending.get(i, INF), t)
@@ -804,7 +1101,10 @@ func _take_strain(which: Array) -> void:
 				sag_target.erase(i)
 				continue
 			var own := 0.0
-			if _flat(pieces[i]):
+			if solver is FrameSolver:
+				# The frame check knows how far each piece really bows: draw that, made larger so it shows.
+				own = minf((solver as FrameSolver).sag[i] * FRAME_SAG_DRAW, FRAME_SAG_MAX)
+			elif _flat(pieces[i]):
 				own = SAG_MAX * smoothstep(SAG_FROM, 1.0, solver.util[i])
 			var from_below := 0.0
 			var nb := 0
@@ -934,7 +1234,39 @@ func _draw_sag(dt: float) -> void:
 
 ## Lets go of the pieces the structural check found unsupported: connected runs of them fall as clusters, odd
 ## pieces on their own.
+## A column or pier crushed by the weight on it (rather than bent off or sheared) breaks where it gave instead of
+## coming down whole: its foot stays standing, the concrete or brick round the break crumbles, and what it held falls
+## onto the stump at the next check (Fragments.local_break). At most CRUSH_PER_FALL in one go; past that, as before.
+## Off unless something breaks pieces locally (main.gd turns it on with the fragments): with nothing to leave the stump,
+## a crushed column would only vanish.
+var crush_locally := false
+const CRUSH_PER_FALL := 6
+
+func _crushes(i: int) -> bool:
+	var p := pieces[i]
+	if interior[i] or p.trim or p.bolted or not _still(i) or cluster_of[i] >= 0:
+		return false
+	if solver.crush_r.size() <= i or solver.crush_r[i] <= 1.0 or solver.crush_r[i] < solver.bend_r[i]:
+		return false
+	if p.size.y < maxf(p.size.x, p.size.z) * 1.2:
+		return false
+	if not (p.role in ["column", "bearing_wall", "shear_wall", "stud"] or p.bearing):
+		return false
+	return Fracture.suits(p.size, Structure.family(p.mat))
+
+
 func _fall(failed: PackedInt32Array) -> void:
+	if crush_locally:
+		var rest := PackedInt32Array()
+		var crushed := 0
+		for i in failed:
+			if crushed < CRUSH_PER_FALL and alive[i] and _crushes(i):
+				crushed += 1
+				stats.crushed += 1
+				destroy(i, Vector3(0, -0.6, 0), 0.8)
+			else:
+				rest.append(i)
+		failed = rest
 	var is_failed := {}
 	for i in failed:
 		is_failed[i] = true
@@ -1035,6 +1367,8 @@ func _still(i: int) -> bool:
 func _physics_process(_dt: float) -> void:
 	if not blast_queue.is_empty():
 		_run_blasts()
+	if not weakening.is_empty():
+		_step_weaken(_dt)
 	if not _lost_boxes.is_empty():
 		_wake_lost()
 	if not _audit.is_empty():
@@ -1160,6 +1494,16 @@ func _settle(dt: float) -> void:
 			_report(i, false)
 		elif not reporting[i] and v.length() > REPORT_SPEED * 1.25:
 			_report(i, true)
+		# Creeping landed rubble is damped to rest (see CREEP_DAMP).
+		if landed_on[i] and not interior[i] and not twins.has(i):
+			if not creeping[i] and not sleeping and v.length() < REPORT_SPEED:
+				creeping[i] = 1
+				PhysicsServer3D.body_set_param(b, PhysicsServer3D.BODY_PARAM_LINEAR_DAMP, CREEP_DAMP)
+				PhysicsServer3D.body_set_param(b, PhysicsServer3D.BODY_PARAM_ANGULAR_DAMP, CREEP_ANGULAR_DAMP)
+			elif creeping[i] and v.length() > REPORT_SPEED * 1.25:
+				creeping[i] = 0
+				PhysicsServer3D.body_set_param(b, PhysicsServer3D.BODY_PARAM_LINEAR_DAMP, 0.06)
+				PhysicsServer3D.body_set_param(b, PhysicsServer3D.BODY_PARAM_ANGULAR_DAMP, 0.15)
 		if sleeping or speed < SETTLE_SPEED:
 			calm[i] += dt
 		else:
@@ -1174,7 +1518,27 @@ func _settle(dt: float) -> void:
 			_harden(i)
 			continue
 		# Only rubble lying low (on the ground or on other rubble) hardens: a piece still up in a building keeps going.
-		if calm[i] >= SETTLE_TIME and (sleeping or pos.y < 6.0 or calm[i] >= SETTLE_TIME * 4):
+		# Landed rubble shaking in place hardens (see JITTER_TIME).
+		if landed_on[i] and not interior[i]:
+			if jit_t[i] < 0.0 or pos.distance_to(jit_at[i]) > JITTER_BOX:
+				jit_at[i] = pos
+				jit_t[i] = 0.0
+			else:
+				jit_t[i] += dt
+				if jit_t[i] >= JITTER_TIME and v.length() < REST_SPEED and not twins.has(i):
+					_harden(i)
+					continue
+		# Landed rubble sliding slowly for long enough hardens where it has got to (see SLIDE_TIME).
+		if landed_on[i] and not interior[i] and not twins.has(i) and cluster_of[i] < 0:
+			if v.length() < SLIDE_SPEED:
+				slide_t[i] += dt
+				if slide_t[i] >= SLIDE_TIME:
+					_harden(i)
+					continue
+			else:
+				slide_t[i] = 0.0
+		# Landed rubble up in the wreck hardens as soon (see SETTLE_TIME above SETTLE_TIME_LOW).
+		if calm[i] >= SETTLE_TIME and (sleeping or landed_on[i] or pos.y < 6.0 or calm[i] >= SETTLE_TIME * 4):
 			_harden(i)
 			continue
 		keep.append(i)
@@ -1459,7 +1823,11 @@ func _lost(i: int, c: Vector3) -> void:
 const AUDIT_DELAY := 20            # physics steps between looks
 const AUDIT_LOOKS := 4
 const AUDIT_PER_STEP := 24
-var _audit: Array = []             # [piece, step due, looks left]
+## Rubble that came to rest on something still moving (Support.on_moving: a slab creeping down, a clump sliding) is
+## looked at for as long as that goes on, up to AUDIT_RIDE more looks (about twelve seconds): such a slab can creep
+## for seconds and then drop, long after the first looks, and nothing else tells what lay on it.
+const AUDIT_RIDE := 36
+var _audit: Array = []             # [piece, step due, looks left, more looks while riding (once the first are done)]
 var _audit_woken := {}             # piece -> times woken by a look
 
 
@@ -1485,7 +1853,17 @@ func _run_audit() -> void:
 			stats.woken = stats.get("woken", 0) + 1
 		elif e[2] > 1:
 			later.append([i, now + AUDIT_DELAY, e[2] - 1])
+		elif _audit_more(e, space, t, pieces[i].size, [bodies[i]]):
+			later.append([i, now + AUDIT_DELAY, 1, e[3] - 1 if e.size() > 3 else AUDIT_RIDE])
 	_audit.append_array(later)
+
+
+## Whether a thing whose first looks are done is looked at again: while what holds it up is still moving, until its
+## riding looks run out (e[3], AUDIT_RIDE to start with).
+static func _audit_more(e: Array, space: PhysicsDirectSpaceState3D, t: Transform3D, size: Vector3, skip: Array) -> bool:
+	if e.size() > 3 and e[3] <= 0:
+		return false
+	return Support.on_moving(space, t, size, skip)
 
 
 func _wake_lost() -> void:
@@ -1525,8 +1903,19 @@ func _wake(i: int) -> void:
 	moving_list.append(i)
 	var b := bodies[i]
 	_xf.erase(b)
+	# Its settle clocks start again, as for a piece just freed: left as they were when it hardened (sliding for
+	# SLIDE_TIME, shaking in place for JITTER_TIME), it would harden again the next step, where it is, in the air.
+	landed_on[i] = 0
+	jit_t[i] = -1.0
+	slide_t[i] = 0.0
+	if creeping[i]:
+		creeping[i] = 0
+		PhysicsServer3D.body_set_param(b, PhysicsServer3D.BODY_PARAM_LINEAR_DAMP, 0.06)
+		PhysicsServer3D.body_set_param(b, PhysicsServer3D.BODY_PARAM_ANGULAR_DAMP, 0.15)
 	PhysicsServer3D.body_set_mode(b, PhysicsServer3D.BODY_MODE_RIGID)
 	PhysicsServer3D.body_set_state(b, PhysicsServer3D.BODY_STATE_SLEEPING, false)
+	# A nudge down, so it starts to fall at once rather than reading as still and settling again where it was.
+	PhysicsServer3D.body_set_state(b, PhysicsServer3D.BODY_STATE_LINEAR_VELOCITY, Vector3(0, -0.6, 0))
 
 
 ## Wood that has burned: darker and drawn with its damage.
@@ -1555,6 +1944,32 @@ func debris_hit(j: int, vel: Vector3, mass: float) -> void:
 
 
 var torn := {}                     # joints torn apart (see StructureSolver.torn)
+## The connections the structural check found letting go (key as torn -> the connection's name: "bolted", "nailed"...).
+## A torn connection stays torn: the next check starts from it instead of working the break out again, so a beam whose
+## shear tabs gave once does not hang back on them when the load on it eases for a moment.
+var torn_by := {}
+## Where each piece the structural check found overloaded gave (StructureSolver.fail_at, kept from check to check):
+## a steel member broken up later, when it lands or is struck, still kinks at that joint.
+var gave_at := {}
+
+## Keeps the connections the last check tore (StructureSolver.broken) as torn from now on. The check itself runs on
+## until nothing more lets go, so what a torn member held has already been followed down; only when it stopped at its
+## last pass are the buildings the connections were in checked again. (Checking them again every time cost a whole
+## extra check after every check that tore something, finding nothing new.)
+func _adopt_broken() -> void:
+	for i in solver.fail_at:
+		gave_at[i] = solver.fail_at[i]
+	for key in solver.broken:
+		if torn.has(key):
+			continue
+		torn[key] = true
+		torn_by[key] = solver.broken[key]
+		if solver.converged:
+			continue
+		var a: int = key / 1000003
+		if a >= 0 and a < pieces.size():
+			dirty[owner_of[a]] = true
+			support_dirty = true
 const TEAR_AT := 1.3
 
 ## Adds damage to a piece (blasts, hard knocks) and shows it.
@@ -1562,6 +1977,8 @@ func _hurt(i: int, amount: float) -> void:
 	if amount <= 0.0:
 		return
 	damage[i] = minf(damage[i] + amount, 1.0)
+	if _blast_from != null and not hot_at.has(i):
+		_set_hot(i, (_blast_from as Vector3).clamp(pieces[i].pos - pieces[i].size / 2, pieces[i].pos + pieces[i].size / 2) - pieces[i].pos)
 	if pieces[i].mat != "glass":
 		dirty[owner_of[i]] = true
 		support_dirty = true
@@ -1579,6 +1996,14 @@ func _show_damage(i: int) -> void:
 	var d := maxf(damage[i], strain)
 	if absf(d - drawn_damage[i]) < 0.02:
 		return
+	if d > 0.2 and not hot_at.has(i) and alive[i]:
+		var p := pieces[i]
+		if gave_at.has(i):
+			_set_hot(i, (gave_at[i] as Vector3) - p.pos)
+		elif strain > 0.2 and p.size.y > maxf(p.size.x, p.size.z):
+			# Crushed by what it carries: it starts to go at its head or its foot, where the load comes in.
+			var top := ((p.id * 2654435761) & 0xFFFF) % 2 == 0
+			_set_hot(i, Vector3(0, (0.32 if top else -0.32) * p.size.y, 0))
 	drawn_damage[i] = d
 	var c := base_color[i]
 	c.a = 1.0 - d
@@ -1753,6 +2178,11 @@ func _step_clusters(dt: float) -> void:
 		var st := PhysicsServer3D.body_get_direct_state(c.body)
 		if st == null:
 			continue
+		# A section that slipped through the ground (struck it edge-on at speed) is broken up, and its pieces are
+		# tidied away as pieces below the world are; left whole it would fall for ever and keep the scene awake.
+		if st.transform.origin.y < -20:
+			_shatter(k)
+			continue
 		var speed := st.linear_velocity.length() + st.angular_velocity.length() * 2.0
 		# A section falling fast sheds dust and grit from its broken edges as it goes.
 		if st.linear_velocity.length() > 4.0 and _trail_budget > 0 and randf() < 0.35:
@@ -1814,15 +2244,18 @@ func _step_clusters(dt: float) -> void:
 		var hard: bool = c.last_speed > SHATTER_SPEED
 		if c.has("topple"):
 			# A toppling mass is never off what it stands on, so its speed says nothing of a landing: it lands hard
-			# when what it comes down on takes its motion, the speed its motion and turning lose in one step (from
-			# their energy, turning counted at its radius of gyration). Rocking over a landed edge keeps most of it,
-			# and only its storey joints (_step_topple) may break it there; slapping down flat spends it all.
+			# when what it comes down on takes its motion, the change in its motion and turning in one step (turning
+			# counted at its radius of gyration), as the blow a landing deals is the jolt in velocity, not the speed
+			# lost. Rocking over a landed edge keeps most of it, and only its storey joints (_step_topple) may break
+			# it there; slapping down flat spends it all. Read from the energy lost instead, a mass sliding on at 4
+			# m/s and slowed to 3.6 by what it grazed counted as losing 2.9 m/s, and the hotel's upper storeys broke
+			# up into rubble at 24 degrees of lean, short of the warehouse.
 			var w: Dictionary = c.whole
 			var wm: float = maxf(w.m, 1e-6)
 			var rg2: float = maxf((w.uu + w.hh) / wm - (w.u * w.u + w.h * w.h) / (wm * wm), 1.0)
 			var lw: Vector3 = c.get("last_w", st.angular_velocity)
 			var lv: Vector3 = c.get("last_v", st.linear_velocity)
-			var lost := (lv.length_squared() + rg2 * lw.length_squared()) - (st.linear_velocity.length_squared() + rg2 * st.angular_velocity.length_squared())
+			var lost := (lv - st.linear_velocity).length_squared() + rg2 * (lw - st.angular_velocity).length_squared()
 			hard = sqrt(maxf(lost, 0.0)) > SHATTER_SPEED * TOPPLE_LAND
 			if solver.debug_tip and sqrt(maxf(lost, 0.0)) > 0.5:
 				var upv := st.transform.basis.y
@@ -1874,6 +2307,11 @@ const TOPPLE_RELEASE := 0.95       # radians of lean at which the hinge lets go
 ## How far (m, along the lean) from the pivot's line the stumps that share the hinge's load stand.
 const HINGE_ROW := 1.0
 const TOPPLE_MAX_TIME := 8.0
+## How many contacts the physics engine reports for a toppling mass. What it presses on is loaded and crushed only
+## if its contact is reported (_topple_press), and a whole building's underside grinding on its crushed stumps
+## fills 32 at the back alone: the loose column lengths and walls propping its front were never seen, never crushed,
+## and the hotel came to rest on them at 6 degrees of lean.
+const TOPPLE_CONTACTS := 128
 ## How much of a storey joint's strength resists the bending of a toppling mass: shear strength (the pull a joint
 ## takes) times each wall's and column's cross-section times its distance from the joint's middle line.
 const TOPPLE_K := 1.0
@@ -1935,7 +2373,7 @@ func _make_topple(members: PackedInt32Array, pivot: Vector3, dir: Vector2) -> in
 		PhysicsServer3D.joint_disable_collisions_between_bodies(joint, true)
 		c.joint = joint
 	PhysicsServer3D.body_set_param(c.body, PhysicsServer3D.BODY_PARAM_ANGULAR_DAMP, 0.02)
-	PhysicsServer3D.body_set_max_contacts_reported(c.body, 32)
+	PhysicsServer3D.body_set_max_contacts_reported(c.body, TOPPLE_CONTACTS)
 	c.topple = true
 	c.stump = own
 	c.stump_piece = stump
@@ -2019,7 +2457,9 @@ func _topple_sections(c: Dictionary) -> void:
 ## pushes the physics engine works out (each push against the weight of the body it moves, times the mass in tonnes),
 ## and is crushed when that load is more than its cross-section takes (as the structural check's crushing, under the
 ## dynamic load). A shopfront pane or a partition left standing under a leaning building gives at once instead of
-## propping it up, and the stumps on the pivot side give if the lean loads them past their strength, so the pivot drops
+## propping it up, and so does a loose piece it lands on (a charge at a column's foot knocks the column's upper lengths
+## loose, and they stay standing in place: as solid bodies they held the hotel up after its front had dropped a metre),
+## and the stumps on the pivot side give if the lean loads them past their strength, so the pivot drops
 ## toward the ground. The hinge stump's own load is what is left of the mass's weight and turning when the contacts'
 ## share is taken off: past its strength it crushes too; pulling down (the base's far edge has landed and the mass now
 ## turns about that toe, lifting off its stumps) it lets go, as a column cannot hold a building down.
@@ -2036,7 +2476,7 @@ func _topple_press(c: Dictionary, st: PhysicsDirectBodyState3D, dt: float) -> vo
 		up += maxf(imp.y, 0.0) * per_n
 		var other: RID = st.get_contact_collider(n)
 		var j: int = rid_to_piece.get(other, -1)
-		if j >= 0 and alive[j] and not moving[j]:
+		if j >= 0 and alive[j]:
 			load[j] = load.get(j, 0.0) + tonnes
 		elif j < 0 and tonnes > 0.02 * c.mass and (st.get_contact_local_position(n) - pivot_w).dot(c.out) > 1.0:
 			toe = true
@@ -2047,8 +2487,13 @@ func _topple_press(c: Dictionary, st: PhysicsDirectBodyState3D, dt: float) -> vo
 			cap = minf(cap, solver.crush_of[solver.mat[j]] * minf(q.size.x, q.size.z) * maxf(q.size.x, q.size.z))
 		if load[j] > cap:
 			stats.crushed += 1
-			free_piece(j, Vector3(0, -1, 0))
-		elif load[j] > 0.5 * cap:
+			if moving[j]:
+				# Already loose (the upper lengths of a column whose foot a charge took out, knocked free but still
+				# standing in its place): crushed to rubble under the mass instead of propping it up as a solid post.
+				destroy(j, Vector3(0, -1, 0), 0.6)
+			else:
+				free_piece(j, Vector3(0, -1, 0))
+		elif load[j] > 0.5 * cap and not moving[j]:
 			_hurt(j, 0.5 * (load[j] / cap - 0.5))
 	if not c.joint.is_valid():
 		return
@@ -2108,12 +2553,18 @@ func _step_topple(k: int, c: Dictionary, st: PhysicsDirectBodyState3D, dt: float
 	var aph := 0.0
 	var pushes: Array = []
 	var pl0: Vector3 = c.pivot_local
+	# The smoothed turning and motion are kept from the mass's first step, on its hinge too, starting from rest (as
+	# the building stood), so a joint has felt the steps before when the hinge lets go. Started instead from the first
+	# step off the hinge (or, for a part split off, its first step on its own, when it settles onto the part it broke
+	# from), that one step's contact jolt was taken as the whole of what the joints had felt and decayed only over
+	# the next third of a second: it split the next storey joint up, that part's first step split the next, and the
+	# hotel came apart storey by storey into a stack of slabs that slid on at 30 degrees instead of going over.
+	var a_raw := (om - float(c.get("last_om", om))) / maxf(dt, 1e-6)
+	c.alpha_s = lerpf(float(c.get("alpha_s", 0.0)), a_raw, TOPPLE_SMOOTH)
+	var acc_raw: Vector3 = (st.linear_velocity - (c.get("last_v", st.linear_velocity) as Vector3)) / maxf(dt, 1e-6)
+	c.acc_s = (c.get("acc_s", Vector3.ZERO) as Vector3).lerp(acc_raw, TOPPLE_SMOOTH)
 	if free:
-		var a_raw := (om - float(c.get("last_om", om))) / maxf(dt, 1e-6)
-		c.alpha_s = lerpf(float(c.get("alpha_s", a_raw)), a_raw, TOPPLE_SMOOTH)
 		alpha = c.alpha_s
-		var acc_raw: Vector3 = (st.linear_velocity - (c.get("last_v", st.linear_velocity) as Vector3)) / maxf(dt, 1e-6)
-		c.acc_s = (c.get("acc_s", acc_raw) as Vector3).lerp(acc_raw, TOPPLE_SMOOTH)
 		var inv := st.transform.affine_inverse()
 		var al: Vector3 = inv.basis * (c.acc_s as Vector3)
 		var uc: float = w.u / maxf(w.m, 1e-6)
@@ -2123,6 +2574,11 @@ func _step_topple(k: int, c: Dictionary, st: PhysicsDirectBodyState3D, dt: float
 		var body_m: float = PhysicsServer3D.body_get_param(c.body, PhysicsServer3D.BODY_PARAM_MASS)
 		var per: float = c.mass / maxf(body_m * dt, 1e-6)
 		for n in st.get_contact_count():
+			# A loose piece knocked up into the mass by the charges' blast (a column's upper length) is no load path:
+			# its knock is the body's own motion, already in the turning read above, not a push on one storey joint.
+			var j: int = rid_to_piece.get(st.get_contact_collider(n), -1)
+			if j >= 0 and moving[j]:
+				continue
 			var f: Vector3 = inv.basis * st.get_contact_impulse(n) * per
 			var r: Vector3 = inv * st.get_contact_local_position(n) - pl0
 			pushes.append([r.dot(out), r.y, f.dot(out), f.y])
@@ -2227,7 +2683,7 @@ func _split_off(k: int, c: Dictionary, st: PhysicsDirectBodyState3D, members: Pa
 	# Broken off a toppling mass, it turns over on as a toppling mass of its own, about the joint it broke at, and its
 	# own storey joints may split it again.
 	if c.has("topple"):
-		PhysicsServer3D.body_set_max_contacts_reported(body, 32)
+		PhysicsServer3D.body_set_max_contacts_reported(body, TOPPLE_CONTACTS)
 		nc.topple = true
 		nc.stump_piece = -1
 		nc.pivot_local = base - lc
@@ -2235,6 +2691,13 @@ func _split_off(k: int, c: Dictionary, st: PhysicsDirectBodyState3D, members: Pa
 		nc.axis = c.axis
 		nc.last_v = PhysicsServer3D.body_get_state(body, PhysicsServer3D.BODY_STATE_LINEAR_VELOCITY)
 		nc.last_w = st.angular_velocity
+		# It carries on with what the joints have felt so far (see _step_topple), at its own centre: the parent's
+		# acceleration there plus that of the turn about the parent's centre.
+		var rc := bt.origin - t.origin
+		var wv := st.angular_velocity
+		nc.last_om = wv.dot(c.axis)
+		nc.alpha_s = c.get("alpha_s", 0.0)
+		nc.acc_s = (c.get("acc_s", Vector3.ZERO) as Vector3) + (c.axis as Vector3).cross(rc) * float(nc.alpha_s) + wv.cross(wv.cross(rc))
 		_topple_sections(nc)
 
 
@@ -2249,6 +2712,8 @@ signal shedding(pos: Vector3, mat: String, vel: Vector3)
 signal landed(pos: Vector3, mass: float, speed: float)
 ## A loose piece hitting the ground hard (momentum, mass times speed).
 signal thudded(pos: Vector3, momentum: float)
+## A weakener eating away at what it sits on (about four times a second while it works), for its trickle of dust.
+signal weakening_tick(pos: Vector3, mat: String)
 
 ## Breaks a cluster into its pieces, each moving as the cluster was. Broken up by a hard landing, its pieces keep only
 ## part of its sideways motion and spin (see SHATTER_KEEP), and count as landed rubble from the start.

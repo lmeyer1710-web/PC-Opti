@@ -21,18 +21,24 @@ extends Node3D
 ##
 ## The headless modes (--capture, --bench) skip the menus and hide the UI, and run exactly as they always have.
 ##
-## Screenshots without a window: godot --path godot/block-city -- --capture <folder> [--shot hotel|street|close|orbit] [--classic] [--seed <n>]
+## Screenshots without a window: godot --path godot/block-city -- --capture <folder> [--shot hotel|street|close|orbit] [--classic] [--seed <n>] [--topple] [--cut <n>]
+## [--frame | --classic-check] [--overlay <mode>]
+## [--kind <charge kind>] [--short]. --kind makes the scripted demolition's charges that kind; --short saves three frames
+## (before, 0.6 s and 2.5 s after firing; a weakener also 7 s) instead of six, for a quick look at one kind.
 ## On a slow or software renderer add --fixed-fps 60 before the "--": each picture's name is then the true time after the
 ## blast (blast-06s = 0.6 s), and the dust ages at the same rate as the physics. Without it each slow frame moves the
 ## particles on by seconds while the physics moves at most two steps, so the dust in the pictures is too old and thin.
-## Add --topple to the scripted hotel shot to cut it from one side and watch it go over.
+## Add --topple to the scripted hotel shot to cut it from one side and watch it go over. --overlay <mode> draws one of
+## the overlays (Overlays.MODES: members shows the frame, stress, load paths and the rest what the check sees).
 
 
 var world: World
 var pieces: PieceWorld
 var fx: Fx
+var decals: Decals              # stains, covers and markings on the street, grime and cracks on the walls (scripts/decals.gd)
 var fragments: Fragments
 var debris: InteriorDebris
+var overlays: Overlays          # stress, load, load paths and the rest drawn over the block (scripts/overlays.gd)
 var cables: Cables
 var wiring: Wiring
 var cam: Camera3D
@@ -51,18 +57,27 @@ const LOOK_SENSITIVITY := 0.0015
 const LOOK_PITCH_LIMIT := 1.3
 var capture_dir := ""
 var shot := "hotel"
+var capture_kind := ""          # --kind: the charge kind the scripted demolitions use in a capture
+var short_capture := false      # --short: three frames instead of six
+var capture_overlay := ""       # --overlay <mode>: draw that overlay (Overlays.MODES) in a capture, e.g. members
 var seed := 0                # 0: the classic block; any other: a map made from it (Generator)
 var map := {}                # the map in use (Generator.classic or Generator.map)
 var untouched := true        # nothing has gone off on this map since it was built
 var frame := 0
 var detonated_at := -1
 var schedule := {}           # frame -> file name
+var still := false           # --still: with --capture, only the frame before anything is set off
+var whole_breaks := false    # --whole-breaks: pieces break up whole, as before local breaks (for comparing renders and timings)
 var bench := false           # --bench: the whole block brought down at once, timed, no window needed
+var only_kind := ""          # --kind: a map of just one building of this kind (generator.gd), for renders and timings
 var bench_log: Array = []    # per frame: [seconds since the blast, frame ms, physics ms, awake pieces, awake chunks]
 var bench_last := 0
 var bench_t0 := 0
 var bench_phys0 := 0
 var bench_settled := -1.0
+var frame_arg := ""          # --frame / --classic-check: which structural check to use (see PieceWorld.check_kind)
+var overlay_arg := ""        # --overlay <mode>: with --capture, the pictures show that overlay (Overlays.MODES)
+const SETTINGS := "user://settings.cfg"
 
 
 func _ready() -> void:
@@ -74,10 +89,30 @@ func _ready() -> void:
 			"--classic": beyond = false
 			"--detail": detail = int(args[i + 1])
 			"--seed": seed = int(args[i + 1])
+			"--kind": only_kind = args[i + 1]
 			"--bench": bench = true
+			"--kind": capture_kind = args[i + 1]
+			"--short": short_capture = true
+			"--still": still = true
+			"--whole-breaks": whole_breaks = true
+			"--overlay":
+				# Two branches each added this option for captures (set on frame 2, and at start-up); a match takes
+				# only its first arm, so one arm sets both.
+				capture_overlay = args[i + 1]
+				overlay_arg = args[i + 1]
 			"--preset":
 				if Quality.valid(args[i + 1]):
 					preset = args[i + 1]
+			"--frame": frame_arg = "frame"
+			"--classic-check": frame_arg = "classic"
+	# The structural check: the player's own choice (kept in user://settings.cfg), or what the command line says. The
+	# headless modes keep to the classic check unless asked, so their runs compare like for like.
+	if frame_arg != "":
+		PieceWorld.check_kind = frame_arg
+	elif capture_dir == "" and not bench and OS.get_environment("BLOCK_CITY_CHECK") == "":
+		PieceWorld.check_kind = _load_setting("structure", "check", PieceWorld.check_kind)
+	if only_kind != "" and seed == 0:
+		seed = 1
 	world = World.new()
 	add_child(world)
 	fx = Fx.new()
@@ -87,12 +122,17 @@ func _ready() -> void:
 	add_child(fragments)
 	fragments.setup(world)
 	fragments.flung.connect(fx.streak)
+	fragments.crumbled.connect(fx.grit_burst)
 	debris = InteriorDebris.new()
 	add_child(debris)
 	debris.setup(world)
 	fx.frags = fragments
+	decals = Decals.new()
+	add_child(decals)
 	rig = Charges.new()
 	add_child(rig)
+	overlays = Overlays.new()
+	add_child(overlays)
 	build()
 	cam = Camera3D.new()
 	cam.fov = 55
@@ -103,6 +143,8 @@ func _ready() -> void:
 	set_beyond(beyond)
 	set_preset(preset, false)
 	place_camera(shot)
+	if overlay_arg != "":
+		overlays.set_mode(overlay_arg)
 	if capture_dir != "":
 		DirAccess.make_dir_recursive_absolute(capture_dir)
 		Engine.max_fps = 0
@@ -110,6 +152,14 @@ func _ready() -> void:
 		# was struggling and drop most of their dust, and the pictures would show far less than a player sees.
 		fx.steady = true
 		schedule = {40: "before", 40 + 36: "blast-06s", 40 + 72: "collapse-12s", 40 + 150: "collapse-25s", 40 + 300: "settled-5s", 40 + 540: "settled-9s"}
+		if still:
+			# Just the scene as built, as soon as the light has settled (a few frames for the bounced light and the
+			# haze), with nothing set off: quick to render without a graphics card.
+			schedule = {12: "before"}
+		elif short_capture:
+			schedule = {40: "before", 40 + 36: "blast-06s", 40 + 150: "collapse-25s"}
+			if Charges.mode_of(capture_kind) == "weaken":
+				schedule[40 + 420] = "late-7s"   # a weakener only gives way after a few seconds
 	if capture_dir != "" or bench:
 		# No menus and no HUD without a player: the screenshots and timings stay as they were.
 		ui.visible = false
@@ -135,15 +185,28 @@ func build() -> void:
 	untouched = true
 	if debris:
 		debris.clear()
-	map = Generator.map(seed, detail) if seed != 0 else Generator.classic(detail)
+	if only_kind != "":
+		map = Generator.map(seed, detail, [only_kind])
+	else:
+		map = Generator.map(seed, detail) if seed != 0 else Generator.classic(detail)
 	pieces.build(world, map.structures)
+	if overlays:
+		overlays.set_world(pieces)
 	world.pave(map.lots, map.pits)
+	world.place_probes(map.structures, map.focus.at)
 	world.dig(map.pits)
+	world.furnish(map.structures, map.pits, map.power.get("poles", Buildings.POLES))
+	if decals:
+		decals.place(map, pieces, seed * 31 + (only_kind.hash() & 0xffff))
+		pieces.piece_freed.connect(decals.unbind)
+		pieces.piece_destroyed.connect(func(i, _pos, _size, _mat, _vel, _debris): decals.unbind(i))
+		pieces.landed.connect(decals.landing)
 	pieces.threaded = capture_dir == ""
 	pieces.piece_destroyed.connect(func(_i, pos, size, mat, vel, debris):
 		fx.burst(pos, size, mat, vel, debris)
 		fragments.smash(pos, size, mat, vel, debris))
 	pieces.thudded.connect(fx.thud)
+	pieces.weakening_tick.connect(fx.crack)
 	pieces.interior_broken.connect(func(_i, xf, size, mat, color, vel): debris.smash(xf, size, mat, color, vel))
 	pieces.support_gone.connect(func(boxes):
 		fragments.wake_boxes(boxes)
@@ -159,6 +222,8 @@ func build() -> void:
 		_shake(pos, mass * speed))
 	pieces.shedding.connect(func(pos, mat, vel): fx.trail(pos, mat, vel))
 	fragments.pw = pieces
+	fragments.local_breaks = not whole_breaks
+	pieces.crush_locally = fragments.local_breaks
 	fx.pw = pieces
 	fx.reset_hydrants()
 	world.refresh_reflections()
@@ -218,11 +283,46 @@ func do_action(id: String) -> void:
 			set_beyond(not beyond)
 			ui.hud.toast("Extra graphics on" if beyond else "Extra graphics off")
 		"quality": set_preset(Quality.next(preset))
+		"overlay", "overlay_back": show_overlay(overlays.cycle(id == "overlay_back"))
+		_ when id.begins_with("overlay:"):
+			overlays.set_mode(id.trim_prefix("overlay:"))
+			show_overlay(overlays.mode)
+		"check":
+			# The structural check: the real frame analysis or the classic quick one, switched on the block as it
+			# stands so the same cut can be compared under both.
+			if PieceWorld.check_kind != "frame" and not FrameSolver.available():
+				ui.hud.toast("The frame check isn't available in this build")
+				return
+			var now: String = pieces.set_check_kind("classic" if PieceWorld.check_kind == "frame" else "frame")
+			_save_setting("structure", "check", now)
+			ui.hud.set_toggle("check", now == "frame")
+			ui.hud.toast("Structure: frame analysis" if now == "frame" else "Structure: classic check")
 		"slow":
 			# Slow motion, to watch a collapse come down: a quarter speed, or back to full.
 			Engine.time_scale = 1.0 if Engine.time_scale < 1.0 else 0.25
 			ui.hud.set_toggle("slow", Engine.time_scale < 1.0)
 			ui.hud.toast("Slow motion on, a quarter speed" if Engine.time_scale < 1.0 else "Slow motion off")
+
+
+func _load_setting(section: String, key: String, default: Variant) -> Variant:
+	var c := ConfigFile.new()
+	if c.load(SETTINGS) != OK:
+		return default
+	return c.get_value(section, key, default)
+
+
+func _save_setting(section: String, key: String, value: Variant) -> void:
+	var c := ConfigFile.new()
+	c.load(SETTINGS)
+	c.set_value(section, key, value)
+	c.save(SETTINGS)
+
+
+## Says which overlay is on, on the toolbar and its card.
+func show_overlay(mode: String) -> void:
+	if ui:
+		ui.hud.set_overlay(mode)
+		ui.hud.toast("Overlay off" if mode == "off" else "Overlay: %s" % Overlays.NAMES[mode])
 
 
 ## The charge whose marker or badge is under this point of the screen (within a small radius), nearest first, or null.
@@ -326,6 +426,14 @@ func place_camera(which: String) -> void:
 	if which == "street":
 		at = Vector3(H.x + 10, 1.7, H.y + 23)
 		look = Vector3(H.x, 6, H.y)
+	elif which == "verge":
+		# Along the verge on the west side of the block, for the trees, the street furniture and the poles.
+		at = Vector3(-33, 1.8, 30)
+		look = Vector3(-44, 3.5, 4)
+	elif which == "corner":
+		# The corner of the square by the hotel, from the pavement, for the street furniture and the road markings.
+		at = Vector3(0, 1.7, 4)
+		look = Vector3(-12, 3.0, -6)
 	elif which == "placed":
 		# The warehouse front and the pavement before it, for charges placed by hand rather than scripted.
 		var W: Vector2 = Buildings.SITES.warehouse
@@ -375,6 +483,7 @@ func _make_overlay() -> void:
 	ui.action_requested.connect(do_action)
 	ui.hud.set_preset(preset)
 	ui.hud.set_toggle("graphics", beyond)
+	ui.hud.set_toggle("check", pieces != null and pieces.check_in_use() == "frame")
 	_show_seed()
 
 
@@ -437,6 +546,15 @@ func script_hotel() -> void:
 			var p: Structure.Piece = pieces.pieces[i]
 			add_charge(Vector3(p.pos.x, p.pos.y, p.pos.z + p.size.z / 2 + 0.3))
 		return
+	var args := OS.get_cmdline_user_args()
+	var k := args.find("--cut")
+	if k >= 0 and k + 1 < args.size():
+		# Only the first n columns along the front (--cut n): a partial cut that leaves the hotel standing, strained,
+		# to compare how the structural checks read it.
+		for i in pieces.ground_columns("hotel", func(p): return p.pos.z > H.y + 3, int(args[k + 1])):
+			var p: Structure.Piece = pieces.pieces[i]
+			add_charge(Vector3(p.pos.x, p.pos.y, p.pos.z + p.size.z / 2 + 0.3))
+		return
 	# The five columns along the front and the three in the middle of the building, as a demolition crew would.
 	var cols := pieces.ground_columns("hotel", func(p): return p.pos.z > H.y + 3, 5)
 	cols += pieces.ground_columns("hotel", func(p): return absf(p.pos.z - H.y) < 1 and absf(p.pos.x - H.x) < 5, 3)
@@ -495,13 +613,25 @@ func _set_off(due: Array) -> void:
 	if due.is_empty():
 		return
 	reflections_stale = true
+	# A weakener makes no blast at all (it works quietly for a few seconds, see pieces.gd), and a crack field only a
+	# small one: neither throws fragments, and a weakener gives no flash or pop.
+	var loud: Array = []
 	for c in due:
-		_shake(c.at, 60.0)
+		var mode := Charges.mode_of(c.kind)
+		if mode != "weaken":
+			_shake(c.at, 25.0 if mode == "crack" else 60.0 * (0.6 if c.echo else 1.0))
+			loud.append(c.at)
 	for c in due:
+		var mode := Charges.mode_of(c.kind)
 		pieces.queue_blast(c.at, 1.0, c.kind)
-		fragments.blast(c.at, Charges.reach_for(c.kind, "concrete"))
-		debris.blast(c.at, Charges.reach_for(c.kind, "concrete"))
-	fx.charges(due.map(func(c): return c.at))
+		decals.blast(c.at, mode, clampi(Decals.MAX_DAMAGE / due.size(), 2, Decals.PER_BLAST))
+		if mode != "weaken" and mode != "crack":
+			fragments.blast(c.at, Charges.reach_for(c.kind, "concrete"))
+			debris.blast(c.at, Charges.reach_for(c.kind, "concrete"))
+		elif mode == "weaken":
+			fx.crack(c.at, "concrete")
+	if not loud.is_empty():
+		fx.charges(loud)
 	detonated_at = frame
 	untouched = false
 
@@ -532,6 +662,8 @@ func _unhandled_input(e: InputEvent) -> void:
 			KEY_F2: do_action("quality")
 			KEY_F1: ui.hud.toggle_hints()
 			KEY_T: do_action("slow")
+			KEY_F: do_action("check")
+			KEY_O: do_action("overlay_back" if e.shift_pressed else "overlay")
 
 
 var reflections_stale := false   # something has come down since the reflections were last drawn
@@ -578,7 +710,13 @@ func _menu_orbit(dt: float) -> void:
 
 
 func _capture_step() -> void:
-	if frame == 30:
+	if frame == 2 and capture_overlay != "":
+		overlays.set_mode(capture_overlay)
+	if frame == 30 and not still and Charges.KINDS.has(capture_kind):
+		rig.kind = capture_kind
+	if still and shot == "placed" and frame == 4:
+		_place_by_click([Vector2(0.38, 0.72), Vector2(0.55, 0.55), Vector2(0.7, 0.8)])
+	if frame == 30 and not still:
 		if shot == "tower":
 			script_tower()
 		elif shot == "placed":
@@ -587,6 +725,15 @@ func _capture_step() -> void:
 			script_hotel()
 	if frame == 40 + 2:
 		detonate()
+	if short_capture:
+		# A quick look draws only the frames round the ones it saves (the physics still runs every frame), so a
+		# software renderer isn't drawing hundreds of frames nobody sees. Each saved frame gets a few drawn frames
+		# before it for the lighting and fog to catch up (more before the first).
+		var draw := false
+		for f in schedule:
+			if frame <= f and frame >= f - (24 if f == 40 else 4):
+				draw = true
+		RenderingServer.render_loop_enabled = draw
 	if schedule.has(frame):
 		_save(schedule[frame])
 	if frame > schedule.keys().max() + 2:
@@ -659,12 +806,15 @@ func _bench_report(t: float) -> void:
 	f.store_line("t,frame_ms,physics_ms,awake_pieces,awake_chunks")
 	for e in bench_log:
 		f.store_line("%.3f,%.2f,%.2f,%d,%d" % e)
+	print("bench: local breaks %d in %.1f ms all told (stubs %d, zone chunks %d, crumbs %d, grit %d, bar cages %d), columns crushed %d%s" % [
+		fragments.local_stats.breaks, fragments.local_stats.total_ms, fragments.local_stats.stubs, fragments.local_stats.zone_chunks, fragments.local_stats.crumbs,
+		fragments.local_stats.grit, fragments.local_stats.bars, pieces.stats.crushed, " (whole breaks)" if whole_breaks else ""])
 	print("bench: interior parts %d (woken again %d), rubble woken when its support went %d" % [debris.stats.made, debris.stats.woken, pieces.stats.get("woken", 0)])
 	print("bench: frames in ", ProjectSettings.globalize_path("user://bench.csv"))
 	_record_run({"peak_ms": worst[1], "peak_at_s": worst[0], "p95_ms": p95, "frames": bench_log.size(),
 		"over_20": over[20], "over_33": over[33], "over_50": over[50], "still_after_s": t,
 		"freed": pieces.stats.freed, "destroyed": pieces.stats.destroyed, "chunks": fragments.stats.spawned,
-		"debris_hits": fragments.stats.hits})
+		"debris_hits": fragments.stats.hits, "local_breaks": fragments.local_stats.breaks, "whole_breaks": whole_breaks})
 
 
 ## Every bench run leaves a record of what it ran on and with, so two runs are only ever compared like for like
@@ -687,6 +837,7 @@ func _record_run(results: Dictionary) -> void:
 		"headless": DisplayServer.get_name() == "headless",
 		"godot": Engine.get_version_info().string,
 		"physics_hz": Engine.physics_ticks_per_second,
+		"check": pieces.check_in_use() if pieces else PieceWorld.check_kind,
 		"results": results,
 	}
 	var path := "user://runs/run-%s.json" % stamp
@@ -707,4 +858,7 @@ func _save(name: String) -> void:
 	var img := get_viewport().get_texture().get_image()
 	var path := "%s/%s-%s%s%s.png" % [capture_dir, shot, name, "" if beyond else "-classic", "" if preset == "high" else "-" + preset]
 	img.save_png(path)
-	print("saved ", path, " frame ", frame, " freed ", pieces.stats.freed, " destroyed ", pieces.stats.destroyed)
+	print("saved ", path, " frame ", frame, " freed ", pieces.stats.freed, " destroyed ", pieces.stats.destroyed,
+		" draws ", Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME),
+		" prims ", Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME),
+		" objects ", Performance.get_monitor(Performance.RENDER_TOTAL_OBJECTS_IN_FRAME))

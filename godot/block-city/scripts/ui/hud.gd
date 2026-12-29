@@ -8,7 +8,8 @@ extends Control
 ## The toolbar is how the game is played with the mouse alone. Each button shows its keyboard shortcut, and the keys
 ## still work, but none is needed: the three click tools (place a charge, take one away, pick one to plan it in the
 ## sequence), the inventory, the charge panel and the sequence, Fire, slow motion, rebuild, a new map, the classic
-## block, extra graphics, the quality preset and the menu. F1 (or Hide) folds it away to a small Toolbar button. It
+## block, extra graphics, the overlays (stress, load, load paths, supports, shear and bending: the button steps through
+## them, and their card on the left has a button for each, with the colour scale), the quality preset and the menu. F1 (or Hide) folds it away to a small Toolbar button. It
 ## wraps onto a second row on a narrow screen, and sits just above the sequence view while that is open.
 ##
 ## Only buttons take the mouse, so clicks anywhere else go straight through to the block.
@@ -27,7 +28,7 @@ const HINTS := [
 	["B", "Fire", "fire", "accent"],
 	["T", "Slow motion", "slow", "toggle"], ["R", "Rebuild", "rebuild", "|"], ["N", "New map", "new_map", ""],
 	["M", "Classic block", "classic", ""],
-	["G", "Extra graphics", "graphics", "toggle"], ["F2", "Quality", "quality", "|"], ["Esc", "Menu", "menu", ""],
+	["G", "Extra graphics", "graphics", "toggle"], ["F", "Frame check", "check", "toggle"], ["O", "Overlay", "overlay", ""], ["F2", "Quality", "quality", "|"], ["Esc", "Menu", "menu", ""],
 	["F1", "Hide", "hide", ""]]
 const TOOL_HELP := {
 	"tool_place": "Click a wall, column or floor to place a charge there",
@@ -59,6 +60,7 @@ var _docked := false
 var quality_hint: Label
 var toast_panel: PanelContainer
 var toast_label: Label
+var legend: OverlayLegend          # the overlays' card and colour scale, shown while one is on
 var _toast_tween: Tween
 var _was_counting := false
 
@@ -186,6 +188,9 @@ func _init() -> void:
 	show_button.visible = false
 	add_child(show_button)
 
+	legend = OverlayLegend.new()
+	legend.picked.connect(func(m): action.emit("overlay:" + m))
+	add_child(legend)
 	# The toast, just above the toolbar.
 	toast_panel = PanelContainer.new()
 	toast_panel.theme_type_variation = "ToastPanel"
@@ -269,6 +274,16 @@ func set_toggle(id: String, on: bool) -> void:
 	var b: Button = buttons.get(id)
 	if b:
 		b.set_pressed_no_signal(on)
+
+
+## Shows which overlay is on, on its toolbar button and its card (see Overlays.MODES).
+func set_overlay(mode: String) -> void:
+	var b: Button = buttons.get("overlay")
+	if b:
+		b.text = "Overlay  O" if mode == "off" else "%s  O" % Overlays.NAMES[mode]
+	legend.show_mode(mode)
+	if is_inside_tree():
+		_fit_hints()
 
 
 func _card() -> PanelContainer:

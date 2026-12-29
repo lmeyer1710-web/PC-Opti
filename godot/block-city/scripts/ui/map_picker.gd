@@ -170,7 +170,7 @@ func preview_text(s: int) -> String:
 
 ## One building of a seeded map in a line: its name, storeys, frame and basement.
 static func describe(b: Dictionary) -> String:
-	var frame := "steel frame" if b.kind == "office" else "concrete frame"
+	var frame: String = b.get("frame", "steel frame" if b.kind == "office" else "concrete frame")
 	var under := "no basement"
 	if b.basement == 1:
 		under = "1 basement level"

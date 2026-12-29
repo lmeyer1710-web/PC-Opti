@@ -1,0 +1,25 @@
+#!/usr/bin/env python
+# Builds the frame solver extension (bin/libblock_frame.*) for Block City.
+#   scons godot_cpp=/path/to/godot-cpp platform=linux target=template_release
+#   scons godot_cpp=/path/to/godot-cpp platform=windows use_mingw=yes target=template_release
+# godot-cpp: the 4.5 branch (it loads on 4.5 and every later 4.x). Eigen 3.4 (header only): eigen=/usr/include/eigen3.
+import os
+
+godot_cpp = ARGUMENTS.pop("godot_cpp", os.environ.get("GODOT_CPP", "godot-cpp"))
+eigen = ARGUMENTS.pop("eigen", os.environ.get("EIGEN_DIR", "/usr/include/eigen3"))
+
+env = SConscript(os.path.join(godot_cpp, "SConstruct"))
+env.Append(CPPPATH=["src/", eigen])
+# Eigen's checks cost several times its speed; the tests (tests/test_core.cpp) cover the maths instead.
+env.Append(CPPDEFINES=["NDEBUG", "EIGEN_NO_DEBUG"])
+if env.get("is_msvc", False):
+    env.Append(CXXFLAGS=["/O2", "/bigobj"])
+else:
+    env.Append(CXXFLAGS=["-O3"])
+
+sources = Glob("src/*.cpp")
+library = env.SharedLibrary(
+    "../bin/libblock_frame{}{}".format(env["suffix"], env["SHLIBSUFFIX"]),
+    source=sources,
+)
+Default(library)

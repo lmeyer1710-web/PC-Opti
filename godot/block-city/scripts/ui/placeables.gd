@@ -91,7 +91,9 @@ static func facts(info: Dictionary) -> String:
 	var throw: float = info.get("throw", 1.0)
 	parts.append("Reach %s" % _times(power))
 	parts.append("throw %s" % _times(throw))
-	if throw < power * 0.9:
+	if info.has("note"):
+		parts.append(str(info.note))
+	elif throw < power * 0.9:
 		parts.append("breaks more than it throws")
 	elif throw > power * 1.1:
 		parts.append("throws more than it breaks")

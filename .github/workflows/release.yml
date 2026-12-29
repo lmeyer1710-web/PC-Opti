@@ -50,7 +50,7 @@ jobs:
             - **Structural failure:** shear and summed overhang bending checks catch unsupported storeys; tall sections can topple as one mass, and buildings cut at the base fall from the bottom with upper storeys joined. (no screen yet)
             - **Interiors and rubble:** damaged partitions and furnishings break into recognisable debris, and rubble or interior pieces fall again when their support disappears. (no screen yet)
             - **Collapse effects:** dust billows low across the street in a grey-brown cloud, with rough chips and more powder from brittle materials. (no screen yet)
-            - **Block City download:** BlockCity.exe is attached next to the installers, with its SHA-256 and build provenance. It is one file; run it from anywhere.
+            - **Block City download:** BlockCity.exe is attached to this release next to the installers, with its SHA-256 and build provenance. Keep libblock_frame.windows.template_release.x86_64.dll in the same folder for the frame structural check (without it the game runs on its classic check), or take BlockCity-windows.zip, which has both.
 
             Block City is a test toy, not a benchmark, and its frame rate has only been measured on a cloud machine without a graphics card.
 
@@ -140,6 +140,12 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
+      - name: Build the frame solver for Linux and Windows (and check its maths)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq mingw-w64 libeigen3-dev
+          pip install --quiet scons
+          godot/block-city/native/build.sh linux windows
       - name: Paint the textures
         run: node --experimental-strip-types godot/block-city/tools/paint_textures.ts
       - name: Import
@@ -153,10 +159,18 @@ jobs:
           mkdir -p godot/block-city/build
           ~/godot/godot --headless --path godot/block-city --export-release "Windows Desktop" build/BlockCity.exe
           ls -la godot/block-city/build
+          # The frame solver: Godot puts the extension's library beside the game. Both go in one zip as well, so the
+          # game and its solver can be fetched as a single download.
+          cd godot/block-city/build
+          test -f libblock_frame.windows.template_release.x86_64.dll
+          zip -q BlockCity-windows.zip BlockCity.exe libblock_frame.windows.template_release.x86_64.dll
       - name: Attest build provenance
         uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
         with:
-          subject-path: godot/block-city/build/BlockCity.exe
+          subject-path: |
+            godot/block-city/build/BlockCity.exe
+            godot/block-city/build/libblock_frame.windows.template_release.x86_64.dll
+            godot/block-city/build/BlockCity-windows.zip
       - name: Attach Block City to the release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -165,5 +179,9 @@ jobs:
           if [ -z "$tag" ]; then tag=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 1 --json tagName --jq '.[0].tagName'); fi
           cd godot/block-city/build
           sha256sum BlockCity.exe > BlockCity.exe.sha256
-          cat BlockCity.exe.sha256
-          gh release upload "$tag" BlockCity.exe BlockCity.exe.sha256 --clobber --repo "$GITHUB_REPOSITORY"
+          sha256sum libblock_frame.windows.template_release.x86_64.dll > libblock_frame.windows.template_release.x86_64.dll.sha256
+          sha256sum BlockCity-windows.zip > BlockCity-windows.zip.sha256
+          cat *.sha256
+          gh release upload "$tag" BlockCity.exe BlockCity.exe.sha256 \
+            libblock_frame.windows.template_release.x86_64.dll libblock_frame.windows.template_release.x86_64.dll.sha256 \
+            BlockCity-windows.zip BlockCity-windows.zip.sha256 --clobber --repo "$GITHUB_REPOSITORY"

@@ -9,6 +9,7 @@
   "concrete": 2.4,
   "stone": 1.6,
   "wood": 1.2,
+  "pole": 2,
   "steel": 1.5,
   "glass": 2,
   "asphalt": 4,
@@ -20,5 +21,8 @@
   "grit": 0.25,
   "plaster": 2.4,
   "ceiling_tile": 2.4,
-  "fabric": 0.6
+  "fabric": 0.6,
+  "roof_tile": 2,
+  "shingle": 2.33,
+  "corrugated": 1.82
 }

@@ -38,12 +38,25 @@ const MATERIALS := {
 	# Fabric over foam (mattresses, sofas, seat pads): very light, reaches out hardly at all, and torn apart by a
 	# light knock into a puff of fibres rather than chunks.
 	"fabric": {"span": 0.3, "density": 0.15, "reach": 1.3, "safe_impact": 1.5},
+	# The further building types' own materials (more_buildings.gd).
+	# Clay roof tiles: fired clay, brittle, breaking like brick into sharp shards. A roof's stepped courses are drawn
+	# solid but stand for tiles on battens and rafters with the roof space under them, so the builder gives those a
+	# much lower density of their own (more_buildings.gd ROOF_DENSITY).
+	"roof_tile": {"span": 1.2, "density": 1.9, "reach": 1.25, "safe_impact": 1.8},
+	# Asphalt shingles: felt soaked in bitumen with grit on top, nailed over boards. Light, tears rather than breaks,
+	# reaches out a little on the boarding under it, and burns.
+	"shingle": {"span": 2.0, "density": 1.1, "reach": 1.1, "safe_impact": 3.0},
+	# Corrugated galvanised steel sheet: thin, light for its size (it is drawn as a 5 cm sheet, the profile's depth,
+	# so its density is the steel's spread over that), stiff along its ribs, bending and tearing rather than breaking.
+	"corrugated": {"span": 3.0, "density": 0.25, "reach": 0.9, "safe_impact": 6.0},
 }
 
 ## How each material breaks, burns, sparks and throws dust: as its family does (yellow and engineering brick break as
-## brick, sandstone and granite as stone, precast as concrete, aluminium as steel). Plaster is a family of its own: it
+## brick, sandstone and granite as stone, precast as concrete, aluminium and corrugated sheet as steel, clay tiles as
+## brick and asphalt shingles as wood: they burn). Plaster is a family of its own: it
 ## breaks into flat, pale lumps and white dust, and neither burns nor sparks.
-const FAMILY := {"brick_buff": "brick", "brick_dark": "brick", "sandstone": "stone", "granite": "stone", "precast": "concrete", "aluminium": "steel"}
+const FAMILY := {"brick_buff": "brick", "brick_dark": "brick", "sandstone": "stone", "granite": "stone", "precast": "concrete", "aluminium": "steel",
+	"roof_tile": "brick", "shingle": "wood", "corrugated": "steel"}
 
 static func family(m: String) -> String:
 	return FAMILY.get(m, m)
@@ -68,6 +81,25 @@ class Piece:
 	var trim := false       ## dressing on a face (a band, sill, frame, fascia): held up by what it touches, holds nothing
 	var hangs := false      ## fixed under the piece above it (a light fixture, its rod): held up from above
 	var neighbours: PackedInt32Array = PackedInt32Array()  ## indices of pieces it touches face to face
+	## The structural member it is part of, as Members builds them: its role ("column", "girder", "beam", "joist",
+	## "deck", "brace", "shear_wall", "infill", "bearing_wall", "stud", "sheathing", "footing", "pile_cap"), or ""
+	## for what is not a member (glass, trim, the insides, the old timber buildings).
+	var role := ""
+	var member := -1        ## which member (its pieces share the number), or -1
+	var joint := ""         ## how this member is fixed to the next ("bolted", "welded"...), or "" for its role's usual
+	## The connection at each joint, one per neighbour in the same order (an index into Members.JOINT_NAMES): how the
+	## two pieces are fixed together, which sets what that joint holds before it lets go (StructureSolver).
+	var joints: PackedByteArray = PackedByteArray()
+	## Reinforcing steel in concrete, as the share of its cross-section that is bar (0.02 is a well-reinforced column, a
+	## floor slab under 0.01): -1 where nobody set it (what is not concrete, or concrete from before members had bars),
+	## which the solver treats as it always did. Reinforced concrete cracks under load or a blast but hangs on by its
+	## bars until they yield; plain concrete (0) is weaker in bending and lets go once it cracks (StructureSolver).
+	var rebar := -1.0
+	## How well the building is tied together where this piece meets the next (Structure.redundancy): 1 for an ordinary
+	## design, more where floors and connections are tied through so the load can find another way round a lost column,
+	## less for a building put up with only simple connections. Scales what its connections hold and how far its floors
+	## and beams can reach out to bridge a gap (StructureSolver).
+	var tie := 1.0
 
 
 var name: String
@@ -78,6 +110,14 @@ var pieces: Array[Piece] = []
 var rooms: Array = []
 var doors: Array = []
 var origin := Vector3.ZERO
+## How the building stands up (Members.SYSTEMS): the frame that carries its floors down and the one that keeps it
+## square against a sideways push, such as "rc_frame_masonry" or "steel_core". "" for what is not a building.
+var system := ""
+## How well it is tied together, as Structure.Piece.tie (Members.REDUNDANCY): "robust", "normal" or "minimal".
+var redundancy := "normal"
+## Where it stands on the ground: "pads" (a spread footing under each column), "strips" (under bearing walls),
+## "piles" (pile caps under columns), "raft" (a basement's raft on piles) or "".
+var foundation := ""
 
 
 class Builder:
@@ -88,6 +128,15 @@ class Builder:
 	var bearing := false
 	var part := ""          ## the part new pieces belong to, while set
 	var ground := 0.0       ## the height the building stands on: 0, or the floor of its basement pit
+	var role := ""          ## the role new pieces take, while Members builds a member
+	var member := -1        ## the member new pieces belong to, while set
+	var joint := ""         ## the connection new pieces are fixed with, while set
+	var members := 0        ## members made so far
+	var tie := 1.0          ## Structure.Piece.tie for new pieces (Members.design sets it for the whole building)
+	var rebar := -1.0       ## reinforcing for new concrete pieces, -1: by their role (Members.REBAR) when finished
+	var system := ""        ## see Structure.system
+	var redundancy := "normal"
+	var foundation := ""
 	var pieces: Array[Piece] = []
 	var rooms: Array = []   ## set by InteriorWalls
 	var doors: Array = []
@@ -114,6 +163,11 @@ class Builder:
 		p.anchored = y < ground + 0.001 or bolted
 		p.bearing = bearing
 		p.part = part
+		p.role = role
+		p.member = member
+		p.joint = joint
+		p.tie = tie
+		p.rebar = rebar
 		pieces.append(p)
 		return p
 
@@ -145,7 +199,12 @@ class Builder:
 		s.rooms = rooms
 		s.doors = doors
 		s.origin = origin
+		s.system = system
+		s.redundancy = redundancy
+		s.foundation = foundation
+		Members.reinforce(pieces)
 		Structure.connect_pieces(pieces)
+		Members.connect_joints(pieces)
 		return s
 
 

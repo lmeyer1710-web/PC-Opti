@@ -1,13 +1,16 @@
 extends SceneTree
 ## Checks the room layouts (InteriorWalls) and what is in the rooms (Furniture), for the classic block and the seeded
 ## maps that check_seeds.gd builds: on every storey every room can be reached from the stair (or, in a building of one
-## storey, from its main room) through doors and open sides; no two rooms overlap; every door opening is clear (no
+## storey, from its main room; in a terrace, from a stair) through doors and open sides; no two rooms overlap; every door opening is clear (no
 ## wall, furniture or anything else in it but the door's own leaves) and so is the floor for 60 cm either side of it;
 ## no wall stands across an open side; every bathroom, WC and toilet has a toilet and a basin, and every bathroom a
 ## shower or a bath; every flat has a living room, a kitchen, a bedroom and a bathroom; and rooms are of a sensible
 ## size for their type. Prints the size range of each type. Exits with an error code if anything fails.
 
 const SEEDS := [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 42, 1234, 99991, 271828]
+## The further kinds (more_buildings.gd), each built on every lot for these seeds as check_kinds.gd builds them.
+const KINDS := ["terrace", "house", "factory", "car_park", "shaped", "stepped"]
+const KIND_SEEDS := [1, 2, 3, 5]
 ## Clear floor area (m^2) a room of each type may have; a guest room counts with its bathroom.
 const SIZES := {"bathroom": [1.6, 6.5], "wc": [1.5, 6.0], "bedroom": [6.5, 22.0], "guest_room": [14.0, 28.0],
 	"kitchen": [3.5, 16.0], "living": [6.5, 40.0], "meeting": [7.0, 30.0]}
@@ -25,6 +28,14 @@ func _init() -> void:
 		var m := Generator.map(seed, 1)
 		for s in m.structures:
 			_check(s, "seed %d" % seed)
+	# Each of the further kinds on every lot, as check_kinds.gd builds them.
+	for kind in KINDS:
+		for seed in KIND_SEEDS:
+			for lot in Generator.LOTS.size():
+				var rng := RandomNumberGenerator.new()
+				rng.seed = hash([seed, kind, lot])
+				var made := Generator.build(kind, Generator.LOTS[lot], Generator.LOT_SIZE[lot], 1, 20000, rng, kind)
+				_check(made.structure, "%s seed %d lot %d" % [kind, seed, lot])
 	var types := sizes.keys()
 	types.sort()
 	for t in types:
@@ -65,17 +76,20 @@ func _check(s: Structure, map: String) -> void:
 	# Reachable from the stair, or from the biggest room where there is none; no overlaps.
 	for k in storeys:
 		var list: Array = storeys[k]
-		var root: Dictionary = {}
-		for r in list:
-			if r.type == "stair":
-				root = r
-				break
-		if root.is_empty():
+		# Every stair is a way in (a terrace has one in each house), or the biggest room where there is none.
+		var roots: Array = list.filter(func(r): return r.type == "stair")
+		if roots.is_empty():
+			var big: Dictionary = list[0]
 			for r in list:
-				if root.is_empty() or _area(r) > _area(root):
-					root = r
-		var seen := {root.id: true}
-		var todo := [root.id]
+				if _area(r) > _area(big):
+					big = r
+			roots = [big]
+		var root: Dictionary = roots[0]
+		var seen := {}
+		var todo := []
+		for r in roots:
+			seen[r.id] = true
+			todo.append(r.id)
 		while not todo.is_empty():
 			var at: int = todo.pop_back()
 			for n in adj.get(at, []):

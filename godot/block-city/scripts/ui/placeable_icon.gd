@@ -2,7 +2,8 @@ class_name PlaceableIcon
 extends Control
 ## A small drawn symbol for a placeable item, so the game needs no image files for its icons. The symbol says what
 ## the item does at a glance: a burst for an even push, a blade for cutting, bricks for breaking walls, arrows for
-## pushing wide. An unknown symbol draws a plain block.
+## pushing wide, one arrow for a ram, arrows pointing in for a pull, a crack for a crack field, an hourglass for a
+## weakener and three bursts for a repeater. An unknown symbol draws a plain block.
 
 var shape := "burst":
 	set(v):
@@ -59,5 +60,50 @@ func _draw() -> void:
 				draw_line(c + Vector2(s * r * 0.25, 0), tip, color, w, true)
 				draw_line(tip, tip + Vector2(-s * r * 0.25, -r * 0.22), color, w, true)
 				draw_line(tip, tip + Vector2(-s * r * 0.25, r * 0.22), color, w, true)
+		"ram":
+			# A block with one big arrow driving through it to the right: everything goes one way.
+			draw_rect(Rect2(c + Vector2(-r * 0.65, -r * 0.35), Vector2(r * 0.25, r * 0.7)), color * Color(1, 1, 1, 0.5))
+			draw_line(c + Vector2(-r * 0.3, 0), c + Vector2(r * 0.55, 0), color, w * 1.6, true)
+			draw_colored_polygon(PackedVector2Array([c + Vector2(r * 0.75, 0), c + Vector2(r * 0.4, -r * 0.32),
+				c + Vector2(r * 0.4, r * 0.32)]), color)
+		"pull":
+			# Arrows from four sides pointing in at a dot: pieces drawn inward.
+			draw_circle(c, r * 0.14, color)
+			for i in 4:
+				var a := TAU * i / 4.0 + TAU / 8.0
+				var d := Vector2(cos(a), sin(a))
+				var tip := c + d * r * 0.3
+				draw_line(c + d * r * 0.75, tip, color, w, true)
+				var side := Vector2(-d.y, d.x)
+				draw_line(tip, tip + d * r * 0.2 + side * r * 0.16, color, w, true)
+				draw_line(tip, tip + d * r * 0.2 - side * r * 0.16, color, w, true)
+		"crack":
+			# A slab with a branching crack across it, nothing broken off.
+			draw_rect(Rect2(c - Vector2(r * 0.7, r * 0.45), Vector2(r * 1.4, r * 0.9)), color * Color(1, 1, 1, 0.35))
+			var pts := PackedVector2Array([c + Vector2(-r * 0.7, -r * 0.1), c + Vector2(-r * 0.3, r * 0.12),
+				c + Vector2(0, -r * 0.15), c + Vector2(r * 0.3, r * 0.15), c + Vector2(r * 0.7, -r * 0.05)])
+			draw_polyline(pts, color, w, true)
+			draw_line(pts[2], c + Vector2(r * 0.1, -r * 0.45), color, w * 0.8, true)
+			draw_line(pts[3], c + Vector2(r * 0.2, r * 0.45), color, w * 0.8, true)
+		"weaken":
+			# An hourglass: it takes its time.
+			var hw := r * 0.45
+			var hh := r * 0.6
+			draw_line(c + Vector2(-hw, -hh), c + Vector2(hw, -hh), color, w, true)
+			draw_line(c + Vector2(-hw, hh), c + Vector2(hw, hh), color, w, true)
+			draw_line(c + Vector2(-hw * 0.8, -hh), c + Vector2(hw * 0.8, hh), color, w, true)
+			draw_line(c + Vector2(hw * 0.8, -hh), c + Vector2(-hw * 0.8, hh), color, w, true)
+			draw_colored_polygon(PackedVector2Array([c + Vector2(-hw * 0.5, hh * 0.85), c + Vector2(hw * 0.5, hh * 0.85),
+				c + Vector2(0, hh * 0.35)]), color)
+		"repeat":
+			# Three bursts in a row, getting brighter: pop, pop, pop.
+			for i in 3:
+				var p := c + Vector2((i - 1) * r * 0.55, 0)
+				var a := 0.45 + 0.275 * i
+				draw_circle(p, r * 0.17, color * Color(1, 1, 1, a))
+				for k in 4:
+					var ang := TAU * k / 4.0 + TAU / 8.0
+					var d := Vector2(cos(ang), sin(ang))
+					draw_line(p + d * r * 0.2, p + d * r * 0.3, color * Color(1, 1, 1, a), w * 0.7, true)
 		_:
 			draw_rect(Rect2(c - Vector2(r, r) * 0.45, Vector2(r, r) * 0.9), color)
