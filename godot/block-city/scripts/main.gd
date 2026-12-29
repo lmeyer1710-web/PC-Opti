@@ -738,8 +738,8 @@ func _bench_report(t: float) -> void:
 	f.store_line("t,frame_ms,physics_ms,awake_pieces,awake_chunks")
 	for e in bench_log:
 		f.store_line("%.3f,%.2f,%.2f,%d,%d" % e)
-	print("bench: local breaks %d (stubs %d, zone chunks %d, crumbs %d, grit %d, bar cages %d), columns crushed %d%s" % [
-		fragments.local_stats.breaks, fragments.local_stats.stubs, fragments.local_stats.zone_chunks, fragments.local_stats.crumbs,
+	print("bench: local breaks %d in %.1f ms all told (stubs %d, zone chunks %d, crumbs %d, grit %d, bar cages %d), columns crushed %d%s" % [
+		fragments.local_stats.breaks, fragments.local_stats.total_ms, fragments.local_stats.stubs, fragments.local_stats.zone_chunks, fragments.local_stats.crumbs,
 		fragments.local_stats.grit, fragments.local_stats.bars, pieces.stats.crushed, " (whole breaks)" if whole_breaks else ""])
 	print("bench: interior parts %d (woken again %d), rubble woken when its support went %d" % [debris.stats.made, debris.stats.woken, pieces.stats.get("woken", 0)])
 	print("bench: frames in ", ProjectSettings.globalize_path("user://bench.csv"))

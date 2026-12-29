@@ -355,6 +355,7 @@ func smash(pos: Vector3, size: Vector3, mat: String, vel: Vector3, debris := 1.0
 		spawned_this_step = 0
 		glass_this_step = 0
 		local_this_step = 0
+		made_this_step = 0
 	# The insides break into boards, studs and panels instead (interior_debris.gd).
 	if pw and is_instance_valid(pw) and pw.breaking_interior:
 		return
@@ -445,7 +446,7 @@ var cage_mat: StandardMaterial3D
 const ZONE_CHUNK := 0.055
 ## Grit and slivers too small to be bodies: thrown by the effects (fx.gd's grit), count per break.
 signal crumbled(pos: Vector3, size: Vector3, mat: String, vel: Vector3, count: int)
-var local_stats := {"breaks": 0, "stubs": 0, "zone_chunks": 0, "crumbs": 0, "grit": 0, "bars": 0, "last_ms": 0.0}
+var local_stats := {"breaks": 0, "stubs": 0, "zone_chunks": 0, "crumbs": 0, "grit": 0, "bars": 0, "last_ms": 0.0, "total_ms": 0.0}
 
 
 ## Breaks a piece only where it gave: `xform` is how it stands (its centre and turn), `rest` where its centre stood as
@@ -455,7 +456,6 @@ var local_stats := {"breaks": 0, "stubs": 0, "zone_chunks": 0, "crumbs": 0, "gri
 ## them the zone crumbles: small chunks and crumbs as bodies, grit and slivers as particles, concrete's bars bowed across
 ## the gap, timber's ends splintered. Returns false (and does nothing) if the piece is better broken up whole.
 func local_break(xform: Transform3D, rest: Vector3, size: Vector3, mat: String, vel: Vector3, debris: float, gave: Variant, piece := -1) -> bool:
-	var t0 := Time.get_ticks_usec()
 	var fam := Structure.family(mat)
 	var dmg := 0.0
 	if piece >= 0 and pw and is_instance_valid(pw):
@@ -468,6 +468,37 @@ func local_break(xform: Transform3D, rest: Vector3, size: Vector3, mat: String, 
 		return false
 	local_this_step += 1
 	local_stats.breaks += 1
+	# Making a break's bodies and meshes costs a millisecond or two; a charge breaking ten members at once would put
+	# them all in one frame. The first few of a step are made at once, the rest a few a step after (a frame or two
+	# under the flash and the dust, which nobody sees).
+	var job := [pl, xform, rest, size, mat, fam, vel, debris, piece, dmg]
+	if made_this_step < LOCAL_NOW:
+		made_this_step += 1
+		_make_local(job)
+	else:
+		local_queue.append(job)
+	return true
+
+
+## Local breaks made at once in a physics step; the rest wait for the next steps (local_queue), LOCAL_NOW a step.
+const LOCAL_NOW := 3
+var made_this_step := 0
+var local_queue: Array = []
+
+
+func _make_local(job: Array) -> void:
+	var t0 := Time.get_ticks_usec()
+	var pl: Dictionary = job[0]
+	var xform: Transform3D = job[1]
+	var rest: Vector3 = job[2]
+	var size: Vector3 = job[3]
+	var mat: String = job[4]
+	var fam: String = job[5]
+	var vel: Vector3 = job[6]
+	var debris: float = job[7]
+	var piece: int = job[8]
+	var dmg: float = job[9]
+	var stub_key := "%s:stub" % mat
 	var basis := xform.basis.orthonormalized()
 	var at_rest := xform.basis.is_equal_approx(Basis.IDENTITY)
 	var zone: AABB = pl.zone
@@ -532,7 +563,7 @@ func local_break(xform: Transform3D, rest: Vector3, size: Vector3, mat: String, 
 	# The zone itself.
 	_crumble(zone_world, zone.size, rest + zone.get_center(), mat, fam, vel, debris, pl.axis)
 	local_stats.last_ms = (Time.get_ticks_usec() - t0) / 1000.0
-	return true
+	local_stats.total_ms += local_stats.last_ms
 
 
 ## Whether a stub of a still piece at `at` (its centre) of `size` is held up by something of the building still standing
@@ -688,7 +719,9 @@ func _crumble(xf: Transform3D, zsize: Vector3, rest: Vector3, mat: String, fam: 
 		local_stats.grit += clampi(int(volume * 700), 30, 160)
 		return
 	# Concrete and stone: small chunks, sizes spread as broken concrete's are (many small, few large).
-	var n := mini(clampi(int(volume * 200 * debris), 8, 20), room)
+	# While a big collapse keeps many chunks awake, each break makes fewer (its grit makes up the look).
+	var busy := 0.5 if stats.awake > 500 else 1.0
+	var n := mini(clampi(int(volume * 200 * debris * busy), 6, 20), room)
 	for c in n:
 		var s := ZONE_CHUNK * pow(3.0, rng.randf() * rng.randf())
 		s = minf(s, minf(zsize.x, minf(zsize.y, zsize.z)) * 0.9)
@@ -712,7 +745,7 @@ func _crumble(xf: Transform3D, zsize: Vector3, rest: Vector3, mat: String, fam: 
 			var v := vel * rng.randf_range(0.3, 0.8) + out.normalized() * rng.randf_range(0.3, 1.4) + Vector3(0, rng.randf_range(-0.5, 0.8), 0)
 			PhysicsServer3D.body_set_state(f.body, PhysicsServer3D.BODY_STATE_LINEAR_VELOCITY, v)
 	var before := spawned_this_step
-	_crumbs(pos, _world_size(xf.basis, zsize), mat, vel, 1.0, clampi(int(volume * 150), 5, 12))
+	_crumbs(pos, _world_size(xf.basis, zsize), mat, vel, 1.0, clampi(int(volume * 90), 3, 8))
 	local_stats.crumbs += spawned_this_step - before
 	var g := clampi(int(volume * 3000 * debris), 80, 320)
 	crumbled.emit(pos, _world_size(xf.basis, zsize), mat, vel, g)
@@ -1130,6 +1163,17 @@ func _retire(f: Dictionary, on_live := true) -> void:
 
 
 func _physics_process(dt: float) -> void:
+	if not local_queue.is_empty():
+		var step := Engine.get_physics_frames()
+		if step != spawned_step:
+			spawned_step = step
+			spawned_this_step = 0
+			glass_this_step = 0
+			local_this_step = 0
+			made_this_step = 0
+		while not local_queue.is_empty() and made_this_step < LOCAL_NOW:
+			made_this_step += 1
+			_make_local(local_queue.pop_front())
 	if not _audit.is_empty():
 		_run_audit()
 	# Half the moving chunks are looked at on even steps, the other half on odd ones.
@@ -1340,6 +1384,7 @@ func clear() -> void:
 	for d in decos.duplicate():
 		_drop_deco(d)
 	decos.clear()
+	local_queue.clear()
 
 
 func _exit_tree() -> void:
