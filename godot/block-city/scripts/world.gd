@@ -402,6 +402,26 @@ func place_probes(structures: Array, focus := Vector2.ZERO) -> void:
 				if n == 0:
 					continue
 				faces.append(_probe_face(b, axis, sgn, face, n, AABB(flo, fhi - flo), walls))
+		# How far back into the building each face's box reaches: the rooms behind the glass take their ambient light
+		# from the probe whose box they stand in (see below), and a room outside every box is left with what SDFGI
+		# gives an enclosed space, next to nothing; so the box runs back through the building, to the middle where
+		# the face opposite has glass (and a probe of its own, which takes the other half), else to the back wall.
+		var mine := faces.filter(func(f): return f.name == b[0])
+		for f in mine:
+			var ax := 0 if absf(f.normal.x) > 0.5 else 2
+			var sg: float = f.normal[ax]
+			var opposite := mine.any(func(o): return o.normal[ax] == -sg)
+			var front: float = hi[ax] if sg > 0 else lo[ax]
+			var deep: float = (hi[ax] - lo[ax]) * (0.5 if opposite else 1.0)
+			var back := front - sg * maxf(deep, PROBE_BACK)
+			var box: AABB = f.box
+			var blo := box.position
+			var bhi := box.end
+			if sg > 0:
+				blo[ax] = minf(blo[ax], back)
+			else:
+				bhi[ax] = maxf(bhi[ax], back)
+			f.box = AABB(blo, bhi - blo)
 	# Too many faces for the atlas: keep the most glazed. Then the building the camera starts on first.
 	if faces.size() > PROBE_MAX:
 		faces.sort_custom(func(a, b): return a.glass > b.glass)
