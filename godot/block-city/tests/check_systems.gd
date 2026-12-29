@@ -59,8 +59,8 @@ func _classic() -> void:
 		if not Members.SYSTEMS.has(s.system):
 			_fail("%s's system %s is not described" % [n, s.system])
 	var hotel: Structure = by["hotel"]
-	if _count(hotel, "transfer") != 12:
-		_fail("the hotel has %d transfer girder pieces, not 12" % _count(hotel, "transfer"))
+	if _count(hotel, "transfer") != 8:
+		_fail("the hotel has %d transfer girder pieces, not 8" % _count(hotel, "transfer"))
 	if _count(hotel, "grade_beam") < 10:
 		_fail("the hotel has only %d grade beam pieces" % _count(hotel, "grade_beam"))
 	var tower: Structure = by["glass tower"]

@@ -357,8 +357,9 @@ height-based occlusion of the parallax; brick chunks textured to their own brick
 Every building is now put up the way its kind really is, and says so (`Structure.system`, `Members.SYSTEMS`), so
 each kind fails in its own way.
 
-- **Systems by kind.** The hotel: a concrete frame at street level with deep transfer girders on the ground-floor
-  columns carrying the brick bearing walls above over the shop windows. The office tower: a steel frame round a
+- **Systems by kind.** The hotel: a concrete frame at street level with deep transfer girders on the front and back
+  ground-floor columns carrying the brick bearing walls above over the shop windows (girders along the short sides too
+  held the storeys up on the back row after a cut and kept the hotel from toppling, so the side walls bear on the slab). The office tower: a steel frame round a
   concrete core, with steel floor beams from the core to the columns. The car park: concrete columns and slabs on
   down-stand beams. The warehouse and the terraces: brick bearing walls with steel lintels and a timber roof (joists
   bearing on the walls, the deck nailed down). The church: stone bearing walls with stone lintels, tie beams and
