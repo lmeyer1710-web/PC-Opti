@@ -259,6 +259,9 @@ func _body(f: Dictionary, vel: Vector3, spin: Vector3) -> void:
 	f.body = b
 	f.still = false
 	f.calm = 0.0
+	# Woken after lying still: a few more seconds to fall before MAX_AGE makes it still where it is (left at its age,
+	# a part woken past MAX_AGE would be made still again the next step, in the air).
+	f.age = minf(f.age, MAX_AGE - 3.0)
 	f.erase("prev")
 	f.erase("cur")
 	awake.append(f)
@@ -316,11 +319,15 @@ func _run_audit() -> void:
 			continue
 		n += 1
 		if Support.hangs(space, f.xf, f.size, []):
+			f.audit_woken = f.get("audit_woken", 0) + 1
 			_unlist(f)
 			_body(f, Vector3(0, -0.5, 0), Vector3.ZERO)
 			stats.woken += 1
 		elif e[2] > 1:
 			later.append([f, now + 20, e[2] - 1])
+		elif PieceWorld._audit_more(e, space, f.xf, f.size, []):
+			# Lying on something still moving (a slab creeping down): looked at for as long as it moves.
+			later.append([f, now + 20, 1, e[3] - 1 if e.size() > 3 else PieceWorld.AUDIT_RIDE])
 	_audit.append_array(later)
 
 
@@ -356,8 +363,9 @@ func _physics_process(dt: float) -> void:
 				grid[c] = []
 			grid[c].append(f)
 			f.cell = c
-			if f.get("looked", 0) < 2:
-				f.looked = f.get("looked", 0) + 1
+			# Looked at each time it comes to rest, unless the looks have woken it twice already (balanced on an edge
+			# the probes miss, it would only be woken over and over).
+			if f.get("audit_woken", 0) < 2:
 				_audit.append([f, Engine.get_physics_frames() + 20, 3])
 			continue
 		keep.append(f)

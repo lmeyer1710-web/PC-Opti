@@ -1380,9 +1380,13 @@ func _run_audit() -> void:
 		var t: Transform3D = PhysicsServer3D.body_get_state(f.body, PhysicsServer3D.BODY_STATE_TRANSFORM)
 		# A hull fills about 0.6 of the box round it; a stub is the whole box.
 		if Support.hangs(space, t, f.stretch * s * f.get("fill", 0.6), [f.body]):
+			f.audit_woken = f.get("audit_woken", 0) + 1
 			_wake_chunk(f)
 		elif e[2] > 1:
 			later.append([f, now + 20, e[2] - 1])
+		elif PieceWorld._audit_more(e, space, t, f.stretch * s * f.get("fill", 0.6), [f.body]):
+			# Lying on something still moving: looked at for as long as it moves (as PieceWorld does for rubble).
+			later.append([f, now + 20, 1, e[3] - 1 if e.size() > 3 else PieceWorld.AUDIT_RIDE])
 	_audit.append_array(later)
 
 
@@ -1408,8 +1412,8 @@ func _wake_chunk(f: Dictionary) -> void:
 
 
 func _list_still(f: Dictionary, at: Vector3) -> void:
-	if f.get("looked", 0) < 2:
-		f.looked = f.get("looked", 0) + 1
+	# Looked at each time it comes to rest, unless the looks have woken it twice already (as PieceWorld does).
+	if f.get("audit_woken", 0) < 2:
 		_audit.append([f, Engine.get_physics_frames() + 20, 3])
 	var c := Vector2i(floori(at.x / CELL), floori(at.z / CELL))
 	if not grid.has(c):

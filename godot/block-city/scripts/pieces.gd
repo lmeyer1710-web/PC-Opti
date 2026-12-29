@@ -1823,7 +1823,11 @@ func _lost(i: int, c: Vector3) -> void:
 const AUDIT_DELAY := 20            # physics steps between looks
 const AUDIT_LOOKS := 4
 const AUDIT_PER_STEP := 24
-var _audit: Array = []             # [piece, step due, looks left]
+## Rubble that came to rest on something still moving (Support.on_moving: a slab creeping down, a clump sliding) is
+## looked at for as long as that goes on, up to AUDIT_RIDE more looks (about twelve seconds): such a slab can creep
+## for seconds and then drop, long after the first looks, and nothing else tells what lay on it.
+const AUDIT_RIDE := 36
+var _audit: Array = []             # [piece, step due, looks left, more looks while riding (once the first are done)]
 var _audit_woken := {}             # piece -> times woken by a look
 
 
@@ -1849,7 +1853,17 @@ func _run_audit() -> void:
 			stats.woken = stats.get("woken", 0) + 1
 		elif e[2] > 1:
 			later.append([i, now + AUDIT_DELAY, e[2] - 1])
+		elif _audit_more(e, space, t, pieces[i].size, [bodies[i]]):
+			later.append([i, now + AUDIT_DELAY, 1, e[3] - 1 if e.size() > 3 else AUDIT_RIDE])
 	_audit.append_array(later)
+
+
+## Whether a thing whose first looks are done is looked at again: while what holds it up is still moving, until its
+## riding looks run out (e[3], AUDIT_RIDE to start with).
+static func _audit_more(e: Array, space: PhysicsDirectSpaceState3D, t: Transform3D, size: Vector3, skip: Array) -> bool:
+	if e.size() > 3 and e[3] <= 0:
+		return false
+	return Support.on_moving(space, t, size, skip)
 
 
 func _wake_lost() -> void:
@@ -1889,8 +1903,19 @@ func _wake(i: int) -> void:
 	moving_list.append(i)
 	var b := bodies[i]
 	_xf.erase(b)
+	# Its settle clocks start again, as for a piece just freed: left as they were when it hardened (sliding for
+	# SLIDE_TIME, shaking in place for JITTER_TIME), it would harden again the next step, where it is, in the air.
+	landed_on[i] = 0
+	jit_t[i] = -1.0
+	slide_t[i] = 0.0
+	if creeping[i]:
+		creeping[i] = 0
+		PhysicsServer3D.body_set_param(b, PhysicsServer3D.BODY_PARAM_LINEAR_DAMP, 0.06)
+		PhysicsServer3D.body_set_param(b, PhysicsServer3D.BODY_PARAM_ANGULAR_DAMP, 0.15)
 	PhysicsServer3D.body_set_mode(b, PhysicsServer3D.BODY_MODE_RIGID)
 	PhysicsServer3D.body_set_state(b, PhysicsServer3D.BODY_STATE_SLEEPING, false)
+	# A nudge down, so it starts to fall at once rather than reading as still and settling again where it was.
+	PhysicsServer3D.body_set_state(b, PhysicsServer3D.BODY_STATE_LINEAR_VELOCITY, Vector3(0, -0.6, 0))
 
 
 ## Wood that has burned: darker and drawn with its damage.
