@@ -24,19 +24,64 @@ const GROUP_COLORS := [Color(0.95, 0.25, 0.2), Color(1.0, 0.7, 0.15), Color(0.3,
 ## best: materials it breaks more easily (reach multiplier per material). about: what it does, in a line, for the
 ## charge panel and the inventory. icon: the symbol the inventory draws for it (see PlaceableIcon). A new kind added
 ## here shows up in the charge panel and the inventory by itself.
+## mode: what the push does (see pieces.gd blast()):
+##   push     breaks what is close and throws what is near outwards (the usual)
+##   ram      throws everything on the far side of what it sits against one way, away from where it sits
+##   pull     breaks what it touches and draws the loose pieces round it in towards it
+##   crack    cracks everything in reach and knocks nothing loose (glass still shatters)
+##   weaken   no blast: eats away at the pieces right by it for WEAKEN_TIME seconds until they give way
+##   repeat   a small push, then ECHOES more at the same spot, ECHO_GAP seconds apart
+## color: the kind's own colour (the group colour stays on the marker's band, lamp and badge; this tints its straps).
+## badge: the shape its number is drawn in, so two kinds in one group still read apart: circle, square, diamond, hex,
+## triangle, ring, bar, star or split. note: replaces the "breaks more than it throws" line in the inventory facts
+## for kinds where that comparison says nothing.
 const KINDS := {
 	"standard": {"label": "Standard", "power": 1.0, "throw": 1.0, "best": {}, "size": Vector3(0.35, 0.25, 0.2),
-		"about": "An even push that breaks every material alike.", "icon": "burst"},
+		"about": "An even push that breaks every material alike.", "icon": "burst",
+		"mode": "push", "color": Color(0.92, 0.9, 0.85), "badge": "circle"},
 	"cutter": {"label": "Cutter (small, cuts steel and concrete)", "power": 0.7, "throw": 0.6,
 		"best": {"steel": 2.2, "concrete": 1.4}, "size": Vector3(0.18, 0.4, 0.12),
-		"about": "Small and tight: best at cutting steel and concrete columns.", "icon": "cut"},
+		"about": "Small and tight: best at cutting steel and concrete columns.", "icon": "cut",
+		"mode": "push", "color": Color(0.35, 0.85, 0.95), "badge": "split"},
 	"breaker": {"label": "Breaker (brick and stone walls)", "power": 1.1, "throw": 0.8,
 		"best": {"brick": 1.6, "stone": 1.6}, "size": Vector3(0.4, 0.3, 0.3),
-		"about": "Best against brick and stone walls.", "icon": "brick"},
+		"about": "Best against brick and stone walls.", "icon": "brick",
+		"mode": "push", "color": Color(0.85, 0.45, 0.3), "badge": "square"},
 	"shove": {"label": "Shove (wide, throws more than it breaks)", "power": 1.6, "throw": 1.8,
 		"best": {"concrete": 0.6, "steel": 0.5}, "size": Vector3(0.5, 0.35, 0.35),
-		"about": "Reaches wide and throws more than it breaks.", "icon": "push"},
+		"about": "Reaches wide and throws more than it breaks.", "icon": "push",
+		"mode": "push", "color": Color(0.95, 0.8, 0.3), "badge": "star"},
+	"ram": {"label": "Ram (pushes one way)", "power": 1.0, "throw": 2.2, "best": {}, "size": Vector3(0.45, 0.3, 0.3),
+		"about": "Shoves everything past what it sits against one way, away from the charge: knocks a column or wall out sideways.",
+		"icon": "ram", "mode": "ram", "color": Color(1.0, 0.55, 0.15), "badge": "triangle",
+		"note": "throws one way only"},
+	"pull": {"label": "Pull (draws pieces inward)", "power": 1.1, "throw": 1.3, "best": {},
+		"size": Vector3(0.38, 0.38, 0.38),
+		"about": "Breaks what it touches and draws the loose pieces round it inward, so a collapse folds in on itself.",
+		"icon": "pull", "mode": "pull", "color": Color(0.6, 0.45, 1.0), "badge": "ring",
+		"note": "draws pieces in instead of throwing them out"},
+	"crack": {"label": "Crack field (cracks wide, breaks little)", "power": 1.8, "throw": 0.0, "best": {},
+		"size": Vector3(0.6, 0.12, 0.4),
+		"about": "Cracks everything in a wide area without knocking it loose. Cracked pieces keep less strength, so the building may give way under its own weight.",
+		"icon": "crack", "mode": "crack", "color": Color(0.55, 0.9, 0.5), "badge": "diamond",
+		"note": "cracks without breaking (glass still shatters)"},
+	"weaken": {"label": "Weakener (slow, fails what it sits on)", "power": 0.8, "throw": 0.0, "best": {},
+		"size": Vector3(0.25, 0.25, 0.25),
+		"about": "No blast: quietly eats away at the pieces right next to it for about six seconds until they give way.",
+		"icon": "weaken", "mode": "weaken", "color": Color(0.95, 0.4, 0.75), "badge": "hex",
+		"note": "works slowly, no flash and no throw"},
+	"repeater": {"label": "Repeater (three pops in a row)", "power": 0.6, "throw": 0.7, "best": {},
+		"size": Vector3(0.3, 0.3, 0.2),
+		"about": "Goes off three times at the same spot, a third of a second apart: each pop breaks what the last one loosened.",
+		"icon": "repeat", "mode": "repeat", "color": Color(0.3, 0.65, 1.0), "badge": "bar",
+		"note": "three small pops in a row"},
 }
+
+## A repeater's follow-up pops: how many after the first, and the seconds between them.
+const ECHOES := 2
+const ECHO_GAP := 0.35
+## How long a weakener eats away at what it sits on (pieces.gd reads this).
+const WEAKEN_TIME := 6.0
 
 class Charge:
 	var at: Vector3
@@ -47,6 +92,7 @@ class Charge:
 	var tag: Label3D             # the number on the badge
 	var number := 0              # its place in the whole firing order, from 1 (see renumber)
 	var lit := false             # brightened in the world (picked or being previewed in the sequence view)
+	var echo := false            # a repeater's follow-up pop: no marker, and left out of history and fired_list
 
 var list: Array[Charge] = []
 ## Per group: seconds after firing before its first charge, and seconds between its charges.
@@ -280,7 +326,8 @@ func highlight(cs: Array) -> void:
 func clear(only_group := -1) -> void:
 	if only_group < 0:
 		for e in queue:
-			e[1].marker.queue_free()
+			if e[1].marker:
+				e[1].marker.queue_free()
 		queue.clear()
 		clock = -1.0
 	for c in list.duplicate():
@@ -341,11 +388,18 @@ func step(dt: float) -> Array:
 	clock += dt
 	var due: Array = []
 	while not queue.is_empty() and queue[0][0] <= clock + 1e-6:
-		var c: Charge = queue.pop_front()[1]
-		c.marker.queue_free()
+		var e: Array = queue.pop_front()
+		var c: Charge = e[1]
 		due.append(c)
+		if c.echo:
+			continue
+		c.marker.queue_free()
+		c.marker = null
 		history.append([clock, c.group, c.kind])
 		fired_list.append(c)
+		if mode_of(c.kind) == "repeat":
+			for k in ECHOES:
+				_add_echo(c, e[0] + ECHO_GAP * (k + 1))
 	if queue.is_empty():
 		clock = -1.0
 		changed.emit()
@@ -354,6 +408,34 @@ func step(dt: float) -> Array:
 
 func counting() -> bool:
 	return clock >= 0.0
+
+
+## A repeater's follow-up pop, put into the queue in time order (after anything due at the same moment).
+func _add_echo(c: Charge, t: float) -> void:
+	var e := Charge.new()
+	e.at = c.at
+	e.kind = c.kind
+	e.group = c.group
+	e.echo = true
+	var i := 0
+	while i < queue.size() and queue[i][0] <= t:
+		i += 1
+	queue.insert(i, [t, e])
+
+
+## What a kind's push does (see KINDS: push, ram, pull, crack, weaken or repeat).
+static func mode_of(k: String) -> String:
+	return str(KINDS.get(k, KINDS.standard).get("mode", "push"))
+
+
+## A kind's own colour, for the band round its marker and the badge its number is drawn in.
+static func kind_color(k: String) -> Color:
+	return KINDS.get(k, KINDS.standard).get("color", Color.WHITE)
+
+
+## The shape a kind's number is drawn in (circle, square, diamond, hex, triangle, ring, bar, star or split).
+static func badge_for(k: String) -> String:
+	return str(KINDS.get(k, KINDS.standard).get("badge", "circle"))
 
 
 ## How much further a kind's push reaches through a material.
@@ -512,11 +594,28 @@ func _make_marker(c: Charge) -> MeshInstance3D:
 		_clamp_mat.metallic = 0.8
 		_clamp_mat.roughness = 0.4
 	m.set_surface_override_material(CASING, _casing_mat)
-	m.set_surface_override_material(CLAMP, _clamp_mat)
+	# The straps are in the kind's own colour, so kinds read apart in the world as well as groups.
+	m.set_surface_override_material(CLAMP, _kind_material(c.kind))
 	m.set_surface_override_material(BAND, _group_material(c.group))
 	m.set_surface_override_material(LAMP, _group_material(c.group))
 	_make_badge(c, m)
 	return m
+
+
+## Steel straps tinted the kind's own colour (see KINDS color), with a little glow so the colour reads in shade.
+func _kind_material(k: String) -> StandardMaterial3D:
+	var key := "kind:" + k
+	if not _mats.has(key):
+		var mat := StandardMaterial3D.new()
+		var col := kind_color(k)
+		mat.albedo_color = col
+		mat.metallic = 0.6
+		mat.roughness = 0.45
+		mat.emission_enabled = true
+		mat.emission = col
+		mat.emission_energy_multiplier = 0.6
+		_mats[key] = mat
+	return _mats[key]
 
 
 func _marker_mesh(k: String) -> ArrayMesh:

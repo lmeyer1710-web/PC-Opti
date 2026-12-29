@@ -22,6 +22,8 @@ extends Node3D
 ## The headless modes (--capture, --bench) skip the menus and hide the UI, and run exactly as they always have.
 ##
 ## Screenshots without a window: godot --path godot/block-city -- --capture <folder> [--shot hotel|street|close|orbit] [--classic] [--seed <n>] [--topple]
+## [--kind <charge kind>] [--short]. --kind makes the scripted demolition's charges that kind; --short saves three frames
+## (before, 0.6 s and 2.5 s after firing; a weakener also 7 s) instead of six, for a quick look at one kind.
 
 
 var world: World
@@ -48,6 +50,8 @@ const LOOK_SENSITIVITY := 0.0015
 const LOOK_PITCH_LIMIT := 1.3
 var capture_dir := ""
 var shot := "hotel"
+var capture_kind := ""          # --kind: the charge kind the scripted demolitions use in a capture
+var short_capture := false      # --short: three frames instead of six
 var seed := 0                # 0: the classic block; any other: a map made from it (Generator)
 var map := {}                # the map in use (Generator.classic or Generator.map)
 var untouched := true        # nothing has gone off on this map since it was built
@@ -73,6 +77,8 @@ func _ready() -> void:
 			"--detail": detail = int(args[i + 1])
 			"--seed": seed = int(args[i + 1])
 			"--bench": bench = true
+			"--kind": capture_kind = args[i + 1]
+			"--short": short_capture = true
 			"--still": still = true
 			"--preset":
 				if Quality.valid(args[i + 1]):
@@ -112,6 +118,10 @@ func _ready() -> void:
 			# Just the scene as built, as soon as the light has settled (a few frames for the bounced light and the
 			# haze), with nothing set off: quick to render without a graphics card.
 			schedule = {12: "before"}
+		elif short_capture:
+			schedule = {40: "before", 40 + 36: "blast-06s", 40 + 150: "collapse-25s"}
+			if Charges.mode_of(capture_kind) == "weaken":
+				schedule[40 + 420] = "late-7s"   # a weakener only gives way after a few seconds
 	if capture_dir != "" or bench:
 		# No menus and no HUD without a player: the screenshots and timings stay as they were.
 		ui.visible = false
@@ -149,6 +159,7 @@ func build() -> void:
 		fx.burst(pos, size, mat, vel, debris)
 		fragments.smash(pos, size, mat, vel, debris))
 	pieces.thudded.connect(fx.thud)
+	pieces.weakening_tick.connect(fx.crack)
 	pieces.interior_broken.connect(func(_i, xf, size, mat, color, vel): debris.smash(xf, size, mat, color, vel))
 	pieces.support_gone.connect(func(boxes):
 		fragments.wake_boxes(boxes)
@@ -519,13 +530,24 @@ func _set_off(due: Array) -> void:
 	if due.is_empty():
 		return
 	reflections_stale = true
+	# A weakener makes no blast at all (it works quietly for a few seconds, see pieces.gd), and a crack field only a
+	# small one: neither throws fragments, and a weakener gives no flash or pop.
+	var loud: Array = []
 	for c in due:
-		_shake(c.at, 60.0)
+		var mode := Charges.mode_of(c.kind)
+		if mode != "weaken":
+			_shake(c.at, 25.0 if mode == "crack" else 60.0 * (0.6 if c.echo else 1.0))
+			loud.append(c.at)
 	for c in due:
+		var mode := Charges.mode_of(c.kind)
 		pieces.queue_blast(c.at, 1.0, c.kind)
-		fragments.blast(c.at, Charges.reach_for(c.kind, "concrete"))
-		debris.blast(c.at, Charges.reach_for(c.kind, "concrete"))
-	fx.charges(due.map(func(c): return c.at))
+		if mode != "weaken" and mode != "crack":
+			fragments.blast(c.at, Charges.reach_for(c.kind, "concrete"))
+			debris.blast(c.at, Charges.reach_for(c.kind, "concrete"))
+		elif mode == "weaken":
+			fx.crack(c.at, "concrete")
+	if not loud.is_empty():
+		fx.charges(loud)
 	detonated_at = frame
 	untouched = false
 
@@ -603,6 +625,8 @@ func _menu_orbit(dt: float) -> void:
 
 
 func _capture_step() -> void:
+	if frame == 30 and not still and Charges.KINDS.has(capture_kind):
+		rig.kind = capture_kind
 	if still and shot == "placed" and frame == 4:
 		_place_by_click([Vector2(0.38, 0.72), Vector2(0.55, 0.55), Vector2(0.7, 0.8)])
 	if frame == 30 and not still:
@@ -614,6 +638,15 @@ func _capture_step() -> void:
 			script_hotel()
 	if frame == 40 + 2:
 		detonate()
+	if short_capture:
+		# A quick look draws only the frames round the ones it saves (the physics still runs every frame), so a
+		# software renderer isn't drawing hundreds of frames nobody sees. Each saved frame gets a few drawn frames
+		# before it for the lighting and fog to catch up (more before the first).
+		var draw := false
+		for f in schedule:
+			if frame <= f and frame >= f - (24 if f == 40 else 4):
+				draw = true
+		RenderingServer.render_loop_enabled = draw
 	if schedule.has(frame):
 		_save(schedule[frame])
 	if frame > schedule.keys().max() + 2:

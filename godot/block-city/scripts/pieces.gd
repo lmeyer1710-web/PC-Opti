@@ -470,13 +470,19 @@ func _run_blasts() -> void:
 
 
 func blast(at: Vector3, power := 1.0, kind := "standard") -> void:
-	var throw: float = Charges.KINDS.get(kind, Charges.KINDS.standard).throw
-	for k in active.duplicate():
-		var c: Dictionary = clusters[k]
-		if c.body.is_valid():
-			var t: Transform3D = PhysicsServer3D.body_get_state(c.body, PhysicsServer3D.BODY_STATE_TRANSFORM)
-			if t.origin.distance_to(at) < 8.0 * power:
-				_shatter(k)
+	var info: Dictionary = Charges.KINDS.get(kind, Charges.KINDS.standard)
+	var throw: float = info.throw
+	var mode := Charges.mode_of(kind)
+	if mode == "weaken":
+		_start_weaken(at, power, kind)
+		return
+	if mode != "crack":
+		for k in active.duplicate():
+			var c: Dictionary = clusters[k]
+			if c.body.is_valid():
+				var t: Transform3D = PhysicsServer3D.body_get_state(c.body, PhysicsServer3D.BODY_STATE_TRANSFORM)
+				if t.origin.distance_to(at) < 8.0 * power:
+					_shatter(k)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = int(at.x * 1000 + at.z * 7)
 	# Nearest first, so what stands right by the charge is broken before it decides what shelters the pieces behind.
@@ -496,6 +502,16 @@ func blast(at: Vector3, power := 1.0, kind := "standard") -> void:
 		if dist < limit[p.mat]:
 			keys.append((int(dist * 1000.0) << 20) | i)
 	keys.sort()
+	# A ram throws one way: away from the charge, through the solid piece nearest it (the one it sits against).
+	var ram := Vector3.ZERO
+	if mode == "ram":
+		for key in keys:
+			var i0: int = key & 0xFFFFF
+			if pieces[i0].mat != "glass":
+				ram = transform_of(i0).origin - at
+				break
+		ram.y = 0.0
+		ram = ram.normalized() if ram.length() > 0.01 else Vector3(0, 0, -1)
 	var space_state := get_world_3d().direct_space_state if is_inside_tree() else null
 	var rays := 0
 	for key in keys:
@@ -511,17 +527,37 @@ func blast(at: Vector3, power := 1.0, kind := "standard") -> void:
 			rays += 1
 			if _sheltered(space_state, at, i, c):
 				reach *= SHELTER
+		if mode == "crack":
+			_crack_piece(i, d, reach, dir)
+			continue
+		var hit := dir                # which way what it breaks flies
+		var shove := (dir + Vector3(0, 0.35, 0)).normalized()
+		if mode == "ram":
+			# Behind the charge (the side it was placed from) a ram only cracks; past it, everything goes one way.
+			if dir.dot(ram) < -0.2 and d > 0.15:
+				if d < 2.4 * reach and p.mat != "glass":
+					_hurt(i, 0.3 * (1.0 - d / (2.4 * reach)))
+				continue
+			hit = (ram + dir * 0.3).normalized()
+			shove = (ram + Vector3(0, 0.15, 0)).normalized()
+		elif mode == "pull":
+			# Drawn in towards the charge and a little down, so a collapse folds in on itself and the pile stays tight.
+			hit = -dir
+			shove = (-dir + Vector3(0, -0.15, 0)).normalized()
 		if d < 0.55 * reach:
-			destroy(i, dir * 16.0 * (1.0 - d / (0.55 * reach) * 0.5))
+			destroy(i, hit * 16.0 * (1.0 - d / (0.55 * reach) * 0.5) * (0.5 if mode == "pull" else 1.0))
 		elif d < 2.4 * reach:
 			var k := 1.0 - d / (2.4 * reach)
-			var push := (dir + Vector3(0, 0.35, 0)).normalized() * (3.0 + 11.0 * k) * throw / sqrt(maxf(p.mass, 0.3))
+			var push := shove * (3.0 + 11.0 * k) * throw / sqrt(maxf(p.mass, 0.3))
+			if mode == "pull":
+				# Never thrown further in than the charge itself.
+				push = push.limit_length(d * 4.0 + 1.0)
 			_hurt(i, 0.5 + 0.5 * k)
 			if Structure.family(p.mat) == "wood" and rng.randf() < 0.35 * k + 0.1:
 				ignited.emit(i)
 			free_piece(i, push, Vector3(rng.randf_range(-1, 1), rng.randf_range(-1, 1), rng.randf_range(-1, 1)) * 4.0 * k)
 		elif p.mat == "glass" and d < 7.0 * reach / Structure.MATERIALS.glass.reach * (1.0 + 0.5 * damage[i]):
-			destroy(i, dir * (8.0 * (1.0 - d / (7.0 * power)) + 1.0))
+			destroy(i, hit * (8.0 * (1.0 - d / (7.0 * power)) + 1.0))
 		elif p.mat == "glass" and d < 11.0 * reach / Structure.MATERIALS.glass.reach:
 			# Further out, glass cracks instead of bursting (and a cracked pane bursts more easily next time).
 			var g := 7.0 * reach / Structure.MATERIALS.glass.reach
@@ -532,6 +568,78 @@ func blast(at: Vector3, power := 1.0, kind := "standard") -> void:
 	# The structural check runs on the next physics step, once for all the charges set off together.
 	support_dirty = true
 	support_wait = 0.0
+
+
+## A crack field's touch on one piece: it cracks (most near the charge, fading to nothing at the edge of its reach)
+## but is never knocked loose, so whatever then falls, falls because cracked pieces kept too little strength. Glass
+## still shatters near it. CRACK_MOST is the most it takes in one go: two pieces both cracked that hard tear apart
+## where they meet (TEAR_AT), so a crack field right on a joint can still part it.
+const CRACK_MOST := 0.7
+
+func _crack_piece(i: int, d: float, reach: float, dir: Vector3) -> void:
+	var p := pieces[i]
+	if p.mat == "glass":
+		var g := 7.0 * reach / Structure.MATERIALS.glass.reach
+		if d < g * 0.6:
+			destroy(i, dir * 4.0)
+		elif d < g * 1.5:
+			_hurt(i, 0.8 * (1.0 - d / (g * 1.5)))
+		return
+	if d < 4.0 * reach:
+		_hurt(i, CRACK_MOST * (1.0 - d / (4.0 * reach)))
+
+
+## Weakeners at work: each eats away at the pieces right by it for Charges.WEAKEN_TIME seconds, a little at a time
+## (four times a second, so the structural check isn't asked for every physics step), and a piece worn right through
+## breaks where it stands. What it held up then falls the usual way.
+const WEAKEN_TICK := 0.25
+const WEAKEN_REACH := 0.9          # metres from the charge, times the material's reach and the kind's power
+var weakening: Array = []          # {at, left, tick, pieces: PackedInt32Array, rate: PackedFloat32Array}
+
+func _start_weaken(at: Vector3, power: float, kind: String) -> void:
+	var ids := PackedInt32Array()
+	var rate := PackedFloat32Array()
+	for i in _near(at, 3.0):
+		if not alive[i] or pieces[i].mat == "glass":
+			continue
+		var p := pieces[i]
+		var c := p.pos if _still(i) and cluster_of[i] < 0 else transform_of(i).origin
+		var q := (at - c).abs() - p.size / 2
+		var d := Vector3(maxf(q.x, 0), maxf(q.y, 0), maxf(q.z, 0)).length()
+		var r: float = WEAKEN_REACH * Structure.MATERIALS[p.mat].reach * power * Charges.reach_for(kind, p.mat)
+		if d < r:
+			ids.append(i)
+			# The piece it touches is worn through in four to six seconds (sooner the closer it sits); pieces further
+			# off are only worn part way, and the ones at the edge only crack.
+			rate.append(1.4 / Charges.WEAKEN_TIME * (1.0 - 0.6 * d / r))
+	if not ids.is_empty():
+		weakening.append({"at": at, "left": Charges.WEAKEN_TIME, "tick": 0.0, "pieces": ids, "rate": rate})
+
+
+func _step_weaken(dt: float) -> void:
+	for n in range(weakening.size() - 1, -1, -1):
+		var w: Dictionary = weakening[n]
+		w.left -= dt
+		w.tick += dt
+		if w.tick < WEAKEN_TICK and w.left > 0.0:
+			continue
+		var step: float = w.tick
+		w.tick = 0.0
+		var ids: PackedInt32Array = w.pieces
+		var rate: PackedFloat32Array = w.rate
+		var shown := false
+		for k in ids.size():
+			var i := ids[k]
+			if not alive[i]:
+				continue
+			_hurt(i, rate[k] * step)
+			if not shown:
+				shown = true
+				weakening_tick.emit(w.at, pieces[i].mat)
+			if damage[i] >= 0.999 and _still(i):
+				destroy(i, Vector3(0, -1.0, 0), 0.6)
+		if w.left <= 0.0:
+			weakening.remove_at(n)
 
 
 ## How far a kind of charge can reach anything at all: glass shattering, or damage to the material it works best on.
@@ -1067,6 +1175,8 @@ func _still(i: int) -> bool:
 func _physics_process(_dt: float) -> void:
 	if not blast_queue.is_empty():
 		_run_blasts()
+	if not weakening.is_empty():
+		_step_weaken(_dt)
 	if not _lost_boxes.is_empty():
 		_wake_lost()
 	if not _audit.is_empty():
@@ -2302,6 +2412,8 @@ signal shedding(pos: Vector3, mat: String, vel: Vector3)
 signal landed(pos: Vector3, mass: float, speed: float)
 ## A loose piece hitting the ground hard (momentum, mass times speed).
 signal thudded(pos: Vector3, momentum: float)
+## A weakener eating away at what it sits on (about four times a second while it works), for its trickle of dust.
+signal weakening_tick(pos: Vector3, mat: String)
 
 ## Breaks a cluster into its pieces, each moving as the cluster was. Broken up by a hard landing, its pieces keep only
 ## part of its sideways motion and spin (see SHATTER_KEEP), and count as landed rubble from the start.
