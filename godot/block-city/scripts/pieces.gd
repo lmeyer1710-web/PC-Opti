@@ -2070,15 +2070,18 @@ func _step_clusters(dt: float) -> void:
 		var hard: bool = c.last_speed > SHATTER_SPEED
 		if c.has("topple"):
 			# A toppling mass is never off what it stands on, so its speed says nothing of a landing: it lands hard
-			# when what it comes down on takes its motion, the speed its motion and turning lose in one step (from
-			# their energy, turning counted at its radius of gyration). Rocking over a landed edge keeps most of it,
-			# and only its storey joints (_step_topple) may break it there; slapping down flat spends it all.
+			# when what it comes down on takes its motion, the change in its motion and turning in one step (turning
+			# counted at its radius of gyration), as the blow a landing deals is the jolt in velocity, not the speed
+			# lost. Rocking over a landed edge keeps most of it, and only its storey joints (_step_topple) may break
+			# it there; slapping down flat spends it all. Read from the energy lost instead, a mass sliding on at 4
+			# m/s and slowed to 3.6 by what it grazed counted as losing 2.9 m/s, and the hotel's upper storeys broke
+			# up into rubble at 24 degrees of lean, short of the warehouse.
 			var w: Dictionary = c.whole
 			var wm: float = maxf(w.m, 1e-6)
 			var rg2: float = maxf((w.uu + w.hh) / wm - (w.u * w.u + w.h * w.h) / (wm * wm), 1.0)
 			var lw: Vector3 = c.get("last_w", st.angular_velocity)
 			var lv: Vector3 = c.get("last_v", st.linear_velocity)
-			var lost := (lv.length_squared() + rg2 * lw.length_squared()) - (st.linear_velocity.length_squared() + rg2 * st.angular_velocity.length_squared())
+			var lost := (lv - st.linear_velocity).length_squared() + rg2 * (lw - st.angular_velocity).length_squared()
 			hard = sqrt(maxf(lost, 0.0)) > SHATTER_SPEED * TOPPLE_LAND
 			if solver.debug_tip and sqrt(maxf(lost, 0.0)) > 0.5:
 				var upv := st.transform.basis.y
@@ -2130,6 +2133,11 @@ const TOPPLE_RELEASE := 0.95       # radians of lean at which the hinge lets go
 ## How far (m, along the lean) from the pivot's line the stumps that share the hinge's load stand.
 const HINGE_ROW := 1.0
 const TOPPLE_MAX_TIME := 8.0
+## How many contacts the physics engine reports for a toppling mass. What it presses on is loaded and crushed only
+## if its contact is reported (_topple_press), and a whole building's underside grinding on its crushed stumps
+## fills 32 at the back alone: the loose column lengths and walls propping its front were never seen, never crushed,
+## and the hotel came to rest on them at 6 degrees of lean.
+const TOPPLE_CONTACTS := 128
 ## How much of a storey joint's strength resists the bending of a toppling mass: shear strength (the pull a joint
 ## takes) times each wall's and column's cross-section times its distance from the joint's middle line.
 const TOPPLE_K := 1.0
@@ -2191,7 +2199,7 @@ func _make_topple(members: PackedInt32Array, pivot: Vector3, dir: Vector2) -> in
 		PhysicsServer3D.joint_disable_collisions_between_bodies(joint, true)
 		c.joint = joint
 	PhysicsServer3D.body_set_param(c.body, PhysicsServer3D.BODY_PARAM_ANGULAR_DAMP, 0.02)
-	PhysicsServer3D.body_set_max_contacts_reported(c.body, 32)
+	PhysicsServer3D.body_set_max_contacts_reported(c.body, TOPPLE_CONTACTS)
 	c.topple = true
 	c.stump = own
 	c.stump_piece = stump
@@ -2371,12 +2379,18 @@ func _step_topple(k: int, c: Dictionary, st: PhysicsDirectBodyState3D, dt: float
 	var aph := 0.0
 	var pushes: Array = []
 	var pl0: Vector3 = c.pivot_local
+	# The smoothed turning and motion are kept from the mass's first step, on its hinge too, starting from rest (as
+	# the building stood), so a joint has felt the steps before when the hinge lets go. Started instead from the first
+	# step off the hinge (or, for a part split off, its first step on its own, when it settles onto the part it broke
+	# from), that one step's contact jolt was taken as the whole of what the joints had felt and decayed only over
+	# the next third of a second: it split the next storey joint up, that part's first step split the next, and the
+	# hotel came apart storey by storey into a stack of slabs that slid on at 30 degrees instead of going over.
+	var a_raw := (om - float(c.get("last_om", om))) / maxf(dt, 1e-6)
+	c.alpha_s = lerpf(float(c.get("alpha_s", 0.0)), a_raw, TOPPLE_SMOOTH)
+	var acc_raw: Vector3 = (st.linear_velocity - (c.get("last_v", st.linear_velocity) as Vector3)) / maxf(dt, 1e-6)
+	c.acc_s = (c.get("acc_s", Vector3.ZERO) as Vector3).lerp(acc_raw, TOPPLE_SMOOTH)
 	if free:
-		var a_raw := (om - float(c.get("last_om", om))) / maxf(dt, 1e-6)
-		c.alpha_s = lerpf(float(c.get("alpha_s", a_raw)), a_raw, TOPPLE_SMOOTH)
 		alpha = c.alpha_s
-		var acc_raw: Vector3 = (st.linear_velocity - (c.get("last_v", st.linear_velocity) as Vector3)) / maxf(dt, 1e-6)
-		c.acc_s = (c.get("acc_s", acc_raw) as Vector3).lerp(acc_raw, TOPPLE_SMOOTH)
 		var inv := st.transform.affine_inverse()
 		var al: Vector3 = inv.basis * (c.acc_s as Vector3)
 		var uc: float = w.u / maxf(w.m, 1e-6)
@@ -2495,7 +2509,7 @@ func _split_off(k: int, c: Dictionary, st: PhysicsDirectBodyState3D, members: Pa
 	# Broken off a toppling mass, it turns over on as a toppling mass of its own, about the joint it broke at, and its
 	# own storey joints may split it again.
 	if c.has("topple"):
-		PhysicsServer3D.body_set_max_contacts_reported(body, 32)
+		PhysicsServer3D.body_set_max_contacts_reported(body, TOPPLE_CONTACTS)
 		nc.topple = true
 		nc.stump_piece = -1
 		nc.pivot_local = base - lc
@@ -2503,6 +2517,13 @@ func _split_off(k: int, c: Dictionary, st: PhysicsDirectBodyState3D, members: Pa
 		nc.axis = c.axis
 		nc.last_v = PhysicsServer3D.body_get_state(body, PhysicsServer3D.BODY_STATE_LINEAR_VELOCITY)
 		nc.last_w = st.angular_velocity
+		# It carries on with what the joints have felt so far (see _step_topple), at its own centre: the parent's
+		# acceleration there plus that of the turn about the parent's centre.
+		var rc := bt.origin - t.origin
+		var wv := st.angular_velocity
+		nc.last_om = wv.dot(c.axis)
+		nc.alpha_s = c.get("alpha_s", 0.0)
+		nc.acc_s = (c.get("acc_s", Vector3.ZERO) as Vector3) + (c.axis as Vector3).cross(rc) * float(nc.alpha_s) + wv.cross(wv.cross(rc))
 		_topple_sections(nc)
 
 
