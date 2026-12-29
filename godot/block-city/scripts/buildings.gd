@@ -199,7 +199,7 @@ static func hotel(at: Vector2, detail: int, id_base := 20000) -> Structure:
 				Members.infill(b, "brick", true, z, x0, x1, y0, 1.0, WALL, 1, 3)
 				Members.bearing_wall(b, "brick", true, z, x0, x1, y0 + H - 0.4, 0.4, WALL, 1, 3)
 				# A steel lintel over the window carries the bricks above it, bearing on the piers either side.
-				b.with_mat("steel", func(): Members.member(b, "beam", func(): b.box("beam", x0, y0 + H - 0.55, z, w, 0.15, WALL)))
+				b.with_mat("steel", func(): Members.member(b, "lintel", func(): b.box("beam", x0, y0 + H - 0.55, z, w, 0.15, WALL)))
 				b.with_mat("glass", func():
 					for c in 2:
 						b.box("board", x0 + c * w / 2, y0 + 1.0, z + (0.1 if front else 0.28), w / 2, H - 1.55, 0.12))
@@ -212,7 +212,7 @@ static func hotel(at: Vector2, detail: int, id_base := 20000) -> Structure:
 				var d := z1 - z0
 				Members.infill(b, "brick", false, x, z0, z1, y0, 1.0, WALL, 1, 4)
 				Members.bearing_wall(b, "brick", false, x, z0, z1, y0 + H - 0.4, 0.4, WALL, 1, 4)
-				b.with_mat("steel", func(): Members.member(b, "beam", func(): b.box("beam", x, y0 + H - 0.55, z0, WALL, 0.15, d)))
+				b.with_mat("steel", func(): Members.member(b, "lintel", func(): b.box("beam", x, y0 + H - 0.55, z0, WALL, 0.15, d)))
 				b.with_mat("glass", func():
 					for c in 2:
 						b.box("board", x + 0.19, y0 + 1.0, z0 + 0.2 + c * (d - 0.4) / 2, 0.12, H - 1.55, (d - 0.4) / 2))

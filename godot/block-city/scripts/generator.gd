@@ -612,7 +612,7 @@ static func _bay(b: Structure.Builder, walls: String, along_x: bool, plane: floa
 			for r in 2:
 				put.call(u0, y0 + 1.0 + r * (H - 1.55) / 2, jamb, (H - 1.55) / 2)
 				put.call(g1, y0 + 1.0 + r * (H - 1.55) / 2, jamb, (H - 1.55) / 2)), "mortar")
-	b.with_mat("steel", func(): Members.member(b, "beam", func():
+	b.with_mat("steel", func(): Members.member(b, "lintel", func():
 		if along_x:
 			b.box("beam", u0, y0 + H - 0.55, plane, w, 0.15, WALL)
 		else:
