@@ -351,6 +351,8 @@ var probes: Array[ReflectionProbe] = []
 ## the face, box: the probe's box (AABB, world space), facade: the face's own box (AABB: its panes)}.
 var probe_faces: Array = []
 var _probe_nudge := false
+var _probe_full_until := -1     # drawn frame until which new probes draw in full every frame; -1 once settled
+const PROBE_FULL_FRAMES := 3
 
 
 ## Lays out the reflection probes for a map: one in front of each face of each building that carries glass. Called
@@ -417,15 +419,20 @@ func place_probes(structures: Array, focus := Vector2.ZERO) -> void:
 		rp.interior = false
 		rp.enable_shadows = true
 		rp.blend_distance = PROBE_BLEND
-		rp.update_mode = ReflectionProbe.UPDATE_ONCE
+		# A new probe's cube is black until drawn, and while it is the facades in its box render near black; drawing
+		# probes once takes one face a frame, one probe at a time (over a second for a dozen), so a new map's probes
+		# draw in full every frame for their first few frames, then only when refreshed (see _settle_probes).
+		rp.update_mode = ReflectionProbe.UPDATE_ALWAYS
 		rp.max_distance = 300
 		rp.mesh_lod_threshold = 4.0
 		rp.intensity = 1.0
-		# The street's own ambient light comes from the sky and the bounce (SDFGI); the probe only reflects.
-		rp.ambient_mode = ReflectionProbe.AMBIENT_DISABLED
+		# Inside its box a probe replaces the sky's ambient light with its own; disabled would leave the facades it
+		# covers with no ambient at all, so it takes the ambient from what it sees.
+		rp.ambient_mode = ReflectionProbe.AMBIENT_ENVIRONMENT
 		add_child(rp)
 		probes.append(rp)
 		probe_faces.append({"name": f.name, "normal": f.normal, "glass": f.glass, "box": box, "facade": f.facade})
+	_probe_full_until = Engine.get_frames_drawn() + PROBE_FULL_FRAMES
 
 
 ## The probe in front of one face: its box over the street and where it sees from (both world space).
@@ -480,6 +487,16 @@ func _face_name(n: Vector3) -> String:
 	if n.x < -0.5:
 		return "west"
 	return "south" if n.z > 0.5 else "north"
+
+
+## Puts a new map's probes back to drawing only when refreshed once they've drawn in full for a few frames.
+func _settle_probes() -> void:
+	if _probe_full_until < 0 or Engine.get_frames_drawn() < _probe_full_until:
+		return
+	_probe_full_until = -1
+	for rp in probes:
+		if is_instance_valid(rp):
+			rp.update_mode = ReflectionProbe.UPDATE_ONCE
 
 
 ## Draws the reflection probes again (a probe that updates once only renders when something about it changes, so
@@ -540,6 +557,7 @@ func set_quality(name: String) -> void:
 
 
 func _process(dt: float) -> void:
+	_settle_probes()
 	if dust_haze <= 0.0005:
 		return
 	dust_haze *= exp(-dt / 45.0)
