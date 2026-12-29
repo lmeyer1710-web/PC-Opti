@@ -45,7 +45,7 @@ jobs:
 
             This preview adds Block City to the same release as Lathe, with seeded maps, real interiors and a proper set of menus. The Fans page also lets you play Block City without starting a fan test.
 
-            - **Block City download:** BlockCity.exe is attached to this release next to the installers, with its SHA-256 and build provenance. It is one file; run it from anywhere.
+            - **Block City download:** BlockCity.exe is attached to this release next to the installers, with its SHA-256 and build provenance. Keep libblock_frame.windows.template_release.x86_64.dll in the same folder for the frame structural check (without it the game runs on its classic check), or take BlockCity-windows.zip, which has both.
             - **Maps from seeds:** each seed builds one to three buildings of its own (brick, stone or precast flats and shops, steel and glass or clad offices), some over a basement with retaining walls and piles that the collapse falls into. Six new materials, each with its own weight and way of breaking, and sharper textures.
             - **Inside the buildings:** real room layouts on every floor (hotel rooms with their own bathrooms off a corridor, flats with a living room, kitchen, bedrooms and bathroom, offices around a core, shops with a stock room), with doors, stairs and lifts, suspended ceilings and ducts, and furniture for each kind of room. Lights stay on only while their wiring back to the street supply stands, and windows glow from the rooms behind them.
             - **How things come down:** an upper building whose supports are gone falls as one block; rubble lands in a compact heap on the footprint; charges pop with a flash and grey dust; brick breaks along its mortar. Interiors cost almost nothing until something hits them.
@@ -142,6 +142,12 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
+      - name: Build the frame solver for Linux and Windows (and check its maths)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq mingw-w64 libeigen3-dev
+          pip install --quiet scons
+          godot/block-city/native/build.sh linux windows
       - name: Paint the textures
         run: node --experimental-strip-types godot/block-city/tools/paint_textures.ts
       - name: Import
@@ -155,10 +161,18 @@ jobs:
           mkdir -p godot/block-city/build
           ~/godot/godot --headless --path godot/block-city --export-release "Windows Desktop" build/BlockCity.exe
           ls -la godot/block-city/build
+          # The frame solver: Godot puts the extension's library beside the game. Both go in one zip as well, so the
+          # game and its solver can be fetched as a single download.
+          cd godot/block-city/build
+          test -f libblock_frame.windows.template_release.x86_64.dll
+          zip -q BlockCity-windows.zip BlockCity.exe libblock_frame.windows.template_release.x86_64.dll
       - name: Attest build provenance
         uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
         with:
-          subject-path: godot/block-city/build/BlockCity.exe
+          subject-path: |
+            godot/block-city/build/BlockCity.exe
+            godot/block-city/build/libblock_frame.windows.template_release.x86_64.dll
+            godot/block-city/build/BlockCity-windows.zip
       - name: Attach Block City to the release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -167,5 +181,9 @@ jobs:
           if [ -z "$tag" ]; then tag=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 1 --json tagName --jq '.[0].tagName'); fi
           cd godot/block-city/build
           sha256sum BlockCity.exe > BlockCity.exe.sha256
-          cat BlockCity.exe.sha256
-          gh release upload "$tag" BlockCity.exe BlockCity.exe.sha256 --clobber --repo "$GITHUB_REPOSITORY"
+          sha256sum libblock_frame.windows.template_release.x86_64.dll > libblock_frame.windows.template_release.x86_64.dll.sha256
+          sha256sum BlockCity-windows.zip > BlockCity-windows.zip.sha256
+          cat *.sha256
+          gh release upload "$tag" BlockCity.exe BlockCity.exe.sha256 \
+            libblock_frame.windows.template_release.x86_64.dll libblock_frame.windows.template_release.x86_64.dll.sha256 \
+            BlockCity-windows.zip BlockCity-windows.zip.sha256 --clobber --repo "$GITHUB_REPOSITORY"

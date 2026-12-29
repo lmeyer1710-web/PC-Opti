@@ -117,7 +117,8 @@ static func map(seed: int, detail: int, only: Array = []) -> Dictionary:
 		"pits": pits,
 		"focus": {"name": tallest.structure.name, "at": tallest.at, "size": tallest.size},
 		"buildings": info.map(func(m): return {"name": m.structure.name, "label": m.structure.label, "kind": m.kind, "storeys": m.storeys, "size": m.size, "basement": m.basement,
-			"frame": m.get("frame", "steel frame" if m.kind == "office" else "concrete frame")}),
+			"frame": Members.describe(m.structure) if m.structure.system != "" else m.get("frame", "steel frame" if m.kind == "office" else "concrete frame"),
+			"system": m.structure.system, "redundancy": m.structure.redundancy}),
 	}
 
 
@@ -216,14 +217,16 @@ static func basement(b: Structure.Builder, W: float, D: float, levels: int, cxs:
 	var inner_z: Array = czs.slice(1, czs.size() - 1)
 	b.with_mat("concrete", func():
 		# Piles under every column line crossing, and the raft on them.
+		b.foundation = "raft"
 		for x in cxs:
 			for z in czs:
-				b.box("post", x - 0.3, bottom - RAFT - 5.0, z - 0.3, 0.6, 5.0, 0.6, -1.0, true)
+				Members.member(b, "pile", func(): b.box("post", x - 0.3, bottom - RAFT - 5.0, z - 0.3, 0.6, 5.0, 0.6, -1.0, true))
 		var rx := maxi(1, roundi(W / 4.0))
 		var rz := maxi(1, roundi(D / 4.0))
-		for i in rx:
-			for j in rz:
-				b.box("block", -W / 2 + i * W / rx, bottom - RAFT, -D / 2 + j * D / rz, W / rx, RAFT, D / rz, -1.0, true))
+		Members.member(b, "raft", func():
+			for i in rx:
+				for j in rz:
+					b.box("block", -W / 2 + i * W / rx, bottom - RAFT, -D / 2 + j * D / rz, W / rx, RAFT, D / rz, -1.0, true)))
 	for k in levels:
 		var floor_y := -(k + 1) * LEVEL
 		var slab_top := -k * LEVEL
@@ -231,17 +234,18 @@ static func basement(b: Structure.Builder, W: float, D: float, levels: int, cxs:
 		b.with_mat("concrete", func():
 			# Retaining walls, a bay long each: front and back the full width, the sides between them.
 			var along := maxi(1, roundi(W / 4.0))
-			for i in along:
-				b.box("block", -W / 2 + i * W / along, floor_y, D / 2 - WALL, W / along, h, WALL, -1.0, true)
-				b.box("block", -W / 2 + i * W / along, floor_y, -D / 2, W / along, h, WALL, -1.0, true)
 			var across := maxi(1, roundi((D - 2 * WALL) / 4.0))
-			for j in across:
-				var z0 := -D / 2 + WALL + j * (D - 2 * WALL) / across
-				b.box("block", -W / 2, floor_y, z0, WALL, h, (D - 2 * WALL) / across, -1.0, true)
-				b.box("block", W / 2 - WALL, floor_y, z0, WALL, h, (D - 2 * WALL) / across, -1.0, true)
+			Members.member(b, "retaining_wall", func():
+				for i in along:
+					b.box("block", -W / 2 + i * W / along, floor_y, D / 2 - WALL, W / along, h, WALL, -1.0, true)
+					b.box("block", -W / 2 + i * W / along, floor_y, -D / 2, W / along, h, WALL, -1.0, true)
+				for j in across:
+					var z0 := -D / 2 + WALL + j * (D - 2 * WALL) / across
+					b.box("block", -W / 2, floor_y, z0, WALL, h, (D - 2 * WALL) / across, -1.0, true)
+					b.box("block", W / 2 - WALL, floor_y, z0, WALL, h, (D - 2 * WALL) / across, -1.0, true))
 			for x in inner_x:
 				for z in inner_z:
-					b.box("post", x - CW / 2, floor_y, z - CW / 2, CW, h, CW)
+					Members.member(b, "column", func(): b.box("post", x - CW / 2, floor_y, z - CW / 2, CW, h, CW))
 			# Beams under the floor above, deep ones (a floor over a basement carries the street-level loads): along the
 			# inner grid lines, from wall to column to column to wall.
 			var stops_x: Array = [-W / 2 + WALL]
@@ -291,6 +295,7 @@ static func masonry(at: Vector2, lot: Vector2, detail: int, id_base: int, rng: R
 	# How it stands above the shops: brick or stone piers are load-bearing masonry; cast or precast ones are the
 	# columns of a concrete frame. Either way the walls under and over each window only fill the bay (infill).
 	var pier_role := "column" if walls in ["concrete", "precast"] else "bearing_wall"
+	Members.design(b, "rc_frame_masonry" if pier_role == "bearing_wall" else "rc_frame", Members.pick_redundancy(rng, "masonry"), "pads")
 	var render: int = _pick(rng, RENDER) if walls == "concrete" else -1
 	# The dressing's own materials: cast or precast bands and cornice (they need concrete's reach), stone of one kind
 	# or another for the sills, bases, parapet and coping, and sometimes a granite ground floor.
@@ -406,6 +411,12 @@ static func masonry(at: Vector2, lot: Vector2, detail: int, id_base: int, rng: R
 		var z1: float = col_at_z.call(zs[j + 1], CW) - 0.4
 		Buildings.footing(b, -W / 2 - 0.15, z0, 0.8, z1 - z0, 0.6)
 		Buildings.footing(b, W / 2 - 0.65, z0, 0.8, z1 - z0, 0.6)
+	# Grade beams tie the column pads together along the lines that have no strip footing (the inner lines, and the
+	# front where the shop windows leave it open).
+	if levels == 0:
+		var pxs: Array = xs.map(func(x): return col_at.call(x, CW) + CW / 2)
+		var pzs: Array = zs.map(func(z): return col_at_z.call(z, CW) + CW / 2)
+		Members.grade_beams(b, pxs, pzs, CW + 0.8, [pzs[0]] + ([] if shops else [pzs[-1]]), [pxs[0], pxs[-1]])
 	b.with_mat("concrete", func():
 		for z in inner_z:
 			for i in nx:
@@ -601,7 +612,7 @@ static func _bay(b: Structure.Builder, walls: String, along_x: bool, plane: floa
 			for r in 2:
 				put.call(u0, y0 + 1.0 + r * (H - 1.55) / 2, jamb, (H - 1.55) / 2)
 				put.call(g1, y0 + 1.0 + r * (H - 1.55) / 2, jamb, (H - 1.55) / 2)), "mortar")
-	b.with_mat("steel", func(): Members.member(b, "beam", func():
+	b.with_mat("steel", func(): Members.member(b, "lintel", func():
 		if along_x:
 			b.box("beam", u0, y0 + H - 0.55, plane, w, 0.15, WALL)
 		else:
@@ -677,6 +688,12 @@ static func office(at: Vector2, lot: Vector2, detail: int, id_base: int, rng: Ra
 	var upstand: String = _pick(rng, ["concrete", "precast"])
 	var fins := rng.randf() < 0.5
 	var panes := rng.randi_range(2, 3)
+	# How it keeps square, drawn from its own generator so the seed's other choices stay as they were: a moment frame
+	# (girders welded to the columns), or simple bolted connections with X or chevron braces in an end bay of each face.
+	var sys_roll := Members.own_rng(rng, "office system").randf()
+	var system := "steel_moment" if sys_roll < 0.4 else ("steel_braced_x" if sys_roll < 0.72 else "steel_braced_chevron")
+	var braced := system != "steel_moment"
+	Members.design(b, system, Members.pick_redundancy(rng, "office"), "pads")
 	var xs: Array = []
 	for i in nx + 1:
 		xs.append(-W / 2 + i * bay)
@@ -707,7 +724,7 @@ static func office(at: Vector2, lot: Vector2, detail: int, id_base: int, rng: Ra
 			# (a bolted shear tab on each girder's web), so the deck spans half a bay between them.
 			for j in zs.size():
 				for i in nx:
-					Members.girder(b, true, cxs[i] + CW / 2, cxs[i + 1] - CW / 2, czs[j], top, BD, 0.3, "welded")
+					Members.girder(b, true, cxs[i] + CW / 2, cxs[i + 1] - CW / 2, czs[j], top, BD, 0.3, "bolted" if braced else "welded")
 			for i in xs.size():
 				for j in nz:
 					Members.beam(b, false, czs[j] + CW / 2, czs[j + 1] - CW / 2, cxs[i], top, BD, 0.3)
@@ -723,6 +740,8 @@ static func office(at: Vector2, lot: Vector2, detail: int, id_base: int, rng: Ra
 			for j in nz:
 				_curtain(b, false, cxs[i] - 0.05, czs[j] + CW / 2, czs[j + 1] - CW / 2, y0, gh, panes)
 		_slab_grid(b, W, D, top, T, cxs, czs, CW, n)
+		if braced:
+			_office_braces(b, system, cxs, czs, CW, y0, top - BD)
 	var roof: float = storey.call(N + 1)
 	# A low concrete upstand round the roof, and the plant on it.
 	b.with_mat(upstand, func():
@@ -737,10 +756,12 @@ static func office(at: Vector2, lot: Vector2, detail: int, id_base: int, rng: Ra
 	b.with_mat("steel", func():
 		for k in rng.randi_range(2, 4):
 			b.box("block", -W / 2 + 1.2 + k * 1.7, roof, D / 2 - 2.4, 1.3, 0.9, 1.0))
-	# Footings under every column (or the basement under it all).
+	# Footings under every column, tied by grade beams (or the basement under it all).
 	for x in (xs if levels == 0 else []):
 		for z in zs:
 			Buildings.footing(b, col_at.call(x, CW) - 0.4, col_at_z.call(z, CW) - 0.4, CW + 0.8, CW + 0.8)
+	if levels == 0:
+		Members.grade_beams(b, cxs, czs, CW + 0.8)
 	# The bands over each floor's edge and beam, all round; fins up the front on the column lines.
 	var first := b.pieces.size()
 	b.with_mat(clad, func():
@@ -773,6 +794,34 @@ static func office(at: Vector2, lot: Vector2, detail: int, id_base: int, rng: Ra
 	Buildings.fixtures(b, "panel")
 	return {"structure": b.finish(name, ("Aluminium-clad" if clad == "aluminium" else "Steel and glass") + " offices"), "size": Vector3(W, roof + 0.7, D), "drop_y": G + T + 1.2,
 		"kind": "office", "storeys": N + 1, "basement": levels}
+
+
+## An office's bracing for one storey: in one bay of each face, set just inside the glass between two columns, from the
+## floor (y0) up under the beam or girder over that bay (y1). X braces cross the whole bay; chevrons rise from its
+## bottom corners to meet under the middle of the girder. The +x and -z faces brace their first bay, the -x and +z
+## faces their last, so the four sit round the building like a pinwheel and resist a push from any side.
+static func _office_braces(b: Structure.Builder, system: String, cxs: Array, czs: Array, CW: float, y0: float, y1: float) -> void:
+	const IN := 0.12      # from the column line to the first diagonal's centre, inside the glass and its mullions
+	const SEC := 0.09
+	var nx := cxs.size() - 1
+	var nz := czs.size() - 1
+	# [along x, plane, which way is inside, bay start, bay end]
+	var bays := [
+		[true, czs[0], 1.0, cxs[0], cxs[1]],
+		[true, czs[nz], -1.0, cxs[nx - 1], cxs[nx]],
+		[false, cxs[0], 1.0, czs[nz - 1], czs[nz]],
+		[false, cxs[nx], -1.0, czs[0], czs[1]],
+	]
+	for bay in bays:
+		var along: bool = bay[0]
+		var side: float = bay[2]
+		var plane: float = bay[1] + side * IN
+		var u0: float = bay[3] + CW / 2 + 0.04
+		var u1: float = bay[4] - CW / 2 - 0.04
+		if system == "steel_braced_x":
+			Members.x_brace(b, along, plane, u0, u1, y0, y1, SEC, side)
+		else:
+			Members.chevron(b, along, plane, u0, u1, y0, y1, SEC)
 
 
 ## A floor slab cut so that a cell lies exactly over each column: the column above stands squarely on it and it stands

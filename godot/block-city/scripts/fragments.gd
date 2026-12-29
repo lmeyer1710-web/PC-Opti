@@ -508,7 +508,8 @@ func _make_local(job: Array) -> void:
 	for n in (pl.stubs as Array).size():
 		var sb: AABB = pl.stubs[n]
 		var c := sb.get_center()
-		var held := at_rest and piece >= 0 and _stub_held(piece, xform * c, sb.size)
+		var held_by := _stub_held(piece, xform * c, sb.size) if at_rest and piece >= 0 else PackedInt32Array()
+		var held := not held_by.is_empty()
 		# What isn't held falls: with part of the blow (the zone took most of it) and a slight turn away from the break.
 		var away := (c - zone.get_center()).normalized()
 		var v := Vector3.ZERO if held else vel * 0.25 + basis * away * 0.4
@@ -522,6 +523,9 @@ func _make_local(job: Array) -> void:
 			if e[0] == n and absf((e[1] as Vector3)[la]) > 0.5:
 				hot = 1.0 if (e[1] as Vector3)[la] > 0.0 else 0.0
 		var f := _spawn_stub(stub_key, mat, Transform3D(basis, xform * c), rest + c, sb.size, v, held, 0.4 + 0.35 * dmg, hot)
+		if held and not f.is_empty():
+			f["held_by"] = held_by
+			held_stubs.append(f)
 		made.append(f)
 		local_stats.stubs += 1
 	# The broken ends, each drawn on the stub it belongs to.
@@ -569,11 +573,14 @@ func _make_local(job: Array) -> void:
 ## Whether a stub of a still piece at `at` (its centre) of `size` is held up by something of the building still standing
 ## that it touches: under it, or beside it (a beam's end sitting in its column, a pier's foot on its wall). What only
 ## touches it from above doesn't hold it, as in Support.hangs.
-func _stub_held(piece: int, at: Vector3, size: Vector3) -> bool:
+## Returns the pieces that hold it ([-1] for the ground), empty if nothing does.
+func _stub_held(piece: int, at: Vector3, size: Vector3) -> PackedInt32Array:
 	var p: Structure.Piece = pw.pieces[piece]
 	var box := AABB(at - size * 0.5 - Vector3.ONE * 0.04, size + Vector3.ONE * 0.08)
+	var by := PackedInt32Array()
 	if p.anchored and at.y - size.y * 0.5 < p.pos.y - p.size.y * 0.5 + 0.05:
-		return true
+		by.append(-1)
+		return by
 	for j in p.neighbours:
 		if not pw.alive[j] or not pw._still(j) or pw.interior[j]:
 			continue
@@ -585,8 +592,58 @@ func _stub_held(piece: int, at: Vector3, size: Vector3) -> bool:
 			continue
 		if q.pos.y - q.size.y * 0.5 > at.y + size.y * 0.5 - 0.05:
 			continue          # only above it
-		return true
-	return false
+		by.append(j)
+	return by
+
+
+## A stub is a tonne or more of slab, beam or column: what it comes to rest on of the building's insides (a partition, a
+## ceiling, a cupboard) can't hold it, and breaks under it, so it settles on the structure or the rubble instead of
+## hanging on a plasterboard wall. True if it broke anything.
+func _crush_under(f: Dictionary, t: Transform3D) -> bool:
+	if not pw or not is_instance_valid(pw) or f.get("crushed_under", 0) >= 3:
+		return false
+	f["crushed_under"] = f.get("crushed_under", 0) + 1
+	var box := BoxShape3D.new()
+	box.size = (f.stretch as Vector3) + Vector3(0.04, 0.04, 0.04)
+	var q := PhysicsShapeQueryParameters3D.new()
+	q.shape = box
+	q.transform = Transform3D(t.basis, t.origin - Vector3(0, 0.08, 0))
+	q.collision_mask = PieceWorld.INTERIOR_LAYER
+	q.exclude = [f.body]
+	var broke := false
+	for hit in get_world_3d().direct_space_state.intersect_shape(q, 16):
+		var j: int = pw.rid_to_piece.get(hit.rid, -1)
+		if j >= 0 and pw.alive[j] and pw.interior[j]:
+			pw.destroy(j, Vector3(0, -1, 0), 0.4)
+			broke = true
+	if broke:
+		PhysicsServer3D.body_set_state(f.body, PhysicsServer3D.BODY_STATE_SLEEPING, false)
+		PhysicsServer3D.body_set_state(f.body, PhysicsServer3D.BODY_STATE_LINEAR_VELOCITY, Vector3(0, -0.6, 0))
+	return broke
+
+
+## Held stubs whose holders have all gone (fallen, broken) since they were made fall too: a slab's edge or a beam's
+## end hung from what has since come down would otherwise stay in the air. Looked at every HELD_EVERY steps.
+const HELD_EVERY := 6
+var held_stubs: Array = []        # entries of still stubs that something of the building holds
+
+func _check_held() -> void:
+	if held_stubs.is_empty() or not pw or not is_instance_valid(pw):
+		return
+	var keep: Array = []
+	for f in held_stubs:
+		if not f.body.is_valid() or not f.still:
+			continue
+		var ok := false
+		for j in f.held_by:
+			if j < 0 or (pw.alive[j] and pw._still(j)):
+				ok = true
+				break
+		if ok:
+			keep.append(f)
+		else:
+			_wake_chunk(f)
+	held_stubs = keep
 
 
 ## Whether broken concrete shows bars: what the structural model says (Piece.rebar, where it gives one), else any
@@ -621,7 +678,7 @@ func _spawn_stub(key: String, mat: String, xform: Transform3D, custom: Vector3, 
 	var w := 0.0 if hot < 0.0 else 2.0 * (1 + roundi(hot * 31.0))
 	mm.set_instance_custom_data(slot, Color(custom.x, custom.y, custom.z, w))
 	var f := {"body": b, "key": key, "slot": slot, "scale": 1.0, "stretch": size, "hitting": not held, "mass": heft, "calm": 0.0,
-		"still": false, "age": 0.0, "drawn": false, "custom": custom, "stub": true}
+		"still": false, "age": 0.0, "drawn": false, "custom": custom, "stub": true, "fill": 1.0}
 	live.append(f)
 	stats.spawned += 1
 	if held:
@@ -1163,6 +1220,8 @@ func _retire(f: Dictionary, on_live := true) -> void:
 
 
 func _physics_process(dt: float) -> void:
+	if Engine.get_physics_frames() % HELD_EVERY == 0:
+		_check_held()
 	if not local_queue.is_empty():
 		var step := Engine.get_physics_frames()
 		if step != spawned_step:
@@ -1214,6 +1273,9 @@ func _physics_process(dt: float) -> void:
 		if t.origin.y < -10:
 			f.calm = 99.0
 		# Settle and harden, as the pieces do: a chunk lying still becomes a still body and costs nothing more.
+		if f.has("stub") and f.calm > SETTLE_TIME and _crush_under(f, t):
+			f.calm = 0.0
+			continue
 		if f.calm > SETTLE_TIME or f.age > MAX_AGE:
 			PhysicsServer3D.body_set_mode(f.body, PhysicsServer3D.BODY_MODE_STATIC)
 			PhysicsServer3D.body_set_state(f.body, PhysicsServer3D.BODY_STATE_TRANSFORM, t)
@@ -1303,7 +1365,8 @@ func _run_audit() -> void:
 		n += 1
 		var s: float = roundi(f.scale * 20) / 20.0
 		var t: Transform3D = PhysicsServer3D.body_get_state(f.body, PhysicsServer3D.BODY_STATE_TRANSFORM)
-		if Support.hangs(space, t, f.stretch * s * 0.6, [f.body]):
+		# A hull fills about 0.6 of the box round it; a stub is the whole box.
+		if Support.hangs(space, t, f.stretch * s * f.get("fill", 0.6), [f.body]):
 			_wake_chunk(f)
 		elif e[2] > 1:
 			later.append([f, now + 20, e[2] - 1])
@@ -1314,11 +1377,21 @@ func _wake_chunk(f: Dictionary) -> void:
 	_unlist(f)
 	PhysicsServer3D.body_set_mode(f.body, PhysicsServer3D.BODY_MODE_RIGID)
 	PhysicsServer3D.body_set_state(f.body, PhysicsServer3D.BODY_STATE_SLEEPING, false)
+	# A nudge down, so it starts to fall at once rather than resting a moment where it was and settling again in the
+	# air.
+	PhysicsServer3D.body_set_state(f.body, PhysicsServer3D.BODY_STATE_LINEAR_VELOCITY, Vector3(0, -0.6, 0))
 	f.still = false
 	f.calm = 0.0
 	f.age = MAX_AGE - 4.0
 	f.erase("cur")
 	awake_list.append(f)
+	# A stub is big enough for rubble to lie on: what hardened on it has lost what it lay on (PieceWorld wakes it and
+	# tells the chunks and the insides, as when a piece goes).
+	if f.has("stub") and pw and is_instance_valid(pw):
+		var t: Transform3D = PhysicsServer3D.body_get_state(f.body, PhysicsServer3D.BODY_STATE_TRANSFORM)
+		var sz: Vector3 = Basis(t.basis.x.abs(), t.basis.y.abs(), t.basis.z.abs()) * (f.stretch as Vector3)
+		var half := Vector3(sz.x * 0.5 + 0.15, 0.0, sz.z * 0.5 + 0.15)
+		pw._lost_boxes.append(AABB(Vector3(t.origin.x - half.x, t.origin.y, t.origin.z - half.z), Vector3(half.x * 2, sz.y * 0.5 + 0.6, half.z * 2)))
 
 
 func _list_still(f: Dictionary, at: Vector3) -> void:
@@ -1385,6 +1458,7 @@ func clear() -> void:
 		_drop_deco(d)
 	decos.clear()
 	local_queue.clear()
+	held_stubs.clear()
 
 
 func _exit_tree() -> void:

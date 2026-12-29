@@ -289,6 +289,7 @@ static func gable_x(b: Structure.Builder, m: String, x0: float, t: float, half: 
 ## windows and doors under steel lintels.
 static func terrace(at: Vector2, lot: Vector2, detail: int, id_base: int, rng: RandomNumberGenerator, name: String) -> Dictionary:
 	var b := Structure.Builder.new(at, id_base, detail)
+	Members.design(b, "bearing_masonry", "normal", "strips")
 	# A terrace may run a little past its lot's usual width (TERRACE_EXTRA): row houses are narrow, and three of them
 	# side by side need more frontage than any one lot gives a single building.
 	var hw := snappedf(rng.randf_range(5.6, 6.4), 0.1)
@@ -425,6 +426,7 @@ static func terrace(at: Vector2, lot: Vector2, detail: int, id_base: int, rng: R
 ## its own footing (fixed to the wall: it stands on its own but leans on the house).
 static func house(at: Vector2, lot: Vector2, detail: int, id_base: int, rng: RandomNumberGenerator, name: String) -> Dictionary:
 	var b := Structure.Builder.new(at, id_base, detail)
+	Members.design(b, "timber_frame", "normal", "strips")
 	var W := snappedf(rng.randf_range(8.6, minf(11.0, lot.x - 2.2)), 0.1)
 	var D := snappedf(rng.randf_range(8.0, minf(9.4, lot.y - 1.0)), 0.1)
 	const N := 2
@@ -573,6 +575,7 @@ static func factory(at: Vector2, lot: Vector2, detail: int, id_base: int, rng: R
 	# The shed is centred on the builder's origin, set left on the lot by half the room the chimney or tower takes, so
 	# the whole stands centred on the lot.
 	var b := Structure.Builder.new(at + Vector2(-side / 2, 0), id_base, detail)
+	Members.design(b, "steel_portal", "normal", "pads")
 	var nb := 3
 	var bay := snappedf(rng.randf_range(4.0, 4.8), 0.1)
 	while nb * bay > lot.x - side:
@@ -852,6 +855,7 @@ static func water_tower(b: Structure.Builder, c: Vector2, rng: RandomNumberGener
 ## roofs' courses do), on concrete posts. Footings under every column.
 static func car_park(at: Vector2, lot: Vector2, detail: int, id_base: int, rng: RandomNumberGenerator, name: String) -> Dictionary:
 	var b := Structure.Builder.new(at, id_base, detail)
+	Members.design(b, "rc_flat_slab", Members.pick_redundancy(rng, "car_park"), "piles")
 	var nx := 3 if lot.x < 15.5 else rng.randi_range(3, 4)
 	var bx := snappedf(clampf(lot.x / nx, 3.8, 5.4), 0.1)
 	var nz := 2
@@ -958,6 +962,8 @@ static func car_park(at: Vector2, lot: Vector2, detail: int, id_base: int, rng: 
 	for x in xl:
 		for z in zl:
 			Members.pile_cap(b, x - C / 2 - 0.5, z - C / 2 - 0.5, C + 1.0, C + 1.0)
+	# Grade beams tie the pile caps together.
+	Members.grade_beams(b, xl, zl, C + 1.0)
 	var deck_floors: Array = []
 	for s in N:
 		deck_floors.append({"y0": s * P, "h": H, "ground": s == 0})
@@ -1028,6 +1034,7 @@ static func shaped(at: Vector2, lot: Vector2, detail: int, id_base: int, rng: Ra
 	var BD := 0.45 if steel else 0.5
 	var WALL := 0.3
 	var frame := "steel" if steel else "concrete"
+	Members.design(b, "steel_moment" if steel else "rc_frame", Members.pick_redundancy(rng, "shaped"), "pads")
 	var walls: String = "glass" if steel else Generator._pick(rng, ["brick", "brick_buff", "brick_dark", "precast", "precast", "concrete"])
 	var render: int = Generator._pick(rng, Generator.RENDER) if walls == "concrete" else -1
 	var trim_mat: String = Generator._pick(rng, ["aluminium", "steel"]) if steel else Generator._pick(rng, ["precast", "stone", "granite"])
@@ -1189,6 +1196,7 @@ static func shaped(at: Vector2, lot: Vector2, detail: int, id_base: int, rng: Ra
 				if node_on.call(m0, i, j):
 					# A tall frame with no basement stands on piles: a pile cap under each column.
 					if N >= 7:
+						b.foundation = "piles"
 						Members.pile_cap(b, cx[i] - CW / 2 - 0.5, cz[j] - CW / 2 - 0.5, CW + 1.0, CW + 1.0)
 					else:
 						Buildings.footing(b, cx[i] - CW / 2 - 0.4, cz[j] - CW / 2 - 0.4, CW + 0.8, CW + 0.8)

@@ -83,7 +83,7 @@ func show_mode(m: String) -> void:
 	for c in ticks.get_children() + swatches.get_children():
 		c.queue_free()
 	var stops := Overlays.legend(m)
-	var is_bar := m != "joints"
+	var is_bar := not (m in ["joints", "members"])
 	bar.visible = is_bar
 	ticks.visible = is_bar
 	swatches.visible = not is_bar
