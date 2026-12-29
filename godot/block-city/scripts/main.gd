@@ -34,6 +34,7 @@ extends Node3D
 var world: World
 var pieces: PieceWorld
 var fx: Fx
+var decals: Decals              # stains, covers and markings on the street, grime and cracks on the walls (scripts/decals.gd)
 var fragments: Fragments
 var debris: InteriorDebris
 var overlays: Overlays          # stress, load, load paths and the rest drawn over the block (scripts/overlays.gd)
@@ -107,6 +108,8 @@ func _ready() -> void:
 	add_child(debris)
 	debris.setup(world)
 	fx.frags = fragments
+	decals = Decals.new()
+	add_child(decals)
 	rig = Charges.new()
 	add_child(rig)
 	overlays = Overlays.new()
@@ -169,8 +172,14 @@ func build() -> void:
 	if overlays:
 		overlays.set_world(pieces)
 	world.pave(map.lots, map.pits)
+	world.place_probes(map.structures, map.focus.at)
 	world.dig(map.pits)
 	world.furnish(map.structures, map.pits, map.power.get("poles", Buildings.POLES))
+	if decals:
+		decals.place(map, pieces, seed * 31 + (only_kind.hash() & 0xffff))
+		pieces.piece_freed.connect(decals.unbind)
+		pieces.piece_destroyed.connect(func(i, _pos, _size, _mat, _vel, _debris): decals.unbind(i))
+		pieces.landed.connect(decals.landing)
 	pieces.threaded = capture_dir == ""
 	pieces.piece_destroyed.connect(func(_i, pos, size, mat, vel, debris):
 		fx.burst(pos, size, mat, vel, debris)
@@ -558,6 +567,7 @@ func _set_off(due: Array) -> void:
 	for c in due:
 		var mode := Charges.mode_of(c.kind)
 		pieces.queue_blast(c.at, 1.0, c.kind)
+		decals.blast(c.at, mode, clampi(Decals.MAX_DAMAGE / due.size(), 2, Decals.PER_BLAST))
 		if mode != "weaken" and mode != "crack":
 			fragments.blast(c.at, Charges.reach_for(c.kind, "concrete"))
 			debris.blast(c.at, Charges.reach_for(c.kind, "concrete"))
