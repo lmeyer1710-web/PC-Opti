@@ -100,6 +100,7 @@ func _ready() -> void:
 	add_child(fragments)
 	fragments.setup(world)
 	fragments.flung.connect(fx.streak)
+	fragments.crumbled.connect(fx.grit_burst)
 	debris = InteriorDebris.new()
 	add_child(debris)
 	debris.setup(world)
@@ -189,6 +190,7 @@ func build() -> void:
 		_shake(pos, mass * speed))
 	pieces.shedding.connect(func(pos, mat, vel): fx.trail(pos, mat, vel))
 	fragments.pw = pieces
+	pieces.crush_locally = fragments.local_breaks
 	fx.pw = pieces
 	fx.reset_hydrants()
 	world.refresh_reflections()

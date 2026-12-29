@@ -47,10 +47,20 @@ varying float vsign;
 varying vec3 box_p;
 varying vec3 box_half;
 varying float piece_hash;
+// Where the cracks gather on a damaged piece (see PieceWorld.hot_at): -1 for nowhere in particular, else how far along
+// its longest side (0 to 1). Packed into INSTANCE_CUSTOM.w above the weathering, as weathering + 2 * (1 + 31 * place).
+varying float hot_t;
+// A broken end or other mesh drawn on its own (not from a multimesh): where its frame's origin stood as built, for the
+// texture (Fragments.local_break). Zero for the pieces themselves, which carry theirs in INSTANCE_CUSTOM.
+instance uniform vec3 rest_offset = vec3(0.0);
 
 void vertex() {
 	vec3 sz = vec3(length(MODEL_MATRIX[0].xyz), length(MODEL_MATRIX[1].xyz), length(MODEL_MATRIX[2].xyz));
-	buv = box_uv(VERTEX, NORMAL, sz, INSTANCE_CUSTOM, TANGENT, BINORMAL);
+	vec4 custom = INSTANCE_CUSTOM + vec4(rest_offset, 0.0);
+	float packed = floor(custom.w * 0.5);
+	hot_t = packed >= 1.0 ? (packed - 1.0) / 31.0 : -1.0;
+	custom.w -= packed * 2.0;
+	buv = box_uv(VERTEX, NORMAL, sz, custom, TANGENT, BINORMAL);
 	gswap = 0.0;
 	if (grain_long && abs(NORMAL.y) <= 0.5 && sz.y > (abs(NORMAL.x) > 0.5 ? sz.z : sz.x)) {
 		// Swap the face's two directions: u now runs up the face and v across it, the same way round as before.
@@ -60,14 +70,14 @@ void vertex() {
 		BINORMAL = t;
 		gswap = 1.0;
 	}
-	glow = INSTANCE_CUSTOM.w;
-	rest_pos = VERTEX * sz + INSTANCE_CUSTOM.xyz;
+	glow = custom.w;
+	rest_pos = VERTEX * sz + custom.xyz;
 	rest_n = NORMAL;
 	// The texture's rows run against the binormal on walls and with it on floors and roofs (see box_uv).
 	vsign = abs(NORMAL.y) > 0.5 ? 1.0 : -1.0;
 	box_p = VERTEX * sz;
 	box_half = sz * 0.5;
-	piece_hash = fract(sin(dot(INSTANCE_CUSTOM.xyz, vec3(12.9898, 78.233, 37.719))) * 43758.5453);
+	piece_hash = fract(sin(dot(custom.xyz, vec3(12.9898, 78.233, 37.719))) * 43758.5453);
 }
 
 // Damage (1 minus the instance colour's alpha): 0 untouched, 1 about to give. Cracks open from a little damage up,
@@ -254,6 +264,15 @@ void fragment() {
 	ALBEDO *= 1.0 + arris * arris * 0.08;
 	ROUGHNESS = min(1.0, ROUGHNESS + arris * 0.08);
 	float dmg = 1.0 - COLOR.a;
+	if (hot_t >= 0.0 && dmg > 0.02) {
+		// Gathered round the spot where it is giving: half again as cracked there, fading to a quarter a metre or so away.
+		vec3 bh = box_half;
+		float L = max(bh.x, max(bh.y, bh.z));
+		float along = bh.x >= L ? box_p.x : (bh.y >= L ? box_p.y : box_p.z);
+		float d = abs(along - (hot_t - 0.5) * 2.0 * L);
+		d += (vnoise(rest_pos.xz * 4.0 + rest_pos.yy * 3.0) - 0.5) * 0.25;
+		dmg = clamp(dmg * mix(1.55, 0.25, smoothstep(0.1, 1.1, d)), 0.0, 1.0);
+	}
 	if (dmg > 0.02) {
 		vec2 cp = uv * metres / crack_cell;
 		// A little wobble so the cracks don't run dead straight.

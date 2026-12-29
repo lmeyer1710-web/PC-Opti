@@ -17,6 +17,10 @@ extends Node3D
 ## long thin splinters along its grain, glass into thin flat shards and plaster into flat sheets and crumbs. Steel and
 ## aluminium don't chip at all: an overloaded member bends at a kink and stays one long bent piece, or tears into two
 ## long parts, with a loose plate or two at most. All of them settle and harden like the rest.
+##
+## A long piece of concrete, stone, brick or timber breaks only where it gave (local_break, planned by Fracture): the
+## rest stays whole as one or two stubs with rough broken ends, and only the part that gave crumbles into small chunks,
+## crumbs and grit, with concrete's bars left across the gap and timber's ends splintered.
 
 const SHAPES := 12
 const MAX_ALIVE := 1400           # fragments kept at once; the oldest shrink away past this
@@ -33,6 +37,8 @@ const SPLINTER := Vector3(0.38, 0.38, 2.4)
 const SLABBY := Vector3(1.3, 0.3, 1.1)
 ## Wood splinters: thin and long, laid along the grain (the piece's longest side).
 const SPLINTERS := [Vector3(0.24, 0.24, 3.2), Vector3(0.3, 0.18, 2.6), SPLINTER]
+## The splinters of a timber member's broken part (local_break): shorter and stouter, to fit in the break.
+const ZONE_SPLINTERS := [Vector3(0.3, 0.24, 2.2), Vector3(0.36, 0.22, 1.8), Vector3(0.28, 0.28, 2.0)]
 ## How each family breaks up. per_m3: chunks per cubic metre of the broken piece (times its debris), between min and
 ## max. crumbs_per_m3 / crumbs_max: small flakes and crumbs besides (0.05 to 0.1 m), drawn with the first CRUMB_SHAPES
 ## hulls. Brick's chunks are its whole-brick clusters (_smash_bricks); steel's are its bent members (_smash_steel);
@@ -121,13 +127,21 @@ func setup(w: World) -> void:
 	# Crumbs for the families that flake, thin shards for glass, plates for metal, and the unit boxes that members and
 	# loose bars are drawn with.
 	for m in MATS:
-		if Structure.family(m) in ["brick", "stone", "plaster"]:
+		if Structure.family(m) in ["brick", "stone", "plaster", "concrete"]:
 			for k in CRUMB_SHAPES:
 				_pool("%s:c%d" % [m, k], hulls[k][1], world.mats[m], 90)
+		# The whole parts of a piece broken locally (local_break): a unit box drawn at each stub's size, textured as
+		# the piece was where it stood.
+		if Structure.family(m) in Fracture.FAMILIES:
+			_pool("%s:stub" % m, unit_box(), world.mats[m], STUB_POOL)
+	cage_mat = StandardMaterial3D.new()
+	cage_mat.albedo_color = Color(0.25, 0.16, 0.11)    # rusty bar, a little brighter than the loose ones so it reads
+	cage_mat.metallic = 0.55
+	cage_mat.roughness = 0.6
+	cage_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 	for k in GLASS_SHAPES:
 		_pool("glass:%d" % k, hulls[k][1], world.mats["glass"], 80)
-	var unit := BoxMesh.new()
-	unit.size = Vector3.ONE
+	var unit := unit_box()
 	# Every steel-family material bends its own members (corrugated sheet folds like the rest).
 	for m in ["steel", "aluminium", "corrugated"]:
 		_pool("%s:p0" % m, hulls[0][1], world.mats[m], 60)
@@ -165,6 +179,14 @@ func setup(w: World) -> void:
 				ri.material_override = rebar_mat
 				add_child(ri)
 				rebar_mms["%s:%d" % [m, k]] = rm
+
+
+var _unit: BoxMesh
+func unit_box() -> BoxMesh:
+	if _unit == null:
+		_unit = BoxMesh.new()
+		_unit.size = Vector3.ONE
+	return _unit
 
 
 ## One multimesh of `count` instances, all parked out of sight and free.
@@ -332,6 +354,7 @@ func smash(pos: Vector3, size: Vector3, mat: String, vel: Vector3, debris := 1.0
 		spawned_step = step
 		spawned_this_step = 0
 		glass_this_step = 0
+		local_this_step = 0
 	# The insides break into boards, studs and panels instead (interior_debris.gd).
 	if pw and is_instance_valid(pw) and pw.breaking_interior:
 		return
@@ -341,6 +364,13 @@ func smash(pos: Vector3, size: Vector3, mat: String, vel: Vector3, debris := 1.0
 	var volume := size.x * size.y * size.z
 	if volume < 0.02 or spawned_this_step >= SPAWN_PER_STEP:
 		return
+	# A long piece of the building breaks only where it gave; the rest stays whole (local_break). PieceWorld says which
+	# piece this is and how it stood while it emits piece_destroyed.
+	if local_breaks and pw and is_instance_valid(pw) and pw.breaking >= 0 and Fracture.suits(size, fam) \
+			and local_this_step < Fracture.PER_STEP:
+		if local_break(pw.breaking_xform, pw.pieces[pw.breaking].pos, size, mat, vel, debris, gave, pw.breaking):
+			pw.broke_locally = true
+			return
 	if fam == "steel":
 		_smash_steel(pos, size, mat, vel, debris, gave)
 		return
@@ -390,13 +420,272 @@ func smash(pos: Vector3, size: Vector3, mat: String, vel: Vector3, debris := 1.0
 	_crumbs(pos, size, mat, vel, debris)
 
 
+
+## Local breaks (see Fracture): on unless turned off (the old whole-piece breakup, for comparison and the benchmarks).
+var local_breaks := true
+var local_this_step := 0
+const STUB_POOL := 48
+## The most broken ends and bar cages drawn at once (each its own small mesh); the oldest go back to a plain end.
+const MAX_DECOS := 140
+var decos: Array = []             # MeshInstance3D, oldest first
+var cage_mat: StandardMaterial3D
+## A small chunk of the broken zone (m): from this to three times it.
+const ZONE_CHUNK := 0.065
+## Grit and slivers too small to be bodies: thrown by the effects (fx.gd's grit), count per break.
+signal crumbled(pos: Vector3, size: Vector3, mat: String, vel: Vector3, count: int)
+var local_stats := {"breaks": 0, "stubs": 0, "zone_chunks": 0, "crumbs": 0, "grit": 0, "bars": 0, "last_ms": 0.0}
+
+
+## Breaks a piece only where it gave: `xform` is how it stands (its centre and turn), `rest` where its centre stood as
+## built (for laying the texture on what is left), `size` its box, `gave` where it gave as an offset from its centre in its
+## own frame (or null). The parts either side of the break stay whole as stubs: a stub that something still standing holds
+## up (a column's foot on its floor, a beam's end in its column) stays where it is; the rest fall with the blow. Between
+## them the zone crumbles: small chunks and crumbs as bodies, grit and slivers as particles, concrete's bars bowed across
+## the gap, timber's ends splintered. Returns false (and does nothing) if the piece is better broken up whole.
+func local_break(xform: Transform3D, rest: Vector3, size: Vector3, mat: String, vel: Vector3, debris: float, gave: Variant, piece := -1) -> bool:
+	var t0 := Time.get_ticks_usec()
+	var fam := Structure.family(mat)
+	var dmg := 0.0
+	if piece >= 0 and pw and is_instance_valid(pw):
+		dmg = pw.damage[piece]
+	var pl: Dictionary = Fracture.plan(size, rest, fam, gave, dmg, rng)
+	if pl.is_empty():
+		return false
+	var stub_key := "%s:stub" % mat
+	if not mms.has(stub_key) or (free_slots[stub_key] as PackedInt32Array).size() < (pl.stubs as Array).size():
+		return false
+	local_this_step += 1
+	local_stats.breaks += 1
+	var basis := xform.basis.orthonormalized()
+	var at_rest := xform.basis.is_equal_approx(Basis.IDENTITY)
+	var zone: AABB = pl.zone
+	var zone_world := Transform3D(basis, xform * zone.get_center())
+	# The stubs.
+	var made: Array = []
+	for n in (pl.stubs as Array).size():
+		var sb: AABB = pl.stubs[n]
+		var c := sb.get_center()
+		var held := at_rest and piece >= 0 and _stub_held(piece, xform * c, sb.size)
+		# What isn't held falls: with part of the blow (the zone took most of it) and a slight turn away from the break.
+		var away := (c - zone.get_center()).normalized()
+		var v := Vector3.ZERO if held else vel * 0.25 + basis * away * 0.4
+		var f := _spawn_stub(stub_key, mat, Transform3D(basis, xform * c), rest + c, sb.size, v, held, 0.25 + 0.35 * dmg)
+		made.append(f)
+		local_stats.stubs += 1
+	# The broken ends, each drawn on the stub it belongs to.
+	var depth: float = {"concrete": 0.09, "stone": 0.07, "brick": 0.0, "wood": 0.05}[fam]
+	var per_stub := {}
+	for e in pl.ends:
+		var n: int = e[0]
+		if made[n].is_empty():
+			continue
+		if not per_stub.has(n):
+			per_stub[n] = SurfaceTool.new()
+			(per_stub[n] as SurfaceTool).begin(Mesh.PRIMITIVE_TRIANGLES)
+		Fracture.end_mesh(per_stub[n], fam, e[1], e[2], depth * rng.randf_range(0.7, 1.3), rng)
+	for n in per_stub:
+		var sb: AABB = pl.stubs[n]
+		var c := sb.get_center()
+		var mi := _make_deco((per_stub[n] as SurfaceTool).commit(), world.mats[mat], rest)
+		# The mesh is in the piece's frame; the stub's body is at the stub's centre.
+		_attach(made[n], mi, Transform3D(Basis.IDENTITY, -c))
+	# Concrete's bars, across the zone, hung on the stub that stays (or the first).
+	if fam == "concrete" and _reinforced(piece):
+		var push := Vector3.ZERO
+		if vel.length() > 3.0:
+			push = basis.inverse() * vel.normalized()
+		var down := basis.inverse() * Vector3.DOWN
+		var host := 0
+		for n in made.size():
+			if not made[n].is_empty() and made[n].still:
+				host = n
+				break
+		if not made[host].is_empty():
+			var cm: ArrayMesh = Fracture.cage_mesh(pl, size, push, down, rng)
+			var mi := _make_deco(cm, cage_mat, Vector3.ZERO)
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+			_attach(made[host], mi, Transform3D(Basis.IDENTITY, -(pl.stubs[host] as AABB).get_center()))
+			local_stats.bars += 1
+	# The zone itself.
+	_crumble(zone_world, zone.size, rest + zone.get_center(), mat, fam, vel, debris, pl.axis)
+	local_stats.last_ms = (Time.get_ticks_usec() - t0) / 1000.0
+	return true
+
+
+## Whether a stub of a still piece at `at` (its centre) of `size` is held up by something of the building still standing
+## that it touches: under it, or beside it (a beam's end sitting in its column, a pier's foot on its wall). What only
+## touches it from above doesn't hold it, as in Support.hangs.
+func _stub_held(piece: int, at: Vector3, size: Vector3) -> bool:
+	var p: Structure.Piece = pw.pieces[piece]
+	var box := AABB(at - size * 0.5 - Vector3.ONE * 0.04, size + Vector3.ONE * 0.08)
+	if p.anchored and at.y - size.y * 0.5 < p.pos.y - p.size.y * 0.5 + 0.05:
+		return true
+	for j in p.neighbours:
+		if not pw.alive[j] or not pw._still(j) or pw.interior[j]:
+			continue
+		var q: Structure.Piece = pw.pieces[j]
+		if q.mat == "glass" or q.trim:
+			continue
+		var qb := AABB(q.pos - q.size * 0.5, q.size)
+		if not box.intersects(qb):
+			continue
+		if q.pos.y - q.size.y * 0.5 > at.y + size.y * 0.5 - 0.05:
+			continue          # only above it
+		return true
+	return false
+
+
+## Whether broken concrete shows bars: what the structural model says (Piece.rebar, where it gives one), else any
+## concrete member of the frame does (columns, beams, slabs, walls; not a footing's mass or a kerb).
+func _reinforced(piece: int) -> bool:
+	if piece < 0 or not pw or not is_instance_valid(pw):
+		return true
+	var p: Structure.Piece = pw.pieces[piece]
+	if "rebar" in p:
+		return float(p.get("rebar")) > 0.0
+	return p.role != "footing" and (p.role != "" or p.bearing)
+
+
+## One stub: a whole part of a broken piece, drawn from its material's unit box at its size, textured from `custom`
+## (where its centre stood as built). `held`: it stays where it is, a still body, until what holds it goes.
+func _spawn_stub(key: String, mat: String, xform: Transform3D, custom: Vector3, size: Vector3, vel: Vector3, held: bool, damage: float) -> Dictionary:
+	var got := _take_slots(key, 1)
+	if got.is_empty():
+		return {}
+	var slot := got[0]
+	var skey := "stub:%s" % Vector3i((size * 1000).round())
+	if not shape_cache.has(skey):
+		var rid := PhysicsServer3D.box_shape_create()
+		PhysicsServer3D.shape_set_data(rid, (size * 0.5 - Vector3.ONE * 0.004).max(Vector3.ONE * 0.02))
+		shape_cache[skey] = rid
+	var heft := clampf(Structure.MATERIALS[mat].density * size.x * size.y * size.z, 0.2, 10.0)
+	var b := _body([[shape_cache[skey], Transform3D.IDENTITY]], xform, heft, minf(size.x, minf(size.y, size.z)) < 0.25)
+	var mm: MultiMesh = mms[key]
+	var shade := rng.randf_range(0.9, 1.0)
+	mm.set_instance_color(slot, Color(shade, shade, shade, 1.0 - damage))
+	mm.set_instance_custom_data(slot, Color(custom.x, custom.y, custom.z, 0.0))
+	var f := {"body": b, "key": key, "slot": slot, "scale": 1.0, "stretch": size, "hitting": not held, "mass": heft, "calm": 0.0,
+		"still": false, "age": 0.0, "drawn": false, "custom": custom, "stub": true}
+	live.append(f)
+	stats.spawned += 1
+	if held:
+		PhysicsServer3D.body_set_mode(b, PhysicsServer3D.BODY_MODE_STATIC)
+		f.still = true
+		_list_still(f, xform.origin)
+		_place(f, xform)
+	else:
+		PhysicsServer3D.body_set_state(b, PhysicsServer3D.BODY_STATE_LINEAR_VELOCITY, vel)
+		PhysicsServer3D.body_set_state(b, PhysicsServer3D.BODY_STATE_ANGULAR_VELOCITY, Vector3(rng.randf_range(-0.6, 0.6), rng.randf_range(-0.3, 0.3), rng.randf_range(-0.6, 0.6)))
+		awake_list.append(f)
+		_place(f, xform)
+	return f
+
+
+## A broken end or a bar cage: its own small mesh, drawn with `mat` (the piece's material, textured as if it stood at
+## `rest`, or the bars' own).
+func _make_deco(mesh: Mesh, mat: Material, rest: Vector3) -> MeshInstance3D:
+	while decos.size() >= MAX_DECOS:
+		_drop_deco(decos[0])
+	var mi := MeshInstance3D.new()
+	mi.mesh = mesh
+	mi.material_override = mat
+	mi.set_instance_shader_parameter("rest_offset", rest)
+	add_child(mi)
+	decos.append(mi)
+	return mi
+
+
+func _drop_deco(mi: Variant) -> void:
+	decos.erase(mi)
+	if is_instance_valid(mi):
+		(mi as Node).queue_free()
+
+
+func _attach(f: Dictionary, mi: MeshInstance3D, local: Transform3D) -> void:
+	if not f.has("deco"):
+		f["deco"] = []
+	f.deco.append([mi, local])
+	_place(f, PhysicsServer3D.body_get_state(f.body, PhysicsServer3D.BODY_STATE_TRANSFORM))
+
+
+## The part of a piece that gave, broken small: `xf` is the zone's centre and turn, `zsize` its box, `rest` where its
+## centre stood. Concrete and stone go to small jagged chunks (a few big enough to tumble, most a hand's width or less),
+## flakes and crumbs; brick to whole bricks along its mortar, half bricks and crumbs; timber to long thin splinters
+## along its grain (`axis`, in the piece's frame). All of them throw grit (fx).
+func _crumble(xf: Transform3D, zsize: Vector3, rest: Vector3, mat: String, fam: String, vel: Vector3, debris: float, axis: int) -> void:
+	var volume := zsize.x * zsize.y * zsize.z
+	var pos := xf.origin
+	var room := SPAWN_PER_STEP + 30 - spawned_this_step
+	if fam == "brick":
+		_smash_bricks(pos, _world_size(xf.basis, zsize), mat, vel, maxf(debris, 1.0) * 1.6)
+		_crumbs(pos, _world_size(xf.basis, zsize), mat, vel, 1.0, clampi(int(volume * 60), 3, 10))
+		crumbled.emit(pos, _world_size(xf.basis, zsize), mat, vel, clampi(int(volume * 900), 30, 220))
+		local_stats.grit += clampi(int(volume * 900), 30, 220)
+		return
+	if fam == "wood":
+		var along := xf.basis * Vector3(1 if axis == 0 else 0, 1 if axis == 1 else 0, 1 if axis == 2 else 0)
+		var n := mini(clampi(int(volume * 140 * debris), 5, 14), room)
+		for c in n:
+			var stretch: Vector3 = ZONE_SPLINTERS[rng.randi_range(0, ZONE_SPLINTERS.size() - 1)]
+			# As long as the break allows, kept inside it (a splinter poking into a stub would be shoved out hard), and
+			# never thinner than about 2 cm: thinner bodies stick in the ground and never settle. The hair-thin ones are
+			# the splintered ends' and the effects' slivers.
+			var s := clampf(zsize[axis] * rng.randf_range(0.5, 0.85) / stretch.z, 0.085, 0.2)
+			var dir := along.rotated(Vector3(rng.randf(), rng.randf(), rng.randf()).normalized(), rng.randf_range(-0.12, 0.12))
+			var b := Basis.looking_at(dir, Vector3.UP if absf(dir.y) < 0.9 else Vector3.RIGHT)
+			b = b.rotated(b.z, rng.randf() * TAU)
+			var room_v := (zsize * 0.5 - Vector3.ONE * s * stretch.x * 0.5).max(Vector3.ZERO)
+			room_v[axis] = maxf(zsize[axis] * 0.5 - s * stretch.z * 0.5, 0.0)
+			var at := xf * Vector3(rng.randf_range(-1, 1) * room_v.x, rng.randf_range(-1, 1) * room_v.y, rng.randf_range(-1, 1) * room_v.z)
+			var k := rng.randi_range(0, SHAPES - 1)
+			var heft := clampf(0.6 * 0.6 * s * s * s * stretch.x * stretch.y * stretch.z, 0.03, 1.0)
+			var f := _spawn("%s:%d" % [mat, k], [[_shape(k, s, stretch), Transform3D.IDENTITY]], Transform3D(b, at), rest + (at - pos), heft, s, stretch, vel * 0.8, rng.randf_range(0.3, 0.6), true)
+			if not f.is_empty():
+				spawned_this_step += 1
+				local_stats.zone_chunks += 1
+		crumbled.emit(pos, _world_size(xf.basis, zsize), mat, vel, clampi(int(volume * 700), 30, 160))
+		local_stats.grit += clampi(int(volume * 700), 30, 160)
+		return
+	# Concrete and stone: small chunks, sizes spread as broken concrete's are (many small, few large).
+	var n := mini(clampi(int(volume * 80 * debris), 4, 16), room)
+	for c in n:
+		var s := ZONE_CHUNK * pow(3.0, rng.randf() * rng.randf())
+		s = minf(s, minf(zsize.x, minf(zsize.y, zsize.z)) * 0.9)
+		s = maxf(s, 0.05)
+		var k := rng.randi_range(0, SHAPES - 1)
+		var stretch := Vector3.ONE
+		if rng.randf() < 0.3:
+			stretch = Vector3(1.2, 0.4, 1.0)     # a flake off the face
+		var b := Basis(Vector3(rng.randf(), rng.randf(), rng.randf()).normalized(), rng.randf() * TAU)
+		var room_v := (zsize * 0.5 - Vector3.ONE * s * 0.5).max(Vector3.ZERO)
+		var at := xf * Vector3(rng.randf_range(-1, 1) * room_v.x, rng.randf_range(-1, 1) * room_v.y, rng.randf_range(-1, 1) * room_v.z)
+		var heft := clampf(Structure.MATERIALS[mat].density * 0.6 * s * s * s * stretch.x * stretch.y * stretch.z, 0.03, 2.0)
+		var f := _spawn("%s:%d" % [mat, k], [[_shape(k, s, stretch), Transform3D.IDENTITY]], Transform3D(b, at), rest + (at - pos), heft, s, stretch, vel * rng.randf_range(0.5, 1.1), rng.randf_range(0.5, 0.85), true, s > 0.12)
+		if not f.is_empty():
+			spawned_this_step += 1
+			local_stats.zone_chunks += 1
+	var before := spawned_this_step
+	_crumbs(pos, _world_size(xf.basis, zsize), mat, vel, 1.0, clampi(int(volume * 70), 3, 10))
+	local_stats.crumbs += spawned_this_step - before
+	var g := clampi(int(volume * 1100 * debris), 40, 260)
+	crumbled.emit(pos, _world_size(xf.basis, zsize), mat, vel, g)
+	local_stats.grit += g
+
+
+## The world-axis box round a box of `size` turned by `b`.
+static func _world_size(b: Basis, size: Vector3) -> Vector3:
+	return Basis(b.x.abs(), b.y.abs(), b.z.abs()) * size
+
 ## Small flakes and crumbs off a brick, stone or plaster piece (BREAKUP's crumbs), besides its chunks: 5 to 10 cm, some
 ## flat. They only take what is left of the step's budget, report no hits and are too light to hurt anything.
-func _crumbs(pos: Vector3, size: Vector3, mat: String, vel: Vector3, debris: float) -> void:
+func _crumbs(pos: Vector3, size: Vector3, mat: String, vel: Vector3, debris: float, count := 0) -> void:
 	var prof: Dictionary = BREAKUP.get(Structure.family(mat), {})
-	if prof.is_empty() or prof.crumbs_max == 0:
+	if count <= 0 and (prof.is_empty() or prof.crumbs_max == 0):
 		return
-	var n := mini(clampi(int(size.x * size.y * size.z * prof.crumbs_per_m3 * debris), 1, int(prof.crumbs_max)), SPAWN_PER_STEP + 20 - spawned_this_step)
+	if not mms.has("%s:c0" % mat):
+		return
+	var n := count if count > 0 else clampi(int(size.x * size.y * size.z * prof.crumbs_per_m3 * debris), 1, int(prof.crumbs_max))
+	n = mini(n, SPAWN_PER_STEP + 20 - spawned_this_step)
 	for c in n:
 		var k := rng.randi_range(0, CRUMB_SHAPES - 1)
 		var s := 0.05 if rng.randf() < 0.55 else 0.1
@@ -753,6 +1042,13 @@ const FLING_SPEED := 9.0
 func _retire_oldest() -> void:
 	if live.is_empty():
 		return
+	# Stubs (the whole parts of a locally broken piece) are big and in plain view: the oldest small chunk goes first.
+	for n in mini(live.size(), 64):
+		if not live[n].has("stub"):
+			var f: Dictionary = live[n]
+			live.remove_at(n)
+			_retire(f, false)
+			return
 	_retire(live.pop_front(), false)
 
 
@@ -780,6 +1076,10 @@ func _retire(f: Dictionary, on_live := true) -> void:
 	if rebar_mms.has(f.key):
 		rebar_mms[f.key].set_instance_transform(f.slot, parked)
 	free_slots[f.key] = slots
+	if f.has("deco"):
+		for d in f.deco:
+			_drop_deco(d[0])
+		f.erase("deco")
 
 
 func _physics_process(dt: float) -> void:
@@ -811,11 +1111,15 @@ func _physics_process(dt: float) -> void:
 					if j >= 0:
 						pw.debris_hit(j, st.linear_velocity, f.mass)
 						stats.hits += 1
-		if st.sleeping or speed + st.angular_velocity.length() * 0.2 < SETTLE_SPEED:
+		var t := st.transform
+		# Wedged: a small chunk caught in the ground or between still things can report a fall it never makes (the
+		# engine stops it every step). Barely moved since the last look while going fast counts as at rest.
+		var moved: float = t.origin.distance_to(f.get("last_at", t.origin + Vector3.ONE))
+		f["last_at"] = t.origin
+		if st.sleeping or speed + st.angular_velocity.length() * 0.2 < SETTLE_SPEED or (speed > 1.0 and moved < 0.02 and f.age > 0.5):
 			f.calm += step
 		else:
 			f.calm = 0.0
-		var t := st.transform
 		if t.origin.y < -10:
 			f.calm = 99.0
 		# Settle and harden, as the pieces do: a chunk lying still becomes a still body and costs nothing more.
@@ -873,6 +1177,10 @@ func _place(f: Dictionary, t: Transform3D) -> void:
 		return
 	var q: float = roundi(f.scale * 20) / 20.0
 	mm.set_instance_transform(f.slot, Transform3D(t.basis.scaled_local(f.stretch * q), t.origin))
+	if f.has("deco"):
+		for d in f.deco:
+			if is_instance_valid(d[0]):
+				(d[0] as MeshInstance3D).transform = t * (d[1] as Transform3D)
 	if rebar_mms.has(f.key):
 		rebar_mms[f.key].set_instance_transform(f.slot, Transform3D(t.basis.scaled_local(Vector3.ONE * q), t.origin))
 
@@ -982,6 +1290,9 @@ func clear() -> void:
 	live.clear()
 	awake_list.clear()
 	_just_still.clear()
+	for d in decos.duplicate():
+		_drop_deco(d)
+	decos.clear()
 
 
 func _exit_tree() -> void:

@@ -59,7 +59,7 @@ var support_dirty := false
 var support_wait := 0.0
 var settle_timer := 0.0
 var shrinking: Array = []          # [index, age]: destroyed pieces shrinking away under the dust
-var stats := {"freed": 0, "destroyed": 0, "hardened": 0, "awake": 0, "clumps": 0, "yielded": 0, "struck": 0, "toppled": 0, "crushed": 0, "physics_ms": 0.0, "support_ms": 0.0}
+var stats := {"freed": 0, "destroyed": 0, "hardened": 0, "awake": 0, "clumps": 0, "yielded": 0, "struck": 0, "toppled": 0, "crushed": 0, "local": 0, "physics_ms": 0.0, "support_ms": 0.0}
 
 ## Settle and harden: a fallen piece that has stayed nearly still for this long stops being simulated and becomes a
 ## still body where it lies (so a whole block of rubble costs almost nothing). A new blast or a hard hit wakes it.
@@ -436,8 +436,6 @@ func destroy(i: int, vel := Vector3.ZERO, debris := 1.0, where: Variant = null) 
 				PhysicsServer3D.body_set_state(bodies[j], PhysicsServer3D.BODY_STATE_SLEEPING, false)
 			elif alive[j] and hardened[j]:
 				_wake(j)
-	# It shrinks away over a quarter of a second under the dust instead of vanishing in one frame.
-	shrinking.append([i, 0.0, t])
 	stats.destroyed += 1
 	support_dirty = true
 	dirty[owner_of[i]] = true
@@ -448,16 +446,37 @@ func destroy(i: int, vel := Vector3.ZERO, debris := 1.0, where: Variant = null) 
 			_dust_step = step
 			_dust_left = INTERIOR_DUST_PER_STEP
 		if _dust_left <= 0:
+			shrinking.append([i, 0.0, t])
 			return
 		_dust_left -= 1
+		shrinking.append([i, 0.0, t])
 		breaking_interior = true
 		piece_destroyed.emit(i, t.origin, pieces[i].size, pieces[i].mat, vel, minf(debris, 0.45))
 		breaking_interior = false
 		interior_broken.emit(i, t, pieces[i].size, pieces[i].mat, base_color[i], vel)
 		return
 	smash_at = fail_point(i)
+	breaking = i
+	breaking_xform = t
+	broke_locally = false
 	piece_destroyed.emit(i, t.origin, pieces[i].size, pieces[i].mat, vel, debris)
 	smash_at = null
+	breaking = -1
+	if broke_locally:
+		# Broken only where it gave (Fragments.local_break): its whole parts are standing in its place already, so it
+		# goes at once instead of shrinking under the dust.
+		(slot_mm[i] as MultiMesh).set_instance_transform(slot_i[i], HIDDEN)
+		stats.local += 1
+	else:
+		# It shrinks away over a quarter of a second under the dust instead of vanishing in one frame.
+		shrinking.append([i, 0.0, t])
+
+
+## The piece destroy() is breaking up right now and how it stood, while it reports it (piece_destroyed), so the chunks
+## can break it only where it gave (Fragments.local_break), which sets broke_locally.
+var breaking := -1
+var breaking_xform := Transform3D()
+var broke_locally := false
 
 
 ## Where a piece being broken up gave, for the steel that bends there (Fragments._smash_steel), in the piece's own
@@ -475,7 +494,31 @@ func fail_point(i: int) -> Variant:
 		return (_blast_from as Vector3).clamp(lo, hi) - p.pos
 	if gave_at.has(i):
 		return (gave_at[i] as Vector3) - p.pos
+	if hot_at.has(i):
+		return hot_at[i]
 	return null
+
+
+## Where each damaged piece's cracks gather (an offset from its centre, in its own frame): the point nearest the charge
+## that cracked it, the joint where the structural check found it overloaded, or, for an upright piece crushed by what it
+## carries, a spot near its head or foot. Its cracks are drawn thickest there and fade along it (piece.gdshader), and when
+## it breaks it breaks there (fail_point, Fragments.local_break), so a column cracks, then crumbles, in the same place.
+var hot_at := {}
+
+func _set_hot(i: int, local: Vector3) -> void:
+	var p := pieces[i]
+	if p.mat == "glass" or p.mat == "fixture" or interior[i]:
+		return
+	hot_at[i] = local.clamp(-p.size * 0.5, p.size * 0.5)
+	var a := 0
+	for k in 3:
+		if p.size[k] > p.size[a]:
+			a = k
+	var t := clampf(0.5 + (hot_at[i] as Vector3)[a] / p.size[a], 0.0, 1.0)
+	# INSTANCE_CUSTOM.w carries the building's weathering (0 to 1) plus twice the spot's place along the piece's
+	# longest side in 32 steps (1 to 32); the shader takes them apart again.
+	var w := wear_of(p.id) + 2.0 * (1 + roundi(t * 31.0))
+	(slot_mm[i] as MultiMesh).set_instance_custom_data(slot_i[i], Color(p.pos.x, p.pos.y, p.pos.z, w))
 
 
 ## A charge going off at `at`. Pieces right next to it are destroyed, pieces near it are thrown, and glass further out
@@ -1127,7 +1170,39 @@ func _draw_sag(dt: float) -> void:
 
 ## Lets go of the pieces the structural check found unsupported: connected runs of them fall as clusters, odd
 ## pieces on their own.
+## A column or pier crushed by the weight on it (rather than bent off or sheared) breaks where it gave instead of
+## coming down whole: its foot stays standing, the concrete or brick round the break crumbles, and what it held falls
+## onto the stump at the next check (Fragments.local_break). At most CRUSH_PER_FALL in one go; past that, as before.
+## Off unless something breaks pieces locally (main.gd turns it on with the fragments): with nothing to leave the stump,
+## a crushed column would only vanish.
+var crush_locally := false
+const CRUSH_PER_FALL := 6
+
+func _crushes(i: int) -> bool:
+	var p := pieces[i]
+	if interior[i] or p.trim or p.bolted or not _still(i) or cluster_of[i] >= 0:
+		return false
+	if solver.crush_r.size() <= i or solver.crush_r[i] <= 1.0 or solver.crush_r[i] < solver.bend_r[i]:
+		return false
+	if p.size.y < maxf(p.size.x, p.size.z) * 1.2:
+		return false
+	if not (p.role in ["column", "bearing_wall", "shear_wall", "stud"] or p.bearing):
+		return false
+	return Fracture.suits(p.size, Structure.family(p.mat))
+
+
 func _fall(failed: PackedInt32Array) -> void:
+	if crush_locally:
+		var rest := PackedInt32Array()
+		var crushed := 0
+		for i in failed:
+			if crushed < CRUSH_PER_FALL and alive[i] and _crushes(i):
+				crushed += 1
+				stats.crushed += 1
+				destroy(i, Vector3(0, -0.6, 0), 0.8)
+			else:
+				rest.append(i)
+		failed = rest
 	var is_failed := {}
 	for i in failed:
 		is_failed[i] = true
@@ -1813,6 +1888,8 @@ func _hurt(i: int, amount: float) -> void:
 	if amount <= 0.0:
 		return
 	damage[i] = minf(damage[i] + amount, 1.0)
+	if _blast_from != null and not hot_at.has(i):
+		_set_hot(i, (_blast_from as Vector3).clamp(pieces[i].pos - pieces[i].size / 2, pieces[i].pos + pieces[i].size / 2) - pieces[i].pos)
 	if pieces[i].mat != "glass":
 		dirty[owner_of[i]] = true
 		support_dirty = true
@@ -1830,6 +1907,14 @@ func _show_damage(i: int) -> void:
 	var d := maxf(damage[i], strain)
 	if absf(d - drawn_damage[i]) < 0.02:
 		return
+	if d > 0.2 and not hot_at.has(i) and alive[i]:
+		var p := pieces[i]
+		if gave_at.has(i):
+			_set_hot(i, (gave_at[i] as Vector3) - p.pos)
+		elif strain > 0.2 and p.size.y > maxf(p.size.x, p.size.z):
+			# Crushed by what it carries: it starts to go at its head or its foot, where the load comes in.
+			var top := ((p.id * 2654435761) & 0xFFFF) % 2 == 0
+			_set_hot(i, Vector3(0, (0.32 if top else -0.32) * p.size.y, 0))
 	drawn_damage[i] = d
 	var c := base_color[i]
 	c.a = 1.0 - d
