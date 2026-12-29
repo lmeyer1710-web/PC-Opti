@@ -72,6 +72,7 @@ const DUST_COLORS := {
 const BASE := {"dust": 1600, "roll": 900, "chips": 4000, "shards": 8000, "fire": 400, "pop": 160}
 var budget := 5000
 var throttle := 1.0
+var steady := false   # screenshots: never throttle, whatever the frame time
 var _frame_ms := 16.0
 
 func set_budget(n: int) -> void:
@@ -151,7 +152,7 @@ func setup(w: World) -> void:
 	rng.seed = 7
 	billow_tex = _billow_texture()
 	dust = _system(1600, 12.0, _dust_process(), _dust_mesh(4.6, 1.0))
-	roll = _system(900, 16.0, _roll_process(), _dust_mesh(6.5, 0.55))
+	roll = _system(900, 16.0, _roll_process(), _dust_mesh(8.0, 0.6, 1.7))
 	chips = _system(4000, 7.0, _chip_process(), _chip_mesh())
 	# Broken glass lies glittering on the street for a good while (a long life, and enough of it for a whole block).
 	shards = _system(8000, 25.0, _shard_process(), _shard_mesh())
@@ -168,6 +169,14 @@ func setup(w: World) -> void:
 		n3.height = 48
 		n3.depth = 48
 		n3.noise = noise
+		# Pockets and gaps rather than an even mist: thin where the noise is low, full where it is high, so the
+		# clouds read as lumpy billows.
+		n3.normalize = true
+		var ramp := Gradient.new()
+		ramp.set_color(0, Color(0.15, 0.15, 0.15))
+		ramp.add_point(0.45, Color(0.45, 0.45, 0.45))
+		ramp.set_color(ramp.get_point_count() - 1, Color(1, 1, 1))
+		n3.color_ramp = ramp
 		noise_pool.append(n3)
 	_make_hydrants()
 	_make_trails()
@@ -230,11 +239,11 @@ func _dust_process() -> ParticleProcessMaterial:
 	pm.scale_min = 0.7
 	pm.scale_max = 1.5
 	# Billows out: small and dense as it leaves, several times the size by the time it thins away.
-	pm.scale_curve = _curve([Vector2(0, 0.3), Vector2(0.2, 0.95), Vector2(0.6, 1.7), Vector2(1, 2.4)])
+	pm.scale_curve = _curve([Vector2(0, 0.5), Vector2(0.2, 1.05), Vector2(0.6, 1.75), Vector2(1, 2.4)])
 	var g := Gradient.new()
 	g.set_color(0, Color(1, 1, 1, 0.0))
-	g.add_point(0.03, Color(1, 1, 1, 0.85))
-	g.add_point(0.4, Color(1, 1, 1, 0.55))
+	g.add_point(0.03, Color(1, 1, 1, 0.8))
+	g.add_point(0.4, Color(1, 1, 1, 0.65))
 	g.set_color(g.get_point_count() - 1, Color(1, 1, 1, 0.0))
 	var gt := GradientTexture1D.new()
 	gt.gradient = g
@@ -251,13 +260,14 @@ func _dust_process() -> ParticleProcessMaterial:
 	return pm
 
 
-func _dust_mesh(size: float, squash: float) -> Mesh:
+func _dust_mesh(size: float, squash: float, lift := 0.0) -> Mesh:
 	var q := QuadMesh.new()
 	q.size = Vector2(size, size)
 	var m := ShaderMaterial.new()
 	m.shader = load("res://shaders/dust.gdshader")
 	m.set_shader_parameter("billow_tex", billow_tex)
 	m.set_shader_parameter("squash", squash)
+	m.set_shader_parameter("lift", lift)
 	q.material = m
 	return q
 
@@ -272,11 +282,11 @@ func _roll_process() -> ParticleProcessMaterial:
 	pm.collision_friction = 0.25
 	pm.scale_min = 0.8
 	pm.scale_max = 1.3
-	pm.scale_curve = _curve([Vector2(0, 0.4), Vector2(0.15, 1.0), Vector2(0.5, 1.9), Vector2(1, 2.8)])
+	pm.scale_curve = _curve([Vector2(0, 0.45), Vector2(0.15, 1.1), Vector2(0.5, 2.1), Vector2(1, 3.2)])
 	var g := Gradient.new()
 	g.set_color(0, Color(1, 1, 1, 0.0))
-	g.add_point(0.03, Color(1, 1, 1, 0.8))
-	g.add_point(0.5, Color(1, 1, 1, 0.5))
+	g.add_point(0.03, Color(1, 1, 1, 0.95))
+	g.add_point(0.5, Color(1, 1, 1, 0.65))
 	g.set_color(g.get_point_count() - 1, Color(1, 1, 1, 0.0))
 	var gt := GradientTexture1D.new()
 	gt.gradient = g
@@ -306,10 +316,10 @@ func _billow_texture() -> NoiseTexture2D:
 
 ## Demolition dust is grey-brown: the pale stone and plaster colours each material starts from are pulled toward a
 ## dusty earth grey and given a little variation, so a cloud reads as dirt in the air, never as white steam.
-const DUST_EARTH := Color(0.56, 0.51, 0.45)
+const DUST_EARTH := Color(0.5, 0.43, 0.35)
 
 func _earthy(c: Color) -> Color:
-	var e := c.lerp(DUST_EARTH, 0.55)
+	var e := c.lerp(DUST_EARTH, 0.75)
 	var shade := rng.randf_range(0.82, 1.04)
 	var brown := rng.randf_range(0.0, 0.06)
 	return Color(e.r * shade, e.g * shade * (1.0 - brown * 0.5), e.b * shade * (1.0 - brown), c.a)
@@ -561,7 +571,7 @@ const SURGE_AT := 22.0          # this much landing within SURGE_REACH, inside S
 const SURGE_REACH := 12.0
 const SURGE_TIME := 1.5
 const SURGE_CLOUDS := 7
-const SURGE_ROLL := 60
+const SURGE_ROLL := 90
 
 func _check_surge(dt: float) -> void:
 	for l in recent_landings:
@@ -1034,7 +1044,7 @@ func _pop(at: Vector3) -> void:
 		_emit(pop, at + _jitter(Vector3(0.4, 0.3, 0.4)), v, Color.WHITE)
 	for k in RING_PUFFS:
 		var a := float(k) / RING_PUFFS * TAU + rng.randf() * 0.2
-		_emit(roll, at + Vector3(0, 0.4, 0), Vector3(cos(a), rng.randf_range(0.05, 0.4), sin(a)) * rng.randf_range(5, 11), Color(0.76, 0.73, 0.68))
+		_emit(roll, at + Vector3(0, 0.4, 0), Vector3(cos(a), rng.randf_range(0.05, 0.4), sin(a)) * rng.randf_range(2.5, 11), Color(0.76, 0.73, 0.68))
 	var foot := Vector3(at.x, maxf(at.y - 0.3, 0.3), at.z)
 	for k in LOW_PUFFS:
 		var a := rng.randf() * TAU
@@ -1093,7 +1103,7 @@ func _cloud(at: Vector3, count := 1, push := Vector3.ZERO, flat := 1.0) -> void:
 func _process(dt: float) -> void:
 	clock += dt
 	_frame_ms = lerpf(_frame_ms, dt * 1000.0 / maxf(Engine.time_scale, 0.01), 0.1)
-	throttle = 1.0 if _frame_ms < 20.0 else (0.6 if _frame_ms < 33.0 else 0.3)
+	throttle = 1.0 if steady or _frame_ms < 20.0 else (0.6 if _frame_ms < 33.0 else 0.3)
 	_spray(dt)
 	if not recent_landings.is_empty() or not surges.is_empty():
 		_check_surge(dt)
@@ -1153,4 +1163,4 @@ func _process(dt: float) -> void:
 		var drift := push * (1.0 - exp(-t * 0.6)) / 0.6 + WIND * t
 		fv.position = c[4] + drift + Vector3(0, (s * 0.3 + t * 0.15) * flat, 0)
 		var fm: FogMaterial = c[1]
-		fm.density = 0.6 * clampf(t * 4.0, 0.0, 1.0) * exp(-maxf(t - 5.0, 0.0) * 0.16)
+		fm.density = (0.6 if flat >= 1.0 else 0.4) * clampf(t * 4.0, 0.0, 1.0) * exp(-maxf(t - 5.0, 0.0) * 0.16)

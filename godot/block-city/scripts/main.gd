@@ -24,6 +24,10 @@ extends Node3D
 ## Screenshots without a window: godot --path godot/block-city -- --capture <folder> [--shot hotel|street|close|orbit] [--classic] [--seed <n>] [--topple]
 ## [--kind <charge kind>] [--short]. --kind makes the scripted demolition's charges that kind; --short saves three frames
 ## (before, 0.6 s and 2.5 s after firing; a weakener also 7 s) instead of six, for a quick look at one kind.
+## On a slow or software renderer add --fixed-fps 60 before the "--": each picture's name is then the true time after the
+## blast (blast-06s = 0.6 s), and the dust ages at the same rate as the physics. Without it each slow frame moves the
+## particles on by seconds while the physics moves at most two steps, so the dust in the pictures is too old and thin.
+## Add --topple to the scripted hotel shot to cut it from one side and watch it go over.
 
 
 var world: World
@@ -117,6 +121,9 @@ func _ready() -> void:
 	if capture_dir != "":
 		DirAccess.make_dir_recursive_absolute(capture_dir)
 		Engine.max_fps = 0
+		# A software-drawn capture runs at a frame every few seconds; without this the effects would think the game
+		# was struggling and drop most of their dust, and the pictures would show far less than a player sees.
+		fx.steady = true
 		schedule = {40: "before", 40 + 36: "blast-06s", 40 + 72: "collapse-12s", 40 + 150: "collapse-25s", 40 + 300: "settled-5s", 40 + 540: "settled-9s"}
 		if still:
 			# Just the scene as built, as soon as the light has settled (a few frames for the bounced light and the
