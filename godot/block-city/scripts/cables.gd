@@ -115,6 +115,7 @@ func build(world: PieceWorld, plan := {}) -> void:
 	for s in pw.structures:
 		if s.name == "pole":
 			poles.append(s)
+	_dress_poles(poles)
 	var all := pw.pieces
 	# The point on top of a pole's crossarm, `along` metres from its middle.
 	var arm := func(k: int, along: float) -> End:
@@ -662,3 +663,47 @@ func _hide(s: int) -> void:
 	var i := s * 12
 	for k in 12:
 		buf[i + k] = 0.0
+
+
+## The poles drawn in their own material: one weathered round log (the painted "pole" surface, World.mats.pole), with
+## its grain running up the post and its edges rounded so far that the square physics box reads round, where the
+## building timber's boards would run across a post and show a few huge, stretched planks. The poles' slots move to a
+## MultiMesh of their own; everything that moves or tints a piece goes through slot_mm and slot_i, so the poles fall
+## and break just as before.
+func _dress_poles(poles: Array[Structure]) -> void:
+	if pw.world == null or not pw.world.mats.has("pole"):
+		return
+	var idx := PackedInt32Array()
+	for s in poles:
+		for p in s.pieces:
+			var i: int = pw.index_of_id.get(p.id, -1)
+			if i >= 0 and p.mat == "wood" and pw.slot_mm[i] != null:
+				idx.append(i)
+	if idx.is_empty():
+		return
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_colors = true
+	mm.use_custom_data = true
+	mm.mesh = BoxMesh.new()
+	mm.instance_count = idx.size()
+	for k in idx.size():
+		var i := idx[k]
+		var old: MultiMesh = pw.slot_mm[i]
+		var j: int = pw.slot_i[i]
+		mm.set_instance_transform(k, old.get_instance_transform(j))
+		mm.set_instance_color(k, old.get_instance_color(j))
+		mm.set_instance_custom_data(k, old.get_instance_custom_data(j))
+		# The old slot shrinks to nothing out of sight.
+		old.set_instance_transform(j, Transform3D(Basis.from_scale(Vector3.ONE * 0.0001), Vector3(0, -50, 0)))
+		pw.slot_mm[i] = mm
+		pw.slot_i[i] = k
+	var was := pw.get_node_or_null("PolePosts")
+	if was:
+		was.name = "PolePostsOld"
+		was.queue_free()
+	var mi := MultiMeshInstance3D.new()
+	mi.name = "PolePosts"
+	mi.multimesh = mm
+	mi.material_override = pw.world.mats.pole
+	pw.add_child(mi)

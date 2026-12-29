@@ -236,9 +236,6 @@ func _make_meshes() -> void:
 	var by_mat := {}
 	for i in pieces.size():
 		var m := pieces[i].mat
-		# Power poles are wood to the physics but drawn as round weathered timber, grain running up the post.
-		if m == "wood" and structures[owner_of[i]].name == "pole":
-			m = "pole"
 		if not by_mat.has(m):
 			by_mat[m] = PackedInt32Array()
 		by_mat[m].append(i)

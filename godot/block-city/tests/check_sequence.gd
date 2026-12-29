@@ -136,7 +136,7 @@ func _run() -> void:
 	# Grouping: the picked charges go to group 3, after anything already there, keeping their order.
 	seq.put_in_group(2)
 	_check(b.group == 2 and d.group == 2 and _names(rig.members(2), names) == ["B", "D"] and _names(rig.members(0), names) == ["A", "C"], "Put picked in a group moves them there in order")
-	_check(rig.band_material(b) == rig._group_material(2), "a moved charge's marker takes its new group's colour")
+	_check((b.marker.mesh as BoxMesh).material == rig._group_material(2), "a moved charge's marker takes its new group's colour")
 	rig.set_timing(2, 2.0, 0.5)
 	_check(is_equal_approx(rig.time_of(b), 2.0) and is_equal_approx(rig.time_of(d), 2.5), "the firing plan follows the new group")
 
