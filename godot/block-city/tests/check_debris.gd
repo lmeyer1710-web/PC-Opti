@@ -88,7 +88,8 @@ func _process(_d: float) -> bool:
 		resting += 1
 		var t: Transform3D = PhysicsServer3D.body_get_state(c.body, PhysicsServer3D.BODY_STATE_TRANSFORM)
 		var s: float = roundi(c.scale * 20) / 20.0
-		if _hangs(space, t, c.stretch * s * 0.6, [c.body]):
+		# A hull chunk fills about 0.6 of its box; a stub (the whole part of a locally broken piece) fills it all.
+		if _hangs(space, t, c.stretch * s * c.get("fill", 0.6), [c.body]):
 			hanging += 1
 			where["chunk"] = where.get("chunk", 0) + 1
 	# Interior parts lying still.

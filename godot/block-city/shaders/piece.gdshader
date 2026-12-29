@@ -67,10 +67,22 @@ varying float vsign;
 varying vec3 box_p;
 varying vec3 box_half;
 varying float piece_hash;
+// Where the cracks gather on a damaged piece (see PieceWorld.hot_at): -1 for nowhere in particular, else how far along
+// its longest side (0 to 1). Packed into INSTANCE_CUSTOM.w above the weathering, as weathering + 2 * (1 + 31 * place).
+varying float hot_t;
+// A broken end or other mesh drawn on its own rather than as a box from a multimesh (Fragments.local_break): CUSTOM0.xyz
+// is where its frame's origin stood as built, for the texture, and CUSTOM0.w is 1. The box-based touches (rounded
+// arrises, drips from the top of the box) are left off it. Zero for the pieces themselves.
+varying float loose;
 
 void vertex() {
 	vec3 sz = vec3(length(MODEL_MATRIX[0].xyz), length(MODEL_MATRIX[1].xyz), length(MODEL_MATRIX[2].xyz));
-	buv = box_uv(VERTEX, NORMAL, sz, INSTANCE_CUSTOM, TANGENT, BINORMAL);
+	vec4 custom = INSTANCE_CUSTOM + vec4(CUSTOM0.xyz, 0.0);
+	loose = CUSTOM0.w;
+	float packed = floor(custom.w * 0.5);
+	hot_t = packed >= 1.0 ? (packed - 1.0) / 31.0 : -1.0;
+	custom.w -= packed * 2.0;
+	buv = box_uv(VERTEX, NORMAL, sz, custom, TANGENT, BINORMAL);
 	gswap = 0.0;
 	if (grain_long && abs(NORMAL.y) <= 0.5 && sz.y > (abs(NORMAL.x) > 0.5 ? sz.z : sz.x)) {
 		// Swap the face's two directions: u now runs up the face and v across it, the same way round as before.
@@ -80,14 +92,14 @@ void vertex() {
 		BINORMAL = t;
 		gswap = 1.0;
 	}
-	glow = INSTANCE_CUSTOM.w;
-	rest_pos = VERTEX * sz + INSTANCE_CUSTOM.xyz;
+	glow = custom.w;
+	rest_pos = VERTEX * sz + custom.xyz;
 	rest_n = NORMAL;
 	// The texture's rows run against the binormal on walls and with it on floors and roofs (see box_uv).
 	vsign = abs(NORMAL.y) > 0.5 ? 1.0 : -1.0;
 	box_p = VERTEX * sz;
 	box_half = sz * 0.5;
-	piece_hash = fract(sin(dot(INSTANCE_CUSTOM.xyz, vec3(12.9898, 78.233, 37.719))) * 43758.5453);
+	piece_hash = fract(sin(dot(custom.xyz, vec3(12.9898, 78.233, 37.719))) * 43758.5453);
 }
 
 // Damage (1 minus the instance colour's alpha): 0 untouched, 1 about to give. Cracks open from a little damage up,
@@ -215,6 +227,15 @@ void fragment() {
 		uv = parallax_uv(buv, tv, vsign, dist, duvx, duvy, parallax_depth);
 	}
 	float dmg = 1.0 - COLOR.a;
+	if (hot_t >= 0.0 && dmg > 0.02) {
+		// Gathered round the spot where it is giving: a third again as cracked there, fading to a quarter a metre or so away.
+		vec3 bh = box_half;
+		float L = max(bh.x, max(bh.y, bh.z));
+		float along = bh.x >= L ? box_p.x : (bh.y >= L ? box_p.y : box_p.z);
+		float d = abs(along - (hot_t - 0.5) * 2.0 * L);
+		d += (vnoise(rest_pos.xz * 4.0 + rest_pos.yy * 3.0) - 0.5) * 0.25;
+		dmg = clamp(dmg * mix(1.35, 0.25, smoothstep(0.1, 1.1, d)), 0.0, 0.92);
+	}
 	// Where this brick or slab borrows its face from in the tile (see shuffle_cells); uv itself stays unshuffled.
 	vec2 suv = shuffle_uv(uv);
 	// The rounded arris (see bevel_width): how far into the edge band this point is along each of the face's two axes,
@@ -223,7 +244,7 @@ void fragment() {
 	// Chips and knocked corners (see chip_amount): 1 inside one, how far down into it, and how dark under its rim.
 	float chip = 0.0;
 	float chip_shade = 0.0;
-	if (bevel_width > 0.0) {
+	if (bevel_width > 0.0 && loose < 0.5) {
 		vec3 an = abs(rest_n);
 		vec2 p2;
 		vec2 h2;
@@ -369,7 +390,7 @@ void fragment() {
 		float tall = smoothstep(0.45, 0.8, box_half.y * 2.0);
 		float run_len = 0.35 + vnoise(vec2(across * 2.1, piece_hash * 17.0)) * 1.4;
 		float runs = smoothstep(0.45, 0.8, vnoise(vec2(across * 7.0 + piece_hash * 31.0, below * 0.6)));
-		float drip = (1.0 - smoothstep(0.0, run_len, below)) * (runs * 0.8 + 0.2 * (1.0 - smoothstep(0.0, 0.12, below))) * tall * upright * drip_strength;
+		float drip = (1.0 - smoothstep(0.0, run_len, below)) * (runs * 0.8 + 0.2 * (1.0 - smoothstep(0.0, 0.12, below))) * tall * upright * drip_strength * (1.0 - loose);
 		float grime = clamp((splash * 0.55 + streak * 0.5 + settled * 0.45 + drip * 0.5) * wear * grime_strength, 0.0, 0.75);
 		ALBEDO = mix(ALBEDO, ALBEDO * vec3(0.6, 0.56, 0.5), grime);
 		ROUGHNESS = mix(ROUGHNESS, min(1.0, ROUGHNESS + 0.12), grime);

@@ -15,6 +15,23 @@ var chips: GPUParticles3D
 var shards: GPUParticles3D
 var fire: GPUParticles3D
 var pop: GPUParticles3D        # the brief white-yellow sparkle at a charge, gone in a fifth of a second
+## The finest of what a member breaks into where it gives (Fragments.local_break): grit of concrete, stone and brick a
+## centimetre or three across, and slivers of timber, far too many and too small to be bodies. They pour out of the
+## break, bounce and lie on the rubble, then sink into it (they shrink away over the last part of their life).
+var grit: GPUParticles3D
+var slivers: GPUParticles3D
+## Godot's particle process material sets every particle's colour from its own colour each frame, so the colour a
+## particle is emitted with is lost (chips and grit came out white). So chips and grit are kept in one system per family
+## of material, each coloured by its process material, with a spread of shades from its initial colour ramp.
+## chips and grit above are the concrete family's; _chips_for and _grit_for pick by material.
+const TINTS := {
+	"concrete": Color(0.6, 0.58, 0.55), "brick": Color(0.47, 0.25, 0.18), "stone": Color(0.66, 0.6, 0.5),
+	"wood": Color(0.6, 0.46, 0.31), "steel": Color(0.42, 0.42, 0.43), "plaster": Color(0.84, 0.83, 0.79),
+}
+var chips_by := {}
+var grit_by := {}
+## Their own budget, beside the others' (see GRIT_SHARE): at the High preset 6000 grains and 2000 slivers.
+const GRIT_BASE := {"grit": 6000, "slivers": 2000}
 var flashes: Array = []        # [OmniLight3D, age]
 var clouds: Array = []         # [FogVolume, FogMaterial, age, grow, start, push, flat]
 var recent_landings: Array = []  # [where, strength, age]: what has hit the ground in the last moment
@@ -83,8 +100,16 @@ func set_budget(n: int) -> void:
 	var share := minf(float(n) / total, 1.0)
 	for k in BASE:
 		var p: GPUParticles3D = get(k)
-		if p:
+		if k == "chips":
+			for c in chips_by.values():
+				(c as GPUParticles3D).amount = maxi(int(BASE[k] * share / chips_by.size()), 64)
+		elif p:
 			p.amount = maxi(int(BASE[k] * share), 64)
+	for g in grit_by.values():
+		(g as GPUParticles3D).amount = maxi(int(GRIT_BASE.grit / 4.0 * minf(n / 8000.0, 1.0)), 128)
+	# Grit and slivers scale with the preset on their own (Low 2000, High 8000 particles), so adding them took nothing
+	# from the dust and chips.
+	slivers.amount = maxi(int(GRIT_BASE.slivers * minf(n / 8000.0, 1.0)), 256)
 
 
 ## Streaks of dust behind chunks thrown fast by a blast (Godot 4.8's Trail3D), a few at a time: the fastest pieces
@@ -153,11 +178,20 @@ func setup(w: World) -> void:
 	billow_tex = _billow_texture()
 	dust = _system(1600, 12.0, _dust_process(), _dust_mesh(4.6, 1.0))
 	roll = _system(900, 16.0, _roll_process(), _dust_mesh(8.0, 0.6, 1.7))
-	chips = _system(4000, 7.0, _chip_process(), _chip_mesh())
+	var chip_mesh := _chip_mesh()
+	for fam in TINTS:
+		chips_by[fam] = _system(4000 / TINTS.size(), 7.0, _tinted(_chip_process(), TINTS[fam]), chip_mesh)
+	chips = chips_by.concrete
 	# Broken glass lies glittering on the street for a good while (a long life, and enough of it for a whole block).
 	shards = _system(8000, 25.0, _shard_process(), _shard_mesh())
 	fire = _system(400, 0.9, _fire_process(), _fire_mesh())
 	pop = _system(160, 0.18, _pop_process(), _pop_mesh())
+	var grit_mesh := _scaled_mesh(chip_mesh, 0.24)
+	for fam in ["concrete", "brick", "stone", "plaster"]:
+		grit_by[fam] = _system(GRIT_BASE.grit / 4, 18.0, _tinted(_grit_process(), TINTS[fam]), grit_mesh)
+	grit = grit_by.concrete
+	# Fresh-split timber is paler than its weathered face.
+	slivers = _system(GRIT_BASE.slivers, 18.0, _tinted(_grit_process(), Color(0.72, 0.57, 0.39)), _sliver_mesh())
 	# The dust clouds' texture is made a few times when the game starts and shared, never in the middle of a blast.
 	for k in 4:
 		var noise := FastNoiseLite.new()
@@ -374,6 +408,107 @@ func _chip_mesh() -> Mesh:
 	return st.commit()
 
 
+## The process material `pm` coloured `tint`, each particle a shade between a little darker and a little lighter.
+func _tinted(pm: ParticleProcessMaterial, tint: Color) -> ParticleProcessMaterial:
+	pm.color = Color.WHITE
+	var g := Gradient.new()
+	g.set_color(0, tint.darkened(0.3))
+	g.set_color(1, tint.lightened(0.12))
+	g.add_point(0.5, tint)
+	var t := GradientTexture1D.new()
+	t.gradient = g
+	pm.color_initial_ramp = t
+	return pm
+
+
+## The chips system for a material (its family's colour).
+func _chips_for(mat: String) -> GPUParticles3D:
+	var fam := _tint_family(mat)
+	return chips_by.get(fam, chips)
+
+
+func _grit_for(mat: String) -> GPUParticles3D:
+	var fam := _tint_family(mat)
+	if fam == "wood":
+		return slivers
+	return grit_by.get(fam, grit)
+
+
+static func _tint_family(mat: String) -> String:
+	if mat in ["plaster", "ceiling_tile", "fabric", "fixture"]:
+		return "plaster"
+	if mat in ["roof_tile"]:
+		return "brick"
+	if mat in ["shingle", "aluminium", "corrugated"]:
+		return "steel"
+	var fam := Structure.family(mat)
+	return fam if TINTS.has(fam) else "concrete"
+
+
+## Grit: as the chips, but it lives longer (it lies on the rubble) and sinks away into it over the last fifth of its life.
+func _grit_process() -> ParticleProcessMaterial:
+	var pm := _chip_process()
+	pm.scale_min = 0.5
+	pm.scale_max = 1.6
+	pm.collision_bounce = 0.15
+	pm.collision_friction = 0.9
+	pm.scale_curve = _curve([Vector2(0.0, 1.0), Vector2(0.8, 1.0), Vector2(1.0, 0.0)])
+	return pm
+
+
+## A copy of `mesh` (one surface, flat shaded, with its material) scaled by `k`.
+func _scaled_mesh(mesh: Mesh, k: float) -> Mesh:
+	var st := SurfaceTool.new()
+	st.create_from(mesh, 0)
+	var arr := st.commit_to_arrays()
+	var v: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+	for i in v.size():
+		v[i] *= k
+	arr[Mesh.ARRAY_VERTEX] = v
+	var out := ArrayMesh.new()
+	out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+	out.surface_set_material(0, mesh.surface_get_material(0))
+	return out
+
+
+## A sliver of timber: a thin, flat splinter about 12 cm long, pointed at both ends, coloured by the particle.
+func _sliver_mesh() -> Mesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var l := 0.06
+	var w := 0.007
+	var h := 0.003
+	var p := [Vector3(-l, 0, 0), Vector3(0, h, w), Vector3(0, h, -w), Vector3(0, -h, w), Vector3(0, -h, -w), Vector3(l, 0, 0)]
+	for f in [[0, 1, 2], [0, 4, 3], [0, 3, 1], [0, 2, 4], [5, 2, 1], [5, 3, 4], [5, 1, 3], [5, 4, 2]]:
+		var a: Vector3 = p[f[0]]
+		var b: Vector3 = p[f[1]]
+		var c: Vector3 = p[f[2]]
+		var n := (b - a).cross(c - a).normalized()
+		for q in [a, c, b]:
+			st.set_normal(n)
+			st.add_vertex(q)
+	var m := StandardMaterial3D.new()
+	m.vertex_color_use_as_albedo = true
+	m.roughness = 0.9
+	m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	st.set_material(m)
+	return st.commit()
+
+
+## Grit (or, for timber, slivers) pouring out of a member where it broke (Fragments.crumbled): `count` of them, from all
+## through the broken part, falling with some of the blow and spilling outwards.
+func grit_burst(pos: Vector3, size: Vector3, mat: String, vel: Vector3, count: int) -> void:
+	busy = maxf(busy, 8.0)
+	var sys := _grit_for(mat)
+	var base := Color.WHITE        # the system's own colour (see TINTS)
+	for k in count:
+		var off := _jitter(size)
+		var out := Vector3(off.x, 0.0, off.z).normalized() * rng.randf_range(0.3, 2.2)
+		var v := vel * rng.randf_range(0.1, 0.7) + out + Vector3(0, rng.randf_range(-0.5, 2.5), 0)
+		var shade := rng.randf_range(0.7, 1.08)
+		_emit(sys, pos + off, v, Color(base.r * shade, base.g * shade * 0.97, base.b * shade * 0.94))
+
+
 func _shard_process() -> ParticleProcessMaterial:
 	var pm := _chip_process()
 	pm.scale_min = 0.5
@@ -514,7 +649,7 @@ func burst(pos: Vector3, size: Vector3, mat: String, vel: Vector3, debris := 1.0
 	for k in n:
 		var v := vel * rng.randf_range(0.3, 1.0) + Vector3(rng.randf_range(-3, 3), rng.randf_range(0, 5), rng.randf_range(-3, 3))
 		var shade := rng.randf_range(0.75, 1.05)
-		_emit(chips, pos + _jitter(size), v, Color(base.r * shade * 0.9, base.g * shade * 0.85, base.b * shade * 0.8))
+		_emit(_chips_for(mat), pos + _jitter(size), v, Color(base.r * shade * 0.9, base.g * shade * 0.85, base.b * shade * 0.8))
 	var d := clampi(int(volume * (14 if powder else 8)), 2, 14 if powder else 10)
 	for k in d:
 		var v := vel * 0.25 + Vector3(rng.randf_range(-2, 2), rng.randf_range(0.3, 2.5), rng.randf_range(-2, 2))
@@ -745,7 +880,7 @@ func reset_hydrants() -> void:
 	burning.clear()
 	busy = 0.0
 	# What is still in the air (dust, chips, shards, flames, water) goes at once.
-	for p in [dust, chips, shards, fire, pop, water]:
+	for p in [dust, shards, fire, pop, water, slivers] + chips_by.values() + grit_by.values():
 		if p != null:
 			var on: bool = p.emitting
 			p.restart()
@@ -867,7 +1002,7 @@ func trail(pos: Vector3, mat: String, vel: Vector3) -> void:
 	var base: Color = DUST_COLORS.get(mat, Color(0.7, 0.68, 0.64))
 	_emit(dust, pos, vel * 0.25 + Vector3(rng.randf_range(-0.6, 0.6), 0.4, rng.randf_range(-0.6, 0.6)), base)
 	if rng.randf() < 0.5:
-		_emit(chips, pos, vel * 0.6 + Vector3(rng.randf_range(-1.5, 1.5), rng.randf_range(0, 1.5), rng.randf_range(-1.5, 1.5)), base * 0.85)
+		_emit(_chips_for(mat), pos, vel * 0.6 + Vector3(rng.randf_range(-1.5, 1.5), rng.randf_range(0, 1.5), rng.randf_range(-1.5, 1.5)), base * 0.85)
 
 
 ## A piece cracking under too much load: a little dust and grit falling from underneath it.
@@ -876,7 +1011,7 @@ func crack(pos: Vector3, mat: String) -> void:
 	for k in 3:
 		_emit(dust, pos + Vector3(rng.randf_range(-0.6, 0.6), 0, rng.randf_range(-0.6, 0.6)), Vector3(rng.randf_range(-0.3, 0.3), -0.4, rng.randf_range(-0.3, 0.3)), base)
 	for k in 4:
-		_emit(chips, pos + Vector3(rng.randf_range(-0.5, 0.5), 0, rng.randf_range(-0.5, 0.5)), Vector3(rng.randf_range(-0.5, 0.5), -1.0, rng.randf_range(-0.5, 0.5)), base * 0.85)
+		_emit(_chips_for(mat), pos + Vector3(rng.randf_range(-0.5, 0.5), 0, rng.randf_range(-0.5, 0.5)), Vector3(rng.randf_range(-0.5, 0.5), -1.0, rng.randf_range(-0.5, 0.5)), base * 0.85)
 
 
 ## Haze and grit where things break, so a broken edge or a tumbling chunk sits in a little dust rather than showing
@@ -905,7 +1040,7 @@ func break_face(pos: Vector3, size: Vector3, mat: String) -> void:
 			var a := rng.randf() * TAU
 			_emit(dust, pos + _jitter(size) * 0.8, Vector3(cos(a) * 0.6, rng.randf_range(-0.2, 0.4), sin(a) * 0.6), base.lightened(0.1))
 		for k in 2:
-			_emit(chips, pos + _jitter(size), Vector3(rng.randf_range(-0.4, 0.4), -0.6, rng.randf_range(-0.4, 0.4)), base * 0.85)
+			_emit(_chips_for(mat), pos + _jitter(size), Vector3(rng.randf_range(-0.4, 0.4), -0.6, rng.randf_range(-0.4, 0.4)), base * 0.85)
 	_pocket(pos, clampf(0.3 + size.x * size.y * size.z * 0.5, 0.3, 0.8), base)
 
 

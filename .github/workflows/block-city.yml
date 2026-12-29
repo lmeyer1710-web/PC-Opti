@@ -87,6 +87,8 @@ jobs:
         run: ~/godot/godot --headless --path godot/block-city --script res://tests/check_charge_fx.gd
       - name: Check smashed brick breaks along its mortar
         run: ~/godot/godot --headless --path godot/block-city --script res://tests/check_brick_chunks.gd
+      - name: Check members break only where they gave
+        run: ~/godot/godot --headless --path godot/block-city --script res://tests/check_fracture.gd
       - name: Check the menus, the HUD and the charge panel work
         run: ~/godot/godot --headless --path godot/block-city --script res://tests/check_ui.gd
       - name: Check the inventory and the demolition sequence plan the charges
