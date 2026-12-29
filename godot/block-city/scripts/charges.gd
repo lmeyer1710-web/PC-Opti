@@ -6,6 +6,11 @@ extends Node3D
 ##
 ## Charge kinds are game pieces defined only by what they do here: how far their push reaches, how hard it throws,
 ## and which materials they break best.
+##
+## Every charge wears its group's colour and a number: its place in the whole firing order (1 goes off first). The
+## number floats over the charge in the world on a round badge that shows through walls, and the sequence view, the HUD
+## and the tooltips use the same number, so "charge 7" means one charge everywhere. Numbers follow the plan: change a
+## group's delay or move a charge and they update at once.
 
 signal fired(at: Vector3, kind: String, group: int)
 signal changed
@@ -38,6 +43,9 @@ class Charge:
 	var kind := "standard"
 	var group := 0
 	var marker: MeshInstance3D
+	var badge: Sprite3D          # the round badge over the charge: its group's colour, with its number on it
+	var tag: Label3D             # the number on the badge
+	var number := 0              # its place in the whole firing order, from 1 (see renumber)
 	var lit := false             # brightened in the world (picked or being previewed in the sequence view)
 
 var list: Array[Charge] = []
@@ -52,6 +60,48 @@ var history: Array = []           # [time, group, kind] of every charge set off 
 var fired_list: Array = []        # the charges set off since the last firing, in the order they went off (for tests)
 var _mats := {}
 var _lit_mats := {}
+var _disc: ImageTexture
+var _badge_mats := {}            # [group, lit] -> the badge material (unshaded, no fog, drawn over everything)
+
+const BADGE_PIXELS := 0.0011     # the badge's size on screen (it keeps one size however far away the charge is)
+const BADGE_LIFT := 0.45         # how far above the charge the badge floats, in metres
+
+
+func _init() -> void:
+	# Connected before anything else listens, so every view that redraws on changed already sees the new numbers.
+	changed.connect(renumber)
+
+
+## Gives every placed charge its place in the whole firing order, from 1, and writes it on its badge. Charges due at
+## the same moment keep their order in the list, as they do when fired, so the numbers are always the firing order.
+func renumber() -> void:
+	if clock >= 0.0:
+		return
+	var n := 0
+	for e in timeline():
+		n += 1
+		var c: Charge = e[1]
+		c.number = n
+		if c.tag:
+			c.tag.text = str(n)
+
+
+## The charge with this number, or null.
+func numbered(n: int) -> Charge:
+	for c in list:
+		if c.number == n:
+			return c
+	return null
+
+
+## The charges that go off at the same moment as this one (not counting it).
+func together_with(c: Charge) -> Array[Charge]:
+	var out: Array[Charge] = []
+	var t := time_of(c)
+	for o in list:
+		if o != c and is_equal_approx(time_of(o), t):
+			out.append(o)
+	return out
 
 
 func add(at: Vector3) -> Charge:
@@ -224,6 +274,7 @@ func highlight(cs: Array) -> void:
 		c.lit = on
 		c.marker.material_override = _lit_material(c.group) if on else null
 		c.marker.scale = Vector3.ONE * (1.6 if on else 1.0)
+		_style_badge(c)
 
 
 func clear(only_group := -1) -> void:
@@ -345,6 +396,85 @@ func _restyle(c: Charge) -> void:
 	(c.marker.mesh as BoxMesh).material = _group_material(c.group)
 	if c.lit:
 		c.marker.material_override = _lit_material(c.group)
+	_style_badge(c)
+
+
+## The badge takes its group's colour; a lit charge's badge is a little bigger and brighter, with a white rim.
+func _style_badge(c: Charge) -> void:
+	if c.badge == null:
+		return
+	c.badge.material_override = _badge_material(c.group, c.lit)
+	# The marker grows when lit; the badge is its child, so undo that and size the badge here instead.
+	var grown := (c.badge.get_parent() as Node3D).scale.x
+	c.badge.scale = Vector3.ONE * (1.3 if c.lit else 1.0) / grown
+	c.badge.position = Vector3(0, BADGE_LIFT, 0) / grown
+	c.tag.outline_modulate = Color(1, 1, 1, 0.9) if c.lit else Color(0, 0, 0, 0)
+
+
+## A white disc with a soft dark rim, drawn once and shared by every badge (each tints it its group's colour).
+func disc() -> ImageTexture:
+	if _disc == null:
+		var n := 64
+		var img := Image.create(n, n, false, Image.FORMAT_RGBA8)
+		var r := n / 2.0
+		for y in n:
+			for x in n:
+				var d := Vector2(x + 0.5 - r, y + 0.5 - r).length()
+				var a := clampf(r - d, 0.0, 1.0)
+				var rim := clampf((d - (r - 5.0)) / 3.0, 0.0, 1.0)
+				img.set_pixel(x, y, Color(1, 1, 1).lerp(Color(0.12, 0.12, 0.13), rim * 0.85) * Color(1, 1, 1, a))
+		_disc = ImageTexture.create_from_image(img)
+	return _disc
+
+
+## The badge's look: its group's colour (lighter when lit), unshaded and out of the haze so it reads at any distance,
+## facing the camera at one size on screen, drawn over the walls in front of it.
+func _badge_material(g: int, lit: bool) -> StandardMaterial3D:
+	var key := g * 2 + int(lit)
+	if not _badge_mats.has(key):
+		var col: Color = GROUP_COLORS[g]
+		var mat := StandardMaterial3D.new()
+		mat.albedo_texture = disc()
+		mat.albedo_color = col.lightened(0.35) if lit else col
+		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		mat.disable_fog = true
+		mat.no_depth_test = true
+		mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+		mat.fixed_size = true
+		mat.render_priority = 2
+		_badge_mats[key] = mat
+	return _badge_mats[key]
+
+
+func _make_badge(c: Charge, m: MeshInstance3D) -> void:
+	var s := Sprite3D.new()
+	s.texture = disc()
+	s.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	s.fixed_size = true
+	s.pixel_size = BADGE_PIXELS * 0.75
+	s.no_depth_test = true
+	s.shaded = false
+	s.render_priority = 2
+	s.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	m.add_child(s)
+	var t := Label3D.new()
+	t.text = str(c.number) if c.number > 0 else "?"
+	t.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	t.fixed_size = true
+	t.pixel_size = BADGE_PIXELS
+	t.font_size = 30
+	t.outline_size = 6
+	t.modulate = Color(0.05, 0.05, 0.06)
+	t.no_depth_test = true
+	t.shaded = false
+	t.render_priority = 3
+	t.outline_render_priority = 2
+	t.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	s.add_child(t)
+	c.badge = s
+	c.tag = t
+	_style_badge(c)
 
 
 func _make_marker(c: Charge) -> MeshInstance3D:
@@ -355,4 +485,5 @@ func _make_marker(c: Charge) -> MeshInstance3D:
 	m.mesh = b
 	m.position = c.at
 	m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_make_badge(c, m)
 	return m
