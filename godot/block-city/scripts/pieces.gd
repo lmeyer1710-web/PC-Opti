@@ -31,6 +31,9 @@ var moving: PackedByteArray        # 1 while a piece is a rigid body
 var hardened: PackedByteArray      # 1 once fallen rubble has settled and turned back into a still body
 var calm: PackedFloat32Array       # seconds a moving piece has been nearly still
 var landed_on: PackedByteArray     # 1 once a loose piece has come down on something (see RUBBLE_DRAG)
+var creeping: PackedByteArray      # 1 while landed rubble creeps too slowly for rubble drag (see CREEP_DAMP)
+var jit_at: PackedVector3Array     # where landed rubble was when it last moved more than JITTER_BOX (see JITTER_TIME)
+var jit_t: PackedFloat32Array      # seconds since then, or -1 before it has landed
 var damage: PackedFloat32Array     # 0 to 1: what a piece has taken (blasts near it, hard knocks); weakens it for good
 var drawn_damage: PackedFloat32Array   # what its surface shows: its damage, or how hard it is working, whichever is more
 var base_color: PackedColorArray
@@ -66,6 +69,28 @@ const AWAKE_BUDGET := 2200
 ## Rubble that has landed settles sooner than a piece still up in the air: low down and nearly still for this long, it
 ## hardens where it lies, so a heap stops spreading once it has come to rest instead of creeping outwards for seconds.
 const SETTLE_TIME_LOW := 0.75
+## Rubble that has landed up in the wreck (on a floor still standing, a stair, a heap high in the building) hardens
+## after SETTLE_TIME like rubble on the ground. It used to wait four times as long unless the physics engine had put it
+## to sleep, and the engine keeps a whole heap awake while any one piece in it still moves: in the hotel bench the last
+## seconds before everything was still were pieces lying at 7 to 9 m with no speed at all, awake for 3 to 4.5 s, waiting
+## for SETTLE_TIME * 4. If what it lies on goes later, it is woken again (_lost, _run_audit), so hardening it early
+## keeps nothing up that should fall.
+## Creeping rubble: below REPORT_SPEED a landed piece is off the list of pieces given rubble drag each step, and on a
+## heap's slope it used to slide and roll on at 0.3 to 1 m/s for two or three seconds (a beam working its way down a
+## pile from 6 m to 3.5 m), where real broken concrete and brick, jagged and catching on everything, stops within a
+## moment. So landed rubble creeping slower than REPORT_SPEED is damped this hard (per second, linear and turning) until
+## it rests or is knocked to more than REPORT_SPEED * 1.25 again, when it gets its ordinary air drag back. A fall or a
+## tumble off a ledge is faster than that and is not touched.
+const CREEP_DAMP := 4.0
+const CREEP_ANGULAR_DAMP := 4.0
+## Jittering rubble: a piece wedged among still rubble (or half sunk into a heap that hardened round it) can be pushed
+## to and fro by the physics engine for seconds without ever getting slow enough to count as calm, going nowhere. In
+## the hotel bench, once creeping was damped, the last piece awake was a brick from a bearing wall lying at 0.5 m that
+## shook at 0.2 to 0.9 m/s (turning at 0.5 to 1.8 rad/s) for over three seconds. So landed rubble slower than
+## REST_SPEED that has stayed within JITTER_BOX (m) of one place for JITTER_TIME (s) has come to rest, however it shakes,
+## and hardens where it is. Rubble really sliding or rolling down a heap leaves the box long before that.
+const JITTER_BOX := 0.25
+const JITTER_TIME := 1.5
 ## Rubble keeps to a heap. Real rubble is jagged: broken slabs and bricks catch on each other and on the ground, and a
 ## heap of them barely slides, where smooth boxes would skate and topple outwards across the square. So once a loose
 ## piece (or a falling section) has come down on something, its sideways speed is taken off at this rate (per second)
@@ -144,6 +169,11 @@ func build(w: World, list: Array[Structure]) -> void:
 	hardened.fill(0)
 	calm.resize(n)
 	landed_on.resize(n)
+	creeping.resize(n)
+	creeping.fill(0)
+	jit_at.resize(n)
+	jit_t.resize(n)
+	jit_t.fill(-1.0)
 	reporting.resize(n)
 	damage.resize(n)
 	drawn_damage.resize(n)
@@ -333,6 +363,8 @@ func free_piece(i: int, vel := Vector3.ZERO, spin := Vector3.ZERO, at: Variant =
 	hardened[i] = 0
 	calm[i] = 0.0
 	landed_on[i] = 0
+	creeping[i] = 0
+	jit_t[i] = -1.0
 	if p.mat == "glass":
 		destroy(i, vel)
 		return
@@ -1163,6 +1195,16 @@ func _settle(dt: float) -> void:
 			_report(i, false)
 		elif not reporting[i] and v.length() > REPORT_SPEED * 1.25:
 			_report(i, true)
+		# Creeping landed rubble is damped to rest (see CREEP_DAMP).
+		if landed_on[i] and not interior[i] and not twins.has(i):
+			if not creeping[i] and not sleeping and v.length() < REPORT_SPEED:
+				creeping[i] = 1
+				PhysicsServer3D.body_set_param(b, PhysicsServer3D.BODY_PARAM_LINEAR_DAMP, CREEP_DAMP)
+				PhysicsServer3D.body_set_param(b, PhysicsServer3D.BODY_PARAM_ANGULAR_DAMP, CREEP_ANGULAR_DAMP)
+			elif creeping[i] and v.length() > REPORT_SPEED * 1.25:
+				creeping[i] = 0
+				PhysicsServer3D.body_set_param(b, PhysicsServer3D.BODY_PARAM_LINEAR_DAMP, 0.06)
+				PhysicsServer3D.body_set_param(b, PhysicsServer3D.BODY_PARAM_ANGULAR_DAMP, 0.15)
 		if sleeping or speed < SETTLE_SPEED:
 			calm[i] += dt
 		else:
@@ -1177,7 +1219,18 @@ func _settle(dt: float) -> void:
 			_harden(i)
 			continue
 		# Only rubble lying low (on the ground or on other rubble) hardens: a piece still up in a building keeps going.
-		if calm[i] >= SETTLE_TIME and (sleeping or pos.y < 6.0 or calm[i] >= SETTLE_TIME * 4):
+		# Landed rubble shaking in place hardens (see JITTER_TIME).
+		if landed_on[i] and not interior[i]:
+			if jit_t[i] < 0.0 or pos.distance_to(jit_at[i]) > JITTER_BOX:
+				jit_at[i] = pos
+				jit_t[i] = 0.0
+			else:
+				jit_t[i] += dt
+				if jit_t[i] >= JITTER_TIME and v.length() < REST_SPEED and not twins.has(i):
+					_harden(i)
+					continue
+		# Landed rubble up in the wreck hardens as soon (see SETTLE_TIME above SETTLE_TIME_LOW).
+		if calm[i] >= SETTLE_TIME and (sleeping or landed_on[i] or pos.y < 6.0 or calm[i] >= SETTLE_TIME * 4):
 			_harden(i)
 			continue
 		keep.append(i)
