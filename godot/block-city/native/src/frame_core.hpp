@@ -91,7 +91,12 @@ struct SolveResult {
 // Solves K u = f for the model. Mechanisms (a part held by nothing, or turning freely about a pin) get a tiny
 // stiffness to the ground on every degree of freedom, far too small to change a held structure, so the system is
 // never singular; their displacement then comes out huge, which the caller reads as "not held".
-SolveResult solve(const Model &m);
+// A factorisation kept between solves of systems with the same pattern (the same nodes and springs, only their
+// stiffness changed: faces opening, rocking, cracking or yielding), so the ordering work is done once.
+struct Factor;
+Factor *new_factor();
+void free_factor(Factor *f);
+SolveResult solve(const Model &m, Factor *reuse = nullptr, bool same_pattern = false);
 
 // ---------------------------------------------------------------------------------------------------------------
 // The game's pieces.

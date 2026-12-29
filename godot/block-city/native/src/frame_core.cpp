@@ -62,7 +62,14 @@ Vec6 local_k(const FaceStiffness &k) {
 
 } // namespace
 
-SolveResult solve(const Model &m) {
+struct Factor {
+	Eigen::SimplicialLDLT<Eigen::SparseMatrix<double>> llt;
+	bool analysed = false;
+};
+Factor *new_factor() { return new Factor(); }
+void free_factor(Factor *f) { delete f; }
+
+SolveResult solve(const Model &m, Factor *reuse, bool same_pattern) {
 	auto t0 = std::chrono::steady_clock::now();
 	SolveResult out;
 	const int nd = m.nodes * 6;
@@ -83,8 +90,7 @@ SolveResult solve(const Model &m) {
 			Mat6 kaa = ca.transpose() * kg * ca;
 			for (int i = 0; i < 6; i++)
 				for (int j = 0; j < 6; j++)
-					if (kaa(i, j) != 0.0)
-						trip.emplace_back(s.a * 6 + i, s.a * 6 + j, kaa(i, j));
+					trip.emplace_back(s.a * 6 + i, s.a * 6 + j, kaa(i, j));
 			for (int i = 0; i < 6; i++)
 				diag[size_t(s.a * 6 + i)] += kaa(i, i);
 			continue;
@@ -122,8 +128,14 @@ SolveResult solve(const Model &m) {
 	Eigen::VectorXd f(nd);
 	for (int i = 0; i < nd; i++)
 		f[i] = m.load.empty() ? 0.0 : m.load[size_t(i)];
-	Eigen::SimplicialLDLT<Eigen::SparseMatrix<double>> llt;
-	llt.compute(K);
+	Factor local;
+	Factor &fac = reuse ? *reuse : local;
+	auto &llt = fac.llt;
+	if (!same_pattern || !fac.analysed) {
+		llt.analyzePattern(K);
+		fac.analysed = true;
+	}
+	llt.factorize(K);
 	if (llt.info() != Eigen::Success) {
 		out.ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
 		return out;
@@ -349,6 +361,11 @@ bool FrameCore::solve_pieces(const std::vector<uint8_t> &active, const std::vect
 		double w1, w2;   // face extents along t1 and t2
 	};
 
+	// The pattern stays the same from round to round (only stiffnesses change), so the ordering is worked out once.
+	struct FactorHolder {
+		Factor *f = new_factor();
+		~FactorHolder() { free_factor(f); }
+	} holder;
 	for (int round = 0; round < std::max(1, hinge_rounds); round++) {
 		last_rounds = round + 1;
 		m.springs.clear();
@@ -502,7 +519,7 @@ bool FrameCore::solve_pieces(const std::vector<uint8_t> &active, const std::vect
 				m.load[size_t(first[i] + s) * 6 + 1] -= loads[i] / segs;
 		}
 
-		SolveResult r = solve(m);
+		SolveResult r = solve(m, holder.f, round > 0);
 		last_dofs = r.dofs;
 		if (!r.ok) {
 			last_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();

@@ -21,7 +21,8 @@ extends Node3D
 ##
 ## The headless modes (--capture, --bench) skip the menus and hide the UI, and run exactly as they always have.
 ##
-## Screenshots without a window: godot --path godot/block-city -- --capture <folder> [--shot hotel|street|close|orbit] [--classic] [--seed <n>] [--topple]
+## Screenshots without a window: godot --path godot/block-city -- --capture <folder> [--shot hotel|street|close|orbit] [--classic] [--seed <n>] [--topple] [--cut <n>]
+## [--frame | --classic-check] [--overlay <mode>]
 ## [--kind <charge kind>] [--short]. --kind makes the scripted demolition's charges that kind; --short saves three frames
 ## (before, 0.6 s and 2.5 s after firing; a weakener also 7 s) instead of six, for a quick look at one kind.
 ## On a slow or software renderer add --fixed-fps 60 before the "--": each picture's name is then the true time after the
@@ -531,6 +532,15 @@ func script_hotel() -> void:
 		# Topple it toward the warehouse across the square: every ground column but the back row (as check_topple cuts),
 		# so the storeys above lean south over the back row and go over as one mass.
 		for i in pieces.ground_columns("hotel", func(p): return p.pos.z > H.y - 2.2, 10):
+			var p: Structure.Piece = pieces.pieces[i]
+			add_charge(Vector3(p.pos.x, p.pos.y, p.pos.z + p.size.z / 2 + 0.3))
+		return
+	var args := OS.get_cmdline_user_args()
+	var k := args.find("--cut")
+	if k >= 0 and k + 1 < args.size():
+		# Only the first n columns along the front (--cut n): a partial cut that leaves the hotel standing, strained,
+		# to compare how the structural checks read it.
+		for i in pieces.ground_columns("hotel", func(p): return p.pos.z > H.y + 3, int(args[k + 1])):
 			var p: Structure.Piece = pieces.pieces[i]
 			add_charge(Vector3(p.pos.x, p.pos.y, p.pos.z + p.size.z / 2 + 0.3))
 		return
