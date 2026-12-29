@@ -377,6 +377,7 @@ func smash(pos: Vector3, size: Vector3, mat: String, vel: Vector3, debris := 1.0
 	if fam == "brick":
 		_smash_bricks(pos, size, mat, vel, debris)
 		_crumbs(pos, size, mat, vel, debris)
+		_grit(pos, size, mat, vel, debris)
 		return
 	var prof: Dictionary = BREAKUP.get(fam, BREAKUP.stone)
 	var n := clampi(int(volume * prof.per_m3 * debris), 1 if debris < 1.0 else int(prof.min), int(prof.max))
@@ -418,6 +419,17 @@ func smash(pos: Vector3, size: Vector3, mat: String, vel: Vector3, debris := 1.0
 	if fam == "concrete":
 		_loose_bars(pos, size, vel, debris)
 	_crumbs(pos, size, mat, vel, debris)
+	_grit(pos, size, mat, vel, debris)
+
+
+## Grit (slivers for timber) from a piece broken up whole: fewer than from a local break, the piece mostly going to its
+## chunks, but enough that a smashed wall pours a little fine stuff too.
+func _grit(pos: Vector3, size: Vector3, mat: String, vel: Vector3, debris: float) -> void:
+	if not Structure.family(mat) in ["concrete", "brick", "stone", "wood"]:
+		return
+	var n := clampi(int(size.x * size.y * size.z * 240.0 * debris), 12, 90)
+	crumbled.emit(pos, size, mat, vel, n)
+	local_stats.grit += n
 
 
 
@@ -429,8 +441,8 @@ const STUB_POOL := 48
 const MAX_DECOS := 140
 var decos: Array = []             # MeshInstance3D, oldest first
 var cage_mat: StandardMaterial3D
-## A small chunk of the broken zone (m): from this to three times it.
-const ZONE_CHUNK := 0.065
+## A small chunk of the broken zone (m): from this to three times it, most of them near the small end.
+const ZONE_CHUNK := 0.055
 ## Grit and slivers too small to be bodies: thrown by the effects (fx.gd's grit), count per break.
 signal crumbled(pos: Vector3, size: Vector3, mat: String, vel: Vector3, count: int)
 var local_stats := {"breaks": 0, "stubs": 0, "zone_chunks": 0, "crumbs": 0, "grit": 0, "bars": 0, "last_ms": 0.0}
@@ -473,7 +485,9 @@ func local_break(xform: Transform3D, rest: Vector3, size: Vector3, mat: String, 
 		made.append(f)
 		local_stats.stubs += 1
 	# The broken ends, each drawn on the stub it belongs to.
-	var depth: float = {"concrete": 0.09, "stone": 0.07, "brick": 0.0, "wood": 0.05}[fam]
+	# How far the broken ends stand out into the gap: concrete's crushed core and spalls well out, timber's ragged face
+	# less (its splinters go further), brick by whole courses (Fracture._brick_end).
+	var depth: float = minf({"concrete": 0.4, "stone": 0.3, "brick": 0.0, "wood": 0.25}[fam] * zone.size[pl.axis], 0.16)
 	var per_stub := {}
 	for e in pl.ends:
 		var n: int = e[0]
@@ -486,7 +500,7 @@ func local_break(xform: Transform3D, rest: Vector3, size: Vector3, mat: String, 
 	for n in per_stub:
 		var sb: AABB = pl.stubs[n]
 		var c := sb.get_center()
-		var mi := _make_deco((per_stub[n] as SurfaceTool).commit(), world.mats[mat], rest)
+		var mi := _make_deco(_with_rest((per_stub[n] as SurfaceTool), rest), world.mats[mat])
 		# The mesh is in the piece's frame; the stub's body is at the stub's centre.
 		_attach(made[n], mi, Transform3D(Basis.IDENTITY, -c))
 	# Concrete's bars, across the zone, hung on the stub that stays (or the first).
@@ -502,7 +516,7 @@ func local_break(xform: Transform3D, rest: Vector3, size: Vector3, mat: String, 
 				break
 		if not made[host].is_empty():
 			var cm: ArrayMesh = Fracture.cage_mesh(pl, size, push, down, rng)
-			var mi := _make_deco(cm, cage_mat, Vector3.ZERO)
+			var mi := _make_deco(cm, cage_mat)
 			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 			_attach(made[host], mi, Transform3D(Basis.IDENTITY, -(pl.stubs[host] as AABB).get_center()))
 			local_stats.bars += 1
@@ -581,18 +595,34 @@ func _spawn_stub(key: String, mat: String, xform: Transform3D, custom: Vector3, 
 	return f
 
 
-## A broken end or a bar cage: its own small mesh, drawn with `mat` (the piece's material, textured as if it stood at
-## `rest`, or the bars' own).
-func _make_deco(mesh: Mesh, mat: Material, rest: Vector3) -> MeshInstance3D:
+## A broken end or a bar cage: its own small mesh, drawn with `mat` (the piece's material, or the bars' own).
+func _make_deco(mesh: Mesh, mat: Material) -> MeshInstance3D:
 	while decos.size() >= MAX_DECOS:
 		_drop_deco(decos[0])
 	var mi := MeshInstance3D.new()
 	mi.mesh = mesh
 	mi.material_override = mat
-	mi.set_instance_shader_parameter("rest_offset", rest)
 	add_child(mi)
 	decos.append(mi)
 	return mi
+
+
+## The mesh in `st`, each vertex carrying where the piece's centre stood as built (CUSTOM0, read by piece.gdshader), so
+## a broken end is textured as the piece was there and lines up with its stub.
+static func _with_rest(st: SurfaceTool, rest: Vector3) -> ArrayMesh:
+	var arr := st.commit_to_arrays()
+	var n: int = (arr[Mesh.ARRAY_VERTEX] as PackedVector3Array).size()
+	var c0 := PackedFloat32Array()
+	c0.resize(n * 4)
+	for k in n:
+		c0[k * 4] = rest.x
+		c0[k * 4 + 1] = rest.y
+		c0[k * 4 + 2] = rest.z
+		c0[k * 4 + 3] = 1.0
+	arr[Mesh.ARRAY_CUSTOM0] = c0
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr, [], {}, Mesh.ARRAY_CUSTOM_RGBA_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT)
+	return mesh
 
 
 func _drop_deco(mi: Variant) -> void:
@@ -647,7 +677,7 @@ func _crumble(xf: Transform3D, zsize: Vector3, rest: Vector3, mat: String, fam: 
 		local_stats.grit += clampi(int(volume * 700), 30, 160)
 		return
 	# Concrete and stone: small chunks, sizes spread as broken concrete's are (many small, few large).
-	var n := mini(clampi(int(volume * 80 * debris), 4, 16), room)
+	var n := mini(clampi(int(volume * 200 * debris), 8, 20), room)
 	for c in n:
 		var s := ZONE_CHUNK * pow(3.0, rng.randf() * rng.randf())
 		s = minf(s, minf(zsize.x, minf(zsize.y, zsize.z)) * 0.9)
@@ -665,9 +695,9 @@ func _crumble(xf: Transform3D, zsize: Vector3, rest: Vector3, mat: String, fam: 
 			spawned_this_step += 1
 			local_stats.zone_chunks += 1
 	var before := spawned_this_step
-	_crumbs(pos, _world_size(xf.basis, zsize), mat, vel, 1.0, clampi(int(volume * 70), 3, 10))
+	_crumbs(pos, _world_size(xf.basis, zsize), mat, vel, 1.0, clampi(int(volume * 150), 5, 12))
 	local_stats.crumbs += spawned_this_step - before
-	var g := clampi(int(volume * 1100 * debris), 40, 260)
+	var g := clampi(int(volume * 3000 * debris), 80, 320)
 	crumbled.emit(pos, _world_size(xf.basis, zsize), mat, vel, g)
 	local_stats.grit += g
 
@@ -1116,7 +1146,7 @@ func _physics_process(dt: float) -> void:
 		# engine stops it every step). Barely moved since the last look while going fast counts as at rest.
 		var moved: float = t.origin.distance_to(f.get("last_at", t.origin + Vector3.ONE))
 		f["last_at"] = t.origin
-		if st.sleeping or speed + st.angular_velocity.length() * 0.2 < SETTLE_SPEED or (speed > 1.0 and moved < 0.02 and f.age > 0.5):
+		if st.sleeping or speed + st.angular_velocity.length() * 0.2 < SETTLE_SPEED or (speed > 4.0 and moved < 0.01 and f.age > 1.5):
 			f.calm += step
 		else:
 			f.calm = 0.0

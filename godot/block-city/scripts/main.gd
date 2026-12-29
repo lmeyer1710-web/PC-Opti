@@ -63,6 +63,7 @@ var frame := 0
 var detonated_at := -1
 var schedule := {}           # frame -> file name
 var still := false           # --still: with --capture, only the frame before anything is set off
+var whole_breaks := false    # --whole-breaks: pieces break up whole, as before local breaks (for comparing renders and timings)
 var bench := false           # --bench: the whole block brought down at once, timed, no window needed
 var only_kind := ""          # --kind: a map of just one building of this kind (generator.gd), for renders and timings
 var bench_log: Array = []    # per frame: [seconds since the blast, frame ms, physics ms, awake pieces, awake chunks]
@@ -86,6 +87,7 @@ func _ready() -> void:
 			"--kind": capture_kind = args[i + 1]
 			"--short": short_capture = true
 			"--still": still = true
+			"--whole-breaks": whole_breaks = true
 			"--preset":
 				if Quality.valid(args[i + 1]):
 					preset = args[i + 1]
@@ -190,6 +192,7 @@ func build() -> void:
 		_shake(pos, mass * speed))
 	pieces.shedding.connect(func(pos, mat, vel): fx.trail(pos, mat, vel))
 	fragments.pw = pieces
+	fragments.local_breaks = not whole_breaks
 	pieces.crush_locally = fragments.local_breaks
 	fx.pw = pieces
 	fx.reset_hydrants()
@@ -735,12 +738,15 @@ func _bench_report(t: float) -> void:
 	f.store_line("t,frame_ms,physics_ms,awake_pieces,awake_chunks")
 	for e in bench_log:
 		f.store_line("%.3f,%.2f,%.2f,%d,%d" % e)
+	print("bench: local breaks %d (stubs %d, zone chunks %d, crumbs %d, grit %d, bar cages %d), columns crushed %d%s" % [
+		fragments.local_stats.breaks, fragments.local_stats.stubs, fragments.local_stats.zone_chunks, fragments.local_stats.crumbs,
+		fragments.local_stats.grit, fragments.local_stats.bars, pieces.stats.crushed, " (whole breaks)" if whole_breaks else ""])
 	print("bench: interior parts %d (woken again %d), rubble woken when its support went %d" % [debris.stats.made, debris.stats.woken, pieces.stats.get("woken", 0)])
 	print("bench: frames in ", ProjectSettings.globalize_path("user://bench.csv"))
 	_record_run({"peak_ms": worst[1], "peak_at_s": worst[0], "p95_ms": p95, "frames": bench_log.size(),
 		"over_20": over[20], "over_33": over[33], "over_50": over[50], "still_after_s": t,
 		"freed": pieces.stats.freed, "destroyed": pieces.stats.destroyed, "chunks": fragments.stats.spawned,
-		"debris_hits": fragments.stats.hits})
+		"debris_hits": fragments.stats.hits, "local_breaks": fragments.local_stats.breaks, "whole_breaks": whole_breaks})
 
 
 ## Every bench run leaves a record of what it ran on and with, so two runs are only ever compared like for like

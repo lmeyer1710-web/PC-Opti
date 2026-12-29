@@ -50,13 +50,15 @@ varying float piece_hash;
 // Where the cracks gather on a damaged piece (see PieceWorld.hot_at): -1 for nowhere in particular, else how far along
 // its longest side (0 to 1). Packed into INSTANCE_CUSTOM.w above the weathering, as weathering + 2 * (1 + 31 * place).
 varying float hot_t;
-// A broken end or other mesh drawn on its own (not from a multimesh): where its frame's origin stood as built, for the
-// texture (Fragments.local_break). Zero for the pieces themselves, which carry theirs in INSTANCE_CUSTOM.
-instance uniform vec3 rest_offset = vec3(0.0);
+// A broken end or other mesh drawn on its own rather than as a box from a multimesh (Fragments.local_break): CUSTOM0.xyz
+// is where its frame's origin stood as built, for the texture, and CUSTOM0.w is 1. The box-based touches (rounded
+// arrises, drips from the top of the box) are left off it. Zero for the pieces themselves.
+varying float loose;
 
 void vertex() {
 	vec3 sz = vec3(length(MODEL_MATRIX[0].xyz), length(MODEL_MATRIX[1].xyz), length(MODEL_MATRIX[2].xyz));
-	vec4 custom = INSTANCE_CUSTOM + vec4(rest_offset, 0.0);
+	vec4 custom = INSTANCE_CUSTOM + vec4(CUSTOM0.xyz, 0.0);
+	loose = CUSTOM0.w;
 	float packed = floor(custom.w * 0.5);
 	hot_t = packed >= 1.0 ? (packed - 1.0) / 31.0 : -1.0;
 	custom.w -= packed * 2.0;
@@ -179,7 +181,7 @@ void fragment() {
 	// in the same order as the face's tangent and binormal (see box_uv), 0 inside the band and 1 on the edge itself.
 	vec2 edge = vec2(0.0);
 	vec2 edge_side = vec2(0.0);
-	if (bevel_width > 0.0) {
+	if (bevel_width > 0.0 && loose < 0.5) {
 		vec3 an = abs(rest_n);
 		vec2 p2;
 		vec2 h2;
@@ -246,7 +248,7 @@ void fragment() {
 		float tall = smoothstep(0.45, 0.8, box_half.y * 2.0);
 		float run_len = 0.35 + vnoise(vec2(across * 2.1, piece_hash * 17.0)) * 1.4;
 		float runs = smoothstep(0.45, 0.8, vnoise(vec2(across * 7.0 + piece_hash * 31.0, below * 0.6)));
-		float drip = (1.0 - smoothstep(0.0, run_len, below)) * (runs * 0.8 + 0.2 * (1.0 - smoothstep(0.0, 0.12, below))) * tall * upright * drip_strength;
+		float drip = (1.0 - smoothstep(0.0, run_len, below)) * (runs * 0.8 + 0.2 * (1.0 - smoothstep(0.0, 0.12, below))) * tall * upright * drip_strength * (1.0 - loose);
 		float grime = clamp((splash * 0.55 + streak * 0.5 + settled * 0.45 + drip * 0.5) * wear * grime_strength, 0.0, 0.75);
 		ALBEDO = mix(ALBEDO, ALBEDO * vec3(0.6, 0.56, 0.5), grime);
 		ROUGHNESS = mix(ROUGHNESS, min(1.0, ROUGHNESS + 0.12), grime);
@@ -265,13 +267,13 @@ void fragment() {
 	ROUGHNESS = min(1.0, ROUGHNESS + arris * 0.08);
 	float dmg = 1.0 - COLOR.a;
 	if (hot_t >= 0.0 && dmg > 0.02) {
-		// Gathered round the spot where it is giving: half again as cracked there, fading to a quarter a metre or so away.
+		// Gathered round the spot where it is giving: a third again as cracked there, fading to a quarter a metre or so away.
 		vec3 bh = box_half;
 		float L = max(bh.x, max(bh.y, bh.z));
 		float along = bh.x >= L ? box_p.x : (bh.y >= L ? box_p.y : box_p.z);
 		float d = abs(along - (hot_t - 0.5) * 2.0 * L);
 		d += (vnoise(rest_pos.xz * 4.0 + rest_pos.yy * 3.0) - 0.5) * 0.25;
-		dmg = clamp(dmg * mix(1.55, 0.25, smoothstep(0.1, 1.1, d)), 0.0, 1.0);
+		dmg = clamp(dmg * mix(1.35, 0.25, smoothstep(0.1, 1.1, d)), 0.0, 0.92);
 	}
 	if (dmg > 0.02) {
 		vec2 cp = uv * metres / crack_cell;
