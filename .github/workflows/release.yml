@@ -41,18 +41,16 @@ jobs:
           tagName: ${{ github.ref_type == 'tag' && github.ref_name || 'v__VERSION__' }}
           releaseName: Lathe v__VERSION__ (preview)
           releaseBody: |
-            **Lathe v0.10.0 (preview)**
+            **Lathe v0.10.1 (preview)**
 
-            This preview adds Block City to the same release as Lathe, with seeded maps, real interiors and a proper set of menus. The Fans page also lets you play Block City without starting a fan test.
+            This preview expands Block City's demolition tools and makes more of a building respond when its supports fail.
 
-            - **Block City download:** BlockCity.exe is attached to this release next to the installers, with its SHA-256 and build provenance. It is one file; run it from anywhere.
-            - **Maps from seeds:** each seed builds one to three buildings of its own (brick, stone or precast flats and shops, steel and glass or clad offices), some over a basement with retaining walls and piles that the collapse falls into. Six new materials, each with its own weight and way of breaking, and sharper textures.
-            - **Inside the buildings:** real room layouts on every floor (hotel rooms with their own bathrooms off a corridor, flats with a living room, kitchen, bedrooms and bathroom, offices around a core, shops with a stock room), with doors, stairs and lifts, suspended ceilings and ducts, and furniture for each kind of room. Lights stay on only while their wiring back to the street supply stands, and windows glow from the rooms behind them.
-            - **How things come down:** an upper building whose supports are gone falls as one block; rubble lands in a compact heap on the footprint; charges pop with a flash and grey dust; brick breaks along its mortar. Interiors cost almost nothing until something hits them.
-            - **Looks:** corners and sills catch the light, walls weather with water stains and street soot, windows reflect along the street and show the rooms behind, fair-weather clouds, and a skyline with depth.
-            - **Menus and planning:** a main menu, a map picker by seed, a cleaner HUD and charge panel, a pause menu, an inventory of everything you can place, and a demolition sequence view to group charges, set their order and delays on a time line, preview the order and fire.
-            - **Camera controls:** smoother right-mouse flying with captured mouse input, lower sensitivity and a safer pitch limit.
-            - **Fan test:** CPU and GPU target inputs span 0–100 °C; the existing emergency temperature and hardware-throttle stops stay active. Play Block City from Fans without running the fan test or changing fan control.
+            - **Five new charge kinds:** ram, pull, crack field, weakener and repeater each affect nearby structures differently. All charge kinds have distinct colours and badge shapes. (no screen yet)
+            - **Charge planning:** numbered badges show firing order, including through walls; a clickable toolbar and Place, Remove and Pick tools make the main actions available by mouse as well as keyboard. (no screen yet)
+            - **Structural failure:** shear and summed overhang bending checks catch unsupported storeys; tall sections can topple as one mass, and buildings cut at the base fall from the bottom with upper storeys joined. (no screen yet)
+            - **Interiors and rubble:** damaged partitions and furnishings break into recognisable debris, and rubble or interior pieces fall again when their support disappears. (no screen yet)
+            - **Collapse effects:** dust billows low across the street in a grey-brown cloud, with rough chips and more powder from brittle materials. (no screen yet)
+            - **Block City download:** BlockCity.exe is attached next to the installers, with its SHA-256 and build provenance. It is one file; run it from anywhere.
 
             Block City is a test toy, not a benchmark, and its frame rate has only been measured on a cloud machine without a graphics card.
 
