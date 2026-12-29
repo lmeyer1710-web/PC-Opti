@@ -28,6 +28,8 @@ protected:
 public:
 	void set_pieces(const PackedVector3Array &pos, const PackedVector3Array &size, const PackedInt32Array &mat,
 			const PackedByteArray &grounded, const PackedByteArray &tied);
+	void set_piece_factors(const PackedFloat32Array &bend_k, const PackedFloat32Array &tension_k,
+			const PackedFloat32Array &tie);
 	void set_contacts(const PackedInt32Array &a, const PackedInt32Array &b, const PackedInt32Array &type,
 			const PackedFloat32Array &weak);
 	void set_materials(const Array &table);

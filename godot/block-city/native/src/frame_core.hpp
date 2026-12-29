@@ -126,6 +126,9 @@ struct Piece {
 	int mat = 0;
 	bool grounded = false;   // on the ground (footing, pile cap, anything anchored)
 	bool tied = false;       // bolted into the ground: holds pull as well as push
+	double bend_k = 1;       // its bending strength against the material's (reinforcing in concrete)
+	double tension_k = 1;    // its own pull strength against the material's (reinforcing in concrete)
+	double tie = 1;          // how strongly it is tied into the building: scales what its connections hold
 };
 
 // One contact between two pieces (a < b), from the game's neighbour lists.
@@ -174,6 +177,14 @@ public:
 
 	void set_pieces(const std::vector<Piece> &p);
 	void set_contacts(const std::vector<Contact> &c);
+	// Per-piece factors on strength (empty arrays leave 1): bending, its own pull, and how well it is tied in.
+	void set_piece_factors(const std::vector<float> &bend_k, const std::vector<float> &tension_k, const std::vector<float> &tie) {
+		for (size_t i = 0; i < pieces.size(); i++) {
+			pieces[i].bend_k = i < bend_k.size() ? bend_k[i] : 1.0;
+			pieces[i].tension_k = i < tension_k.size() ? tension_k[i] : 1.0;
+			pieces[i].tie = i < tie.size() ? tie[i] : 1.0;
+		}
+	}
 	void set_materials(const std::vector<Material> &m) { mats = m; }
 	void set_joint_types(const std::vector<JointType> &j) { jtypes = j; }
 	void reset_state();

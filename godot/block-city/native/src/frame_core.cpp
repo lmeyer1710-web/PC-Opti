@@ -563,9 +563,10 @@ bool FrameCore::solve_pieces(const std::vector<uint8_t> &active, const std::vect
 			s.crush = std::max(-f.N, 0.0) / (mt.crush * A * st);
 			s.shear = V / (mt.shear * A * st);
 			bool pin = jt && jt->moment <= 0.0;
-			s.bend = pin ? 0.0 : sb / (mt.bend * st);
+			const Piece &pc = pieces[size_t(i)];
+			s.bend = pin ? 0.0 : sb / (mt.bend * pc.bend_k * st);
 			if (!jt || jt->tension < 0)
-				s.tension = std::max(f.N, 0.0) / (std::max(mt.tension, 1e-6) * A * st);
+				s.tension = std::max(f.N, 0.0) / (std::max(mt.tension * pc.tension_k, 1e-6) * A * st);
 			if (hinged) {
 				s.bend = std::min(s.bend, 1.0);
 				s.hinge = hinge_phi / hinge_limit;
@@ -629,7 +630,8 @@ bool FrameCore::solve_pieces(const std::vector<uint8_t> &active, const std::vect
 			if (uni) {
 				// A face that only presses: it opens where it would pull, and rocks on its edge once the weight on
 				// it no longer reaches past the bending (the push stays inside the face only so far).
-				double tcap = (jt.tension >= 0 ? jt.tension : std::min(ma.tension, mb.tension)) * st;
+				double tcap = (jt.tension >= 0 ? jt.tension
+										  : std::min(ma.tension * pieces[size_t(c.a)].tension_k, mb.tension * pieces[size_t(c.b)].tension_k)) * st;
 				uint8_t &state = con_state[size_t(k)];
 				if (state == 1) {
 					if (f.dn < -1e-7) {
@@ -680,8 +682,8 @@ bool FrameCore::solve_pieces(const std::vector<uint8_t> &active, const std::vect
 				double fric = 0.6 * comp;
 				sa.shear = sa.shear * (ma.shear * A * strength(c.a)) / (ma.shear * A * strength(c.a) + fric);
 				sb.shear = sb.shear * (mb.shear * A * strength(c.b)) / (mb.shear * A * strength(c.b) + fric);
-				sa.bend = rocking ? 0.0 : net / (ma.bend * strength(c.a));
-				sb.bend = rocking ? 0.0 : net / (mb.bend * strength(c.b));
+				sa.bend = rocking ? 0.0 : net / (ma.bend * pieces[size_t(c.a)].bend_k * strength(c.a));
+				sb.bend = rocking ? 0.0 : net / (mb.bend * pieces[size_t(c.b)].bend_k * strength(c.b));
 				sa.tension = sb.tension = 0;
 			} else {
 				bool ya_d = ma.ductile, yb_d = mb.ductile;
@@ -708,12 +710,15 @@ bool FrameCore::solve_pieces(const std::vector<uint8_t> &active, const std::vect
 			// The connection itself lets go: it slips, its bolts shear, it pulls apart, or its tab tears.
 			double V = std::hypot(f.V1, f.V2);
 			double sbend = std::abs(f.M1) / S1 + std::abs(f.M2) / S2;
+			// How strongly the two are tied into the building scales what the connection holds (StructureSolver._tie).
+			double tie = std::min(pieces[size_t(c.a)].tie, pieces[size_t(c.b)].tie);
+			double jm = std::min(jt.moment * tie, 1.0);
 			bool lets_go = false;
-			if (jt.shear >= 0 && V > jt.shear * A * st)
+			if (jt.shear >= 0 && V > jt.shear * tie * A * st)
 				lets_go = true;
-			if (!uni && jt.tension >= 0 && f.N > jt.tension * A * st + 0.05)
+			if (!uni && jt.tension >= 0 && f.N > jt.tension * tie * A * st + 0.05)
 				lets_go = true;
-			if (!uni && jt.moment > 0 && jt.moment < 1 && sbend > jt.moment * std::min(ma.bend, mb.bend) * st)
+			if (!uni && jm > 0 && jm < 1 && sbend > jm * std::min(ma.bend, mb.bend) * st)
 				lets_go = true;
 			if (lets_go) {
 				broken.push_back({c.a, c.b, c.type});
