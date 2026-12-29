@@ -715,6 +715,9 @@ func furnish(structures: Array, pits: Array, poles: Array) -> int:
 	return props.furnish(keep_out, points)
 
 
+## The grass verges outside the block: [centre x, centre z, size x, size z] (the dressing grows tufts on them).
+const VERGES := [[-46, 0, 14, 90], [48, 0, 14, 90], [-23.5, 40, 33, 12], [25.5, 40, 29, 12], [0, -46, 80, 12]]
+
 func make_scenery() -> void:
 	var decor := {}
 	var put := func(s: String, x: float, y: float, z: float, sx: float, sy: float, sz: float, rot := 0.0):
@@ -727,7 +730,7 @@ func make_scenery() -> void:
 		put.call("concrete", k * 7, 0.012, -5.5, 3, 0.01, 0.18)
 		put.call("concrete", 14.5, 0.012, k * 7, 0.18, 0.01, 3)
 	# Grass verges outside the block, trees along them.
-	for v in [[-46, 0, 14, 90], [48, 0, 14, 90], [-23.5, 40, 33, 12], [25.5, 40, 29, 12], [0, -46, 80, 12]]:
+	for v in VERGES:
 		put.call("grass", v[0], 0.015, v[1], v[2], 0.03, v[3])
 	# Street trees in rows along the verges, about ten metres apart, the rows staggered on the wide verges (trees.gd).
 	var spots: Array = []

@@ -36,6 +36,7 @@ var world: World
 var pieces: PieceWorld
 var fx: Fx
 var decals: Decals              # stains, covers and markings on the street, grime and cracks on the walls (scripts/decals.gd)
+var dressing: Dressing          # window frames, sills, roof plant, shop fronts, kerbs and weeds (scripts/dressing.gd)
 var fragments: Fragments
 var debris: InteriorDebris
 var overlays: Overlays          # stress, load, load paths and the rest drawn over the block (scripts/overlays.gd)
@@ -129,6 +130,9 @@ func _ready() -> void:
 	fx.frags = fragments
 	decals = Decals.new()
 	add_child(decals)
+	dressing = Dressing.new()
+	add_child(dressing)
+	dressing.verges(World.VERGES, world.tree_spots.map(func(t): return Vector2(t[0].x, t[0].z)))
 	rig = Charges.new()
 	add_child(rig)
 	overlays = Overlays.new()
@@ -201,6 +205,8 @@ func build() -> void:
 		pieces.piece_freed.connect(decals.unbind)
 		pieces.piece_destroyed.connect(func(i, _pos, _size, _mat, _vel, _debris): decals.unbind(i))
 		pieces.landed.connect(decals.landing)
+	if dressing:
+		dressing.place(map, pieces, seed)
 	pieces.threaded = capture_dir == ""
 	pieces.piece_destroyed.connect(func(_i, pos, size, mat, vel, debris):
 		fx.burst(pos, size, mat, vel, debris)
