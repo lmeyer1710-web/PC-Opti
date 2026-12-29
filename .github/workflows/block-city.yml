@@ -79,6 +79,8 @@ jobs:
         run: ~/godot/godot --headless --path godot/block-city --script res://tests/check_wiring.gd
       - name: Check maps made from seeds stand and repeat
         run: ~/godot/godot --headless --path godot/block-city --script res://tests/check_seeds.gd
+      - name: Check every material has real figures and fire data, is drawn, breaks into debris and stands in both checks
+        run: ~/godot/godot --headless --path godot/block-city --script res://tests/check_materials.gd
       - name: Check a basement's floor gives way into the pit
         run: ~/godot/godot --headless --path godot/block-city --script res://tests/check_basement.gd
       - name: Check a building's rubble lands in a heap on its footprint

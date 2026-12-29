@@ -13,6 +13,7 @@ import { writeFileSync, mkdirSync } from "node:fs"
 import { deflateSync } from "node:zlib"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
+import { added, ADDED_HEIGHT } from "./paint_added.ts"
 
 // ------------------------------------------------------------------ noise that tiles
 
@@ -704,6 +705,8 @@ const RECIPES: Record<SurfaceName, { size: number; metres: number; bump: number;
   roof_tile: { size: 2048, metres: 2, bump: 3, make: roofTile },
   shingle: { size: 2048, metres: 2.33, bump: 2.2, make: shingle },
   corrugated: { size: 2048, metres: 1.82, bump: 4, make: corrugated },
+  // The materials added to the registry on Dec 29 (tools/paint_added.ts).
+  ...added({ fbm, fbm2, rng, smooth, mix, mixRgb, scale }),
 }
 
 
@@ -734,7 +737,7 @@ function png(rgba: Uint8ClampedArray, size: number, alpha = false): Buffer {
 
 /** The surfaces whose relief is deep enough for the shaders' parallax: mortar joints, block joints, tie holes and pits,
  *  stones in the asphalt, joints between slabs, the laps of tiles and shingles, the corrugations. */
-const HEIGHT = new Set(["brick", "brick_buff", "brick_dark", "sandstone", "stone", "concrete", "precast", "asphalt", "pavers", "roof_tile", "shingle", "corrugated"])
+const HEIGHT = new Set(["brick", "brick_buff", "brick_dark", "sandstone", "stone", "concrete", "precast", "asphalt", "pavers", "roof_tile", "shingle", "corrugated", ...ADDED_HEIGHT])
 
 /** The height field alone, in the red channel of an RGB file (green and blue left black). */
 function heights(p: Painted): Uint8ClampedArray {
@@ -746,7 +749,9 @@ function heights(p: Painted): Uint8ClampedArray {
 const out = join(dirname(fileURLToPath(import.meta.url)), "..", "textures")
 mkdirSync(out, { recursive: true })
 const metres: Record<string, number> = {}
+const only = process.env.ONLY ? new Set(process.env.ONLY.split(",")) : null
 for (const [name, r] of Object.entries(RECIPES)) {
+  if (only && !only.has(name)) continue
   albedoRange = name === "glass" ? [0, 1] : [0.04, 0.85]
   const p = paint(r.size, r.make(r.size))
   writeFileSync(join(out, `${name}_albedo.png`), png(p.color, r.size))
@@ -757,4 +762,4 @@ for (const [name, r] of Object.entries(RECIPES)) {
   metres[name] = r.metres
   console.log("painted", name, r.size)
 }
-writeFileSync(join(out, "surfaces.json"), JSON.stringify(metres, null, 2) + "\n")
+if (!only) writeFileSync(join(out, "surfaces.json"), JSON.stringify(metres, null, 2) + "\n")

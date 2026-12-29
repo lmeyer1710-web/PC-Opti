@@ -18,27 +18,8 @@ extends StructureSolver
 ## also below the metal's own); concrete is cracked a little in service, as the design codes take it. G is the shear
 ## stiffness. tension: what the material holds pulling apart where nothing else says (concrete and precast through
 ## their bars). ductile: yields and stays bent. cracks: cracks and softens before it breaks.
-const STIFF := {
-	"concrete": {"E": 1.8e6, "G": 7.5e5, "tension": 260.0, "cracks": 1},
-	"steel": {"E": 1.0e7, "G": 3.9e6, "tension": 6000.0, "ductile": 1},
-	"wood": {"E": 1.0e6, "G": 6.5e4, "tension": 360.0},
-	"brick": {"E": 4.0e5, "G": 1.6e5, "tension": 20.0, "cracks": 1},
-	"stone": {"E": 1.2e6, "G": 5.0e5, "tension": 22.0, "cracks": 1},
-	"glass": {"E": 7.0e6, "G": 2.9e6, "tension": 5.0},
-	"fixture": {"E": 1.0e5, "G": 4.0e4, "tension": 5.0},
-	"brick_buff": {"E": 3.5e5, "G": 1.4e5, "tension": 17.0, "cracks": 1},
-	"brick_dark": {"E": 6.0e5, "G": 2.4e5, "tension": 30.0, "cracks": 1},
-	"sandstone": {"E": 8.0e5, "G": 3.2e5, "tension": 18.0, "cracks": 1},
-	"granite": {"E": 2.5e6, "G": 1.0e6, "tension": 45.0, "cracks": 1},
-	"precast": {"E": 2.2e6, "G": 9.0e5, "tension": 300.0, "cracks": 1},
-	"aluminium": {"E": 3.5e6, "G": 1.3e6, "tension": 2500.0, "ductile": 1},
-	"plaster": {"E": 1.5e5, "G": 6.0e4, "tension": 10.0},
-	"ceiling_tile": {"E": 2.0e4, "G": 8.0e3, "tension": 1.0},
-	"fabric": {"E": 1.0e3, "G": 4.0e2, "tension": 4.0},
-	"roof_tile": {"E": 4.0e5, "G": 1.6e5, "tension": 15.0},
-	"shingle": {"E": 4.0e5, "G": 1.6e5, "tension": 40.0},
-	"corrugated": {"E": 5.0e6, "G": 1.9e6, "tension": 900.0, "ductile": 1},
-}
+## (The figures for every material are in MaterialLib.LIB, scripts/materials.gd: E, G, tension, ductile, cracks.)
+const STIFF := MaterialLib.LIB
 ## How much of a member's full bending stiffness each connection passes on: a weld or a cast joint all of it, a
 ## bolted shear tab a part, a beam on its seat almost none (it turns freely: a pin).
 const JOINT_ROT := {"contact": 1.0, "continuous": 1.0, "cast": 1.0, "welded": 1.0, "bolted": 0.35, "bearing": 0.02,

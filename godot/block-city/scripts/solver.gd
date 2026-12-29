@@ -37,7 +37,8 @@ var topples: Array = []
 
 ## Every piece, copied into flat arrays when the block is built: reading objects from a worker thread is slow in
 ## GDScript, plain arrays are not.
-const MAT_NAMES := ["concrete", "steel", "wood", "brick", "stone", "glass", "fixture", "brick_buff", "brick_dark", "sandstone", "granite", "precast", "aluminium", "plaster", "ceiling_tile", "fabric", "roof_tile", "shingle", "corrugated"]
+## The solvers' material indices: MaterialLib.NAMES, the first 19 in their old order (GLASS is 5).
+const MAT_NAMES := MaterialLib.NAMES
 const GLASS := 5
 var n := 0
 var pos := PackedVector3Array()
@@ -134,32 +135,9 @@ var _shown_lock := Mutex.new()
 ## per square metre of joint face that a piece hanging off a neighbour sideways can pass through that joint before it
 ## shears off: a tenth or so of concrete's crushing strength (its bars help here too), only a few per cent of brick's
 ## and stone's, whose mortar is what gives.
-const STRENGTH := {
-	"concrete": {"crush": 1800.0, "bend": 1500.0, "shear": 220.0},
-	"steel": {"crush": 6000.0, "bend": 90000.0, "shear": 3600.0},
-	"wood": {"crush": 450.0, "bend": 3200.0, "shear": 120.0},
-	"brick": {"crush": 950.0, "bend": 160.0, "shear": 40.0},
-	"stone": {"crush": 750.0, "bend": 320.0, "shear": 45.0},
-	"glass": {"crush": 60.0, "bend": 5.0, "shear": 10.0},
-	"fixture": {"crush": 40.0, "bend": 4.0, "shear": 5.0},
-	"brick_buff": {"crush": 800.0, "bend": 140.0, "shear": 34.0},
-	"brick_dark": {"crush": 1500.0, "bend": 220.0, "shear": 60.0},
-	"sandstone": {"crush": 600.0, "bend": 260.0, "shear": 36.0},
-	"granite": {"crush": 1600.0, "bend": 480.0, "shear": 90.0},
-	"precast": {"crush": 2100.0, "bend": 1800.0, "shear": 260.0},
-	"aluminium": {"crush": 2500.0, "bend": 30000.0, "shear": 1500.0},
-	# Partitions carry nothing but themselves and the wall over a door, so they need little strength, and they have
-	# little.
-	"plaster": {"crush": 120.0, "bend": 60.0, "shear": 12.0},
-	"ceiling_tile": {"crush": 8.0, "bend": 1.5, "shear": 1.0},
-	"fabric": {"crush": 30.0, "bend": 3.0, "shear": 4.0},
-	# Roof coverings carry only themselves and the course above, but the stepped courses hang off the gable walls at
-	# their ends: clay is brittle in bending, shingle on its boards less so; corrugated sheet is thin steel, strong
-	# for its weight and stiff along the ribs.
-	"roof_tile": {"crush": 400.0, "bend": 120.0, "shear": 30.0},
-	"shingle": {"crush": 200.0, "bend": 400.0, "shear": 40.0},
-	"corrugated": {"crush": 900.0, "bend": 6000.0, "shear": 400.0},
-}
+## Every material's figures are in MaterialLib.LIB (scripts/materials.gd), which also holds the real values they
+## stand for.
+const STRENGTH := MaterialLib.LIB
 
 
 ## inside: which pieces are the insides (PieceWorld.interior); left out, they are told by PieceWorld.is_interior.

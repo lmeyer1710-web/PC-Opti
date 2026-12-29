@@ -346,6 +346,9 @@ func _shape(k: int, s: float, stretch := Vector3.ONE) -> RID:
 func smash(pos: Vector3, size: Vector3, mat: String, vel: Vector3, debris := 1.0, gave: Variant = null) -> void:
 	if gave == null and pw and is_instance_valid(pw):
 		gave = pw.smash_at
+	# The materials added later borrow the broken pieces of the old material nearest them (MaterialLib.debris), so
+	# the pools here stay as they were.
+	mat = MaterialLib.debris(mat)
 	var fam := Structure.family(mat)
 	if debris < 0.3 or not (mat in MATS or fam in ["steel", "glass"]):
 		return
