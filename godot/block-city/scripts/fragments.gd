@@ -26,7 +26,7 @@ const MAX_AGE := 10.0             # a chunk still rocking after this long is mad
 ## The most chunks made in one physics step. A hundred charges at once smash a thousand pieces; past this the rest
 ## turn to dust and chips only, which costs nothing on the processor.
 const SPAWN_PER_STEP := 90
-const MATS := ["concrete", "brick", "stone", "wood", "brick_buff", "brick_dark", "sandstone", "granite", "precast", "plaster", "roof_tile"]
+const MATS := ["concrete", "brick", "stone", "wood", "brick_buff", "brick_dark", "sandstone", "granite", "precast", "plaster", "roof_tile", "shingle"]
 ## Wood breaks across the grain into long splinters: the same chunk shapes stretched along one axis.
 const SPLINTER := Vector3(0.38, 0.38, 2.4)
 ## Plaster board snaps into flat slabs: the same shapes flattened and spread.
@@ -52,7 +52,7 @@ const GLASS_T := 0.022            # a shard's thickness, about a pane's
 const GLASS_PER_STEP := 30
 var glass_this_step := 0
 ## Members (steel, aluminium) and loose bars are drawn as one or two boxes each, from a unit-box multimesh per material.
-const BAR_POOL := {"steel": 260, "aluminium": 140, "rebar": 180}
+const BAR_POOL := {"steel": 260, "aluminium": 140, "corrugated": 80, "rebar": 180}
 const REBAR_R := 0.016            # a reinforcing bar's half thickness
 var rebar_mat: StandardMaterial3D
 
@@ -128,7 +128,8 @@ func setup(w: World) -> void:
 		_pool("glass:%d" % k, hulls[k][1], world.mats["glass"], 80)
 	var unit := BoxMesh.new()
 	unit.size = Vector3.ONE
-	for m in ["steel", "aluminium"]:
+	# Every steel-family material bends its own members (corrugated sheet folds like the rest).
+	for m in ["steel", "aluminium", "corrugated"]:
 		_pool("%s:p0" % m, hulls[0][1], world.mats[m], 60)
 		_pool("%s:bar" % m, unit, world.mats[m], BAR_POOL[m])
 	_pool("rebar:bar", unit, rebar_mat, BAR_POOL.rebar)

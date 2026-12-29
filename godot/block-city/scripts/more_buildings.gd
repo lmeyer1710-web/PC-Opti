@@ -35,7 +35,9 @@ const TERRACE_EXTRA := 3.0    ## how far past its lot's width a terrace may run 
 ## kind]: from a0 to a1 along the wall, from sill to head above y0. Over each opening a lintel (of lintel_mat, LINTEL
 ## deep) bears on the wall either side and carries the wall above; under a window a sill wall. A "window" gets glass,
 ## a "door" a timber leaf (painted door_paint), a "shutter" a closed roller shutter of corrugated sheet, and an "open"
-## nothing. Pieces are load-bearing when bearing is true. Returns the pieces made.
+## nothing. Pieces are load-bearing when bearing is true: the masonry is then one bearing-wall member (Members), and
+## otherwise infill, which holds up none of the frame round it; each lintel is a beam of its own (in infill, infill too).
+## Returns the pieces made.
 static func wall(b: Structure.Builder, m: String, along_x: bool, plane: float, u0: float, u1: float, y0: float, h: float, t: float,
 		openings := [], bearing := true, course := 0.9, run := 1.4, lintel_mat := "steel", door_paint := 0x6b4a33) -> Array:
 	var first := b.pieces.size()
@@ -53,7 +55,7 @@ static func wall(b: Structure.Builder, m: String, along_x: bool, plane: float, u
 		at = o[1]
 	piers.append([at, u1])
 	var rows := maxi(1, roundi(h / course))
-	b.with_mat(m, func():
+	Members.member(b, "bearing_wall" if bearing else "infill", func(): b.with_mat(m, func():
 		for pr in piers:
 			var len: float = pr[1] - pr[0]
 			if len < 0.05:
@@ -74,10 +76,11 @@ static func wall(b: Structure.Builder, m: String, along_x: bool, plane: float, u
 				var above_rows := maxi(1, roundi((h - top) / course))
 				for r in above_rows:
 					for c in cols:
-						put.call(o[0] + c * len / cols, y0 + top + r * (h - top) / above_rows, len / cols, (h - top) / above_rows), bearing)
+						put.call(o[0] + c * len / cols, y0 + top + r * (h - top) / above_rows, len / cols, (h - top) / above_rows), bearing), "mortar")
 	b.with_mat(lintel_mat, func():
 		for o in ops:
-			put.call(o[0], y0 + o[3], o[1] - o[0], LINTEL, "beam"), bearing)
+			# In an infill panel the lintel is part of the infill: the frame holds it, it holds up none of the frame.
+			Members.member(b, "beam" if bearing else "infill", func(): put.call(o[0], y0 + o[3], o[1] - o[0], LINTEL, "beam"), "" if bearing else "mortar"), bearing)
 	for o in ops:
 		var a0: float = o[0]
 		var a1: float = o[1]
@@ -111,6 +114,136 @@ static func wall(b: Structure.Builder, m: String, along_x: bool, plane: float, u
 	return b.pieces.slice(first)
 
 
+# ------------------------------------------------------------------ timber stud walls with openings
+
+## A timber-framed wall one storey high, platform framed: a bottom plate, studs about STUD_GAP apart standing on it, a
+## rim band on top as deep as the floor zone (the joists of the floor above butt into its inside face and bear on it),
+## and painted weatherboard on the outside face, nailed to the studs. Along x (along_x) or z, its thickness t from
+## `plane` up, from u0 to u1, from y0 to y0 + h, the floor zone the top `rim` of it; `out` says which face is outside
+## (true: the face at plane + t). Openings as wall()'s: each gets a header over it (a beam of its own), short cripple
+## studs above that, and under a window a sill plate on short studs; the cladding covers what is left. Studs, plates
+## and rim are "stud" members (Members), the boarding "sheathing", all nailed. Returns the pieces made.
+const STUD_GAP := 0.6
+const STUD_W := 0.09          ## a stud's width along the wall (a doubled stud: every other real one)
+const CLAD_T := 0.07          ## weatherboard on its sheathing
+static func stud_wall(b: Structure.Builder, along_x: bool, plane: float, u0: float, u1: float, y0: float, h: float, t: float,
+		rim: float, out: bool, openings := [], paint := -1, door_paint := 0x6b4a33) -> Array:
+	var first := b.pieces.size()
+	var frame_t := t - CLAD_T
+	var fp := plane if out else plane + CLAD_T      # where the framing starts across the wall
+	var cp := plane + frame_t if out else plane     # where the cladding starts
+	var put := func(kind: String, a: float, y: float, len: float, hh: float, at: float, thick: float) -> Structure.Piece:
+		if along_x:
+			return b.box(kind, a, y, at, len, hh, thick)
+		return b.box(kind, at, y, a, thick, hh, len)
+	const PLATE := 0.05
+	var ops := openings.duplicate()
+	ops.sort_custom(func(p, q): return p[0] < q[0])
+	var piers: Array = []
+	var at := u0
+	for o in ops:
+		piers.append([at, o[0]])
+		at = o[1]
+	piers.append([at, u1])
+	var stud_top := y0 + h - rim
+	b.with_mat("wood", func():
+		# Bottom plate under each pier (not across a door).
+		for pr in piers:
+			if pr[1] - pr[0] > 0.05:
+				Members.member(b, "stud", func(): put.call("beam", pr[0], y0, pr[1] - pr[0], PLATE, fp, frame_t), "nailed")
+		for o in ops:
+			if o[2] > 0.05:
+				Members.member(b, "stud", func(): put.call("beam", o[0], y0, o[1] - o[0], PLATE, fp, frame_t), "nailed")
+		# Studs along each pier. Beside an opening the end stud is a jack stud, as high as the opening's head: the
+		# header bears on it, and a short stud over the header's end carries on up to the rim. The next stud in is a
+		# full-height king stud.
+		for q in piers.size():
+			var pr: Array = piers[q]
+			var len: float = pr[1] - pr[0]
+			if len < STUD_W:
+				continue
+			var n := maxi(2, ceili((len - STUD_W) / STUD_GAP) + 1) if len >= 2 * STUD_W else 1
+			for k in n:
+				var a: float = pr[0] + (0.0 if n == 1 else k * (len - STUD_W) / (n - 1))
+				var head := INF
+				if k == 0 and q > 0:
+					head = ops[q - 1][3]
+				if k == n - 1 and q < ops.size():
+					head = minf(head, ops[q][3])
+				if head == INF:
+					Members.member(b, "stud", func(): put.call("post", a, y0 + PLATE, STUD_W, stud_top - y0 - PLATE, fp, frame_t), "nailed")
+				else:
+					Members.member(b, "stud", func(): put.call("post", a, y0 + PLATE, STUD_W, head - PLATE, fp, frame_t), "nailed")
+					if stud_top - (y0 + head + LINTEL) > 0.05:
+						Members.member(b, "stud", func(): put.call("post", a, y0 + head + LINTEL, STUD_W, stud_top - y0 - head - LINTEL, fp, frame_t), "nailed")
+		for o in ops:
+			var a0: float = o[0]
+			var a1: float = o[1]
+			var sill: float = o[2]
+			var head: float = o[3]
+			var len := a1 - a0
+			# Header over the opening, bearing on the jack studs either side; cripples from it to the rim.
+			var h0 := a0 - STUD_W if a0 - u0 >= STUD_W else a0
+			var h1 := a1 + STUD_W if u1 - a1 >= STUD_W else a1
+			Members.member(b, "beam", func(): put.call("beam", h0, y0 + head, h1 - h0, LINTEL, fp, frame_t), "bearing")
+			var cr0 := y0 + head + LINTEL
+			var cripples := maxi(1, ceili(len / STUD_GAP))
+			if stud_top - cr0 > 0.05:
+				for k in cripples + 1:
+					var a := a0 + k * (len - STUD_W) / cripples
+					Members.member(b, "stud", func(): put.call("post", a, cr0, STUD_W, stud_top - cr0, fp, frame_t), "nailed")
+			# Under a window: short studs on the bottom plate and a sill plate on them.
+			if sill > 0.05:
+				if sill - 2 * PLATE > 0.05:
+					for k in cripples + 1:
+						var a := a0 + k * (len - STUD_W) / cripples
+						Members.member(b, "stud", func(): put.call("post", a, y0 + PLATE, STUD_W, sill - 2 * PLATE, fp, frame_t), "nailed")
+				Members.member(b, "stud", func(): put.call("beam", a0, y0 + sill - PLATE, len, PLATE, fp, frame_t), "nailed")
+		# The rim band along the whole wall, as deep as the floor zone, in lengths of at most 1.2 m (two stud gaps), so
+		# each stands on a stud or two of its own and the weight above spreads along the wall instead of all coming
+		# down one stud.
+		var rn := maxi(1, ceili((u1 - u0) / (2.0 * STUD_GAP)))
+		for k in rn:
+			var a := u0 + k * (u1 - u0) / rn
+			Members.member(b, "stud", func(): put.call("beam", a, stud_top, (u1 - u0) / rn, rim, fp, frame_t), "nailed")
+		# Weatherboard outside: over each pier the full height, over an opening above and below it.
+		var boards: Array = []
+		for pr in piers:
+			var len: float = pr[1] - pr[0]
+			if len < 0.05:
+				continue
+			var cols := maxi(1, ceili(len / 1.2 - 0.01))
+			for c in cols:
+				boards.append([pr[0] + c * len / cols, y0, len / cols, h])
+		for o in ops:
+			var len: float = o[1] - o[0]
+			var top: float = o[3] + LINTEL
+			if h - top > 0.05:
+				boards.append([o[0], y0 + top, len, h - top])
+			if o[2] > 0.05:
+				boards.append([o[0], y0, len, o[2]])
+		Members.member(b, "sheathing", func():
+			for bd in boards:
+				var p: Structure.Piece = put.call("block", bd[0], bd[1], bd[2], bd[3], cp, CLAD_T)
+				if paint >= 0:
+					p.paint = paint, "nailed"), true)
+	# Glass and doors in the openings, in the middle of the framing (the glass stands on the sill plate).
+	for o in ops:
+		var a0: float = o[0]
+		var a1: float = o[1]
+		var sill: float = o[2]
+		var head: float = o[3]
+		match o[4]:
+			"window":
+				b.with_mat("glass", func(): put.call("board", a0, y0 + sill, a1 - a0, head - sill, fp + (frame_t - 0.06) / 2, 0.06))
+			"door":
+				b.with_mat("wood", func():
+					var d: Structure.Piece = put.call("board", a0, y0 + sill, a1 - a0, head - sill, fp + (frame_t - 0.05) / 2, 0.05)
+					d.trim = true
+					d.paint = door_paint)
+	return b.pieces.slice(first)
+
+
 # ------------------------------------------------------------------ stepped roofs
 
 ## A pitched roof in courses with its ridge along x, over x0..x1, eaves at z = +-half (its front course starting
@@ -139,12 +272,12 @@ static func roof_x(b: Structure.Builder, m: String, x0: float, x1: float, half: 
 ## the roof is wide at that height, so the wall's top follows the slope and is flush with the courses beside it.
 static func gable_x(b: Structure.Builder, m: String, x0: float, t: float, half: float, e: float, step: float, k: int, bearing := true) -> void:
 	var run := (half - 0.35) / k
-	b.with_mat(m, func():
+	Members.member(b, "bearing_wall" if bearing else "infill", func(): b.with_mat(m, func():
 		for j in k + 1:
 			var c := half - j * run
 			var pieces := maxi(1, ceili(2 * c / 1.6))
 			for q in pieces:
-				b.box("block", x0, e + j * step, -c + q * 2 * c / pieces, t, step, 2 * c / pieces), bearing)
+				b.box("block", x0, e + j * step, -c + q * 2 * c / pieces, t, step, 2 * c / pieces), bearing), "mortar")
 
 
 # ------------------------------------------------------------------ terraced houses
@@ -208,15 +341,19 @@ static func terrace(at: Vector2, lot: Vector2, detail: int, id_base: int, rng: R
 		for s in N:
 			var y := s * P + H
 			b.with_mat("wood", func():
+				# Each joist bears on the party walls at its ends (built into them, as in a real terrace).
 				var z := -D / 2 + FW + 0.35
 				while z < D / 2 - FW - 0.4:
-					b.box("beam", x0, y, z, x1 - x0, J, 0.15)
+					var zz := z
+					Members.member(b, "joist", func(): b.box("beam", x0, y, zz, x1 - x0, J, 0.15), "bearing")
 					z += 1.2
+				# The floorboards: one deck, nailed to the joists.
 				var nx := maxi(1, ceili((x1 - x0) / 2.2))
 				var nz := 3
-				for i in nx:
-					for j in nz:
-						b.box("board", x0 + i * (x1 - x0) / nx, y + J, -D / 2 + FW + j * (D - 2 * FW) / nz, (x1 - x0) / nx, DK, (D - 2 * FW) / nz), true)
+				Members.member(b, "deck", func():
+					for i in nx:
+						for j in nz:
+							b.box("board", x0 + i * (x1 - x0) / nx, y + J, -D / 2 + FW + j * (D - 2 * FW) / nz, (x1 - x0) / nx, DK, (D - 2 * FW) / nz), "nailed"), true)
 	# The roof: a course over each house between its party walls, the walls stepping up beside them; a gutter.
 	var k := clampi(floori((D / 2 - 0.35) / 0.45), 6, 11)
 	var rise := snappedf(rng.randf_range(2.4, 3.1), 0.1)
@@ -239,9 +376,9 @@ static func terrace(at: Vector2, lot: Vector2, detail: int, id_base: int, rng: R
 		elif i == nh:
 			x0 = W / 2 - sx
 		var cz := minf(0.45, ridge_c)
-		b.with_mat(walls, func():
+		Members.member(b, "bearing_wall", func(): b.with_mat(walls, func():
 			b.box("block", x0, ridge, -cz, sx, 0.5, 2 * cz)
-			b.box("block", x0, ridge + 0.5, -cz, sx, 0.5, 2 * cz), true)
+			b.box("block", x0, ridge + 0.5, -cz, sx, 0.5, 2 * cz), true), "mortar")
 		b.with_mat(dress, func(): b.box("board", x0 - 0.05, ridge + 1.0, -cz - 0.05, sx + 0.1, 0.1, 2 * cz + 0.1))
 		b.with_mat("roof_tile", func():
 			for q in [0.27, 0.62]:
@@ -280,9 +417,10 @@ static func terrace(at: Vector2, lot: Vector2, detail: int, id_base: int, rng: R
 
 # ------------------------------------------------------------------ timber-frame house
 
-## A detached house of two storeys on a timber frame: walls of studs and boards clad in painted weatherboard (load-
-## bearing, as a platform frame's are), a glulam beam across the middle of each floor on posts, joists from the front
-## and back walls to that beam with boards on them, an asphalt-shingle roof with its ridge along the front, the gable
+## A detached house of two storeys on a timber frame: platform-framed stud walls (plates, studs, a rim band, headers
+## over the openings) clad in painted weatherboard, load-bearing as a real one's are; a glulam girder across the middle
+## of each floor on posts, joists from the rim of the front and back walls to that girder with a deck of boards on them
+## (stud_wall, Members), all nailed, an asphalt-shingle roof with its ridge along the front, the gable
 ## ends framed and boarded up to it, a porch canopy over the door, and a brick chimney up the outside of one gable on
 ## its own footing (fixed to the wall: it stands on its own but leans on the house).
 static func house(at: Vector2, lot: Vector2, detail: int, id_base: int, rng: RandomNumberGenerator, name: String) -> Dictionary:
@@ -306,7 +444,6 @@ static func house(at: Vector2, lot: Vector2, detail: int, id_base: int, rng: Ran
 	var posts: Array = []
 	for q in np:
 		posts.append(-X + (q + 1) * 2 * X / (np + 1))
-	var first := b.pieces.size()
 	for s in N:
 		var y0 := s * P
 		var front: Array
@@ -320,29 +457,30 @@ static func house(at: Vector2, lot: Vector2, detail: int, id_base: int, rng: Ran
 			front = [[-X + 0.8, -X + 2.0, 0.9, 2.15, "window"], [-X + 4.0, -X + 5.2, 0.9, 2.15, "window"], [X - 2.0, X - 0.8, 0.9, 2.15, "window"]]
 			back = [[-X + 3.0, -X + 3.8, 1.3, 2.05, "window"], [X - 1.8, X - 0.8, 0.9, 2.15, "window"]]
 			side = [[-0.5, 0.5, 0.9, 2.15, "window"]]
-		wall(b, "wood", true, D / 2 - T, -W / 2, W / 2, y0, P, T, front, true, P / 3.0, 1.2, "wood", door)
-		wall(b, "wood", true, -D / 2, -W / 2, W / 2, y0, P, T, back, true, P / 3.0, 1.2, "wood", door)
+		stud_wall(b, true, D / 2 - T, -W / 2, W / 2, y0, P, T, J + DK, true, front, paint, door)
+		stud_wall(b, true, -D / 2, -W / 2, W / 2, y0, P, T, J + DK, false, back, paint, door)
 		for x in [-W / 2, W / 2 - T]:
-			wall(b, "wood", false, x, -Z, Z, y0, P, T, side, true, P / 3.0, 1.2, "wood", door)
+			stud_wall(b, false, x, -Z, Z, y0, P, T, J + DK, x > 0.0, side, paint, door)
 		# The beam across the middle, on posts, and the joists either side of it, boards on top.
 		b.with_mat("wood", func():
 			for px in posts:
-				b.box("post", px - 0.08, y0, zb - 0.08, 0.16, H, 0.16)
+				Members.column(b, px - 0.08, y0, zb - 0.08, 0.16, H, 0.16, 1)
+			# The glulam beam, in lengths from support to support, each a girder on its posts (nailed and bolted
+			# plates: a timber connection).
 			var stops: Array = [-X] + posts + [X]
 			for q in stops.size() - 1:
-				b.box("beam", stops[q], y0 + H, zb - 0.12, float(stops[q + 1]) - float(stops[q]), J, 0.24)
+				Members.girder(b, true, stops[q], stops[q + 1], zb, y0 + H + J, J, 0.24, "nailed")
+			# Joists hung from the rim of the front and back walls and from the beam, bearing on both.
 			var x := -X + 0.4
 			while x < X - 0.5:
-				b.box("beam", x, y0 + H, -Z, 0.15, J, zb - 0.12 + Z)
-				b.box("beam", x, y0 + H, zb + 0.12, 0.15, J, Z - zb - 0.12)
+				Members.joists(b, false, -Z, zb - 0.12, x, x + 0.15, 1, y0 + H + J, J, 0.15)
+				Members.joists(b, false, zb + 0.12, Z, x, x + 0.15, 1, y0 + H + J, J, 0.15)
 				x += 1.2
 			var nx := maxi(2, ceili(2 * X / 2.4))
-			for i in nx:
-				for zz in [[-Z, zb], [zb, 0.5 * (zb + Z)], [0.5 * (zb + Z), Z]]:
-					b.box("board", -X + i * 2 * X / nx, y0 + H + J, zz[0], 2 * X / nx, DK, zz[1] - zz[0]), true)
-	for p in b.pieces.slice(first):
-		if p.mat == "wood" and p.kind == "block":
-			p.paint = paint
+			Members.member(b, "deck", func():
+				for i in nx:
+					for zz in [[-Z, zb], [zb, 0.5 * (zb + Z)], [0.5 * (zb + Z), Z]]:
+						b.box("board", -X + i * 2 * X / nx, y0 + H + J, zz[0], 2 * X / nx, DK, zz[1] - zz[0]), "nailed"), true)
 	# Roof: shingle courses from the front and back walls up to the ridge, gables framed and boarded to it.
 	var k := clampi(floori((D / 2 - 0.35) / 0.42), 7, 11)
 	var rise := snappedf(rng.randf_range(2.6, 3.4), 0.1)
@@ -350,8 +488,8 @@ static func house(at: Vector2, lot: Vector2, detail: int, id_base: int, rng: Ran
 	# itself), as rafters bear on the wall plates of a real house.
 	const PLATE := 0.1
 	b.with_mat("wood", func():
-		b.box("beam", -W / 2, E, D / 2 - T, W, PLATE, T)
-		b.box("beam", -W / 2, E, -D / 2, W, PLATE, T), true)
+		for z in [D / 2 - T, -D / 2]:
+			Members.member(b, "stud", func(): b.box("beam", -W / 2, E, z, W, PLATE, T), "nailed"), true)
 	var step := roof_x(b, "shingle", -W / 2, W / 2, D / 2, E + PLATE, rise, k, 0.25, Generator._pick(rng, [-1, 0x4a3b33, 0x3b4148, 0x5a4636]))
 	_house_gables(b, W, D, T, E, E + PLATE, step, k, paint)
 	var ridge := E + PLATE + (k + 1) * step
@@ -400,7 +538,8 @@ static func house(at: Vector2, lot: Vector2, detail: int, id_base: int, rng: Ran
 static func _house_gables(b: Structure.Builder, W: float, D: float, T: float, E0: float, E: float, step: float, k: int, paint: int) -> void:
 	var run := (D / 2 - 0.35) / k
 	var g0 := b.pieces.size()
-	b.with_mat("wood", func():
+	# Framed and boarded: studs under the roof's end courses (Members "stud", nailed).
+	Members.member(b, "stud", func(): b.with_mat("wood", func():
 		for x in [-W / 2, W / 2 - T]:
 			for j in k:
 				# In course j's height band the roof covers |z| from half - (j + 1) * run - LAP outwards: the gable
@@ -413,7 +552,7 @@ static func _house_gables(b: Structure.Builder, W: float, D: float, T: float, E0
 				var y := E + j * step if j > 0 else E0
 				var hh := step if j > 0 else E + step - E0
 				for q in pieces:
-					b.box("block", x, y, -c + q * 2 * c / pieces, T, hh, 2 * c / pieces), true)
+					b.box("block", x, y, -c + q * 2 * c / pieces, T, hh, 2 * c / pieces), true), "nailed")
 	for p in b.pieces.slice(g0):
 		p.paint = paint
 
@@ -471,12 +610,15 @@ static func factory(at: Vector2, lot: Vector2, detail: int, id_base: int, rng: R
 		for x in fx:
 			for z in [zc, -zc]:
 				Buildings.column(b, x - C / 2, 0, z - C / 2, C, Eh, C, 2)
-			for j in ns - 1:
-				var zf := D / 2 - CL - (j + 1) * s_w - LAP
-				var zbk := D / 2 - CL - j * s_w
-				b.box("beam", x - 0.15, Eh + j * RD, zf, 0.3, RD, zbk - zf)
-				b.box("beam", x - 0.15, Eh + j * RD, -zbk, 0.3, RD, zbk - zf)
-			b.box("beam", x - 0.15, Eh + (ns - 1) * RD, -cr, 0.3, RD, 2 * cr)
+			# The rafter: one girder from eaves to eaves, welded to the column heads (the haunched knee that makes a
+			# portal a rigid frame).
+			Members.member(b, "girder", func():
+				for j in ns - 1:
+					var zf := D / 2 - CL - (j + 1) * s_w - LAP
+					var zbk := D / 2 - CL - j * s_w
+					b.box("beam", x - 0.15, Eh + j * RD, zf, 0.3, RD, zbk - zf)
+					b.box("beam", x - 0.15, Eh + j * RD, -zbk, 0.3, RD, zbk - zf)
+				b.box("beam", x - 0.15, Eh + (ns - 1) * RD, -cr, 0.3, RD, 2 * cr), "welded")
 		# The gable ends: a post at each corner and one under the ridge, inside the end cladding.
 		for xe in [-W / 2 + CL, W / 2 - CL - CP]:
 			for z in [D / 2 - CL - CP, -D / 2 + CL]:
@@ -494,11 +636,12 @@ static func factory(at: Vector2, lot: Vector2, detail: int, id_base: int, rng: R
 			# The end bays' purlins stop at the gable cladding, which the sheets lie over.
 			var p0: float = x0 + (CL if i == 0 else 0.0)
 			var p1: float = x0 + bay - (CL if i == nb - 1 else 0.0)
-			b.with_mat("steel", func(): b.box("beam", p0, y, zm - 0.06, p1 - p0, PD, 0.12), true)
+			b.with_mat("steel", func(): Members.member(b, "beam", func(): b.box("beam", p0, y, zm - 0.06, p1 - p0, PD, 0.12), "bolted"), true)
 			b.with_mat("corrugated", func():
 				var e0 := -D / 2 - 0.2 if z0 < -(D / 2 - CL) + 0.01 else z0
 				var e1 := D / 2 + 0.2 if z1 > D / 2 - CL - 0.01 else z1
-				paint.call(b.box("board", x0, y + PD, e0, bay, 0.06, e1 - e0)))
+				# Roof sheeting: screwed down to the purlins, it holds up nothing of the frame.
+				Members.member(b, "sheathing", func(): paint.call(b.box("board", x0, y + PD, e0, bay, 0.06, e1 - e0))))
 		b.with_mat("glass", func():
 			for j in ns - 1:
 				var y_lo := Eh + (j + 1) * RD + PD + 0.06
@@ -508,7 +651,7 @@ static func factory(at: Vector2, lot: Vector2, detail: int, id_base: int, rng: R
 				b.box("board", x0, y_lo, -zr - 0.06, bay, y_hi - y_lo, 0.06))
 		b.with_mat("corrugated", func():
 			for zo in [D / 2 - CL, -D / 2]:
-				paint.call(b.box("board", x0, Eh, zo, bay, RD + PD, CL)))
+				Members.member(b, "sheathing", func(): paint.call(b.box("board", x0, Eh, zo, bay, RD + PD, CL))))
 	# The long walls: between each pair of supports (corner post, frame columns, corner post) a dwarf wall and
 	# cladding with a band of glass; in front of each support a dwarf block and cladding to the eaves. One front bay is
 	# a roller shutter under a steel lintel.
@@ -531,20 +674,31 @@ static func factory(at: Vector2, lot: Vector2, detail: int, id_base: int, rng: R
 					sh.paint = 0x9aa0a4)
 				_clad(b, true, zo, a, e, shut_h + 0.3, Eh, clad, false)
 				continue
-			b.with_mat("precast", func(): b.box("block", a, 0, (D / 2 - 0.3) if front else -D / 2, e - a, DW, 0.3), true)
+			Members.member(b, "infill", func(): b.with_mat("precast", func(): b.box("block", a, 0, (D / 2 - 0.3) if front else -D / 2, e - a, DW, 0.3), true), "mortar")
 			_clad(b, true, zo, a, e, DW, Eh, clad, not front)
 		for sp in sup:
-			b.with_mat("precast", func(): b.box("block", sp[0], 0, zo, float(sp[1]) - float(sp[0]), DW, CL), true)
-			b.with_mat("corrugated", func():
-				paint.call(b.box("board", sp[0], DW, zo, float(sp[1]) - float(sp[0]), Eh - DW, CL)), true)
+			Members.member(b, "infill", func(): b.with_mat("precast", func(): b.box("block", sp[0], 0, zo, float(sp[1]) - float(sp[0]), DW, CL), true), "mortar")
+			b.with_mat("corrugated", func(): Members.member(b, "sheathing", func(): paint.call(b.box("board", sp[0], DW, zo, float(sp[1]) - float(sp[0]), Eh - DW, CL))), true)
 	# The gable ends: a dwarf wall and cladding the full depth, outside the posts, and above the eaves sheet stepping
 	# up with the roof's flats.
 	for xe in [-W / 2, W / 2 - CL]:
-		b.with_mat("precast", func(): b.box("block", xe, 0, -D / 2, CL, DW, D), true)
+		Members.member(b, "infill", func(): b.with_mat("precast", func(): b.box("block", xe, 0, -D / 2, CL, DW, D), true), "mortar")
 		_clad(b, false, xe, -D / 2, D / 2, DW, Eh, clad, true)
 		b.with_mat("corrugated", func():
-			for tp in tops:
-				paint.call(b.box("board", xe, Eh, tp[0], CL, float(tp[2]) + PD - Eh, float(tp[1]) - float(tp[0]))), true)
+			Members.member(b, "sheathing", func():
+				for tp in tops:
+					paint.call(b.box("board", xe, Eh, tp[0], CL, float(tp[2]) + PD - Eh, float(tp[1]) - float(tp[0])))), true)
+	# Bracing, which keeps the shed square along its length (the portals only stiffen it across): a diagonal in the
+	# end bay of each long wall, from the dwarf wall's top by the corner post up to the first frame's column head, and
+	# in each gable from the foot of each corner post up to the ridge post. Bolted to gussets at both ends.
+	var b_steps := maxi(4, roundi((Eh - 0.3 - DW) / 0.45))
+	for z in [zc, -zc]:
+		# (Members.brace's steps run sec / 4 past both ends, so the ends are given that much inside the faces.)
+		Members.brace(b, true, z, -W / 2 + CL + CP + 0.04, DW, float(fx[0]) - C / 2 - 0.04, Eh - 0.3, b_steps)
+	var g_steps := maxi(4, roundi((Eh - 0.7) / 0.45))
+	for xe in [-W / 2 + CL + CP / 2, W / 2 - CL - CP / 2]:
+		Members.brace(b, false, xe, D / 2 - CL - CP - 0.04, 0.4, CP / 2 + 0.04, Eh - 0.3, g_steps)
+		Members.brace(b, false, xe, -D / 2 + CL + CP + 0.04, 0.4, -CP / 2 - 0.04, Eh - 0.3, g_steps)
 	# Footings: a pad under each column and post, a strip under the dwarf walls between.
 	for x in fx:
 		for z in [zc, -zc]:
@@ -582,7 +736,7 @@ static func _clad(b: Structure.Builder, along_x: bool, plane: float, u0: float, 
 	var len := u1 - u0
 	var cols := maxi(1, ceili(len / 2.6))
 	for r in rows:
-		b.with_mat(r[2], func():
+		b.with_mat(r[2], func(): Members.member(b, "sheathing" if r[2] == "corrugated" else "", func():
 			for c in cols:
 				var a := u0 + c * len / cols
 				var p: Structure.Piece
@@ -591,7 +745,7 @@ static func _clad(b: Structure.Builder, along_x: bool, plane: float, u0: float, 
 				else:
 					p = b.box("board", plane, r[0], a, CL, float(r[1]) - float(r[0]), len / cols)
 				if r[2] == "corrugated" and paint >= 0:
-					p.paint = paint, true)
+					p.paint = paint), true)
 
 
 # ------------------------------------------------------------------ chimney and water tower
@@ -763,13 +917,14 @@ static func car_park(at: Vector2, lot: Vector2, detail: int, id_base: int, rng: 
 				else:
 					a = rp.xb - (i + 1) * run
 					e = rp.xb - i * run + (LAP if i > 0 else 0.0)
-				b.box("board", a, y0 + i * rise, rp.za, e - a, rise, rp.zb - rp.za)
-				# A post under the middle of every other strip, down the ramp's centre line: each strip either stands
-				# squarely on a post or on the strip below one.
+				# The ramp is a deck of its own, its strips cast together.
+				Members.member(b, "deck", func(): b.box("board", a, y0 + i * rise, rp.za, e - a, rise, rp.zb - rp.za))
+				# A column under the middle of every other strip, down the ramp's centre line: each strip either stands
+				# squarely on one or on the strip below one.
 				var bottom := y0 + i * rise
 				if i % 2 == 1:
 					var mx := (a + e) / 2 - 0.2
-					b.box("post", mx, y0, (rp.za + rp.zb) / 2 - 0.2, 0.4, bottom - y0, 0.4), true)
+					Members.column(b, mx, y0, (rp.za + rp.zb) / 2 - 0.2, 0.4, bottom - y0, 0.4, 1), true)
 		# Upstands round the deck edges between the columns, and the crash rail on them.
 		var deck := top + T
 		b.with_mat(upstand, func():
@@ -799,9 +954,10 @@ static func car_park(at: Vector2, lot: Vector2, detail: int, id_base: int, rng: 
 			lp.paint = 0x50565e
 			var hd := b.box("board", xl[i] - 0.3, roof + 3.0, zl[1] - 0.15, 0.6, 0.12, 0.3)
 			hd.paint = 0x50565e)
+	# Parked cars and five decks of concrete are heavy: a pile cap on piles under each column.
 	for x in xl:
 		for z in zl:
-			Buildings.footing(b, x - C / 2 - 0.4, z - C / 2 - 0.4, C + 0.8, C + 0.8)
+			Members.pile_cap(b, x - C / 2 - 0.5, z - C / 2 - 0.5, C + 1.0, C + 1.0)
 	var deck_floors: Array = []
 	for s in N:
 		deck_floors.append({"y0": s * P, "h": H, "ground": s == 0})
@@ -835,13 +991,13 @@ static func _deck(b: Structure.Builder, W: float, D: float, y: float, T: float, 
 		return clean
 	var ux: Array = cuts.call(xl, W / 2)
 	var uz: Array = cuts.call(zl, D / 2)
-	b.with_mat("concrete", func():
+	Members.member(b, "deck", func(): b.with_mat("concrete", func():
 		for i in ux.size() - 1:
 			for j in uz.size() - 1:
 				var cell := Rect2(ux[i], uz[j], ux[i + 1] - ux[i], uz[j + 1] - uz[j])
 				if open.has_area() and open.grow(0.01).encloses(cell):
 					continue
-				b.box("board", ux[i], y, uz[j], ux[i + 1] - ux[i], T, uz[j + 1] - uz[j]))
+				b.box("board", ux[i], y, uz[j], ux[i + 1] - ux[i], T, uz[j + 1] - uz[j])))
 
 
 # ------------------------------------------------------------------ shaped frame buildings
@@ -937,15 +1093,18 @@ static func shaped(at: Vector2, lot: Vector2, detail: int, id_base: int, rng: Ra
 				for j in nz + 1:
 					if node_on.call(m, i, j):
 						Buildings.column(b, cx[i] - CW / 2, y0, cz[j] - CW / 2, CW, h, CW, 3 if s == 0 else 1)
-			# Beams along every edge of this storey's bays, column face to column face.
+			# Girders along every edge of this storey's bays, column face to column face. In steel they are welded to
+			# the columns: with no core or bracing, the rigid frame is what keeps the building square (a moment
+			# frame); in concrete they are cast with the columns.
+			var gj := "welded" if steel else ""
 			for i in nx:
 				for j in nz + 1:
 					if has.call(m, i, j) or has.call(m, i, j - 1):
-						Buildings.beam_x(b, cx[i] + CW / 2, cx[i + 1] - CW / 2, cz[j], top, BD, 0.3 if steel else 0.4)
+						Members.girder(b, true, cx[i] + CW / 2, cx[i + 1] - CW / 2, cz[j], top, BD, 0.3 if steel else 0.4, gj)
 			for i in nx + 1:
 				for j in nz:
 					if has.call(m, i, j) or has.call(m, i - 1, j):
-						Buildings.beam_z(b, cz[j] + CW / 2, cz[j + 1] - CW / 2, cx[i], top, BD, 0.3 if steel else 0.4), true)
+						Members.girder(b, false, cz[j] + CW / 2, cz[j + 1] - CW / 2, cx[i], top, BD, 0.3 if steel else 0.4, gj), true)
 		_bay_slab(b, W, D, top, T, cx, cz, xs, zs, CW, n, m)
 		# Walls round the outside edges of this storey's bays.
 		var mid := nx / 2
@@ -1028,7 +1187,11 @@ static func shaped(at: Vector2, lot: Vector2, detail: int, id_base: int, rng: Ra
 		for i in nx + 1:
 			for j in nz + 1:
 				if node_on.call(m0, i, j):
-					Buildings.footing(b, cx[i] - CW / 2 - 0.4, cz[j] - CW / 2 - 0.4, CW + 0.8, CW + 0.8)
+					# A tall frame with no basement stands on piles: a pile cap under each column.
+					if N >= 7:
+						Members.pile_cap(b, cx[i] - CW / 2 - 0.5, cz[j] - CW / 2 - 0.5, CW + 1.0, CW + 1.0)
+					else:
+						Buildings.footing(b, cx[i] - CW / 2 - 0.4, cz[j] - CW / 2 - 0.4, CW + 0.8, CW + 0.8)
 	if render >= 0:
 		for p in b.pieces:
 			if p.mat == "concrete" and p.pos.y > 0.0 and not p.trim and p.kind == "block":
@@ -1102,8 +1265,9 @@ static func _bay_slab(b: Structure.Builder, W: float, D: float, y: float, T: flo
 					if x >= x0 - 0.001 and x <= x1 + 0.001 and z >= z0 - 0.001 and z <= z1 + 0.001:
 						return true
 		return false
-	b.with_mat("concrete", func():
+	# One deck member, its panels cast together.
+	Members.member(b, "deck", func(): b.with_mat("concrete", func():
 		for i in ux.size() - 1:
 			for j in uz.size() - 1:
 				if inside.call((float(ux[i]) + float(ux[i + 1])) / 2, (float(uz[j]) + float(uz[j + 1])) / 2):
-					b.box("board", ux[i], y, uz[j], ux[i + 1] - ux[i], T, uz[j + 1] - uz[j]))
+					b.box("board", ux[i], y, uz[j], ux[i + 1] - ux[i], T, uz[j + 1] - uz[j])))
