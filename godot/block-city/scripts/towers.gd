@@ -803,7 +803,8 @@ static func diagrid(at: Vector2, lot: Vector2, detail: int, id_base: int, rng: R
 			b.box("board", 0.15, 0.0, z, lx - 0.15, G - 0.03, GLASS_T))
 	Buildings.footing(b, -0.35, -ld / 2 - 0.2, 0.7, 0.7)
 	Buildings.footing(b, -0.35, ld / 2 - 0.5, 0.7, 0.7)
-	var stair := Rect2(-(Wt + gap) / 2 + Wc / 2 + 0.05, -Dc / 2, minf(2.4, Wt / 2 - DIAG_SEC - Wc / 2 - 0.4), 2.8)
+	# The stair in front of the taller tower's core (the towers are too slim for one beside it).
+	var stair := Rect2(-(Wt + gap) / 2 - 1.2, Dc / 2 + 0.05, 2.4, 2.5)
 	fit(b, 2 * Wt + gap, Dt, floors, shapes, stair, 0.0)
 	Buildings.fixtures(b, "panel", 3.2, 0.55, 200)
 	return {"structure": b.finish(name, "Twin diagrid towers"), "size": Vector3(2 * Wt + gap, top + 2.2, Dt),

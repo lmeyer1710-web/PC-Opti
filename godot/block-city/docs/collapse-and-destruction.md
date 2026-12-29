@@ -402,3 +402,42 @@ Test: `tests/check_systems.gd` (each classic building's system, grade beams, the
 splices and shear tabs, bars by role; a cracked plain column gives, a reinforced one hangs on until its bars yield; a
 shear tab tears at 2 t when minimal and 4.25 t when tied through; seeds of every office system and redundancy stand
 untouched with no new member overlapping anything; the frame model's elements and connection kinds).
+
+## 9. Towers (Dec 29)
+
+Five tall tower types (`scripts/towers.gd`), original designs each built round one structural idea, from the same
+members as the other buildings (cores of shear walls, columns, decks, girders, braces, pile caps and rafts), so each
+fails its own way. A seeded map's last building is one of them on about a quarter of maps (`Generator.TOWER_SHARE`,
+drawn from a generator of its own, so the buildings before it are as they were); `--kind petal` and the rest build one
+alone.
+
+- **Round tower of petals** (`petal`, system `rc_core_flat_slab`). A round concrete tower on a square core and a ring
+  of columns, its flat slabs running out into scalloped balconies all round: each petal is cut into strips square to
+  the axis its part of the edge faces (pieces are boxes), each strip a cantilever cast into the slab's edge with a
+  white upstand, nothing under it. Under the flats an open storey, and under that a podium of parking decks winding up
+  round the core in one continuous spiral: every deck piece sits at the ramp's height at its middle, so the decks climb
+  a storey a turn, and the last turn runs out under the first flat floor. Columns stand under the same deck piece on
+  every turn, and every piece along the ramp's step and the decks' outer edge has a column of its own. Cut the ring and
+  the floors come down off the core.
+- **Tower of shifting bays** (`bays`, `rc_core_flat_slab`). A concrete core and perimeter columns; every face is
+  divided into bays about 2.2 m wide that push out of the slab edge 0 to 1.2 m, read off a wave that moves along the
+  face each storey, so the faces seem to twist. Each bay is a cantilever slab (as deep as the deeper of the bay under
+  and over it), white-clad, glass on its front and on whichever side its neighbour leaves open; some of the deepest are
+  open balconies with a railing.
+- **Twin diagrid towers** (`diagrid`, `steel_diagrid`). Two slim steel towers, one taller, joined by a glazed lobby.
+  The structure is on the outside: a lattice of diagonals (stairs of boxes, `Towers.diagonal`) meeting at cast nodes
+  every two storeys, carrying the floor edges through a steel ring girder under every slab, round a small concrete
+  core. No columns inside. Take out one foot of the lattice and it carries its load round the diamond and stands.
+- **Tapered glass tower** (`tapered`, `rc_core_perimeter`). Rounded corners, narrowing faster near the top; its
+  perimeter columns step in a little at every floor to follow the taper (each stands on the one below over most of its
+  foot), and an open crown of fins rises over the roof. Cut one side's columns and half the core and it comes down.
+- **Leaning towers joined by a bridge** (`leaning`, `steel_diagrid_linked`, always tied through). Two steel towers
+  leaning toward each other a little every storey (cores and columns stepped with them), a diagrid on their fronts and
+  backs, joined over their top two storeys by a bridge framed in welded girders that cantilevers 2 to 3.6 m out over
+  the street, X braced in its overhanging bays. The bridge's girders along z stand on the towers' side columns (which
+  stop under them), so the frame has a way down besides the lattices. Cut one tower's legs and the other comes down too.
+
+Test: `tests/check_towers.gd` (each stands untouched; the leaning towers' right tower comes down when only the left
+one's legs are cut; the diagrid stands with one foot gone; the petals' strips have nothing under them and the floors
+come down when the ring is cut; the bays are cantilevers and the front comes down with its columns; the tapered tower
+comes down with one side cut). `tests/check_kinds.gd` and `tests/check_rooms.gd` cover the towers with the other kinds.
