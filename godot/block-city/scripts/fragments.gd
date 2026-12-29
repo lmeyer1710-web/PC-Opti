@@ -614,7 +614,13 @@ func _crush_under(f: Dictionary, t: Transform3D) -> bool:
 	for hit in get_world_3d().direct_space_state.intersect_shape(q, 16):
 		var j: int = pw.rid_to_piece.get(hit.rid, -1)
 		if j >= 0 and pw.alive[j] and pw.interior[j]:
+			var q2: Structure.Piece = pw.pieces[j]
+			var at := pw.transform_of(j).origin
 			pw.destroy(j, Vector3(0, -1, 0), 0.4)
+			# What lay on it (parts of the insides already broken, chunks) has lost what it lay on. PieceWorld doesn't
+			# track that for the insides themselves, so say so here.
+			var e := maxf(q2.size.x, maxf(q2.size.y, q2.size.z))
+			pw._lost_boxes.append(AABB(at - Vector3(e * 0.5 + 0.15, 0.0, e * 0.5 + 0.15), Vector3(e + 0.3, e * 0.5 + 0.6, e + 0.3)))
 			broke = true
 	if broke:
 		PhysicsServer3D.body_set_state(f.body, PhysicsServer3D.BODY_STATE_SLEEPING, false)
@@ -1196,6 +1202,13 @@ func _retire(f: Dictionary, on_live := true) -> void:
 		return
 	if on_live:
 		live.erase(f)
+	# Something big enough to lie on, taken away while still: what lay on it has lost what it lay on (as when a piece
+	# goes). Small chunks and crumbs hold nothing up worth waking.
+	var sz: Vector3 = (f.stretch as Vector3) * (roundi(f.scale * 20) / 20.0)
+	if f.still and pw and is_instance_valid(pw) and maxf(sz.x, sz.z) > 0.25:
+		var at: Vector3 = PhysicsServer3D.body_get_state(f.body, PhysicsServer3D.BODY_STATE_TRANSFORM).origin
+		var e := maxf(sz.x, maxf(sz.y, sz.z))
+		pw._lost_boxes.append(AABB(at - Vector3(e * 0.5 + 0.15, 0.0, e * 0.5 + 0.15), Vector3(e + 0.3, e * 0.5 + 0.6, e + 0.3)))
 	_unlist(f)
 	PhysicsServer3D.free_rid(f.body)
 	f.still = true
