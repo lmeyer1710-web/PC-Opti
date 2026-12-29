@@ -20,7 +20,7 @@ const HELP := {
 	"stress": "How hard each piece works: the worst of crushing, bending and shear, against what it holds",
 	"load": "The weight each piece holds up, its own included",
 	"paths": "Where each piece's weight goes, down to the ground; thicker carries more",
-	"joints": "Whether each piece is still held up",
+	"joints": "Whether each piece is still held up, and the connections that have torn",
 	"shear": "Weight passed sideways through a joint, against what the joint holds",
 	"bending": "Bending at a piece's worst joint, against what that joint holds",
 }
@@ -40,6 +40,13 @@ const REBUILD_EVERY := 0.1
 const AT_RISK := 0.6
 const JOINT_COLORS := {"held": Color(0.25, 0.85, 0.35), "risk": Color(1.0, 0.72, 0.15), "giving": Color(0.95, 0.15, 0.12),
 	"falling": Color(0.6, 0.3, 0.9)}
+## Supports: a torn connection (PieceWorld.torn) is marked by a small cube at the middle of the joint face, drawn
+## through walls, for as long as one of its two pieces still stands.
+const TORN_COLOR := Color(1.0, 0.25, 0.95)
+const TORN_SIZE := 0.32
+const MAX_TORN := 2000
+## How many torn joints were drawn last (for the tests).
+var torn_drawn := 0
 
 var pw: PieceWorld
 var mode := "off"
@@ -266,6 +273,30 @@ func _rebuild() -> void:
 			lb[o + 12] = c.r; lb[o + 13] = c.g; lb[o + 14] = c.b; lb[o + 15] = 0.9
 			o += 16
 		lb.resize(o)
+	torn_drawn = 0
+	if mode == "joints" and not pw.torn.is_empty():
+		lb.resize(mini(pw.torn.size(), MAX_TORN) * 16)
+		for key in pw.torn:
+			if torn_drawn >= MAX_TORN:
+				break
+			var i: int = key / 1000003
+			var j: int = key % 1000003
+			if i >= n or j >= n:
+				continue
+			var up_i := alive[i] and not moving[i] and not hardened[i]
+			var up_j := alive[j] and not moving[j] and not hardened[j]
+			if not (up_i or up_j):
+				continue
+			var lo := (ppos[i] - psize[i] / 2).max(ppos[j] - psize[j] / 2)
+			var hi := (ppos[i] + psize[i] / 2).min(ppos[j] + psize[j] / 2)
+			var at := (lo + hi) / 2
+			lb[o] = TORN_SIZE; lb[o + 1] = 0.0; lb[o + 2] = 0.0; lb[o + 3] = at.x
+			lb[o + 4] = 0.0; lb[o + 5] = TORN_SIZE; lb[o + 6] = 0.0; lb[o + 7] = at.y
+			lb[o + 8] = 0.0; lb[o + 9] = 0.0; lb[o + 10] = TORN_SIZE; lb[o + 11] = at.z
+			lb[o + 12] = TORN_COLOR.r; lb[o + 13] = TORN_COLOR.g; lb[o + 14] = TORN_COLOR.b; lb[o + 15] = 0.95
+			o += 16
+			torn_drawn += 1
+		lb.resize(o)
 	lm.instance_count = o / 16
 	if o > 0:
 		lm.buffer = lb
@@ -345,5 +376,5 @@ static func legend(m: String) -> Array:
 		"load", "paths":
 			return [["0.1 t", load_color(0.1)], ["10 t", load_color(10.0)], ["1000 t", load_color(1000.0)]]
 		"joints":
-			return [["Held", JOINT_COLORS.held], ["At risk", JOINT_COLORS.risk], ["Giving", JOINT_COLORS.giving], ["Falling", JOINT_COLORS.falling]]
+			return [["Held", JOINT_COLORS.held], ["At risk", JOINT_COLORS.risk], ["Giving", JOINT_COLORS.giving], ["Falling", JOINT_COLORS.falling], ["Torn joint", TORN_COLOR]]
 	return []

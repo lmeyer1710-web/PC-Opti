@@ -455,7 +455,27 @@ func destroy(i: int, vel := Vector3.ZERO, debris := 1.0, where: Variant = null) 
 		breaking_interior = false
 		interior_broken.emit(i, t, pieces[i].size, pieces[i].mat, base_color[i], vel)
 		return
+	smash_at = fail_point(i)
 	piece_destroyed.emit(i, t.origin, pieces[i].size, pieces[i].mat, vel, debris)
+	smash_at = null
+
+
+## Where a piece being broken up gave, for the steel that bends there (Fragments._smash_steel), in the piece's own
+## frame at rest (offset from its centre): the point of a charge's blast nearest it while that blast is breaking it,
+## or else the joint where the structural check last found it overloaded (gave_at). null when
+## neither is known: the bend then falls somewhere along its middle.
+var smash_at: Variant = null
+var _blast_from: Variant = null
+
+func fail_point(i: int) -> Variant:
+	var p: Structure.Piece = pieces[i]
+	if _blast_from != null:
+		var lo := p.pos - p.size / 2
+		var hi := p.pos + p.size / 2
+		return (_blast_from as Vector3).clamp(lo, hi) - p.pos
+	if gave_at.has(i):
+		return (gave_at[i] as Vector3) - p.pos
+	return null
 
 
 ## A charge going off at `at`. Pieces right next to it are destroyed, pieces near it are thrown, and glass further out
@@ -490,6 +510,7 @@ func blast(at: Vector3, power := 1.0, kind := "standard") -> void:
 	if mode == "weaken":
 		_start_weaken(at, power, kind)
 		return
+	_blast_from = at
 	if mode != "crack":
 		for k in active.duplicate():
 			var c: Dictionary = clusters[k]
@@ -584,6 +605,7 @@ func blast(at: Vector3, power := 1.0, kind := "standard") -> void:
 		elif d < 4.0 * reach and p.mat != "glass":
 			# Further out the blast doesn't move a piece but cracks it, and it keeps only part of its strength.
 			_hurt(i, 0.55 * (1.0 - (d - 2.4 * reach) / (1.6 * reach)))
+	_blast_from = null
 	# The structural check runs on the next physics step, once for all the charges set off together.
 	support_dirty = true
 	support_wait = 0.0
@@ -795,6 +817,7 @@ func _poll_support() -> void:
 		return
 	WorkerThreadPool.wait_for_task_completion(_task)
 	_task = -1
+	_adopt_broken()
 	_last_check_ms = solver.last_ms
 	_topple_all(solver.topples)
 	var still := PackedInt32Array()
@@ -816,6 +839,7 @@ func check_support() -> void:
 	solver.impact = impact_load.duplicate()
 	solver.torn = torn.duplicate()
 	var failed := solver.failures(which, _still_mask())
+	_adopt_broken()
 	_topple_all(solver.topples)
 	_fall(failed)
 	_last_check_ms = solver.last_ms
@@ -1756,6 +1780,28 @@ func debris_hit(j: int, vel: Vector3, mass: float) -> void:
 
 
 var torn := {}                     # joints torn apart (see StructureSolver.torn)
+## The connections the structural check found letting go (key as torn -> the connection's name: "bolted", "nailed"...).
+## A torn connection stays torn: the next check starts from it instead of working the break out again, so a beam whose
+## shear tabs gave once does not hang back on them when the load on it eases for a moment.
+var torn_by := {}
+## Where each piece the structural check found overloaded gave (StructureSolver.fail_at, kept from check to check):
+## a steel member broken up later, when it lands or is struck, still kinks at that joint.
+var gave_at := {}
+
+## Keeps the connections the last check tore (StructureSolver.broken) as torn from now on, and has the buildings they
+## were in checked again: what the member held may have no other way down.
+func _adopt_broken() -> void:
+	for i in solver.fail_at:
+		gave_at[i] = solver.fail_at[i]
+	for key in solver.broken:
+		if torn.has(key):
+			continue
+		torn[key] = true
+		torn_by[key] = solver.broken[key]
+		var a: int = key / 1000003
+		if a >= 0 and a < pieces.size():
+			dirty[owner_of[a]] = true
+			support_dirty = true
 const TEAR_AT := 1.3
 
 ## Adds damage to a piece (blasts, hard knocks) and shows it.

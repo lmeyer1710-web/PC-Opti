@@ -318,7 +318,11 @@ func _shape(k: int, s: float, stretch := Vector3.ONE) -> RID:
 
 
 ## A piece of size `size` at `pos` smashed: breaks it into a few chunks flying off with `vel`.
-func smash(pos: Vector3, size: Vector3, mat: String, vel: Vector3, debris := 1.0) -> void:
+## `gave`: where it gave, as an offset from its centre (PieceWorld.fail_point); by default what the block reports for the
+## piece it is breaking up right now (PieceWorld.smash_at). Steel bends there.
+func smash(pos: Vector3, size: Vector3, mat: String, vel: Vector3, debris := 1.0, gave: Variant = null) -> void:
+	if gave == null and pw and is_instance_valid(pw):
+		gave = pw.smash_at
 	var fam := Structure.family(mat)
 	if debris < 0.3 or not (mat in MATS or fam in ["steel", "glass"]):
 		return
@@ -337,7 +341,7 @@ func smash(pos: Vector3, size: Vector3, mat: String, vel: Vector3, debris := 1.0
 	if volume < 0.02 or spawned_this_step >= SPAWN_PER_STEP:
 		return
 	if fam == "steel":
-		_smash_steel(pos, size, mat, vel, debris)
+		_smash_steel(pos, size, mat, vel, debris, gave)
 		return
 	if fam == "brick":
 		_smash_bricks(pos, size, mat, vel, debris)
@@ -440,7 +444,10 @@ func _smash_glass(pos: Vector3, size: Vector3, vel: Vector3, debris: float) -> v
 ## Steel and aluminium bend rather than break: the member kinks where it was overloaded (where the blast or the knock
 ## pushed it, `vel`'s side) and stays one long piece, its two arms trailing back from the kink. A hard blow (debris over
 ## 1) can tear it in two at the kink, two long straight parts, and throw off a plate or two. Never chips.
-func _smash_steel(pos: Vector3, size: Vector3, mat: String, vel: Vector3, debris: float) -> void:
+## The kink is where it gave when that is known (`gave`, offset from its centre: the charge's nearest point, or the
+## overloaded joint), a little in from the end so both arms stay long enough to read as a bend; else along its middle.
+const KINK_END := 0.12
+func _smash_steel(pos: Vector3, size: Vector3, mat: String, vel: Vector3, debris: float, gave: Variant = null) -> void:
 	var ax := 0
 	for a in 3:
 		if size[a] > size[ax]:
@@ -457,6 +464,9 @@ func _smash_steel(pos: Vector3, size: Vector3, mat: String, vel: Vector3, debris
 	var pn := push.normalized()
 	var hinge := u.cross(pn).normalized()
 	var t := rng.randf_range(0.3, 0.7)
+	if gave is Vector3:
+		t = clampf(0.5 + (gave as Vector3).dot(u) / length + rng.randf_range(-0.04, 0.04), KINK_END, 1.0 - KINK_END)
+	last_kink_t = t
 	var kink := pos + u * (t - 0.5) * length
 	var a_len := t * length
 	var b_len := (1.0 - t) * length
@@ -492,6 +502,9 @@ func _smash_steel(pos: Vector3, size: Vector3, mat: String, vel: Vector3, debris
 			if not f.is_empty():
 				f["plate"] = true
 
+
+## Where along its length (0 to 1, from its low end) the last steel member bent (for the tests).
+var last_kink_t := 0.5
 
 ## The bars of a broken concrete piece: one bent bar lying loose for a sizeable piece, sometimes two, as long as the
 ## piece allows, kinked where the concrete broke off it.

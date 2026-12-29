@@ -71,6 +71,12 @@ var j_tension := PackedFloat64Array()
 ## whole (it falls if it has no other way down) rather than being overloaded and broken up.
 var broken := {}
 var _broke_now := false
+## Where each piece overloaded in the last run gave: the middle of the joint face where it bent or sheared worst (piece
+## -> world point). A steel member broken up there kinks at that joint, not at its middle (Fragments._smash_steel).
+var fail_at := {}
+## How far past what its connection holds in pull the root of an overhang was pulled in the last run (piece -> ratio,
+## only those that tore off), for the tests and the debug view.
+var tension_r := {}
 var span_of := PackedFloat64Array()
 var bend_of := PackedFloat64Array()
 var crush_of := PackedFloat64Array()
@@ -235,6 +241,8 @@ func failures(which: Array, mask: PackedByteArray) -> PackedInt32Array:
 	over.clear()
 	topples.clear()
 	broken.clear()
+	fail_at.clear()
+	tension_r.clear()
 	_own_torn = false
 	for k in which:
 		for i in range(ranges[k][0], ranges[k][0] + ranges[k][1]):
@@ -263,7 +271,7 @@ func failures(which: Array, mask: PackedByteArray) -> PackedInt32Array:
 func _publish(failed: PackedInt32Array) -> void:
 	var d := {"runs": runs + 1, "util": util.duplicate(), "load": load_of.duplicate(), "crush": crush_r.duplicate(),
 		"bend": bend_r.duplicate(), "shear": shear_r.duplicate(), "holder": holder.duplicate(), "over": over.duplicate(),
-		"failed": failed.duplicate()}
+		"failed": failed.duplicate(), "fail_at": fail_at.duplicate()}
 	_shown_lock.lock()
 	_shown = d
 	runs += 1
@@ -535,6 +543,7 @@ func _support_pass(first: int, count: int, mask: PackedByteArray) -> PackedInt32
 		if only_square:
 			total = square_total
 		var worst := 0.0
+		var worst_at := Vector3.INF
 		var top_part := 0.0
 		var cx := mx[i] / maxf(load[i], 1e-9)
 		var cz := mz[i] / maxf(load[i], 1e-9)
@@ -565,6 +574,7 @@ func _support_pass(first: int, count: int, mask: PackedByteArray) -> PackedInt32
 				shear_r[i] = maxf(shear_r[i], sr)
 				if sr > worst:
 					worst = sr
+					worst_at = _joint_mid(i, j)
 				# The connection itself: bolts, welds, a seat or nails pass only so much sideways before they let go,
 				# however strong the two members are.
 				var t: int = jt[u[3]]
@@ -588,6 +598,7 @@ func _support_pass(first: int, count: int, mask: PackedByteArray) -> PackedInt32
 				if not meets[i] and not inner[i]:
 					hold *= CANTILEVER_K
 			var ratio := part * lever * 0.5 / maxf(hold, 1e-6)
+			var m_root := part * lever * 0.5   # the bending at this joint (tonne-metres)
 			if u[2] == 2:
 				# The moment at this joint from all the weight hanging beyond it: that weight times how far out from
 				# the joint its centre lies, measured along the way from j to i. Along an overhang made of many
@@ -603,17 +614,32 @@ func _support_pass(first: int, count: int, mask: PackedByteArray) -> PackedInt32
 					var hung := (Vector2(sx[i], sz[i]) - jv * ls[i]).dot(dir)
 					var moment := maxf(spread + hung, 0.0) * part / maxf(load[i], 1e-9)
 					ratio = maxf(ratio, moment * MOMENT_K / maxf(hold, 1e-6))
+					m_root = maxf(m_root, moment * MOMENT_K)
 			# At the root of an overhang the connection has to hold the bending too: a welded or cast joint keeps the
 			# member's whole strength, a bolted shear tab only part of it, a beam on a seat none (it slides off).
 			if u[2] == 2 and not meets[i] and not inner[i]:
 				var t2: int = jt[u[3]]
 				if j_moment[t2] < 1.0 and ratio > 0.05 and ratio > j_moment[t2]:
 					_break(i, j, t2)
+				# Bending at the root pulls the top of the joint apart and presses the bottom together: the pull is
+				# the moment over the lever between the two (two thirds of the joint's depth), taken by the top half of
+				# the joint face. Bolts, welds, nails and mortar each hold only so much pull (Members.JOINTS tension),
+				# so a heavy overhang tears off at its top fibre even where the connection's bending share would hold.
+				elif j_tension[t2] >= 0.0:
+					var depth := minf(ap.y + asz.y / 2, bp.y + bsz.y / 2) - maxf(ap.y - asz.y / 2, bp.y - bsz.y / 2)
+					var pull := m_root / maxf(depth * 0.67, 0.05)
+					var cap := j_tension[t2] * _face_area(j, i) * 0.5 * _strength(i)
+					if pull > cap:
+						tension_r[i] = maxf(tension_r.get(i, 0.0), pull / maxf(cap, 1e-6))
+						_break(i, j, t2)
 			bend_r[i] = maxf(bend_r[i], ratio)
 			if ratio > worst:
 				worst = ratio
+				worst_at = _joint_mid(i, j)
 			if ratio > 1.0 and debug_support:
 				print("bend ", MAT_NAMES[mat[j]], "-", MAT_NAMES[mat[i]], " kind ", u[2], " part ", part, " lever ", lever, " hold ", hold, " at ", bp)
+		if worst > 1.0 and worst_at != Vector3.INF:
+			fail_at[i] = worst_at
 		_strain(i, worst, failed)
 	# 3. Crushing: everything standing on a piece against its own cross-section.
 	for i in order:
@@ -852,6 +878,13 @@ func _hang_down(j: int, from: int, cost: float, best: PackedFloat64Array, done: 
 			if absf(pos[y].y + size[y].y / 2 - low) < 0.04:
 				stack.append(y)
 				up.append(x)
+
+
+## The middle of the face where pieces a and b meet (of the overlap of their boxes).
+func _joint_mid(a: int, b: int) -> Vector3:
+	var lo := (pos[a] - size[a] / 2).max(pos[b] - size[b] / 2)
+	var hi := (pos[a] + size[a] / 2).min(pos[b] + size[b] / 2)
+	return (lo + hi) / 2
 
 
 ## Whether piece b stands on piece a: resting on its top face, with b's centre over it (give or take 25 cm).

@@ -2,7 +2,7 @@ extends SceneTree
 ## Checks that each material family breaks its own way (Fragments.BREAKUP): one piece of each smashed, its fragments
 ## measured from their physics shapes. Brick flakes into more and smaller pieces than concrete of the same size; concrete
 ## leaves a bent loose bar beside its chunks; steel and aluminium stay one or two long parts (bent at a kink when in
-## one) with at most a couple of small plates; wood splinters into long thin pieces; glass into thin flat shards;
+## one, at the point where it gave when that is known) with at most a couple of small plates; wood splinters into long thin pieces; glass into thin flat shards;
 ## plaster into flat sheets. And clear() takes every new kind away and frees every instance. Exits with an error code
 ## if not.
 
@@ -147,6 +147,18 @@ func _process(_d: float) -> bool:
 			for e in rest:
 				if not e.has("plate") or _dims(e)[2] > 0.2:
 					_fail("%s beam threw off something that is not a small plate" % m)
+	# Steel kinks where it gave when that is known: near the end that was overloaded (or nearest the charge), not in
+	# the middle. A 6 m beam given a point 0.4 m in from either end bends within its outer quarter, on that side.
+	for end in [-1.0, 1.0]:
+		var beam := Vector3(6.0, 0.4, 0.25)
+		var ts: Array = []
+		for k in 4:
+			frags.smash(Vector3(30, 5, 0), beam, "steel", Vector3(0, 0, 8), 0.8, Vector3(end * 2.6, 0, 0))
+			ts.append(frags.last_kink_t)
+		var near := ts.all(func(t): return (t < 0.25) if end < 0 else (t > 0.75))
+		print("breakup: steel given its overloaded point %.1f m from the middle kinks at %s of its length" % [end * 2.6, ts])
+		if not near:
+			_fail("steel given a point near one end kinked at %s, not near that end" % [ts])
 	# Wood: long thin splinters.
 	var wood := _smash(Vector3(40, 3, 0), Vector3(0.2, 0.2, 3.0), "wood")
 	if wood.size() < 2:
