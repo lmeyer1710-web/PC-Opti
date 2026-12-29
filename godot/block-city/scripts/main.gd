@@ -31,6 +31,7 @@ var world: World
 var pieces: PieceWorld
 var fx: Fx
 var fragments: Fragments
+var debris: InteriorDebris
 var cables: Cables
 var wiring: Wiring
 var cam: Camera3D
@@ -85,6 +86,9 @@ func _ready() -> void:
 	add_child(fragments)
 	fragments.setup(world)
 	fragments.flung.connect(fx.streak)
+	debris = InteriorDebris.new()
+	add_child(debris)
+	debris.setup(world)
 	fx.frags = fragments
 	rig = Charges.new()
 	add_child(rig)
@@ -124,6 +128,8 @@ func build() -> void:
 	pieces = PieceWorld.new()
 	add_child(pieces)
 	untouched = true
+	if debris:
+		debris.clear()
 	map = Generator.map(seed, detail) if seed != 0 else Generator.classic(detail)
 	pieces.build(world, map.structures)
 	world.pave(map.lots, map.pits)
@@ -133,6 +139,10 @@ func build() -> void:
 		fx.burst(pos, size, mat, vel, debris)
 		fragments.smash(pos, size, mat, vel, debris))
 	pieces.thudded.connect(fx.thud)
+	pieces.interior_broken.connect(func(_i, xf, size, mat, color, vel): debris.smash(xf, size, mat, color, vel))
+	pieces.support_gone.connect(func(boxes):
+		fragments.wake_boxes(boxes)
+		debris.wake_boxes(boxes))
 	pieces.piece_freed.connect(func(i):
 		var q: Structure.Piece = pieces.pieces[i]
 		fx.break_face(q.pos, q.size, q.mat))
@@ -478,6 +488,7 @@ func _set_off(due: Array) -> void:
 	for c in due:
 		pieces.queue_blast(c.at, 1.0, c.kind)
 		fragments.blast(c.at, Charges.reach_for(c.kind, "concrete"))
+		debris.blast(c.at, Charges.reach_for(c.kind, "concrete"))
 	fx.charges(due.map(func(c): return c.at))
 	detonated_at = frame
 	untouched = false
@@ -598,6 +609,7 @@ func _bench_step() -> void:
 		for c in bench_charges:
 			pieces.queue_blast(c[0])
 			fragments.blast(c[0])
+			debris.blast(c[0])
 		fx.charges(bench_charges.map(func(c): return c[0]))
 		bench_charges.clear()
 		detonated_at = frame
@@ -609,7 +621,7 @@ func _bench_step() -> void:
 	var t := (now - bench_t0) / 1e6
 	var awake := pieces.awake_count()
 	var game_t := (Engine.get_physics_frames() - bench_phys0) / 60.0
-	if awake == 0 and fragments.stats.awake == 0 and bench_settled < 0:
+	if awake == 0 and fragments.stats.awake == 0 and debris.stats.awake == 0 and bench_settled < 0 and pieces.blast_queue.is_empty() and game_t > 0.5:
 		bench_settled = game_t
 	bench_log.append([t, ms, Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS) * 1000.0, awake, fragments.stats.awake])
 	if bench_settled >= 0.0 or t > 40.0:
@@ -635,6 +647,7 @@ func _bench_report(t: float) -> void:
 	f.store_line("t,frame_ms,physics_ms,awake_pieces,awake_chunks")
 	for e in bench_log:
 		f.store_line("%.3f,%.2f,%.2f,%d,%d" % e)
+	print("bench: interior parts %d (woken again %d), rubble woken when its support went %d" % [debris.stats.made, debris.stats.woken, pieces.stats.get("woken", 0)])
 	print("bench: frames in ", ProjectSettings.globalize_path("user://bench.csv"))
 	_record_run({"peak_ms": worst[1], "peak_at_s": worst[0], "p95_ms": p95, "frames": bench_log.size(),
 		"over_20": over[20], "over_33": over[33], "over_50": over[50], "still_after_s": t,
