@@ -351,3 +351,51 @@ concrete slab hits harder than a wood splinter of the same size.
 
 **Next, if wanted:** balconies and storefront awnings; varied facades between buildings of the same kind; real
 height-based occlusion of the parallax; brick chunks textured to their own brick edges.
+
+## 8. Structural systems (Dec 29)
+
+Every building is now put up the way its kind really is, and says so (`Structure.system`, `Members.SYSTEMS`), so
+each kind fails in its own way.
+
+- **Systems by kind.** The hotel: a concrete frame at street level with deep transfer girders on the ground-floor
+  columns carrying the brick bearing walls above over the shop windows. The office tower: a steel frame round a
+  concrete core, with steel floor beams from the core to the columns. The car park: concrete columns and slabs on
+  down-stand beams. The warehouse and the terraces: brick bearing walls with steel lintels and a timber roof (joists
+  bearing on the walls, the deck nailed down). The church: stone bearing walls with stone lintels, tie beams and
+  purlins. Seeded offices draw their system from a generator of their own (so the rest of the seed is unchanged): a
+  moment frame (girders welded to the columns), or simple bolted connections with X braces or chevrons in one bay of
+  each face, set just inside the glass in a pinwheel so a push from any side meets one. Houses are timber frame,
+  factories steel portals, seeded masonry a concrete frame with brick (or a concrete frame where its piers are cast).
+- **Foundations.** Pads under columns, strips under walls, pile caps under heavy frames, a raft on piles under a
+  basement (roles `pile`, `raft`, `retaining_wall`), and grade beams tying the pads together. Grade beams sit 5 cm
+  under the street so they touch only the footings: what stands at street level is not tied to the foundations
+  through them (an earlier try that let them touch the shop glass stopped the hotel toppling).
+- **Connections.** Besides welded, bolted, seated, nailed, mortared and cast, steel frames now have base plates (a
+  column on its footing), splices (one length of column on the floor over the next), shear tabs (a beam into a girder
+  or column: little bending, so a beam left hanging off one end tears off), gussets (every brace end) and, in timber,
+  hangers (a joist butting into the side of a beam). Each has its own shear, bending share and pull
+  (`Members.JOINTS`); new kinds are added at the end of `JOINT_NAMES` so old indices never change.
+- **Bars in concrete.** Every concrete member carries `Piece.rebar` by role (columns 2.2%, beams 1.4%, slabs 0.8%,
+  footings 0.4%). Under damage, reinforced concrete keeps a share of its strength once its concrete has cracked
+  (`StructureSolver.REBAR_HOLD`, 30 to 48% by how much bar) until the damage reaches the point where the bars yield
+  (`REBAR_YIELD`, 72 to 86%), then goes quickly; plain concrete (rebar 0) loses strength faster than the rest. Its
+  bending strength scales with its bars against an ordinary member of its role, so a builder can make a member
+  stronger or weaker by giving it more or less bar.
+- **Redundancy.** Each building is `robust`, `normal` or `minimal` (`Members.REDUNDANCY`; seeded ones drawn from their
+  own generator). A robust one's connections hold 1.45 times as much and its floors and beams reach a third again as
+  far before they need something under them, so they can hang on round a lost column; a minimal one's connections
+  hold 0.7 times as much and tear sooner. Its intact strength is never cut: every building stands untouched.
+- **Ductility.** A piece just past its limit waits a little longer before it gives if it bends rather than snaps
+  (steel 1.3, reinforced concrete 1.25, timber 1.15 times the delay; brick, stone, glass and plain concrete 0.85),
+  never longer than the longest delay, and not at all once a building is coming down.
+- **Members overlay.** The overlay (O) has a Members mode colouring every piece by what it is in the frame: columns,
+  beams, transfer girders and lintels, braces, shear walls, bearing walls, infill, floors and foundations. Captures take
+  `--overlay members`.
+- **Frame model.** `Members.frame_model(structure)` gives the frame-analysis solver one element per member (line or
+  plate, its ends, section, area, second moments, modulus, bars, tie) and a connection between every two members that
+  touch (its kind, middle, face area, fixity from its bending share, shear and pull).
+
+Test: `tests/check_systems.gd` (each classic building's system, transfer girders, grade beams, the tower's base plates,
+splices and shear tabs, bars by role; a cracked plain column gives, a reinforced one hangs on until its bars yield; a
+shear tab tears at 2 t when minimal and 4.25 t when tied through; seeds of every office system and redundancy stand
+untouched with no new member overlapping anything; the frame model's elements and connection kinds).

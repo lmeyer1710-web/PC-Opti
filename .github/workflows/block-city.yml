@@ -96,6 +96,8 @@ jobs:
         run: ~/godot/godot --headless --path godot/block-city --script res://tests/check_debris.gd
       - name: Check the buildings are framed of members whose connections give on their own, and infill holds no frame
         run: ~/godot/godot --headless --path godot/block-city --script res://tests/check_members.gd
+      - name: Check each building's structural system, foundations, bars in its concrete, connections and ties, and the frame model
+        run: ~/godot/godot --headless --path godot/block-city --script res://tests/check_systems.gd
       - name: Check torn connections stay torn, overloaded members give at their joint, and overhangs tear off in tension
         run: ~/godot/godot --headless --path godot/block-city --script res://tests/check_joints.gd
       - name: Check each material breaks its own way (brick flakes small, steel bends long, wood splinters, glass shards)
