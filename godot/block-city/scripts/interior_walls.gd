@@ -724,7 +724,9 @@ static func _record(c: Ctx, s: Storey, built: Array, lines: Dictionary) -> void:
 					lo.y += T / 2
 				if _walled(lines, true, q.end.y, q.position.x, q.end.x):
 					hi.y -= T / 2
-			clear.append(Rect2(lo, hi - lo))
+			# A sliver of floor narrower than the walls either side of it is left with no clear floor (never a
+			# rect of negative size).
+			clear.append(Rect2(lo, (hi - lo).max(Vector2.ZERO)))
 		var box: Rect2 = clear[0]
 		for q in clear:
 			box = box.merge(q)

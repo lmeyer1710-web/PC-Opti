@@ -16,6 +16,10 @@ extends RefCounted
 ## further kinds are weighted against each other.
 const NEW_KINDS_SHARE := 0.55
 const NEW_KINDS := {"terrace": 3.0, "house": 2.0, "factory": 2.5, "car_park": 2.0, "shaped": 3.0, "stepped": 2.0}
+## How often a seeded map's last building is one of the towers (towers.gd) instead, and how they are weighted. Only
+## the last one, drawn from a generator of its own, so the buildings before it on the map are as they always were.
+const TOWER_SHARE := 0.25
+const TOWER_KINDS := {"petal": 1.0, "bays": 1.0, "diagrid": 1.0, "tapered": 1.0, "leaning": 1.0}
 
 ## Lots round the square: the centre of each, and the largest footprint it takes.
 const LOTS := [Vector2(-20, -15), Vector2(6, -22), Vector2(26, -1), Vector2(-26, 14)]
@@ -78,7 +82,16 @@ static func map(seed: int, detail: int, only: Array = []) -> Dictionary:
 			kind = _weighted(pick, NEW_KINDS)
 		else:
 			kind = "office" if rng.randf() < 0.4 else "masonry"
-		var made := build(kind, LOTS[lot], LOT_SIZE[lot], detail, 20000 + n * 10000, rng, "building %d" % (n + 1))
+		var use := rng
+		if only.is_empty() and n == count - 1:
+			var roll := RandomNumberGenerator.new()
+			roll.seed = hash([seed, "towers"])
+			if roll.randf() < TOWER_SHARE:
+				var tower := RandomNumberGenerator.new()
+				tower.seed = hash([seed, "tower kind", lot])
+				kind = _weighted(tower, TOWER_KINDS)
+				use = tower
+		var made := build(kind, LOTS[lot], LOT_SIZE[lot], detail, 20000 + n * 10000, use, "building %d" % (n + 1))
 		out.append(made.structure)
 		made.at = LOTS[lot]
 		info.append(made)
@@ -166,6 +179,16 @@ static func build(kind: String, at: Vector2, lot: Vector2, detail: int, id_base:
 			return MoreBuildings.shaped(at, lot, detail, id_base, rng, name, "")
 		"stepped":
 			return MoreBuildings.shaped(at, lot, detail, id_base, rng, name, "stepped")
+		"petal":
+			return Towers.petal(at, lot, detail, id_base, rng, name)
+		"bays":
+			return Towers.bays(at, lot, detail, id_base, rng, name)
+		"diagrid":
+			return Towers.diagrid(at, lot, detail, id_base, rng, name)
+		"tapered":
+			return Towers.tapered(at, lot, detail, id_base, rng, name)
+		"leaning":
+			return Towers.leaning(at, lot, detail, id_base, rng, name)
 	return masonry(at, lot, detail, id_base, rng, name)
 
 
