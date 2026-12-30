@@ -13,7 +13,6 @@ var roll: GPUParticles3D
 var billow_tex: NoiseTexture2D  # the folds and lumpy edges of every dust puff, made once at start
 var chips: GPUParticles3D
 var shards: GPUParticles3D
-var fire: GPUParticles3D
 var pop: GPUParticles3D        # the brief white-yellow sparkle at a charge, gone in a fifth of a second
 ## The finest of what a member breaks into where it gives (Fragments.local_break): grit of concrete, stone and brick a
 ## centimetre or three across, and slivers of timber, far too many and too small to be bodies. They pour out of the
@@ -43,21 +42,17 @@ var volumes := false
 var rng := RandomNumberGenerator.new()
 var noise_pool: Array[NoiseTexture3D] = []
 var height: GPUParticlesCollisionHeightField3D
-## Wood set alight by a blast: small flames and dark smoke rising from it for a while (following it if it moves), a
-## few with a flickering warm light, and it is left charred. Capped, since every flame is drawn and lit.
+## Fire (flames, smoke, embers, fireballs) is drawn by Fire (scripts/fire.gd), which OuterLoads owns.
 var pw: PieceWorld
-var burning: Array = []          # [piece, seconds left, OmniLight3D or null]
 ## Dust settling on the street where floors came down: soft pale patches (decals) that fade in over a few seconds.
 var dust_decals: Array = []      # [Decal, age, strength]
 const MAX_DUST_DECALS := 40
 const POWDERY := ["plaster", "ceiling_tile", "fabric", "fixture"]
-const MAX_BURNING := 10
 ## Fire hydrants on the square, beside three of the poles. A blast close by, or rubble landing on one, breaks it off and
 ## the water main under it sprays for half a minute.
 const HYDRANTS: Array[Vector3] = [Vector3(-10.5, 0, -5), Vector3(5.5, 0, -6), Vector3(-10.5, 0, 18)]
 var hydrants: Array = []         # [position, mesh, seconds left spraying (-1 intact, 0 done)]
 var water: GPUParticles3D
-const BURN_LIGHTS := 3
 var busy := 0.0                  # seconds left in which the rubble may still be changing shape
 
 ## Charges set off together within this distance (m) share one flash and one dust cloud: a hundred charges round a
@@ -67,8 +62,13 @@ const GROUP_RADIUS := 9.0
 ## biggest few groups get them.
 const SHADOWED_FLASHES := 3
 const MAX_FLASHES := 16
-const MAX_CLOUDS := 28
-const CLOUD_LIFE := 45.0
+const MAX_CLOUDS := 10
+const CLOUD_LIFE := 18.0
+## The most a collapse thickens the whole sky's haze (World.dust_haze), so a big one never turns the city to fog.
+const HAZE_MAX := 0.45
+## Settings the menu can change (scripts/ui): how much dust there is (0 none .. 2 twice), scaling every puff, bank and
+## cloud thrown.
+static var dust_amount := 1.0
 
 const DUST_COLORS := {
 	"brick": Color(0.72, 0.55, 0.45), "concrete": Color(0.78, 0.75, 0.7), "stone": Color(0.82, 0.77, 0.68),
@@ -86,7 +86,7 @@ const DUST_COLORS := {
 ## Particle budget (from the quality preset): the most live particles there can be, shared out between the systems in
 ## proportion to what each was made with. While frames run long the effects emit fewer (60 % past 20 ms a frame,
 ## 30 % past 33 ms), never none, so a collapse always throws its dust.
-const BASE := {"dust": 1600, "roll": 900, "chips": 4000, "shards": 8000, "fire": 400, "pop": 160}
+const BASE := {"dust": 1600, "roll": 900, "chips": 4000, "shards": 8000, "pop": 160}
 var budget := 5000
 var throttle := 1.0
 var steady := false   # screenshots: never throttle, whatever the frame time
@@ -110,6 +110,9 @@ func set_budget(n: int) -> void:
 	# Grit and slivers scale with the preset on their own (Low 2000, High 8000 particles), so adding them took nothing
 	# from the dust and chips.
 	slivers.amount = maxi(int(GRIT_BASE.slivers * minf(n / 8000.0, 1.0)), 256)
+	# Solid debris too, on its own share (Low about half the pieces, High all of them).
+	for k in debris_by:
+		(debris_by[k] as GPUParticles3D).amount = maxi(int(DEBRIS_POOL[k] * clampf(n / 8000.0, 0.45, 1.0)), 128)
 
 
 ## Streaks of dust behind chunks thrown fast by a blast (Godot 4.8's Trail3D), a few at a time: the fastest pieces
@@ -176,15 +179,19 @@ func setup(w: World) -> void:
 	world = w
 	rng.seed = 7
 	billow_tex = _billow_texture()
-	dust = _system(1600, 12.0, _dust_process(), _dust_mesh(4.6, 1.0))
-	roll = _system(900, 16.0, _roll_process(), _dust_mesh(8.0, 0.6, 1.7))
+	# Puffs a few metres across that billow to two or three times that and are gone in seven or eight seconds, and
+	# banks a little wider rolling along the ground: many smaller, denser shapes with air between them, so a cloud
+	# has form (lumps, edges, gaps you can see through) instead of being a wall of 10 to 25 m sprites hanging for a
+	# quarter of a minute, which read as fog.
+	dust = _system(1600, 7.5, _dust_process(), _dust_mesh(2.8, 1.0))
+	roll = _system(900, 9.0, _roll_process(), _dust_mesh(4.2, 0.55, 1.0))
 	var chip_mesh := _chip_mesh()
 	for fam in TINTS:
 		chips_by[fam] = _system(4000 / TINTS.size(), 7.0, _tinted(_chip_process(), TINTS[fam]), chip_mesh)
 	chips = chips_by.concrete
 	# Broken glass lies glittering on the street for a good while (a long life, and enough of it for a whole block).
 	shards = _system(8000, 25.0, _shard_process(), _shard_mesh())
-	fire = _system(400, 0.9, _fire_process(), _fire_mesh())
+	_make_debris()
 	pop = _system(160, 0.18, _pop_process(), _pop_mesh())
 	var grit_mesh := _scaled_mesh(chip_mesh, 0.24)
 	for fam in ["concrete", "brick", "stone", "plaster"]:
@@ -262,22 +269,32 @@ func _curve(points: Array) -> CurveTexture:
 
 func _dust_process() -> ParticleProcessMaterial:
 	var pm := ParticleProcessMaterial.new()
-	# Barely buoyant: fine dust hangs where it was thrown and spreads, drifting up only slowly.
-	pm.gravity = Vector3(0, 0.08, 0)
-	pm.damping_min = 1.6
-	pm.damping_max = 2.6
+	# Each puff keeps the colour it was emitted with (material dust, earthy grey-brown, soot). Without this flag
+	# Godot's process material overwrites every particle's colour with its own each frame, and all the dust came out
+	# white: pale grey-white billows that read as steam or fog.
+	pm.particle_flag_preserve_color = true
+	# Thrown out fast, the air stops it within a second or so (heavy damping early); then, barely damped, it drifts
+	# on the breeze (the sideways part of gravity, the same way as WIND) and slowly settles (the downward part): dust
+	# is grit, not smoke.
+	pm.gravity = Vector3(0.16, -0.07, 0.07)
+	pm.damping_min = 1.8
+	pm.damping_max = 2.8
+	pm.damping_curve = _curve([Vector2(0, 1.0), Vector2(0.25, 0.6), Vector2(0.5, 0.06), Vector2(1, 0.04)])
 	# Dust rolls over the rubble and along the street instead of sinking into them (the height field below).
 	pm.collision_mode = ParticleProcessMaterial.COLLISION_RIGID
 	pm.collision_friction = 0.6
 	pm.collision_bounce = 0.0
 	pm.scale_min = 0.7
 	pm.scale_max = 1.5
-	# Billows out: small and dense as it leaves, several times the size by the time it thins away.
-	pm.scale_curve = _curve([Vector2(0, 0.5), Vector2(0.2, 1.05), Vector2(0.6, 1.75), Vector2(1, 2.4)])
+	# Billows out: small and dense as it leaves, two or three times the size by the time it thins away.
+	pm.scale_curve = _curve([Vector2(0, 0.45), Vector2(0.15, 1.0), Vector2(0.55, 1.6), Vector2(1, 2.2)])
+	# Dense while young, thinning steadily from a third of its life: it thins out rather than hanging at the same
+	# thickness until it vanishes.
 	var g := Gradient.new()
 	g.set_color(0, Color(1, 1, 1, 0.0))
-	g.add_point(0.03, Color(1, 1, 1, 0.8))
-	g.add_point(0.4, Color(1, 1, 1, 0.65))
+	g.add_point(0.03, Color(1, 1, 1, 0.9))
+	g.add_point(0.3, Color(1, 1, 1, 0.6))
+	g.add_point(0.7, Color(1, 1, 1, 0.22))
 	g.set_color(g.get_point_count() - 1, Color(1, 1, 1, 0.0))
 	var gt := GradientTexture1D.new()
 	gt.gradient = g
@@ -287,10 +304,10 @@ func _dust_process() -> ParticleProcessMaterial:
 	pm.angular_velocity_min = -12
 	pm.angular_velocity_max = 12
 	pm.turbulence_enabled = true
-	pm.turbulence_noise_strength = 0.6
-	pm.turbulence_noise_scale = 6.0
-	pm.turbulence_influence_min = 0.05
-	pm.turbulence_influence_max = 0.15
+	pm.turbulence_noise_strength = 0.8
+	pm.turbulence_noise_scale = 4.0
+	pm.turbulence_influence_min = 0.06
+	pm.turbulence_influence_max = 0.18
 	return pm
 
 
@@ -310,17 +327,19 @@ func _dust_mesh(size: float, squash: float, lift := 0.0) -> Mesh:
 ## less than the floating dust so it runs out a long way from the building, and growing wide as it goes.
 func _roll_process() -> ParticleProcessMaterial:
 	var pm := _dust_process()
-	pm.gravity = Vector3(0, -1.2, 0)
+	pm.gravity = Vector3(0.16, -1.2, 0.07)
 	pm.damping_min = 0.7
 	pm.damping_max = 1.3
+	pm.damping_curve = _curve([Vector2(0, 1.0), Vector2(0.4, 0.5), Vector2(1, 0.15)])
 	pm.collision_friction = 0.25
 	pm.scale_min = 0.8
 	pm.scale_max = 1.3
-	pm.scale_curve = _curve([Vector2(0, 0.45), Vector2(0.15, 1.1), Vector2(0.5, 2.1), Vector2(1, 3.2)])
+	pm.scale_curve = _curve([Vector2(0, 0.45), Vector2(0.15, 1.05), Vector2(0.5, 1.8), Vector2(1, 2.5)])
 	var g := Gradient.new()
 	g.set_color(0, Color(1, 1, 1, 0.0))
 	g.add_point(0.03, Color(1, 1, 1, 0.95))
-	g.add_point(0.5, Color(1, 1, 1, 0.65))
+	g.add_point(0.35, Color(1, 1, 1, 0.6))
+	g.add_point(0.75, Color(1, 1, 1, 0.2))
 	g.set_color(g.get_point_count() - 1, Color(1, 1, 1, 0.0))
 	var gt := GradientTexture1D.new()
 	gt.gradient = g
@@ -532,35 +551,122 @@ func _shard_mesh() -> Mesh:
 	return b
 
 
-func _fire_process() -> ParticleProcessMaterial:
+## Solid debris thrown about: pieces a hand to a forearm across (broken concrete and stone, whole and half bricks,
+## splintered timber, big shards of glass, bent bits of steel and sheet), too many to be physics bodies but big enough
+## to read as solid. They fly in real arcs (gravity, a little air drag), tumble as they go, bounce on the street and the
+## rubble (the same height field the dust rolls over) and lie where they stop; at the end of their life they shrink
+## into the heap. Drawn and moved on the graphics card from fixed pools, so they never add to the physics or grow
+## without limit (DEBRIS_POOL; the quality preset scales it like the rest).
+const DEBRIS_POOL := {"chunk": 1400, "brick": 1000, "splinter": 700, "pane": 900, "bit": 360}
+const DEBRIS_LIFE := 32.0
+var debris_by := {}
+
+func _make_debris() -> void:
+	debris_by.chunk = _system(DEBRIS_POOL.chunk, DEBRIS_LIFE, _debris_process(0.22, 0.85, 0.5, 1.6), _scaled_mesh(_chip_mesh(), 3.2))
+	debris_by.brick = _system(DEBRIS_POOL.brick, DEBRIS_LIFE, _debris_process(0.25, 0.8, 0.55, 1.0), _box_mesh(Vector3(0.215, 0.065, 0.1025), 0.9, 0.0))
+	debris_by.splinter = _system(DEBRIS_POOL.splinter, DEBRIS_LIFE, _debris_process(0.3, 0.7, 0.4, 1.4), _box_mesh(Vector3(0.55, 0.035, 0.07), 0.85, 0.0))
+	debris_by.pane = _system(DEBRIS_POOL.pane, DEBRIS_LIFE, _debris_process(0.35, 0.55, 0.5, 1.5), _pane_mesh())
+	debris_by.bit = _system(DEBRIS_POOL.bit, DEBRIS_LIFE, _debris_process(0.4, 0.6, 0.5, 1.3), _box_mesh(Vector3(0.4, 0.012, 0.07), 0.5, 0.7))
+
+
+func _debris_process(bounce: float, friction: float, smin: float, smax: float) -> ParticleProcessMaterial:
 	var pm := ParticleProcessMaterial.new()
-	pm.gravity = Vector3(0, 3.0, 0)
-	pm.damping_min = 3.0
-	pm.damping_max = 5.0
-	pm.scale_curve = _curve([Vector2(0, 0.4), Vector2(0.3, 1.0), Vector2(1, 1.4)])
-	var g := Gradient.new()
-	g.set_color(0, Color(1, 0.95, 0.8, 1))
-	g.add_point(0.25, Color(1, 0.55, 0.2, 0.9))
-	g.set_color(g.get_point_count() - 1, Color(0.2, 0.15, 0.1, 0.0))
-	var gt := GradientTexture1D.new()
-	gt.gradient = g
-	pm.color_ramp = gt
+	pm.particle_flag_preserve_color = true   # each piece the colour of what it broke from
+	pm.gravity = Vector3(0, -9.8, 0)
+	pm.damping_min = 0.05
+	pm.damping_max = 0.25
+	pm.scale_min = smin
+	pm.scale_max = smax
+	# Full size for nearly all its life, then sinking into the heap.
+	pm.scale_curve = _curve([Vector2(0, 1.0), Vector2(0.88, 1.0), Vector2(1, 0.0)])
+	pm.angular_velocity_min = -720
+	pm.angular_velocity_max = 720
+	pm.particle_flag_rotate_y = true
+	pm.collision_mode = ParticleProcessMaterial.COLLISION_RIGID
+	pm.collision_bounce = bounce
+	pm.collision_friction = friction
+	pm.collision_use_scale = true
 	return pm
 
 
-func _fire_mesh() -> Mesh:
-	var q := QuadMesh.new()
-	q.size = Vector2(2.6, 2.6)
+func _box_mesh(size: Vector3, rough: float, metal: float) -> Mesh:
+	var b := BoxMesh.new()
+	b.size = size
 	var m := StandardMaterial3D.new()
-	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	m.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
-	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	m.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
 	m.vertex_color_use_as_albedo = true
-	m.albedo_texture = _soft_dot()
-	m.albedo_color = Color(1.6, 1.15, 0.75)
-	q.material = m
-	return q
+	m.roughness = rough
+	m.metallic = metal
+	b.material = m
+	return b
+
+
+func _pane_mesh() -> Mesh:
+	# A jagged triangle of glass a pane thick: catches the sun as it turns.
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var a := Vector3(-0.17, 0, -0.1)
+	var b := Vector3(0.2, 0, -0.06)
+	var c := Vector3(-0.02, 0, 0.18)
+	for side in [1.0, -1.0]:
+		var n := Vector3(0, side, 0)
+		var off := Vector3(0, 0.005 * side, 0)
+		var order := [a, c, b] if side > 0 else [a, b, c]
+		for v in order:
+			st.set_normal(n)
+			st.add_vertex(v + off)
+	var m := StandardMaterial3D.new()
+	m.vertex_color_use_as_albedo = true
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.metallic = 0.4
+	m.roughness = 0.04
+	m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	st.set_material(m)
+	return st.commit()
+
+
+## Which kind of debris a material breaks into, and its colour.
+func _debris_kind(mat: String) -> String:
+	if mat == "glass":
+		return "pane"
+	var fam := Structure.family(mat)
+	if fam == "wood" or mat == "shingle":
+		return "splinter"
+	if fam == "steel" or mat in ["aluminium", "corrugated", "fixture"]:
+		return "bit"
+	if fam == "brick" or mat == "roof_tile":
+		return "brick"
+	if POWDERY.has(mat):
+		return ""
+	return "chunk"
+
+
+func _debris_color(mat: String) -> Color:
+	if mat == "glass":
+		return Color(0.62, 0.72, 0.76, 0.6)
+	var fam := Structure.family(mat)
+	var c: Color = TINTS.get(fam, DUST_COLORS.get(mat, Color(0.6, 0.58, 0.55)))
+	var shade := rng.randf_range(0.75, 1.08)
+	return Color(c.r * shade, c.g * shade, c.b * shade, 1.0)
+
+
+var debris_thrown := 0
+
+## Throws n pieces of debris of material `mat` from round `pos` (spread over `size`): each with the velocity it
+## breaks off with (`vel`) plus a scatter of `spread` m/s, a little up, tumbling.
+func throw_debris(pos: Vector3, size: Vector3, mat: String, vel: Vector3, n: int, spread := 4.0) -> void:
+	var kind := _debris_kind(mat)
+	if kind == "" or n <= 0:
+		return
+	var p: GPUParticles3D = debris_by[kind]
+	for k in n:
+		if throttle < 1.0 and rng.randf() > throttle:
+			continue
+		var v := vel * rng.randf_range(0.5, 1.15) + Vector3(rng.randf_range(-1, 1), rng.randf_range(0.1, 1.2), rng.randf_range(-1, 1)) * spread
+		var b := Basis(Vector3(rng.randf(), rng.randf(), rng.randf()).normalized(), rng.randf() * TAU)
+		emitted[p] = emitted.get(p, 0) + 1
+		debris_thrown += 1
+		p.emit_particle(Transform3D(b, pos + _jitter(size)), v, _debris_color(mat), Color(),
+			GPUParticles3D.EMIT_FLAG_POSITION | GPUParticles3D.EMIT_FLAG_ROTATION_SCALE | GPUParticles3D.EMIT_FLAG_VELOCITY | GPUParticles3D.EMIT_FLAG_COLOR)
 
 
 ## The sparkle at a charge: a few small, hot white-yellow dots that barely move and shrink away almost at once, so
@@ -621,6 +727,8 @@ func _emit(p: GPUParticles3D, at: Vector3, vel: Vector3, color: Color) -> void:
 		return
 	emitted[p] = emitted.get(p, 0) + 1
 	if p == dust or p == roll:
+		if dust_amount < 1.0 and rng.randf() > dust_amount:
+			return
 		color = _earthy(color)
 	var b := Basis(Vector3(rng.randf(), rng.randf(), rng.randf()).normalized(), rng.randf() * TAU)
 	p.emit_particle(Transform3D(b, at), vel, color, Color(), GPUParticles3D.EMIT_FLAG_POSITION | GPUParticles3D.EMIT_FLAG_ROTATION_SCALE | GPUParticles3D.EMIT_FLAG_VELOCITY | GPUParticles3D.EMIT_FLAG_COLOR)
@@ -635,12 +743,14 @@ func burst(pos: Vector3, size: Vector3, mat: String, vel: Vector3, debris := 1.0
 	var volume := size.x * size.y * size.z * debris
 	busy = 12.0
 	if mat != "glass":
-		world.dust_haze = minf(world.dust_haze + volume * 0.0006, 1.0)
+		world.dust_haze = minf(world.dust_haze + volume * 0.00015, HAZE_MAX)
 	if mat == "glass":
 		var n := clampi(int(size.x * size.y * size.z * 0 + (size.x + size.z) * size.y * 14), 6, 60)
 		for k in n:
 			var v := vel + Vector3(rng.randf_range(-2, 2), rng.randf_range(-0.5, 3), rng.randf_range(-2, 2))
 			_emit(shards, pos + _jitter(size), v, Color.WHITE)
+		# And the bigger pieces of the pane, flying and skittering.
+		throw_debris(pos, size, mat, vel, clampi(int((size.x + size.z) * size.y * 3.0), 2, 12), 2.5)
 		return
 	var base: Color = DUST_COLORS.get(mat, Color(0.7, 0.68, 0.64))
 	# Plaster, ceiling tiles and fabric go to powder and scraps, not to grit: a few bits and more dust.
@@ -650,6 +760,8 @@ func burst(pos: Vector3, size: Vector3, mat: String, vel: Vector3, debris := 1.0
 		var v := vel * rng.randf_range(0.3, 1.0) + Vector3(rng.randf_range(-3, 3), rng.randf_range(0, 5), rng.randf_range(-3, 3))
 		var shade := rng.randf_range(0.75, 1.05)
 		_emit(_chips_for(mat), pos + _jitter(size), v, Color(base.r * shade * 0.9, base.g * shade * 0.85, base.b * shade * 0.8))
+	# Pieces big enough to see as solid, thrown with what broke them: the harder it was hit, the further they go.
+	throw_debris(pos, size, mat, vel, clampi(int(volume * 7.0 * debris), 1, 16), 2.5 + minf(vel.length() * 0.25, 4.0))
 	var d := clampi(int(volume * (14 if powder else 8)), 2, 14 if powder else 10)
 	for k in d:
 		var v := vel * 0.25 + Vector3(rng.randf_range(-2, 2), rng.randf_range(0.3, 2.5), rng.randf_range(-2, 2))
@@ -680,7 +792,11 @@ func landing(pos: Vector3, mass: float, speed: float) -> void:
 	for k in int(2 + strength * 1.5):
 		var a := rng.randf() * TAU
 		_emit(dust, ground + Vector3(0, 0.8, 0), Vector3(cos(a) * 1.2, rng.randf_range(0.8, 2.2), sin(a) * 1.2) * sqrt(strength), base)
-	world.dust_haze = minf(world.dust_haze + 0.004 * strength, 1.0)
+	world.dust_haze = minf(world.dust_haze + 0.001 * strength, HAZE_MAX)
+	# Bits of the heap thrown out by the blow, skipping across the street.
+	for k in int(2 + strength * 2):
+		var a := rng.randf() * TAU
+		throw_debris(ground + Vector3(0, 0.5, 0), Vector3(1.5, 0.5, 1.5), "concrete", Vector3(cos(a), 0.6, sin(a)) * rng.randf_range(2.0, 5.0) * sqrt(strength), 1, 1.5)
 	hit_hydrants(pos, 1.5 + strength * 0.5)
 	_dust_decal(ground, strength)
 	if volumes and strength > 2.0:
@@ -705,7 +821,7 @@ func thud(pos: Vector3, momentum: float) -> void:
 const SURGE_AT := 22.0          # this much landing within SURGE_REACH, inside SURGE_TIME, sets one off
 const SURGE_REACH := 12.0
 const SURGE_TIME := 1.5
-const SURGE_CLOUDS := 7
+const SURGE_CLOUDS := 4
 const SURGE_ROLL := 90
 
 func _check_surge(dt: float) -> void:
@@ -745,59 +861,8 @@ func _check_surge(dt: float) -> void:
 		var out := Vector3(cos(a), 0.0, sin(a))
 		_emit(roll, centre + out * rng.randf_range(2.0, 6.0), out * rng.randf_range(6.0, 11.0) * power + Vector3(0, rng.randf_range(0.0, 0.6), 0),
 			Color(0.74, 0.69, 0.62))
-	world.dust_haze = minf(world.dust_haze + 0.05 * power, 1.0)
+	world.dust_haze = minf(world.dust_haze + 0.012 * power, HAZE_MAX)
 	busy = maxf(busy, 4.0)
-
-
-func ignite(i: int) -> void:
-	if burning.size() >= MAX_BURNING:
-		return
-	for b in burning:
-		if b[0] == i:
-			return
-	var light: OmniLight3D = null
-	var lit := 0
-	for b in burning:
-		if b[2] != null:
-			lit += 1
-	if lit < BURN_LIGHTS:
-		light = OmniLight3D.new()
-		light.light_color = Color(1.0, 0.55, 0.22)
-		light.omni_range = 6.0
-		light.light_energy = 0.0
-		light.shadow_enabled = false
-		add_child(light)
-	burning.append([i, rng.randf_range(6.0, 14.0), light])
-
-
-func _burn(dt: float) -> void:
-	for b in burning.duplicate():
-		var i: int = b[0]
-		b[1] -= dt
-		if b[1] <= 0.0 or not pw or not is_instance_valid(pw) or not pw.alive[i]:
-			if b[2] != null:
-				b[2].queue_free()
-			if pw and is_instance_valid(pw) and pw.alive[i]:
-				pw.scorch(i)
-			burning.erase(b)
-			continue
-		var at := pw.transform_of(i).origin
-		var size: Vector3 = pw.pieces[i].size
-		var top := at + Vector3(0, size.y * 0.5, 0)
-		var dying := clampf(b[1] / 3.0, 0.0, 1.0)
-		if rng.randf() < 0.5 * dying:
-			var sc := rng.randf_range(0.18, 0.38) * dying
-			var basis := Basis(Vector3.BACK, rng.randf() * TAU).scaled(Vector3.ONE * sc)
-			emitted[fire] = emitted.get(fire, 0) + 1
-			fire.emit_particle(Transform3D(basis, top + _jitter(size) * Vector3(1, 0, 1)), Vector3(0, rng.randf_range(0.4, 1.2), 0), Color.WHITE, Color(),
-				GPUParticles3D.EMIT_FLAG_POSITION | GPUParticles3D.EMIT_FLAG_ROTATION_SCALE | GPUParticles3D.EMIT_FLAG_VELOCITY)
-		if rng.randf() < 0.12:
-			var g := rng.randf_range(0.12, 0.22)
-			_emit(dust, top + Vector3(0, 0.4, 0), Vector3(rng.randf_range(-0.2, 0.2), rng.randf_range(0.6, 1.4), rng.randf_range(-0.2, 0.2)), Color(g, g * 0.95, g * 0.9))
-		if b[2] != null:
-			var l: OmniLight3D = b[2]
-			l.position = top + Vector3(0, 0.3, 0)
-			l.light_energy = (1.2 + rng.randf() * 0.8) * dying
 
 
 func _make_hydrants() -> void:
@@ -874,13 +939,9 @@ func reset_hydrants() -> void:
 		(e[0] as Trail3D).emitting = false
 		e[1] = null
 		e[2] = 0.0
-	for b in burning:
-		if b[2] != null:
-			b[2].queue_free()
-	burning.clear()
 	busy = 0.0
 	# What is still in the air (dust, chips, shards, flames, water) goes at once.
-	for p in [dust, shards, fire, pop, water, slivers] + chips_by.values() + grit_by.values():
+	for p in [dust, roll, shards, pop, water, slivers] + chips_by.values() + grit_by.values() + debris_by.values():
 		if p != null:
 			var on: bool = p.emitting
 			p.restart()
@@ -1022,7 +1083,7 @@ func crack(pos: Vector3, mat: String) -> void:
 ##   storey letting go doesn't flood the budget);
 ## - a thin trail of dust off chunks still tumbling, a handful sampled each frame.
 const MAX_POCKETS := 24
-const POCKET_LIFE := 7.0
+const POCKET_LIFE := 3.5
 const POCKET_MERGE := 3.0
 const POCKET_GRAINS := 48
 var pockets: Array = []            # [FogVolume, FogMaterial, age, strength, where]
@@ -1055,7 +1116,7 @@ func _pocket(at: Vector3, strength: float, base: Color) -> void:
 		old[0].queue_free()
 	var fv := FogVolume.new()
 	fv.shape = RenderingServer.FOG_VOLUME_SHAPE_ELLIPSOID
-	fv.size = Vector3(4.5, 3.4, 4.5)
+	fv.size = Vector3(2.6, 2.0, 2.6)
 	fv.position = at
 	var fm := FogMaterial.new()
 	fm.density = 0.0
@@ -1082,10 +1143,12 @@ func _step_pockets(dt: float) -> void:
 		# Up fast, then thinning out as it spreads and drifts off on the breeze.
 		# Thick enough to swallow the broken edges: the breaking storeys sit in it, soft-edged, and it sinks and
 		# spreads into the street cloud below.
-		(p[1] as FogMaterial).density = (0.9 + 0.7 * p[3]) * clampf(t * 4.0, 0.0, 1.0) * (1.0 - smoothstep(2.5, POCKET_LIFE, t))
+		# A light softening round the break (the puffs carry the dust you see): it was thick enough to swallow whole
+		# storeys, and two dozen of them together turned a collapse into a bank of fog.
+		(p[1] as FogMaterial).density = (0.22 + 0.22 * p[3]) * dust_amount * clampf(t * 4.0, 0.0, 1.0) * (1.0 - smoothstep(1.2, POCKET_LIFE, t))
 		var fv: FogVolume = p[0]
-		var grow: float = (1.0 + t * 0.3) * (0.8 + 0.4 * float(p[3]))
-		fv.size = Vector3(4.5, 3.4, 4.5) * grow
+		var grow: float = (1.0 + t * 0.35) * (0.8 + 0.4 * float(p[3]))
+		fv.size = Vector3(2.6, 2.0, 2.6) * grow
 		fv.position = (p[4] as Vector3) + WIND * t * 0.6 + Vector3(0, -t * 0.15, 0)
 
 
@@ -1117,6 +1180,12 @@ func charges(list: Array) -> void:
 	var marks := 0
 	for at in list:
 		_pop(at)
+		# Spall thrown hard off what the charge sat against: fast, low, far.
+		for k in 6:
+			var ang := rng.randf() * TAU
+			var up := rng.randf_range(0.1, 0.7)
+			var sp := rng.randf_range(9.0, 22.0)
+			throw_debris(at, Vector3(0.4, 0.4, 0.4), "concrete", Vector3(cos(ang) * (1.0 - up * 0.5), up, sin(ang) * (1.0 - up * 0.5)) * sp, 1, 1.5)
 		hit_hydrants(at, 5.0)
 		if marks < MAX_SCORCH:
 			scorch_mark(at, 1)
@@ -1131,7 +1200,7 @@ func charges(list: Array) -> void:
 		if not joined:
 			groups.append([at, 1])
 	groups.sort_custom(func(a, b): return a[1] > b[1])
-	world.dust_haze = minf(world.dust_haze + 0.01 * list.size(), 1.0)
+	world.dust_haze = minf(world.dust_haze + 0.0025 * list.size(), HAZE_MAX)
 	for k in groups.size():
 		var centre: Vector3 = groups[k][0] / groups[k][1]
 		_flash(centre, groups[k][1], k < SHADOWED_FLASHES)
@@ -1222,15 +1291,15 @@ func _cloud(at: Vector3, count := 1, push := Vector3.ZERO, flat := 1.0) -> void:
 	var fm := FogMaterial.new()
 	fm.density = 0.0
 	fm.albedo = Color(0.64, 0.58, 0.5)
-	fm.height_falloff = 0.08
+	fm.height_falloff = 0.25     # thickest low down, where the dust is
 	fm.edge_fade = 0.7
 	fm.density_texture = noise_pool[rng.randi() % noise_pool.size()]
 	fv.material = fm
 	add_child(fv)
 	# A bigger group throws up a bigger cloud.
-	var grow := rng.randf_range(10.0, 14.0) * (1.0 + 0.35 * log(float(count)))
+	var grow := rng.randf_range(5.5, 8.0) * (1.0 + 0.3 * log(float(count)))
 	if flat < 1.0:
-		fm.height_falloff = 0.3      # thick at the ground, thin above: it hugs the street
+		fm.height_falloff = 0.5      # thick at the ground, thin above: it hugs the street
 		fm.albedo = Color(0.66, 0.61, 0.54)
 	clouds.append([fv, fm, 0.0, grow, at, push, flat])
 
@@ -1263,8 +1332,6 @@ func _process(dt: float) -> void:
 	for d in dust_decals:
 		d[1] += dt
 		(d[0] as Decal).albedo_mix = clampf(d[1] / 6.0, 0.0, 1.0) * 0.7 * d[2]
-	if not burning.is_empty():
-		_burn(dt)
 	# While things are breaking the height field is drawn again every frame (one small depth view from above); once
 	# the rubble has been still for a while it keeps the last one. (Nudging it doesn't redraw it: Godot only does
 	# that when it moves by more than a texel.)
@@ -1296,6 +1363,8 @@ func _process(dt: float) -> void:
 		# Pushed out at first by whatever threw it up, then carried on the breeze.
 		var push: Vector3 = c[5]
 		var drift := push * (1.0 - exp(-t * 0.6)) / 0.6 + WIND * t
-		fv.position = c[4] + drift + Vector3(0, (s * 0.3 + t * 0.15) * flat, 0)
+		# Rises a little at first, then sinks as the dust in it settles out.
+		fv.position = c[4] + drift + Vector3(0, (s * 0.22 + minf(t, 3.0) * 0.12 - maxf(t - 3.0, 0.0) * 0.08) * flat, 0)
 		var fm: FogMaterial = c[1]
-		fm.density = (0.6 if flat >= 1.0 else 0.4) * clampf(t * 4.0, 0.0, 1.0) * exp(-maxf(t - 5.0, 0.0) * 0.16)
+		# Thin from the start and thinning fast after the first few seconds: a soft haze inside the puffs, not a wall.
+		fm.density = (0.2 if flat >= 1.0 else 0.15) * dust_amount * clampf(t * 4.0, 0.0, 1.0) * exp(-maxf(t - 2.5, 0.0) * 0.3)

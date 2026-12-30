@@ -71,6 +71,7 @@ class Cable:
 
 var pw: PieceWorld
 var fx: Fx                  # the block's effects, for the transformer's smoke (found beside us; may be null)
+var fire: Fire              # what burns (main.gd sets it; may be null): arcs can set fabric and timber alight
 var cables: Array[Cable] = []
 var mm: MultiMesh
 var buf := PackedFloat32Array()
@@ -323,6 +324,8 @@ func _soft_dot() -> GradientTexture2D:
 
 ## An electric arc: a burst of fast blue-white sparks and a white-hot core (the web version's fx.arc()).
 func arc(at: Vector3, n: int) -> void:
+	if fire:
+		fire.spark(at, n)
 	var flags := GPUParticles3D.EMIT_FLAG_POSITION | GPUParticles3D.EMIT_FLAG_VELOCITY | GPUParticles3D.EMIT_FLAG_COLOR
 	for k in n:
 		var a := rng.randf() * TAU
@@ -454,6 +457,9 @@ func _watch_transformer() -> void:
 		return
 	transformer_gone = true
 	arc(at, 160)
+	if fire:
+		# The oil and insulation in it go up in a ball of flame as it bursts.
+		fire.fireball(at, 0.6)
 	flash(at, Color(0.62, 0.77, 1.0), 40.0, 30.0, true)
 	if fx:
 		# Smoke from the burst oil and insulation: dark grey puffs on the effects' dust (fx.gd draws and moves them).

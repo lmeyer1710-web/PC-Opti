@@ -560,6 +560,8 @@ var hot_at := {}
 
 func _set_hot(i: int, local: Vector3) -> void:
 	var p := pieces[i]
+	if burn_look.has(i):
+		return   # its char and embers are drawn in place of the crack spot (set_burn_look)
 	if p.mat == "glass" or p.mat == "fixture" or interior[i]:
 		return
 	hot_at[i] = local.clamp(-p.size * 0.5, p.size * 0.5)
@@ -1919,6 +1921,20 @@ func _wake(i: int) -> void:
 	PhysicsServer3D.body_set_state(b, PhysicsServer3D.BODY_STATE_SLEEPING, false)
 	# A nudge down, so it starts to fall at once rather than reading as still and settling again where it was.
 	PhysicsServer3D.body_set_state(b, PhysicsServer3D.BODY_STATE_LINEAR_VELOCITY, Vector3(0, -0.6, 0))
+
+
+## Fire on a piece (Fire): how far it is charred (0 to 1) and how brightly its embers glow (0 to 1), drawn by
+## piece.gdshader from a negative INSTANCE_CUSTOM.w (embers in its whole part, 0 to 63; char in its fraction). Kept per
+## piece so the crack spot (_set_hot) doesn't draw over it.
+var burn_look := {}
+
+func set_burn_look(i: int, charred: float, glow: float) -> void:
+	var w := -(floorf(clampf(glow, 0.0, 1.0) * 63.0) + clampf(charred, 0.001, 0.999))
+	if is_equal_approx(burn_look.get(i, 0.0), w):
+		return
+	burn_look[i] = w
+	var p := pieces[i]
+	(slot_mm[i] as MultiMesh).set_instance_custom_data(slot_i[i], Color(p.pos.x, p.pos.y, p.pos.z, w))
 
 
 ## Wood that has burned: darker and drawn with its damage.

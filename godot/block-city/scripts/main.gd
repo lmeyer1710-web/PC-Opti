@@ -148,6 +148,8 @@ func _ready() -> void:
 	loads = OuterLoads.new()
 	add_child(loads)
 	loads.fx = fx
+	loads.fire.fx = fx
+	loads.fire.setup(fx.billow_tex)
 	loads.rumble.connect(func(at, v): _rumble(at, v))
 	build()
 	cam = Camera3D.new()
@@ -251,13 +253,9 @@ func build() -> void:
 	fx.pw = pieces
 	fx.reset_hydrants()
 	world.refresh_reflections()
-	for b in fx.burning:
-		if b[2] != null:
-			b[2].queue_free()
-	fx.burning.clear()
-	pieces.ignited.connect(func(i): fx.ignite(i))
 	cables = Cables.new()
 	add_child(cables)
+	cables.fire = loads.fire if loads else null
 	cables.build(pieces, map.power)
 	wiring = Wiring.new()
 	add_child(wiring)
@@ -433,6 +431,7 @@ func set_preset(name: String, by_player := true) -> void:
 	Quality.apply_viewport(get_viewport(), name)
 	world.set_quality(name)
 	fx.set_budget(Quality.PRESETS[name].particles)
+	loads.fire.set_budget(Quality.PRESETS[name].particles)
 	if by_player and detonated_at >= 0:
 		preset_changed = true
 	if ui:
@@ -686,11 +685,13 @@ func _set_off(due: Array) -> void:
 	# A weakener makes no blast at all (it works quietly for a few seconds, see pieces.gd), and a crack field only a
 	# small one: neither throws fragments, and a weakener gives no flash or pop.
 	var loud: Array = []
+	var hot: Array = []
 	for c in due:
 		var mode := Charges.mode_of(c.kind)
 		if mode != "weaken":
 			_shake(c.at, 25.0 if mode == "crack" else 60.0 * (0.6 if c.echo else 1.0))
 			loud.append(c.at)
+			hot.append([c.at, 0.35 if mode == "crack" else (0.6 if c.echo else 1.0)])
 	for c in due:
 		var mode := Charges.mode_of(c.kind)
 		pieces.queue_blast(c.at, 1.0, c.kind)
@@ -704,6 +705,7 @@ func _set_off(due: Array) -> void:
 			fx.crack(c.at, "concrete")
 	if not loud.is_empty():
 		fx.charges(loud)
+		loads.fire.charges(hot)
 	detonated_at = frame
 	untouched = false
 
@@ -845,6 +847,7 @@ func _bench_step() -> void:
 			fragments.blast(c[0])
 			debris.blast(c[0])
 		fx.charges(bench_charges.map(func(c): return c[0]))
+		loads.fire.charges(bench_charges.map(func(c): return [c[0], 1.0]))
 		bench_charges.clear()
 		detonated_at = frame
 		return

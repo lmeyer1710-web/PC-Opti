@@ -74,11 +74,23 @@ varying float hot_t;
 // is where its frame's origin stood as built, for the texture, and CUSTOM0.w is 1. The box-based touches (rounded
 // arrises, drips from the top of the box) are left off it. Zero for the pieces themselves.
 varying float loose;
+// Fire (Fire, PieceWorld.set_burn_look): a negative INSTANCE_CUSTOM.w carries how far a piece is charred (its fraction,
+// 0 to 1) and how brightly its embers glow (its whole part, 0 to 63). Zero on anything not burning.
+varying float burn;
+varying float ember;
 
 void vertex() {
 	vec3 sz = vec3(length(MODEL_MATRIX[0].xyz), length(MODEL_MATRIX[1].xyz), length(MODEL_MATRIX[2].xyz));
 	vec4 custom = INSTANCE_CUSTOM + vec4(CUSTOM0.xyz, 0.0);
 	loose = CUSTOM0.w;
+	burn = 0.0;
+	ember = 0.0;
+	if (custom.w < 0.0) {
+		float b = -custom.w;
+		ember = floor(b) / 63.0;
+		burn = fract(b);
+		custom.w = 0.6;
+	}
 	float packed = floor(custom.w * 0.5);
 	hot_t = packed >= 1.0 ? (packed - 1.0) / 31.0 : -1.0;
 	custom.w -= packed * 2.0;
@@ -436,6 +448,27 @@ void fragment() {
 		ROUGHNESS = mix(ROUGHNESS, 1.0, max(crack, spall * 0.6));
 		AO *= 1.0 - crack * 0.85 - spall * 0.25;
 		NORMAL_MAP_DEPTH *= 1.0 + spall * 1.5;
+	}
+	if (burn > 0.0) {
+		// Charred timber: black, dull, crazed into the blocky "alligator" cracks of char, the crazing deepest where it
+		// has burned longest; embers glow orange-red in the cracks and through the thin char, flickering, and fade to
+		// a dull red and then to nothing as they die.
+		vec2 cp = uv * metres * 4.5;
+		cp += vec2(vnoise(cp * 0.7), vnoise(cp * 0.7 + 3.1)) * 0.35;
+		vec3 ce = crack_edge(cp);
+		float fissure = (1.0 - smoothstep(0.015, 0.07 * burn + 0.02, ce.x)) * smoothstep(0.25, 0.6, burn);
+		float front = smoothstep(0.0, 0.35, burn + (vnoise(rest_pos.xz * 2.3 + rest_pos.yy * 1.7) - 0.5) * 0.35);
+		vec3 charcol = vec3(0.03, 0.026, 0.024) * (0.7 + 0.7 * vnoise(cp * 1.9 + 5.0));
+		vec3 browned = ALBEDO * vec3(0.45, 0.32, 0.22);
+		ALBEDO = mix(mix(ALBEDO, browned, smoothstep(0.0, 0.15, burn)), charcol, front);
+		ALBEDO *= 1.0 - fissure * 0.6;
+		ROUGHNESS = mix(ROUGHNESS, 0.92, front);
+		AO *= 1.0 - fissure * 0.5;
+		NORMAL_MAP_DEPTH *= 1.0 + front * 0.6;
+		float flick = 0.7 + 0.3 * sin(TIME * (5.0 + piece_hash * 4.0) + piece_hash * 40.0 + vnoise(cp * 0.5 + TIME * 0.4) * 6.0);
+		float eglow = (fissure * 0.85 + 0.25 * vnoise(cp * 1.3 + vec2(TIME * 0.15, 0.0))) * front;
+		vec3 hot = mix(vec3(0.6, 0.06, 0.01), vec3(1.0, 0.42, 0.08), ember);
+		EMISSION = hot * ember * ember * eglow * flick * 7.0;
 	}
 	METALLIC = mix(metallic, rs.r, metal_map);
 	if (edge_metal > 0.0) {
