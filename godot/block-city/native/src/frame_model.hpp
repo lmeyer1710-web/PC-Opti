@@ -33,6 +33,12 @@ public:
 	void set_contacts(const PackedInt32Array &a, const PackedInt32Array &b, const PackedInt32Array &type,
 			const PackedFloat32Array &weak);
 	void set_materials(const Array &table);
+	void set_links(const PackedInt32Array &a, const PackedInt32Array &b, const PackedVector3Array &pa,
+			const PackedVector3Array &pb, const PackedFloat64Array &ea_l, const PackedFloat64Array &cap_t,
+			const PackedFloat64Array &cap_c);
+	void set_link_active(const PackedByteArray &on);
+	PackedFloat32Array get_link_util() const;
+	PackedByteArray get_link_state() const;
 	void set_joint_types(const Array &table);
 	void set_param(const String &name, double value);
 	void reset_state();

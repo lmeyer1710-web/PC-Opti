@@ -58,6 +58,33 @@ class Piece:
 	## less for a building put up with only simple connections. Scales what its connections hold and how far its floors
 	## and beams can reach out to bridge a gap (StructureSolver).
 	var tie := 1.0
+	## A member drawn along a slope (a brace): the unit direction of its axis, or zero for an ordinary box. Its physics
+	## and the solvers' joints still use the box (pos, size: one step of the stair the member is built of), but it is
+	## drawn, and collides once it falls, as a bar of section bar.y (across, in its plane) by bar.z (out of its plane)
+	## and bar.x long, centred on pos along axis (see look()).
+	var axis := Vector3.ZERO
+	var bar := Vector3.ZERO
+	## A truss member (Members.brace): carries its load along its axis, a straight line between the gusset plates at
+	## its two ends, not by reaching out piece to piece. ax_comp and ax_tens: what the whole member holds pushed
+	## (buckling, EN 1993-1-1 6.3.1) and pulled (yield, or tearing at the bolt holes), in tonnes along its axis;
+	## section: its real cross-section, for the overlays and the tests (Members.BRACE_SECTIONS).
+	var truss := false
+	var ax_comp := 0.0
+	var ax_tens := 0.0
+	var section := ""
+
+	## How the piece is drawn: the unit cube scaled to its box, or turned and scaled to its bar.
+	func look() -> Basis:
+		if axis == Vector3.ZERO:
+			return Basis.from_scale(size)
+		var r := bar_frame()
+		return Basis(r.x * bar.x, r.y * bar.y, r.z * bar.z)
+
+	## The bar's own frame: x along its axis, y across it in its plane, z out of its plane.
+	func bar_frame() -> Basis:
+		var n2 := Vector3(0, 0, 1) if absf(axis.z) < 1e-4 else Vector3(1, 0, 0)
+		var n1 := n2.cross(axis).normalized()
+		return Basis(axis, n1, n2)
 
 
 var name: String

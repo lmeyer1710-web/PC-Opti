@@ -326,7 +326,7 @@ func _make_meshes() -> void:
 			var p := pieces[i]
 			slot_mm[i] = mm
 			slot_i[i] = k
-			mm.set_instance_transform(k, Transform3D(Basis.from_scale(p.size), p.pos))
+			mm.set_instance_transform(k, Transform3D(p.look(), p.pos))
 			var c := Color(1, 1, 1)
 			var glow := 0.0
 			if p.paint >= 0:
@@ -389,12 +389,24 @@ func _shape_for(size: Vector3) -> RID:
 	return s
 
 
+## Adds piece i's collision shape to a body, at off in the body's frame: its box, or for a member drawn along a slope
+## (Structure.Piece.axis) a box of its bar turned along its axis, a little short of each end so the bars of one
+## member, and its ends against the gussets, don't start out pressed into each other once it falls.
+func _add_shape(body: RID, i: int, off := Transform3D()) -> void:
+	var p := pieces[i]
+	if p.axis == Vector3.ZERO:
+		PhysicsServer3D.body_add_shape(body, _shape_for(p.size), off)
+		return
+	var dims := Vector3(maxf(p.bar.x - p.bar.y, p.bar.x * 0.5), p.bar.y, p.bar.z)
+	PhysicsServer3D.body_add_shape(body, _shape_for(dims), off * Transform3D(p.bar_frame(), Vector3.ZERO))
+
+
 func _make_bodies() -> void:
 	for i in pieces.size():
 		var p := pieces[i]
 		var b := PhysicsServer3D.body_create()
 		PhysicsServer3D.body_set_mode(b, PhysicsServer3D.BODY_MODE_STATIC)
-		PhysicsServer3D.body_add_shape(b, _shape_for(p.size))
+		_add_shape(b, i)
 		PhysicsServer3D.body_set_space(b, space)
 		PhysicsServer3D.body_set_state(b, PhysicsServer3D.BODY_STATE_TRANSFORM, Transform3D(Basis(), p.pos))
 		PhysicsServer3D.body_set_param(b, PhysicsServer3D.BODY_PARAM_FRICTION, 0.8)
@@ -1209,7 +1221,7 @@ func _draw_sag(dt: float) -> void:
 			sag.erase(i)
 			sag_xform.erase(i)
 			var mm0: MultiMesh = slot_mm[i]
-			mm0.set_instance_transform(slot_i[i], Transform3D(Basis.from_scale(pieces[i].size), pieces[i].pos))
+			mm0.set_instance_transform(slot_i[i], Transform3D(pieces[i].look(), pieces[i].pos))
 			continue
 		sag[i] = now
 		var p := pieces[i]
@@ -1232,7 +1244,7 @@ func _draw_sag(dt: float) -> void:
 		var t := Transform3D(basis, p.pos - Vector3(0, now, 0))
 		sag_xform[i] = t
 		var mm: MultiMesh = slot_mm[i]
-		mm.set_instance_transform(slot_i[i], Transform3D(basis.scaled_local(p.size), t.origin))
+		mm.set_instance_transform(slot_i[i], Transform3D(basis * p.look(), t.origin))
 
 
 ## Lets go of the pieces the structural check found unsupported: connected runs of them fall as clusters, odd
@@ -1619,7 +1631,7 @@ func _make_clump(members: PackedInt32Array, vel: Vector3) -> void:
 	for n in members.size():
 		var i := members[n]
 		var off := Transform3D(at[n].basis, at[n].origin - com)
-		PhysicsServer3D.body_add_shape(body, _shape_for(pieces[i].size), off)
+		_add_shape(body, i, off)
 		offsets.append(off)
 		PhysicsServer3D.body_set_space(bodies[i], RID())
 		if reporting[i]:
@@ -1673,7 +1685,7 @@ var twins := {}                    # piece -> {body, joint, slot, half (size), a
 
 func _can_yield(i: int) -> bool:
 	var p := pieces[i]
-	if p.mat != "steel" or interior[i] or spare_slots.is_empty() or twins.has(i) or cluster_of[i] >= 0:
+	if p.mat != "steel" or p.axis != Vector3.ZERO or interior[i] or spare_slots.is_empty() or twins.has(i) or cluster_of[i] >= 0:
 		return false
 	var long := maxf(p.size.x, p.size.z)
 	return long >= YIELD_MIN_LENGTH and p.size.y < 0.7 and minf(p.size.x, p.size.z) < 0.7
@@ -1752,7 +1764,7 @@ func _draw_piece(i: int, t: Transform3D) -> void:
 		var t2: Transform3D = PhysicsServer3D.body_get_state(tw.body, PhysicsServer3D.BODY_STATE_TRANSFORM)
 		steel_mm.set_instance_transform(tw.slot, Transform3D(t2.basis.scaled_local(tw.half), t2.origin))
 		return
-	mm.set_instance_transform(slot_i[i], Transform3D(t.basis.scaled_local(pieces[i].size), t.origin))
+	mm.set_instance_transform(slot_i[i], Transform3D(t.basis * pieces[i].look(), t.origin))
 
 
 ## Contacts are only collected for a piece moving fast enough to knock something loose: below REPORT_SPEED it can't
@@ -2116,7 +2128,7 @@ func _make_cluster(members: PackedInt32Array, hinge := true) -> int:
 		var off := Transform3D(Basis(), _drawn_pos(i) - com)
 		# The insides ride along with the section they stand in, drawn with it but with no shape of their own.
 		if not interior[i]:
-			PhysicsServer3D.body_add_shape(body, _shape_for(pieces[i].size), off)
+			_add_shape(body, i, off)
 		offsets.append(off)
 		_lost(i, _drawn_pos(i))
 		PhysicsServer3D.body_set_space(bodies[i], RID())
@@ -2642,7 +2654,7 @@ func _step_topple(k: int, c: Dictionary, st: PhysicsDirectBodyState3D, dt: float
 		var i: int = lower_m[n]
 		total += pieces[i].mass
 		if not interior[i]:
-			PhysicsServer3D.body_add_shape(c.body, _shape_for(pieces[i].size), lower_o[n])
+			_add_shape(c.body, i, lower_o[n])
 	c.members = lower_m
 	c.offsets = lower_o
 	c.mass = total
@@ -2667,7 +2679,7 @@ func _split_off(k: int, c: Dictionary, st: PhysicsDirectBodyState3D, members: Pa
 	for n in members.size():
 		var off := Transform3D((offs[n] as Transform3D).basis, (offs[n] as Transform3D).origin - lc)
 		if not interior[members[n]]:
-			PhysicsServer3D.body_add_shape(body, _shape_for(pieces[members[n]].size), off)
+			_add_shape(body, members[n], off)
 		offsets.append(off)
 		cluster_of[members[n]] = nk
 	PhysicsServer3D.body_set_param(body, PhysicsServer3D.BODY_PARAM_MASS, clampf(total * 0.5, 2.0, 40.0))
@@ -2800,7 +2812,7 @@ func _process(dt: float) -> void:
 			var i: int = c.members[n]
 			var pt: Transform3D = t * c.offsets[n]
 			var mm: MultiMesh = slot_mm[i]
-			mm.set_instance_transform(slot_i[i], Transform3D(pt.basis.scaled_local(pieces[i].size), pt.origin))
+			mm.set_instance_transform(slot_i[i], Transform3D(pt.basis * pieces[i].look(), pt.origin))
 	_draw_sag(dt)
 	if not _darkening.is_empty():
 		_step_dark(dt)
@@ -2813,7 +2825,7 @@ func _process(dt: float) -> void:
 			var i: int = e[0]
 			var t: Transform3D = e[2]
 			var mm: MultiMesh = slot_mm[i]
-			mm.set_instance_transform(slot_i[i], Transform3D(t.basis.scaled_local(pieces[i].size * maxf(k, 0.0001)), t.origin))
+			mm.set_instance_transform(slot_i[i], Transform3D(t.basis * pieces[i].look() * maxf(k, 0.0001), t.origin))
 			if k > 0.0:
 				still_shrinking.append(e)
 		shrinking = still_shrinking

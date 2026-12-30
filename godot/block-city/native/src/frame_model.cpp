@@ -9,6 +9,10 @@ void BlockFrame::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_contacts", "a", "b", "type", "weak"), &BlockFrame::set_contacts);
 	ClassDB::bind_method(D_METHOD("set_piece_factors", "bend_k", "tension_k", "tie"), &BlockFrame::set_piece_factors);
 	ClassDB::bind_method(D_METHOD("set_materials", "table"), &BlockFrame::set_materials);
+	ClassDB::bind_method(D_METHOD("set_links", "a", "b", "pa", "pb", "ea_l", "cap_t", "cap_c"), &BlockFrame::set_links);
+	ClassDB::bind_method(D_METHOD("set_link_active", "on"), &BlockFrame::set_link_active);
+	ClassDB::bind_method(D_METHOD("get_link_util"), &BlockFrame::get_link_util);
+	ClassDB::bind_method(D_METHOD("get_link_state"), &BlockFrame::get_link_state);
 	ClassDB::bind_method(D_METHOD("set_joint_types", "table"), &BlockFrame::set_joint_types);
 	ClassDB::bind_method(D_METHOD("set_param", "name", "value"), &BlockFrame::set_param);
 	ClassDB::bind_method(D_METHOD("reset_state"), &BlockFrame::reset_state);
@@ -86,6 +90,45 @@ void BlockFrame::set_materials(const Array &table) {
 		x.cracks = num(d, "cracks", 0) != 0;
 	}
 	core.set_materials(m);
+}
+
+void BlockFrame::set_links(const PackedInt32Array &a, const PackedInt32Array &b, const PackedVector3Array &pa,
+		const PackedVector3Array &pb, const PackedFloat64Array &ea_l, const PackedFloat64Array &cap_t,
+		const PackedFloat64Array &cap_c) {
+	std::vector<bcframe::Link> l(size_t(a.size()));
+	for (int64_t k = 0; k < a.size(); k++) {
+		bcframe::Link &x = l[size_t(k)];
+		x.a = a[k];
+		x.b = k < b.size() ? b[k] : -1;
+		Vector3 p = k < pa.size() ? pa[k] : Vector3();
+		Vector3 q = k < pb.size() ? pb[k] : Vector3();
+		x.pa = bcframe::V3(p.x, p.y, p.z);
+		x.pb = bcframe::V3(q.x, q.y, q.z);
+		x.ea_l = k < ea_l.size() ? ea_l[k] : 0.0;
+		x.cap_t = k < cap_t.size() ? cap_t[k] : 0.0;
+		x.cap_c = k < cap_c.size() ? cap_c[k] : 0.0;
+	}
+	core.set_links(l);
+}
+
+void BlockFrame::set_link_active(const PackedByteArray &on) {
+	core.set_link_active(std::vector<uint8_t>(on.ptr(), on.ptr() + on.size()));
+}
+
+PackedFloat32Array BlockFrame::get_link_util() const {
+	PackedFloat32Array r;
+	r.resize(int64_t(core.link_util.size()));
+	for (size_t k = 0; k < core.link_util.size(); k++)
+		r.set(int64_t(k), core.link_util[k]);
+	return r;
+}
+
+PackedByteArray BlockFrame::get_link_state() const {
+	PackedByteArray r;
+	r.resize(int64_t(core.link_state.size()));
+	for (size_t k = 0; k < core.link_state.size(); k++)
+		r.set(int64_t(k), core.link_state[k]);
+	return r;
 }
 
 void BlockFrame::set_joint_types(const Array &table) {

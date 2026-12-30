@@ -167,6 +167,75 @@ static func grade_beams(b: Structure.Builder, cxs: Array, czs: Array, pad: float
 			grade_beam(b, false, czs[j] + pad / 2, czs[j + 1] - pad / 2, x)
 
 
+## Brace sections, real hot-finished hollow sections (EN 10210) and angles: shape, b (across, in the brace's plane), h
+## (out of its plane), t (wall or leg thickness), all metres. rhs/shs: a rectangular or square tube; angles: two angles
+## back to back; flat: a flat bar, which buckles under almost nothing and so works only pulled, as real flat X bracing
+## does. The buckling curve (EN 1993-1-1 Table 6.2): a for hot-finished tubes, c for angles and flats.
+const BRACE_SECTIONS := {
+	"RHS 200x100x10": {"shape": "rhs", "b": 0.2, "h": 0.1, "t": 0.01},
+	"RHS 250x150x12.5": {"shape": "rhs", "b": 0.25, "h": 0.15, "t": 0.0125},
+	"SHS 150x150x10": {"shape": "rhs", "b": 0.15, "h": 0.15, "t": 0.01},
+	"SHS 200x200x12.5": {"shape": "rhs", "b": 0.2, "h": 0.2, "t": 0.0125},
+	"SHS 120x120x8": {"shape": "rhs", "b": 0.12, "h": 0.12, "t": 0.008},
+	"2L 100x100x10": {"shape": "angles", "b": 0.1, "h": 0.21, "t": 0.01},
+	"FL 120x12": {"shape": "flat", "b": 0.12, "h": 0.012, "t": 0.012},
+}
+## Effective length of a brace against its length between gussets (EN 1993-1-1 BB.1: about 0.9 for a member
+## bolted at both ends to stiff plates).
+const BRACE_K := 0.9
+## 1 GPa or 1 MPa in tonnes-force per square metre.
+const T_PER_GPA := 101972.0
+const T_PER_MPA := 101.972
+
+
+## Area (m2) and least second moment of area (m4) of a brace section.
+static func section_props(sec: String) -> Vector2:
+	var d: Dictionary = BRACE_SECTIONS[sec]
+	var b: float = d.b
+	var h: float = d.h
+	var t: float = d.t
+	match d.shape:
+		"rhs":
+			var a := b * h - (b - 2 * t) * (h - 2 * t)
+			var i1 := (h * pow(b, 3) - (h - 2 * t) * pow(b - 2 * t, 3)) / 12.0
+			var i2 := (b * pow(h, 3) - (b - 2 * t) * pow(h - 2 * t, 3)) / 12.0
+			return Vector2(a, minf(i1, i2))
+		"angles":
+			# Two equal angles of leg b back to back: each leg b x t; the pair's weak axis runs through both heels, the
+			# second moment of one angle about its own axis parallel to a leg, twice.
+			var a1 := t * (2 * b - t)
+			var c := (b * b + b * t - t * t) / (2.0 * (2 * b - t))   # centroid from the heel
+			var i1 := (t * pow(b, 3) / 3.0 + (b - t) * pow(t, 3) / 3.0) - a1 * c * c
+			return Vector2(2 * a1, 2 * i1)
+		"flat":
+			return Vector2(b * t, b * pow(t, 3) / 12.0)
+	return Vector2(b * h, b * h * minf(b, h) * minf(b, h) / 12.0)
+
+
+## What a brace of section sec, material m and length between gussets length holds along its axis, in tonnes:
+## [buckling resistance pushed (EN 1993-1-1 6.3.1, the flexural buckling curve of its section), resistance pulled (the
+## lesser of yielding over its whole area and tearing at its bolt holes)]. From the material's real yield and
+## ultimate strengths and stiffness (MaterialLib).
+static func brace_capacity(sec: String, m: String, length: float) -> Vector2:
+	var real: Dictionary = MaterialLib.LIB[m].real
+	var fy: float = float(real.fy) if float(real.get("fy", 0.0)) > 0.0 else float(real.fc)
+	var fu: float = float(real.fu) if float(real.get("fu", 0.0)) > 0.0 else fy
+	var e: float = float(real.E) * T_PER_GPA
+	var p := section_props(sec)
+	var npl := p.x * fy * T_PER_MPA
+	var lcr := BRACE_K * length
+	var ncr := PI * PI * e * p.y / maxf(lcr * lcr, 1e-6)
+	var lam := sqrt(npl / maxf(ncr, 1e-9))
+	var tube: bool = BRACE_SECTIONS[sec].shape == "rhs"
+	var alpha := 0.21 if tube else 0.49
+	var phi := 0.5 * (1.0 + alpha * (lam - 0.2) + lam * lam)
+	var chi := minf(1.0 / (phi + sqrt(maxf(phi * phi - lam * lam, 0.0))), 1.0)
+	# A tube welded to a slotted gusset keeps its whole area; bolted angles and flats lose some to the holes.
+	var net := 1.0 if tube else 0.85
+	var nt := minf(npl, 0.9 * p.x * net * fu * T_PER_MPA)
+	return Vector2(chi * npl, nt)
+
+
 ## How tall each step of a braced bay's diagonals is: the pieces are boxes, so a diagonal is a stair of them. Finer
 ## reads better and costs more pieces (an office braced on all four faces has two diagonals a face each storey).
 const BRACE_STEP := 0.65
@@ -177,19 +246,20 @@ const BRACE_STEP := 0.65
 ## together where they cross and to gussets at their ends. In the plane along x (at z = plane) or along z, the bay from
 ## u0 to u1 and from y0 (on the floor) to y1 (under the beam). Either diagonal alone still braces the bay one way.
 ## back: which way (+1 or -1 along the plane's normal) the second diagonal sits from the first.
-static func x_brace(b: Structure.Builder, along_x: bool, plane: float, u0: float, u1: float, y0: float, y1: float, sec := 0.09, back := 1.0) -> void:
+## section: the real section of each diagonal (BRACE_SECTIONS), drawn as sec deep out of the plane.
+static func x_brace(b: Structure.Builder, along_x: bool, plane: float, u0: float, u1: float, y0: float, y1: float, sec := 0.09, back := 1.0, section := "RHS 200x100x10") -> void:
 	var steps := maxi(4, roundi((y1 - y0) / BRACE_STEP))
-	brace(b, along_x, plane, u0, y0, u1, y1, steps, sec)
-	brace(b, along_x, plane + back * sec, u1, y0, u0, y1, steps, sec)
+	brace(b, along_x, plane, u0, y0, u1, y1, steps, sec, section)
+	brace(b, along_x, plane + back * sec, u1, y0, u0, y1, steps, sec, section)
 
 
 ## Chevron (inverted V) bracing in one bay: two braces from the bottom corners rising to meet under the middle of the
 ## beam above, bolted to one gusset there. Leaves the middle of the bay open for a door or a corridor.
-static func chevron(b: Structure.Builder, along_x: bool, plane: float, u0: float, u1: float, y0: float, y1: float, sec := 0.14) -> void:
+static func chevron(b: Structure.Builder, along_x: bool, plane: float, u0: float, u1: float, y0: float, y1: float, sec := 0.14, section := "SHS 150x150x10") -> void:
 	var steps := maxi(3, roundi((y1 - y0) / BRACE_STEP))
 	var um := (u0 + u1) / 2
-	brace(b, along_x, plane, u0, y0, um - sec / 2, y1, steps, sec)
-	brace(b, along_x, plane, u1, y0, um + sec / 2, y1, steps, sec)
+	brace(b, along_x, plane, u0, y0, um - sec / 2, y1, steps, sec, section)
+	brace(b, along_x, plane, u1, y0, um + sec / 2, y1, steps, sec, section)
 
 
 ## Makes the pieces built since `first` members of `role`, one member for each group that key (a Callable taking the
@@ -287,14 +357,22 @@ static func deck_cut(b: Structure.Builder, ux: Array, uz: Array, y: float, t: fl
 					b.box("board", ux[i], y, uz[j], ux[i + 1] - ux[i], t, uz[j + 1] - uz[j])))
 
 
-## A diagonal brace across a bay, in the plane along x (at z = plane) or along z: steel from (u0, y0) to (u1, y1),
-## made of short boxes stepped along the diagonal (the pieces are boxes, so a slope is a stair of them, each resting on
-## the one below and touching the next). It keeps the bay square against a sideways push; bolted to gussets at each end.
-static func brace(b: Structure.Builder, along_x: bool, plane: float, u0: float, y0: float, u1: float, y1: float, steps: int, sec := 0.16) -> void:
+## A diagonal brace across a bay, in the plane along x (at z = plane) or along z: a steel member of real section
+## (BRACE_SECTIONS) from (u0, y0) to (u1, y1), bolted to gusset plates at each end. It keeps the bay square against a
+## sideways push and, once a column under one end is lost, carries that end's load down to the foot of the next one,
+## along its axis: a truss member, pushed or pulled, never reaching out piece to piece. It buckles when pushed past
+## its buckling resistance and yields or tears at its bolts when pulled past what its section holds (Structure.Piece
+## ax_comp, ax_tens; the solvers check it as one straight member).
+## The pieces are boxes, so for the joints and the solvers' search the member is built as a stair of short boxes each
+## resting on the one below and lapping the next; each box is drawn (and collides, once it falls) as its part of one
+## straight bar of the member's section (Structure.Piece.axis, bar). sec: the stair's depth out of the plane, which is
+## also how deep the bar is drawn.
+static func brace(b: Structure.Builder, along_x: bool, plane: float, u0: float, y0: float, u1: float, y1: float, steps: int, sec := 0.16, section := "SHS 120x120x8", m := "steel_hss") -> void:
+	var first := b.pieces.size()
+	var du := (u1 - u0) / steps
+	var dy := (y1 - y0) / steps
 	member(b, "brace", func():
-		b.with_mat("steel", func():
-			var du := (u1 - u0) / steps
-			var dy := (y1 - y0) / steps
+		b.with_mat(m, func():
 			# Each step laps the next by at least 7 cm, so they touch (Structure.touching needs 5 cm) even for a slim brace.
 			var lap := maxf(sec * 0.5, 0.07)
 			for k in steps:
@@ -305,6 +383,21 @@ static func brace(b: Structure.Builder, along_x: bool, plane: float, u0: float, 
 					b.box("beam", u - lap / 2, y, plane - sec / 2, w, dy, sec)
 				else:
 					b.box("beam", plane - sec / 2, y, u - lap / 2, sec, dy, w)), "gusset")
+	var d := Vector3(u1 - u0, y1 - y0, 0.0) if along_x else Vector3(0.0, y1 - y0, u1 - u0)
+	var length := d.length()
+	var cap := brace_capacity(section, m, length)
+	var dims: Dictionary = BRACE_SECTIONS[section]
+	# Its weight is the real member's (section area times length times the steel's density), not its stair of boxes'.
+	var per_step := section_props(section).x * length / steps * float(MaterialLib.LIB[m].real.rho) / 1000.0
+	for k in range(first, b.pieces.size()):
+		var p := b.pieces[k]
+		p.mass = per_step
+		p.axis = d / maxf(length, 1e-6)
+		p.bar = Vector3(length / steps, float(dims.b), minf(float(dims.h), sec))
+		p.truss = true
+		p.ax_comp = cap.x
+		p.ax_tens = cap.y
+		p.section = section
 
 
 ## A shear wall (or one wall of a core): reinforced concrete the full height of a storey, in panels across its length,
