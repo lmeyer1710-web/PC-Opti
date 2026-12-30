@@ -60,11 +60,11 @@ func _run() -> void:
 	_check(Placeables.by_category().size() == 1 and Placeables.by_category()[0][0] == "Charges", "the items are grouped by category")
 	_check(not Placeables.choose("charge:nothing", rig) and rig.kind == "standard", "an unknown item can't be picked")
 
-	# Opening and closing it: I and the HUD's button, and the map card steps aside.
+	# Opening and closing it: I and the HUD's button. It opens in a panel of its own, beside the map card.
 	_key(KEY_I)
-	_check(inv.visible and not ui.hud.map_card.visible, "I opens the inventory and the map card steps aside")
+	_check(inv.visible and ui.is_open("inventory") and ui.hud.map_card.visible, "I opens the inventory in its own panel, the map card stays")
 	_key(KEY_I)
-	_check(not inv.visible and ui.hud.map_card.visible, "I again closes it")
+	_check(not inv.visible and not ui.is_open("inventory") and ui.hud.map_card.visible, "I again closes it")
 	ui.show_inventory(false)
 	ui.panel.inventory_button.pressed.emit()
 	_check(inv.visible, "the charge panel's Inventory button opens it")
@@ -96,9 +96,9 @@ func _run() -> void:
 
 	# The sequence view opens from L, the HUD, the charge panel and the pause menu.
 	_key(KEY_L)
-	_check(seq.visible and ui.hud.hints.visible and ui.hud.hints.offset_bottom < -20.0, "L opens the sequence, and the toolbar moves up above it")
+	_check(seq.visible and ui.is_open("sequence") and ui.is_open("toolbar"), "L opens the sequence in its own panel, and the toolbar stays")
 	_key(KEY_L)
-	_check(not seq.visible and ui.hud.hints.visible and is_equal_approx(ui.hud.hints.offset_bottom, -12.0), "L again closes it and the toolbar goes back down")
+	_check(not seq.visible and not ui.is_open("sequence") and ui.is_open("toolbar"), "L again closes it")
 	ui.hud.sequence_button.pressed.emit()
 	_check(seq.visible, "the HUD's Sequence button opens it")
 	_key(KEY_ESCAPE)

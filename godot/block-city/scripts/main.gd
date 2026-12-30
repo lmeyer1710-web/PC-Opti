@@ -12,8 +12,9 @@ extends Node3D
 ## in the firing order on a badge over it. I opens the inventory (everything that can be placed: pick what
 ## a click places); Tab opens the charge panel (kind, group, each group's delay and how far apart its charges go off);
 ## L opens the demolition sequence (every charge on a time axis: group, reorder, time and preview them); B fires; T plays it in slow motion; R builds the block again; G turns the settings beyond the web version
-## (bounced light and volumetric dust) on and off; F2 cycles the quality preset; F1 hides the key hints; Esc pauses
-## (resume, rebuild, change map, main menu, quit).
+## (bounced light and volumetric dust) on and off; F2 cycles the quality preset; F1 hides the menus and panels; Esc
+## pauses (resume, rebuild, change map, main menu, quit). Every one of these, and every setting, is also in the menu
+## bar along the top (scripts/ui/menu_bar.gd), and the panels can be moved, folded and closed (scripts/ui/ui_window.gd).
 ##
 ## Maps: the classic block, or a map made from a seed (Generator): 1 to 3 buildings of their own, the same every time
 ## for that seed. The map picker (main menu, or Change map in the pause menu) shows what a seed makes before building
@@ -36,9 +37,11 @@ var world: World
 var pieces: PieceWorld
 var fx: Fx
 var decals: Decals              # stains, covers and markings on the street, grime and cracks on the walls (scripts/decals.gd)
+var dressing: Dressing          # window frames, sills, roof plant, shop fronts, kerbs and weeds (scripts/dressing.gd)
 var fragments: Fragments
 var debris: InteriorDebris
 var overlays: Overlays          # stress, load, load paths and the rest drawn over the block (scripts/overlays.gd)
+var loads: OuterLoads           # ground shock, soil under the footings, fire heat (scripts/loads.gd)
 var cables: Cables
 var wiring: Wiring
 var cam: Camera3D
@@ -50,10 +53,13 @@ var bench_charges: Array = []
 var detail := 1
 var beyond := true
 var preset := "high"            # quality preset (see Quality), recorded with every bench run; High until presets get their turn
+var preset_arg := ""            # --preset: the preset the command line asked for (over the player's own choice)
 var preset_changed := false     # the preset was changed after the charges went off: the run can't be compared
 var yaw := 0.0
 var pitch := 0.0
 const LOOK_SENSITIVITY := 0.0015
+var look_speed := 1.0           # the player's mouse speed (Settings, Camera), times LOOK_SENSITIVITY
+var fly_speed := 9.0            # metres a second flying with WASD (Shift: a little over three times that)
 const LOOK_PITCH_LIMIT := 1.3
 var capture_dir := ""
 var shot := "hotel"
@@ -75,6 +81,7 @@ var bench_last := 0
 var bench_t0 := 0
 var bench_phys0 := 0
 var bench_settled := -1.0
+var fire_capture := false    # --fire: with --capture, an office floor of the glass tower is set alight instead of charges
 var frame_arg := ""          # --frame / --classic-check: which structural check to use (see PieceWorld.check_kind)
 var overlay_arg := ""        # --overlay <mode>: with --capture, the pictures show that overlay (Overlays.MODES)
 const SETTINGS := "user://settings.cfg"
@@ -95,6 +102,7 @@ func _ready() -> void:
 			"--short": short_capture = true
 			"--still": still = true
 			"--whole-breaks": whole_breaks = true
+			"--fire": fire_capture = true
 			"--overlay":
 				# Two branches each added this option for captures (set on frame 2, and at start-up); a match takes
 				# only its first arm, so one arm sets both.
@@ -103,6 +111,7 @@ func _ready() -> void:
 			"--preset":
 				if Quality.valid(args[i + 1]):
 					preset = args[i + 1]
+					preset_arg = preset
 			"--frame": frame_arg = "frame"
 			"--classic-check": frame_arg = "classic"
 	# The structural check: the player's own choice (kept in user://settings.cfg), or what the command line says. The
@@ -129,16 +138,24 @@ func _ready() -> void:
 	fx.frags = fragments
 	decals = Decals.new()
 	add_child(decals)
+	dressing = Dressing.new()
+	add_child(dressing)
+	dressing.verges(World.VERGES, world.tree_spots.map(func(t): return Vector2(t[0].x, t[0].z)))
 	rig = Charges.new()
 	add_child(rig)
 	overlays = Overlays.new()
 	add_child(overlays)
+	loads = OuterLoads.new()
+	add_child(loads)
+	loads.fx = fx
+	loads.rumble.connect(func(at, v): _rumble(at, v))
 	build()
 	cam = Camera3D.new()
 	cam.fov = 55
 	cam.near = 0.3
 	cam.far = 900
 	add_child(cam)
+	loads.cam = cam
 	_make_overlay()
 	set_beyond(beyond)
 	set_preset(preset, false)
@@ -156,6 +173,9 @@ func _ready() -> void:
 			# Just the scene as built, as soon as the light has settled (a few frames for the bounced light and the
 			# haze), with nothing set off: quick to render without a graphics card.
 			schedule = {12: "before"}
+		elif fire_capture:
+			# A fire runs six times faster than in play here, so 8 s of pictures are 48 minutes of fire.
+			schedule = {40: "before", 40 + 120: "fire-12min", 40 + 300: "fire-30min", 40 + 480: "fire-48min"}
 		elif short_capture:
 			schedule = {40: "before", 40 + 36: "blast-06s", 40 + 150: "collapse-25s"}
 			if Charges.mode_of(capture_kind) == "weaken":
@@ -192,6 +212,8 @@ func build() -> void:
 	pieces.build(world, map.structures)
 	if overlays:
 		overlays.set_world(pieces)
+	if loads:
+		loads.set_world(pieces)
 	world.pave(map.lots, map.pits)
 	world.place_probes(map.structures, map.focus.at)
 	world.dig(map.pits)
@@ -201,6 +223,8 @@ func build() -> void:
 		pieces.piece_freed.connect(decals.unbind)
 		pieces.piece_destroyed.connect(func(i, _pos, _size, _mat, _vel, _debris): decals.unbind(i))
 		pieces.landed.connect(decals.landing)
+	if dressing:
+		dressing.place(map, pieces, seed)
 	pieces.threaded = capture_dir == ""
 	pieces.piece_destroyed.connect(func(_i, pos, size, mat, vel, debris):
 		fx.burst(pos, size, mat, vel, debris)
@@ -253,6 +277,13 @@ func _shake(at: Vector3, impulse: float) -> void:
 	shake = minf(shake + impulse / (d * d) * 0.06, 0.35)
 
 
+## The ground's shaking reaching the camera (OuterLoads): a heavy landing far off arrives a moment later as a low
+## rumble, felt more the harder the ground shakes where the camera stands.
+func _rumble(_at: Vector3, ppv: float) -> void:
+	if ppv > OuterLoads.SHOCK_FLOOR * 0.5:
+		shake = minf(shake + ppv * 0.0006, 0.35)
+
+
 func _apply_shake(dt: float) -> void:
 	cam.position -= _shake_offset
 	if shake <= 0.001:
@@ -270,6 +301,23 @@ func set_beyond(on: bool) -> void:
 	fx.volumes = on
 	if ui:
 		ui.hud.set_toggle("graphics", on)
+	_apply_settings()
+
+
+## The player's own settings (Settings panel), on top of the preset and extra graphics. Not in the headless modes,
+## whose pictures and timings stay as they were.
+func _apply_settings() -> void:
+	if ui == null or capture_dir != "" or bench:
+		return
+	ui.settings.apply(self)
+	fx.volumes = world.env.volumetric_fog_enabled
+
+
+func _on_setting(key: String) -> void:
+	if key == "preset" or key == "":
+		set_preset(str(ui.settings.get_value("preset")))
+	else:
+		_apply_settings()
 
 
 ## The game's own actions, the same whether a key or a toolbar button asked for them (see Hud.HINTS).
@@ -280,9 +328,26 @@ func do_action(id: String) -> void:
 		"new_map": load_seed(randi_range(1, 999999))
 		"classic": load_seed(0)
 		"graphics":
+			# Extra graphics takes back bounced light and haze set on their own in Settings.
+			ui.settings.values.bounce = "preset"
+			ui.settings.values.haze = "preset"
+			ui.settings.save()
+			ui.settings_panel.refresh()
 			set_beyond(not beyond)
 			ui.hud.toast("Extra graphics on" if beyond else "Extra graphics off")
-		"quality": set_preset(Quality.next(preset))
+		"quality": ui.settings.set_value("preset", Quality.next(preset))
+		_ when id.begins_with("preset:"):
+			if Quality.valid(id.trim_prefix("preset:")):
+				ui.settings.set_value("preset", id.trim_prefix("preset:"))
+		_ when id.begins_with("camera:"):
+			place_camera(id.trim_prefix("camera:"))
+		_ when id.begins_with("speed:"):
+			Engine.time_scale = clampf(float(id.trim_prefix("speed:")), 0.05, 1.0)
+			ui.hud.set_toggle("slow", Engine.time_scale < 1.0)
+			ui.hud.toast("Full speed" if Engine.time_scale >= 1.0 else "Speed: %d%%" % roundi(Engine.time_scale * 100.0))
+		_ when id.begins_with("check_kind:"):
+			if id.trim_prefix("check_kind:") != PieceWorld.check_kind:
+				do_action("check")
 		"overlay", "overlay_back": show_overlay(overlays.cycle(id == "overlay_back"))
 		_ when id.begins_with("overlay:"):
 			overlays.set_mode(id.trim_prefix("overlay:"))
@@ -374,6 +439,7 @@ func set_preset(name: String, by_player := true) -> void:
 		ui.hud.set_preset(name)
 		if by_player:
 			ui.hud.toast("Quality: %s" % name)
+	_apply_settings()
 
 
 ## Builds the map for a seed (0: the classic block) and puts the camera on it.
@@ -472,6 +538,10 @@ func _make_overlay() -> void:
 	layer.add_child(ui)
 	ui.setup(rig, detail)
 	panel = ui.panel
+	ui.stats = func(): return {"moving": pieces.awake_count() if pieces else 0, "pieces": pieces.pieces.size() if pieces else 0}
+	ui.settings_changed.connect(_on_setting)
+	if capture_dir == "" and not bench and preset_arg == "":
+		preset = str(ui.settings.get_value("preset"))
 	ui.load_map.connect(func(s):
 		if s == 0:
 			play_classic()
@@ -624,6 +694,8 @@ func _set_off(due: Array) -> void:
 	for c in due:
 		var mode := Charges.mode_of(c.kind)
 		pieces.queue_blast(c.at, 1.0, c.kind)
+		if mode != "weaken":
+			loads.charge(c.at, 0.4 if mode == "crack" else (0.6 if c.echo else 1.0))
 		decals.blast(c.at, mode, clampi(Decals.MAX_DAMAGE / due.size(), 2, Decals.PER_BLAST))
 		if mode != "weaken" and mode != "crack":
 			fragments.blast(c.at, Charges.reach_for(c.kind, "concrete"))
@@ -647,8 +719,8 @@ func _unhandled_input(e: InputEvent) -> void:
 	if ui and (ui.blocking() or (e is InputEventKey and ui.typing())):
 		return
 	if e is InputEventMouseMotion and Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT):
-		yaw -= e.relative.x * LOOK_SENSITIVITY
-		pitch = clampf(pitch - e.relative.y * LOOK_SENSITIVITY, -LOOK_PITCH_LIMIT, LOOK_PITCH_LIMIT)
+		yaw -= e.relative.x * LOOK_SENSITIVITY * look_speed
+		pitch = clampf(pitch - e.relative.y * LOOK_SENSITIVITY * look_speed, -LOOK_PITCH_LIMIT, LOOK_PITCH_LIMIT)
 		cam.rotation = Vector3(pitch, yaw, 0)
 	elif e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_LEFT:
 		click_at(e.position, e.ctrl_pressed, e.shift_pressed)
@@ -660,7 +732,6 @@ func _unhandled_input(e: InputEvent) -> void:
 			KEY_M: do_action("classic")
 			KEY_G: do_action("graphics")
 			KEY_F2: do_action("quality")
-			KEY_F1: ui.hud.toggle_hints()
 			KEY_T: do_action("slow")
 			KEY_F: do_action("check")
 			KEY_O: do_action("overlay_back" if e.shift_pressed else "overlay")
@@ -693,7 +764,7 @@ func _process(dt: float) -> void:
 			float(Input.is_key_pressed(KEY_D)) - float(Input.is_key_pressed(KEY_A)),
 			float(Input.is_key_pressed(KEY_E)) - float(Input.is_key_pressed(KEY_Q)),
 			float(Input.is_key_pressed(KEY_S)) - float(Input.is_key_pressed(KEY_W)))
-		var speed := 30.0 if Input.is_key_pressed(KEY_SHIFT) else 9.0
+		var speed := fly_speed * (3.33 if Input.is_key_pressed(KEY_SHIFT) else 1.0)
 		# The camera flies at full speed in slow motion too.
 		cam.position += cam.global_basis * v * speed * dt / maxf(Engine.time_scale, 0.01)
 
@@ -716,17 +787,20 @@ func _capture_step() -> void:
 		rig.kind = capture_kind
 	if still and shot == "placed" and frame == 4:
 		_place_by_click([Vector2(0.38, 0.72), Vector2(0.55, 0.55), Vector2(0.7, 0.8)])
-	if frame == 30 and not still:
+	if frame == 30 and not still and not fire_capture:
 		if shot == "tower":
 			script_tower()
 		elif shot == "placed":
 			_place_by_click([Vector2(0.38, 0.72), Vector2(0.55, 0.55), Vector2(0.7, 0.8)])
 		else:
 			script_hotel()
-	if frame == 40 + 2:
+	if frame == 40 + 2 and fire_capture:
+		loads.fire_speed = 6.0
+		print("fire: ", loads.ignite_storey(pieces.structures[1].name if seed == 0 else map.focus.name, 6.0), " pieces alight")
+	elif frame == 40 + 2:
 		detonate()
-	if short_capture:
-		# A quick look draws only the frames round the ones it saves (the physics still runs every frame), so a
+	if short_capture or fire_capture:
+		# A quick look (and the fire, which runs for hundreds of frames) draws only the frames round the ones it saves (the physics still runs every frame), so a
 		# software renderer isn't drawing hundreds of frames nobody sees. Each saved frame gets a few drawn frames
 		# before it for the lighting and fog to catch up (more before the first).
 		var draw := false
@@ -767,6 +841,7 @@ func _bench_step() -> void:
 		bench_phys0 = Engine.get_physics_frames()
 		for c in bench_charges:
 			pieces.queue_blast(c[0])
+			loads.charge(c[0])
 			fragments.blast(c[0])
 			debris.blast(c[0])
 		fx.charges(bench_charges.map(func(c): return c[0]))
@@ -810,6 +885,8 @@ func _bench_report(t: float) -> void:
 		fragments.local_stats.breaks, fragments.local_stats.total_ms, fragments.local_stats.stubs, fragments.local_stats.zone_chunks, fragments.local_stats.crumbs,
 		fragments.local_stats.grit, fragments.local_stats.bars, pieces.stats.crushed, " (whole breaks)" if whole_breaks else ""])
 	print("bench: interior parts %d (woken again %d), rubble woken when its support went %d" % [debris.stats.made, debris.stats.woken, pieces.stats.get("woken", 0)])
+	print("bench: outside loads %.1f ms all told, %.2f ms at most in one step; shocks %d, panes broken by shaking %d, footings settled %d and punched %d, burning %d" % [
+		loads.stats.ms, loads.stats.ms_peak, loads.stats.shocks, loads.stats.glass, loads.footings.filter(func(f): return f.settle > 0.0).size(), loads.stats.punched, loads.burning.size()])
 	print("bench: frames in ", ProjectSettings.globalize_path("user://bench.csv"))
 	_record_run({"peak_ms": worst[1], "peak_at_s": worst[0], "p95_ms": p95, "frames": bench_log.size(),
 		"over_20": over[20], "over_33": over[33], "over_50": over[50], "still_after_s": t,

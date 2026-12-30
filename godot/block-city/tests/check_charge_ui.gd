@@ -105,10 +105,10 @@ func _run() -> void:
 	ui.pick_charge(null)
 	_check(seq.selected.is_empty(), "a click on nothing with the Pick tool lets go of them")
 
-	# The toolbar sits above the open sequence instead of disappearing.
-	_check(ui.hud.hints.visible and ui.hud.hints.offset_bottom < -20.0, "with the sequence open the toolbar stays, moved up above it")
+	# The sequence and the toolbar are panels of their own: both stay open together.
+	_check(ui.is_open("sequence") and ui.is_open("toolbar") and ui.hud.hints.visible, "with the sequence open the toolbar stays open")
 	ui.show_sequence(false)
-	_check(ui.hud.hints.visible and is_equal_approx(ui.hud.hints.offset_bottom, -12.0), "and goes back to the bottom when it closes")
+	_check(not ui.is_open("sequence") and ui.is_open("toolbar"), "and stays when the sequence closes")
 
 	# The toolbar: one button per action, each shortcut shown.
 	var hud := ui.hud
@@ -139,9 +139,9 @@ func _run() -> void:
 	hud.buttons.sequence.pressed.emit()
 	_check(not seq.visible, "and closes it")
 	hud.buttons.hide.pressed.emit()
-	_check(not hud.hints.visible and hud.show_button.visible, "Hide folds the toolbar away to a small Toolbar button")
+	_check(not ui.desk.visible and not ui.menubar.visible and hud.show_button.visible, "Hide menus hides the menu bar and panels, leaving a Show menus button")
 	hud.show_button.pressed.emit()
-	_check(hud.hints.visible and not hud.show_button.visible, "the Toolbar button brings it back")
+	_check(ui.desk.visible and ui.menubar.visible and not hud.show_button.visible, "the Show menus button brings them back")
 	hud.buttons.menu.pressed.emit()
 	_check(ui.pause.visible and paused, "Menu opens the pause menu")
 	ui.pause.resume()
