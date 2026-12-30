@@ -1021,7 +1021,10 @@ const DROP_ABOVE := 2.0            # m: what lies above this height drops; what 
 var ground_supports := {}          # structure -> PackedInt32Array of its bearing pieces standing on the ground
 var dropped := {}                  # structure -> true once its top has dropped
 var impact_load := {}              # piece -> extra tonnes landing on it now (fades over about half a second)
-const IMPACT_LOAD := 0.3
+## The share of a landing's blow (OuterLoads.blow: its weight times the dynamic amplification for its speed and the
+## give of what it lands on) that the struck floor feels as extra load. Below one because a falling section is never
+## one rigid block meeting the floor at every contact at once: its corners and the rubble under it meet it first.
+const IMPACT_SHARE := 0.55
 var sag_target := {}               # piece -> how far down it should be drawn (m)
 var sag := {}                      # piece -> how far down it is drawn now
 var sag_xform := {}                # piece -> where it is drawn now, so it lets go from there
@@ -2256,7 +2259,8 @@ func _step_clusters(dt: float) -> void:
 					elif c.last_speed > 1.0:
 						# A falling section landing on a floor loads it with far more than its weight at rest: if
 						# the floor can't take it, it goes too, and the collapse runs on down storey by storey.
-						var extra: float = c.mass * minf(c.last_speed, 8.0) * IMPACT_LOAD / maxi(st.get_contact_count(), 1)
+						# The blow by its energy against the give of what it lands on (OuterLoads.blow).
+						var extra: float = OuterLoads.blow(c.mass, c.last_speed, q.mat) * IMPACT_SHARE / maxi(st.get_contact_count(), 1)
 						impact_load[j] = maxf(impact_load.get(j, 0.0), extra)
 						dirty[owner_of[j]] = true
 						support_dirty = true

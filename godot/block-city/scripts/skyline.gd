@@ -9,6 +9,11 @@ extends MeshInstance3D
 const COUNT := 150
 const NEAR := 100.0        # m from the block's centre to the nearest buildings (the play area ends well inside this)
 const FAR := 265.0
+## A second, farther ring that fills the horizon between the near buildings: taller on the whole (the middle of a
+## city), drawn the same way, so the haze has a continuous edge of roofs to fade instead of gaps down to the ground.
+const FAR_COUNT := 110
+const FAR_NEAR := 260.0
+const FAR_FAR := 420.0
 const SEED := 20261228
 
 var _rng := RandomNumberGenerator.new()
@@ -23,7 +28,9 @@ func _init(haze: Color) -> void:
 	_rng.seed = SEED
 	_st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	for n in COUNT:
-		_building()
+		_building(NEAR, FAR, 1.0)
+	for n in FAR_COUNT:
+		_building(FAR_NEAR, FAR_FAR, 1.6)
 	mesh = _st.commit()
 	var m := ShaderMaterial.new()
 	m.shader = load("res://shaders/skyline.gdshader")
@@ -38,9 +45,9 @@ const WALLS := [Color(0.62, 0.6, 0.56), Color(0.66, 0.58, 0.47), Color(0.5, 0.36
 	Color(0.7, 0.67, 0.6), Color(0.33, 0.37, 0.4), Color(0.58, 0.47, 0.38)]
 
 
-func _building() -> void:
+func _building(near: float, far: float, tall: float) -> void:
 	var a := _rng.randf() * TAU
-	var d := NEAR + _rng.randf() * (FAR - NEAR)
+	var d := near + _rng.randf() * (far - near)
 	var at := Vector3(cos(a) * d, 0.0, sin(a) * d)
 	# Square to the street grid, give or take a little.
 	var rot := roundf(_rng.randf() * 3.0) * (PI / 2.0) + (_rng.randf() - 0.5) * 0.3
@@ -51,7 +58,7 @@ func _building() -> void:
 	_bay = 1.6 + _rng.randf() * 1.4
 	var w := 10.0 + _rng.randf() * 16.0
 	var dz := 8.0 + _rng.randf() * 14.0
-	var h := 12.0 + _rng.randf() * _rng.randf() * 70.0
+	var h := 12.0 + _rng.randf() * _rng.randf() * 70.0 * tall
 	h = maxf(roundf(h / _storey), 3.0) * _storey + 0.4
 	var tops: Array = []         # [centre, size] of each roof, for what stands on them
 	var kind := _rng.randf()
@@ -86,6 +93,11 @@ func _building() -> void:
 			tops.append([Vector3(0, h, 0), Vector3(ws, 0, ds)])
 	for t in tops:
 		_roof(at, b, t[0], t[1], wall)
+	# A darker ground floor of shop fronts set a little forward of the wall, under a fascia band, on the main block.
+	if _rng.randf() < 0.75:
+		var gh := 4.2
+		_box(at, b, Vector3(0, gh / 2, 0), Vector3(w + 0.3, gh, dz + 0.3), wall.darkened(0.35), false)
+		_box(at, b, Vector3(0, gh + 0.3, 0), Vector3(w + 0.5, 0.6, dz + 0.5), wall.darkened(0.15), false)
 
 
 ## A parapet round a roof, and what stands on it.
@@ -93,6 +105,9 @@ func _roof(at: Vector3, b: Basis, c: Vector3, s: Vector3, wall: Color) -> void:
 	var p := 0.9 + _rng.randf() * 0.4      # parapet height
 	var t := 0.3
 	var cap := wall.darkened(0.12)
+	# A cornice: a ledge standing out round the top of the walls, so each roofline reads against the sky.
+	if _rng.randf() < 0.6:
+		_box(at, b, c + Vector3(0, -0.35, 0), Vector3(s.x + 0.7, 0.5, s.z + 0.7), wall.darkened(0.08), false)
 	_box(at, b, c + Vector3(0, p / 2, s.z / 2 - t / 2), Vector3(s.x, p, t), cap, false)
 	_box(at, b, c + Vector3(0, p / 2, -s.z / 2 + t / 2), Vector3(s.x, p, t), cap, false)
 	_box(at, b, c + Vector3(s.x / 2 - t / 2, p / 2, 0), Vector3(t, p, s.z - 2 * t), cap, false)

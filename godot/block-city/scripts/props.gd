@@ -23,6 +23,9 @@ func setup(world_mats: Dictionary) -> void:
 	models.sign = _sign()
 	models.shelter = _shelter()
 	models.car = _car()
+	models.planter = _planter()
+	models.cabinet = _cabinet()
+	models.rack = _rack()
 
 
 # ------------------------------------------------------------------ materials
@@ -82,6 +85,10 @@ func _make_materials(world_mats: Dictionary) -> void:
 	lights.emission_energy_multiplier = 0.4
 	lights.roughness = 0.25
 	mats.tail = lights
+	# A planter's clipped shrubs, and the cast concrete of planters and kerbside cabinets' plinths.
+	mats.shrub = paint.call(Color8(0x3d, 0x55, 0x2a), 0.85)
+	mats.cast = paint.call(Color8(0xa8, 0xa3, 0x98), 0.8)
+	mats.cabinet = paint.call(Color8(0x4e, 0x5a, 0x50), 0.55, 0.3)
 
 
 # ------------------------------------------------------------------ building blocks
@@ -152,6 +159,44 @@ class Kit:
 
 
 # ------------------------------------------------------------------ the models (y up, front towards +z)
+## A cast concrete planter, a long trough with a chamfered rim, holding a row of clipped shrubs.
+func _planter() -> Dictionary:
+	var k := Kit.new()
+	k.box("cast", Vector3(0, 0.25, 0), Vector3(1.8, 0.5, 0.7))
+	k.box("cast", Vector3(0, 0.52, 0), Vector3(1.9, 0.06, 0.8))
+	var r := RandomNumberGenerator.new()
+	r.seed = 3101
+	for n in 9:
+		var x := -0.7 + n * 0.175
+		var hgt := 0.35 + r.randf() * 0.25
+		k.box("shrub", Vector3(x, 0.55 + hgt / 2, (r.randf() - 0.5) * 0.15), Vector3(0.28 + r.randf() * 0.12, hgt, 0.42 + r.randf() * 0.12))
+	return k.commit()
+
+
+## A kerbside utility cabinet: a steel box on a concrete plinth, its doors outlined, a vent louvre under the lid.
+func _cabinet() -> Dictionary:
+	var k := Kit.new()
+	k.box("cast", Vector3(0, 0.06, 0), Vector3(1.0, 0.12, 0.5))
+	k.box("cabinet", Vector3(0, 0.72, 0), Vector3(0.9, 1.2, 0.4))
+	k.box("cabinet", Vector3(0, 1.36, 0), Vector3(0.96, 0.06, 0.46))
+	k.box("rubber", Vector3(0, 0.72, 0.201), Vector3(0.012, 1.1, 0.01))
+	for y in 4:
+		k.box("rubber", Vector3(0, 1.12 + y * 0.045, 0.202), Vector3(0.6, 0.015, 0.01))
+	return k.commit()
+
+
+## A bicycle rack: three galvanised hoops set in the paving.
+func _rack() -> Dictionary:
+	var k := Kit.new()
+	for n in 3:
+		var x := -0.8 + n * 0.8
+		k.tube("galv", Vector3(x, 0, -0.35), Vector3(x, 0.8, -0.35), 0.025, 0.025, 8)
+		k.tube("galv", Vector3(x, 0, 0.35), Vector3(x, 0.8, 0.35), 0.025, 0.025, 8)
+		k.tube("galv", Vector3(x, 0.8, -0.37), Vector3(x, 0.8, 0.37), 0.025, 0.025, 8)
+	return k.commit()
+
+
+
 ## A lamp post: a tapered steel column on a plinth, a gently bent arm and a flat lantern head.
 func _lamp() -> Dictionary:
 	var k := Kit.new()
@@ -349,6 +394,14 @@ static func spots() -> Array:
 	for s in [[-10.6, -4.4, 0.0], [14.6, -4.6, PI / 2], [-10.6, 16.6, PI], [14.6, 16.6, -PI / 2]]:
 		out.append(["sign", s[0], s[1], s[2]])
 	out.append(["shelter", 4.0, -42.0, 0.0])
+	# Planters along the square's open sides, a bicycle rack by the benches, and utility cabinets on the verges by
+	# the corners.
+	for p in [[-9.4, 1.0, PI / 2], [-9.4, 13.0, PI / 2], [6.0, 16.2, 0.0], [-2.5, 16.2, 0.0], [8.0, -3.6, 0.0]]:
+		out.append(["planter", p[0], p[1], p[2]])
+	for p in [[-6.0, 12.5, PI / 2], [11.0, 5.0, PI / 2]]:
+		out.append(["rack", p[0], p[1], p[2]])
+	for p in [[-39.6, -31.0, PI / 2], [42.6, 30.0, -PI / 2], [-30.0, 35.4, PI], [30.0, -41.6, 0.0]]:
+		out.append(["cabinet", p[0], p[1], p[2]])
 	# Cars parked along the outer roads, nose to tail with gaps, both sides of the block.
 	var cx := [-31.0, -24.5, -12.0, -5.5, 9.0, 15.5, 27.0]
 	for i in cx.size():
@@ -364,7 +417,8 @@ static func spots() -> Array:
 const SIZES := {
 	"lamp": Vector3(0.15, 6.6, 0.15), "bench": Vector3(0.9, 0.45, 0.3), "bin": Vector3(0.3, 0.5, 0.3),
 	"bollard": Vector3(0.08, 0.45, 0.08), "sign": Vector3(0.05, 1.4, 0.05), "shelter": Vector3(1.7, 1.25, 0.8),
-	"car": Vector3(2.15, 0.72, 0.9),
+	"car": Vector3(2.15, 0.72, 0.9), "planter": Vector3(0.95, 0.5, 0.4), "cabinet": Vector3(0.5, 0.7, 0.25),
+	"rack": Vector3(0.85, 0.4, 0.38),
 }
 const CAR_PAINT := [Color8(0x2b, 0x3a, 0x55), Color8(0x8c, 0x8f, 0x91), Color8(0x6e, 0x1d, 0x1a), Color8(0xe4, 0xe2, 0xdc),
 	Color8(0x1c, 0x1d, 0x1f), Color8(0x3e, 0x4f, 0x3b), Color8(0xb7, 0xb3, 0xa6)]

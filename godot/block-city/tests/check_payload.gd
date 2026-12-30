@@ -9,8 +9,9 @@ extends SceneTree
 ##   mix       shatter breaks more pieces outright than shove; shove throws what it frees faster
 ##   heave     what a heave frees flies upward faster than what a round charge frees
 ##   pulses    a standard charge with three pulses goes off three times, ECHO_GAP apart, listed once in history
-##   collapse  cutting the hotel's front ground row with a size 2 payload brings down less of it than with size 9,
-##             under the classic check and, where its extension is built, the frame check
+##   collapse  one front ground column of the hotel cut with a size 2 payload brings down less of it than with size
+##             9, under the classic check and, where its extension is built, the frame check (one column, so the
+##             hotel doesn't come down whatever the payload: cut its whole front row and it goes either way)
 ## and the plan's own handling: placed charges keep the payload they were placed with, set_payload keeps values in
 ## range, apply_payload gives picked charges the current payload, a bigger payload draws a bigger marker.
 ## Exits with an error code if any check fails.
@@ -256,8 +257,8 @@ func _pulse_checks() -> void:
 	rig.queue_free()
 
 
-## The hotel's front ground row cut with a small and a big payload: what comes down is the building's answer to the
-## columns it lost, so a bigger payload (more of each column gone, more cracked round it) brings more down.
+## One of the hotel's front ground columns cut with a small and a big payload: what comes down is the building's
+## answer to what it lost, so a bigger payload (the column's neighbours broken or cracked too) brings more down.
 func _collapse_checks(check: String) -> void:
 	var down := {}
 	for size in [2, 9]:
@@ -268,7 +269,7 @@ func _collapse_checks(check: String) -> void:
 			if s.name == "hotel":
 				hotel_n = s.pieces.size()
 		var before: int = pw.stats.freed + pw.stats.destroyed
-		for i in pw.ground_columns("hotel", func(p): return p.pos.z > H.y + 3, 5):
+		for i in pw.ground_columns("hotel", func(p): return p.pos.z > H.y + 3, 1):
 			var p: Structure.Piece = pw.pieces[i]
 			var c := Vector3(p.pos.x, p.pos.y, p.pos.z + p.size.z / 2 + 0.3)
 			var pl := {"size": size}
@@ -277,5 +278,5 @@ func _collapse_checks(check: String) -> void:
 			pw.check_support()
 			pw.flush_pending()
 		down[size] = pw.stats.freed + pw.stats.destroyed - before
-		print("     %s check, front row cut with size %d: %d of %d hotel pieces broken or brought down" % [check, size, down[size], hotel_n])
-	_check(down[9] > down[2], "%s check: a size 9 cut brings down more of the hotel than a size 2" % check)
+		print("     %s check, one front column cut with size %d: %d of %d hotel pieces broken or brought down" % [check, size, down[size], hotel_n])
+	_check(down[9] > down[2] * 1.5, "%s check: a size 9 cut brings down well over what a size 2 does" % check)

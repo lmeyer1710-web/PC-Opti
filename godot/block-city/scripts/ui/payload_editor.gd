@@ -31,7 +31,7 @@ func setup(r: Charges) -> void:
 
 	var head := HBoxContainer.new()
 	add_child(head)
-	var title := UiTheme.label("Payload", "HeaderLabel")
+	var title := UiTheme.label("New charges carry", "HeaderLabel")
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	head.add_child(title)
 	reset_button = UiTheme.button("Reset", func(): rig.reset_payload(), "SmallButton")
