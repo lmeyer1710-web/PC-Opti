@@ -67,6 +67,7 @@ var frame := 0
 var detonated_at := -1
 var schedule := {}           # frame -> file name
 var still := false           # --still: with --capture, only the frame before anything is set off
+var capture_at := PackedFloat32Array()   # --at 0.6,3,6: with --capture, the frames saved (seconds after the charges go off)
 var whole_breaks := false    # --whole-breaks: pieces break up whole, as before local breaks (for comparing renders and timings)
 var bench := false           # --bench: the whole block brought down at once, timed, no window needed
 var only_kind := ""          # --kind: a map of just one building of this kind (generator.gd), for renders and timings
@@ -95,6 +96,9 @@ func _ready() -> void:
 			"--kind": capture_kind = args[i + 1]
 			"--short": short_capture = true
 			"--still": still = true
+			"--at":
+				for v in args[i + 1].split(","):
+					capture_at.append(float(v))
 			"--whole-breaks": whole_breaks = true
 			"--overlay":
 				# Two branches each added this option for captures (set on frame 2, and at start-up); a match takes
@@ -168,6 +172,11 @@ func _ready() -> void:
 			schedule = {40: "before", 40 + 36: "blast-06s", 40 + 150: "collapse-25s"}
 			if Charges.mode_of(capture_kind) == "weaken":
 				schedule[40 + 420] = "late-7s"   # a weakener only gives way after a few seconds
+		if not still and not capture_at.is_empty():
+			# Chosen moments (a topple takes several seconds to reach what it falls on).
+			schedule = {40: "before"}
+			for sec in capture_at:
+				schedule[42 + int(round(sec * 60.0))] = "t%04.1fs" % sec
 	if capture_dir != "" or bench:
 		# No menus and no HUD without a player: the screenshots and timings stay as they were.
 		ui.visible = false
