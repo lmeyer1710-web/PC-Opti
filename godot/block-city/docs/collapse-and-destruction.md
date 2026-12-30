@@ -441,3 +441,60 @@ Test: `tests/check_towers.gd` (each stands untouched; the leaning towers' right 
 one's legs are cut; the diagrid stands with one foot gone; the petals' strips have nothing under them and the floors
 come down when the ring is cut; the bays are cantilevers and the front comes down with its columns; the tapered tower
 comes down with one side cut). `tests/check_kinds.gd` and `tests/check_rooms.gd` cover the towers with the other kinds.
+
+## 10. Live structures, and a building that turned to debris instead of toppling (Dec 29)
+
+**What went wrong.** With the frame check, a building cut on one side that didn't fall at once often dropped as a heap
+a moment later and never toppled. The cause: once a cut (or the delayed overloads giving after it) left the rest free to
+rock on its remaining columns' edges, the frame analysis saw a mechanism. It is linear, and nothing held that motion
+but the very soft tie that keeps its system solvable, so the whole upper hotel came out moving 10^4 to 10^5 m as one
+body. Every piece of it read as "loose" (more than 0.75 m) and failed on its own: ~1,130 pieces in one pass after the
+hotel's front-left half cut, cut by PieceWorld into 86 storey sections with nothing to hinge on, so they dropped straight
+down. Its joints, pulled apart by metres in the same solve, were torn as well.
+
+**The fix in the frame check** (`frame_solver.gd`, `_loose_parts`): loose pieces are grouped into connected parts. A part
+of at least 40 structural pieces and 4 m tall whose movement a rigid turn explains (a slide at its centre and a turn
+fitted to every piece's movement, within 35%, the turn times its height at least 0.8 of its slide) goes over as one
+mass about the line it turns on, as StructureSolver's toppling does. A part that drops straight, or a few loose pieces,
+still fail one by one. Joints the analysis tears are now taken only from a solve of a structure that is held.
+
+**Live structures** (`live_frame.gd`, P in the game, off by default, `--live`, `BLOCK_CITY_LIVE=1`). Options weighed:
+
+- Every piece a Jolt body joined by breakable constraints: the most detail, but 2,000 to 3,000 bodies and 6,000+
+  constraints a building, and Jolt's iterative solver lets tall stacks of fixed constraints sag and drift.
+- Solver-driven deformation (kinematic until failure): cheap, but the building never moves by physics, which was the ask.
+- Compound bodies per storey and bay joined at their contacts (chosen): about 90 blocks for the hotel and 120 for the
+  glass tower, ~1,150 locked joints across the whole classic block, all asleep until disturbed, so nothing costs a thing
+  standing; once moving, Jolt solves them on its worker threads as one island.
+- Hybrid: the structural check (classic or frame) still runs on any part that hasn't moved, so a beam or slab still
+  fails locally, while the physics moves the whole.
+
+Jolt in Godot reports no constraint force, and its 6DOF springs blew up at a building's stiffness (1e8; 1e6 was soft and
+crept), while locked 6DOF joints held a 10-block tower to 1 cm and slept. So the joints are locked, and their loads are
+worked out by a statics check of the moving structure (d'Alembert: each block's m (g - a) from its measured motion, plus
+the contact impulses on it from other bodies), per storey cut and per hanging part, each crossing contact taking a share
+in proportion to its strength (a bolt group: a couple across the cut, shear and twist by distance). A contact pressed past
+its strength crushes and its bearing piece breaks; pulled or slid, it tears; asked to bend where the cut has no spread
+left to make a couple (one row of columns), it yields, and a pair of blocks whose contacts have all yielded becomes a
+hinge about the cut's axis through the cut's middle, tearing off past 26 degrees. A block held by nothing is handed to
+PieceWorld as a falling section. In a live building the frame check leaves anything it finds free to move to the physics
+(no failures from that solve, no torn joints), the check skips a whole structure once part of it has moved, and a piece
+up to 1.6 times its limit cracks (damage, which also softens it in the frame analysis) instead of letting go.
+
+Results (classic block, frame check, cloud CPU, no GPU; `tests/check_live.gd`):
+
+| Case | Before (frame check) | Live |
+| --- | --- | --- |
+| Hotel front-left corner columns cut | crumbled: 350 of 2,816 pieces left standing after 6 s | stands: 2,806 stand, 0 degrees of lean, cracks only |
+| Hotel front-left half cut | crumbled (2,383 pieces freed in 1 s) | stands, slumped a little |
+| Hotel front and middle rows cut, back row 1.5 s later | (old topple model) | leans, then goes over as one structure (91% of blocks joined at 30 degrees) to 73 degrees, onto the warehouse |
+| Glass tower cut but for its back row | dropped 18 m into its ground storey | goes over as a unit (99% joined at 30 degrees), top 19 m sideways, breaks up where it lands |
+
+Cost: the load check is GDScript, about 1.2 ms for an 80-block structure that moves (CPU-only figures on the cloud
+machine), run every other physics step and only for structures awake and not at rest (a resting one is looked at every
+tenth check); the blocks themselves are Jolt's. If it ever shows in a profile, the check is a good candidate for the
+native extension: it is a few loops over flat arrays.
+
+Limits: a block's pieces move rigidly with it (a floor bends only at the block edges, not inside a 4 m bay); blasts on a
+building that has already moved find its pieces where they are, but the frame check no longer looks at it; knocks on a
+block are taken by the member nearest the contact.

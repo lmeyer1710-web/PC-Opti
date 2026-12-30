@@ -76,6 +76,7 @@ var bench_t0 := 0
 var bench_phys0 := 0
 var bench_settled := -1.0
 var frame_arg := ""          # --frame / --classic-check: which structural check to use (see PieceWorld.check_kind)
+var live_arg := ""           # --live / --no-live: buildings as live structures in the physics (PieceWorld.live_mode)
 var overlay_arg := ""        # --overlay <mode>: with --capture, the pictures show that overlay (Overlays.MODES)
 const SETTINGS := "user://settings.cfg"
 
@@ -105,12 +106,19 @@ func _ready() -> void:
 					preset = args[i + 1]
 			"--frame": frame_arg = "frame"
 			"--classic-check": frame_arg = "classic"
+			"--live": live_arg = "on"
+			"--no-live": live_arg = "off"
 	# The structural check: the player's own choice (kept in user://settings.cfg), or what the command line says. The
 	# headless modes keep to the classic check unless asked, so their runs compare like for like.
 	if frame_arg != "":
 		PieceWorld.check_kind = frame_arg
 	elif capture_dir == "" and not bench and OS.get_environment("BLOCK_CITY_CHECK") == "":
 		PieceWorld.check_kind = _load_setting("structure", "check", PieceWorld.check_kind)
+	# Live structures: the same, the player's choice unless the command line or BLOCK_CITY_LIVE says.
+	if live_arg != "":
+		PieceWorld.live_mode = live_arg == "on"
+	elif capture_dir == "" and not bench and OS.get_environment("BLOCK_CITY_LIVE") == "":
+		PieceWorld.live_mode = _load_setting("structure", "live", PieceWorld.live_mode)
 	if only_kind != "" and seed == 0:
 		seed = 1
 	world = World.new()
@@ -297,6 +305,14 @@ func do_action(id: String) -> void:
 			_save_setting("structure", "check", now)
 			ui.hud.set_toggle("check", now == "frame")
 			ui.hud.toast("Structure: frame analysis" if now == "frame" else "Structure: classic check")
+		"live":
+			# Live structures: every building one physical structure in Jolt the whole time (LiveFrame), or standing
+			# still until the structural check lets go. The block is built again either way, as the choice is made.
+			PieceWorld.live_mode = not PieceWorld.live_mode
+			_save_setting("structure", "live", PieceWorld.live_mode)
+			ui.hud.set_toggle("live", PieceWorld.live_mode)
+			rebuild()
+			ui.hud.toast("Live structures on: buildings stand in the physics" if PieceWorld.live_mode else "Live structures off")
 		"slow":
 			# Slow motion, to watch a collapse come down: a quarter speed, or back to full.
 			Engine.time_scale = 1.0 if Engine.time_scale < 1.0 else 0.25
@@ -484,6 +500,7 @@ func _make_overlay() -> void:
 	ui.hud.set_preset(preset)
 	ui.hud.set_toggle("graphics", beyond)
 	ui.hud.set_toggle("check", pieces != null and pieces.check_in_use() == "frame")
+	ui.hud.set_toggle("live", PieceWorld.live_mode)
 	_show_seed()
 
 
@@ -663,6 +680,7 @@ func _unhandled_input(e: InputEvent) -> void:
 			KEY_F1: ui.hud.toggle_hints()
 			KEY_T: do_action("slow")
 			KEY_F: do_action("check")
+			KEY_P: do_action("live")
 			KEY_O: do_action("overlay_back" if e.shift_pressed else "overlay")
 
 
@@ -838,6 +856,7 @@ func _record_run(results: Dictionary) -> void:
 		"godot": Engine.get_version_info().string,
 		"physics_hz": Engine.physics_ticks_per_second,
 		"check": pieces.check_in_use() if pieces else PieceWorld.check_kind,
+		"live": PieceWorld.live_mode,
 		"results": results,
 	}
 	var path := "user://runs/run-%s.json" % stamp
