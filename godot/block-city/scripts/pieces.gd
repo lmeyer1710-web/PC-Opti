@@ -29,6 +29,14 @@ var bodies: Array[RID] = []
 var alive: PackedByteArray
 var moving: PackedByteArray        # 1 while a piece is a rigid body
 var hardened: PackedByteArray      # 1 once fallen rubble has settled and turned back into a still body
+## 1 for a foundation member that has given way in the ground (a pile that crushed, plunged or pulled out, a raft cell
+## or pile cap that sank with it): it stays where it is, fixed in the ground and drawn sunk, but holds nothing up any
+## more (see sink()).
+var sunk: PackedByteArray
+## How far (m) the ground has let a foundation member settle so far (Soil): drawn on it and on what stands on it.
+var ground_settle := {}
+## A foundation member gave way in the ground (sink()).
+signal piece_sunk(index: int)
 var calm: PackedFloat32Array       # seconds a moving piece has been nearly still
 var landed_on: PackedByteArray     # 1 once a loose piece has come down on something (see RUBBLE_DRAG)
 var creeping: PackedByteArray      # 1 while landed rubble creeps too slowly for rubble drag (see CREEP_DAMP)
@@ -59,7 +67,7 @@ var support_dirty := false
 var support_wait := 0.0
 var settle_timer := 0.0
 var shrinking: Array = []          # [index, age]: destroyed pieces shrinking away under the dust
-var stats := {"freed": 0, "destroyed": 0, "hardened": 0, "awake": 0, "clumps": 0, "yielded": 0, "struck": 0, "toppled": 0, "crushed": 0, "local": 0, "physics_ms": 0.0, "support_ms": 0.0}
+var stats := {"freed": 0, "sunk": 0, "destroyed": 0, "hardened": 0, "awake": 0, "clumps": 0, "yielded": 0, "struck": 0, "toppled": 0, "crushed": 0, "local": 0, "physics_ms": 0.0, "support_ms": 0.0}
 
 ## Settle and harden: a fallen piece that has stayed nearly still for this long stops being simulated and becomes a
 ## still body where it lies (so a whole block of rubble costs almost nothing). A new blast or a hard hit wakes it.
@@ -187,6 +195,8 @@ func build(w: World, list: Array[Structure]) -> void:
 	moving.fill(0)
 	hardened.resize(n)
 	hardened.fill(0)
+	sunk.resize(n)
+	sunk.fill(0)
 	calm.resize(n)
 	landed_on.resize(n)
 	creeping.resize(n)
@@ -1115,7 +1125,7 @@ func _take_strain(which: Array) -> void:
 				if _still(j):
 					from_below += sag_target.get(j, 0.0)
 					nb += 1
-			var d := own + (from_below / nb if nb > 0 else 0.0)
+			var d := own + (from_below / nb if nb > 0 else 0.0) + float(ground_settle.get(i, 0.0))
 			if d > 0.002:
 				sag_target[i] = d
 				if not sag.has(i):
@@ -1259,6 +1269,16 @@ func _crushes(i: int) -> bool:
 
 
 func _fall(failed: PackedInt32Array) -> void:
+	# What is fixed in the ground never comes loose: a foundation member the check finds unsupported or crushed (a pile,
+	# a raft cell on piles) gives way where it is instead (sink).
+	var loose := PackedInt32Array()
+	for i in failed:
+		if pieces[i].bolted:
+			if _still(i):
+				sink(i)
+		else:
+			loose.append(i)
+	failed = loose
 	if crush_locally:
 		var rest := PackedInt32Array()
 		var crushed := 0
@@ -1364,7 +1384,29 @@ func _still_mask() -> PackedByteArray:
 
 
 func _still(i: int) -> bool:
-	return alive[i] and not moving[i] and not hardened[i]
+	return alive[i] and not moving[i] and not hardened[i] and not sunk[i]
+
+
+## A foundation member gives way in the ground: crushed, plunged in or pulled out (a pile), or carried down with its
+## piles (a raft cell, a pile cap). It stays fixed where it is, drawn `drop` metres lower (Soil draws it tilted as
+## well), and the structural check no longer counts it: what stood on it finds another way down or comes down.
+func sink(i: int, drop := 0.12) -> void:
+	if not alive[i] or sunk[i]:
+		return
+	sunk[i] = 1
+	sag.erase(i)
+	sag_xform.erase(i)
+	var p := pieces[i]
+	var at := p.pos - Vector3(0, drop, 0)
+	var mm: MultiMesh = slot_mm[i]
+	if mm != null:
+		mm.set_instance_transform(slot_i[i], Transform3D(Basis.from_scale(p.size), at))
+	if bodies[i].is_valid():
+		PhysicsServer3D.body_set_state(bodies[i], PhysicsServer3D.BODY_STATE_TRANSFORM, Transform3D(Basis(), at))
+	stats.sunk += 1
+	dirty[owner_of[i]] = true
+	support_dirty = true
+	piece_sunk.emit(i)
 
 
 func _physics_process(_dt: float) -> void:
@@ -2328,7 +2370,7 @@ func _topple_all(list: Array) -> void:
 	for t in list:
 		var solid := PackedInt32Array()
 		for i in t.members:
-			if not _still(i):
+			if not _still(i) or pieces[i].bolted:
 				continue
 			if pieces[i].mat == "glass":
 				destroy(i, Vector3(0, -1, 0))

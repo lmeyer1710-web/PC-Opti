@@ -62,6 +62,9 @@ var jt := PackedByteArray()
 var infill := PackedByteArray()
 ## 1 for the members that carry the building's weight (Members.FRAME).
 var frame := PackedByteArray()
+## 1 for what is fixed in the ground (Structure.Piece.bolted): it never moves, so it never goes over with a toppling
+## part (a raft on piles is not grounded, but it stays where it is).
+var fixed := PackedByteArray()
 ## What each connection type holds (Members.JOINTS), by index: shear per square metre of joint face (< 0: the
 ## material's own), the share of bending kept at the root of an overhang, and the pull per square metre.
 var j_shear := PackedFloat64Array()
@@ -167,7 +170,7 @@ func _init(p: Array[Structure.Piece], r: Array, inside := PackedByteArray()) -> 
 	ranges = r
 	n = p.size()
 	pos.resize(n); size.resize(n); mass.resize(n); mat.resize(n); bearing.resize(n); grounded.resize(n); holds.resize(n); hangs.resize(n); inner.resize(n)
-	infill.resize(n); frame.resize(n)
+	infill.resize(n); frame.resize(n); fixed.resize(n)
 	reach_k.resize(n); tie.resize(n); rebar.resize(n); bend_k.resize(n)
 	nb_start.resize(n + 1)
 	for i in n:
@@ -178,7 +181,10 @@ func _init(p: Array[Structure.Piece], r: Array, inside := PackedByteArray()) -> 
 		mat[i] = MAT_NAMES.find(q.mat)
 		bearing[i] = 1 if q.bearing else 0
 		holds[i] = 0 if (q.trim or q.mat == "glass") else 1
-		grounded[i] = 1 if (q.anchored or q.bolted) else 0
+		# Fixed in the ground and bearing on it, or standing on it. A raft on piles is fixed in the ground but bears on
+		# its piles, not on the ground: it is held up through them (Foundations.carried).
+		grounded[i] = 1 if (q.anchored or (q.bolted and not Foundations.carried(q))) else 0
+		fixed[i] = 1 if q.bolted else 0
 		hangs[i] = 1 if q.hangs else 0
 		inner[i] = inside[i] if inside.size() == n else (1 if PieceWorld.is_interior(q) else 0)
 		infill[i] = 1 if q.role == "infill" else 0
@@ -855,6 +861,8 @@ func _rigid_tip(first: int, last: int, mask: PackedByteArray) -> PackedByteArray
 				var d := Vector2(maxf(absf(pos[i].x - edge.x) - size[i].x / 2, 0.0), maxf(absf(pos[i].z - edge.y) - size[i].z / 2, 0.0)).length()
 				if d < 1.5:
 					top = maxf(top, pos[i].y + size[i].y / 2)
+				continue
+			if fixed[i]:
 				continue
 			members.append(i)
 			skip[i] = 1
