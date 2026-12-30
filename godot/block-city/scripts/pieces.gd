@@ -592,7 +592,10 @@ var _blast_frame := -1
 
 ## And no more than this many milliseconds of them in one frame: the rest go off in the next frame, a sixtieth of a
 ## second later, which no one can see, instead of every charge on a big building landing in one long frame.
-const BLAST_BUDGET_MS := 6.0
+const BLAST_BUDGET_MS := 10.0
+## Never fewer than this many a frame, so a block's worth of charges isn't strung out over seconds while the frames are
+## slow (and charges set off together on one building, usually fewer than this, still all go in the same step).
+const BLASTS_MIN_PER_FRAME := 8
 
 func _run_blasts() -> void:
 	# At most one batch a drawn frame (a slow frame runs several physics steps, and they shouldn't all take a batch).
@@ -605,7 +608,7 @@ func _run_blasts() -> void:
 		var b: Array = blast_queue[n]
 		blast(b[0], b[1], b[2])
 		n += 1
-		if (Time.get_ticks_usec() - t0) / 1000.0 > BLAST_BUDGET_MS:
+		if n >= BLASTS_MIN_PER_FRAME and (Time.get_ticks_usec() - t0) / 1000.0 > BLAST_BUDGET_MS:
 			break
 	blast_queue = blast_queue.slice(n)
 
@@ -636,7 +639,11 @@ func blast(at: Vector3, power := 1.0, kind := "standard") -> void:
 		var mr: float = Structure.MATERIALS[m].reach * power * Charges.reach_for(kind, m)
 		limit[m] = 11.0 * mr / Structure.MATERIALS.glass.reach if m == "glass" else 4.0 * mr
 		lim_no.append(limit[m])
-	for i in _near(at, _blast_radius(kind) * power):
+	var radii := PackedFloat32Array([0.0, 0.0, 0.0])
+	for m in Structure.MATERIALS:
+		var b := reach_band(m)
+		radii[b] = maxf(radii[b], limit[m])
+	for i in _near_bands(at, radii):
 		if not alive[i]:
 			continue
 		var still := _still(i) and cluster_of[i] < 0
@@ -851,7 +858,18 @@ func _sheltered(state: PhysicsDirectSpaceState3D, from: Vector3, i: int, to: Vec
 ## pieces never move, so their cells are worked out once; only the pieces that have come loose are sorted again, at
 ## most once a physics step, the first time a blast asks (a hundred charges set off together share one).
 const GRID := 4.0
-var _fixed_grid := {}           # every piece where it was built
+var _band_grid: Array = [{}, {}, {}]   # every piece where it was built, by band of blast reach (reach_band)
+var _band_largest := PackedFloat32Array([0.0, 0.0, 0.0])
+var _band_of := PackedByteArray()
+## Per piece, for the knocks loop (which looks at every fast piece every other step): its mass, the speed past which a
+## knock frees it (its material's safe_impact x IMPACT_K), and what it does when it hits (HIT_*), read from packed
+## arrays instead of the piece and its material's dictionary each time.
+var _mass := PackedFloat32Array()
+var _safe_hit := PackedFloat32Array()
+var _hit_kind := PackedByteArray()
+const HIT_STEEL := 1
+const HIT_BRITTLE := 2
+const HIT_TILE := 4
 var _fixed_count := -1
 var _loose_grid := {}           # pieces that have come loose, where they are now
 var _grid_step := -1
@@ -868,25 +886,15 @@ static func _cell(v: Vector3) -> int:
 	return (c.x << 20) | (c.y << 10) | c.z
 
 func _near(at: Vector3, radius: float) -> PackedInt32Array:
+	return _near_bands(at, PackedFloat32Array([radius, radius, radius]))
+
+
+## The pieces round `at`, each band of material (REACH_BAND) looked for only as far as `radii` says for that band:
+## a blast's reach on glass is twice what it is on a column, so the glass is gathered from a wide box and the
+## structure from a box an eighth of the size, instead of all of it from the widest.
+func _near_bands(at: Vector3, radii: PackedFloat32Array) -> PackedInt32Array:
 	if _fixed_count != pieces.size():
-		_fixed_count = pieces.size()
-		_fixed_grid.clear()
-		_largest = 0.0
-		_built_at.resize(pieces.size())
-		_half_diag.resize(pieces.size())
-		_mat_no.resize(pieces.size())
-		var mat_no := {}
-		for m in Structure.MATERIALS:
-			mat_no[m] = mat_no.size()
-		for i in pieces.size():
-			var k := _cell(pieces[i].pos)
-			if not _fixed_grid.has(k):
-				_fixed_grid[k] = PackedInt32Array()
-			_fixed_grid[k].append(i)
-			_largest = maxf(_largest, pieces[i].size.length() / 2)
-			_built_at[i] = pieces[i].pos
-			_half_diag[i] = pieces[i].size.length() / 2
-			_mat_no[i] = mat_no.get(pieces[i].mat, 0)
+		_index()
 	var step := Engine.get_physics_frames()
 	if step != _grid_step:
 		_grid_step = step
@@ -898,20 +906,79 @@ func _near(at: Vector3, radius: float) -> PackedInt32Array:
 					_loose_grid[k] = PackedInt32Array()
 				_loose_grid[k].append(i)
 	var out := PackedInt32Array()
-	var r := radius + _largest
+	var widest := 0.0
+	for b in 3:
+		var grid: Dictionary = _band_grid[b]
+		if grid.is_empty():
+			continue
+		widest = maxf(widest, radii[b])
+		_gather(grid, at, radii[b] + _band_largest[b], true, out)
+	_gather(_loose_grid, at, widest + _largest, false, out)
+	return out
+
+
+func _gather(grid: Dictionary, at: Vector3, r: float, still_only: bool, out: PackedInt32Array) -> void:
 	var lo := Vector3i(((at - Vector3.ONE * r) / GRID).floor()) + Vector3i(512, 512, 512)
 	var hi := Vector3i(((at + Vector3.ONE * r) / GRID).floor()) + Vector3i(512, 512, 512)
 	for x in range(lo.x, hi.x + 1):
 		for y in range(lo.y, hi.y + 1):
 			for z in range(lo.z, hi.z + 1):
 				var k := (x << 20) | (y << 10) | z
-				if _fixed_grid.has(k):
-					for i in _fixed_grid[k]:
-						if _still(i) and cluster_of[i] < 0:
-							out.append(i)
-				if _loose_grid.has(k):
-					out.append_array(_loose_grid[k])
-	return out
+				if not grid.has(k):
+					continue
+				if not still_only:
+					out.append_array(grid[k])
+					continue
+				for i in grid[k]:
+					if _still(i) and cluster_of[i] < 0:
+						out.append(i)
+
+
+## The bands a material's blast reach puts it in: 0 the structure (a standard charge reaches it 5 m or less), 1 the
+## light insides (plaster, ceiling tiles, fabric: up to 7 m), 2 glass (11 m).
+static func reach_band(mat: String) -> int:
+	if mat == "glass":
+		return 2
+	return 1 if 4.0 * float(Structure.MATERIALS[mat].reach) > 5.2 else 0
+
+
+func _index() -> void:
+	_fixed_count = pieces.size()
+	_band_grid = [{}, {}, {}]
+	_band_largest = PackedFloat32Array([0.0, 0.0, 0.0])
+	_largest = 0.0
+	_built_at.resize(pieces.size())
+	_half_diag.resize(pieces.size())
+	_mat_no.resize(pieces.size())
+	_band_of.resize(pieces.size())
+	_mass.resize(pieces.size())
+	_safe_hit.resize(pieces.size())
+	_hit_kind.resize(pieces.size())
+	var mat_no := {}
+	var band := {}
+	for m in Structure.MATERIALS:
+		mat_no[m] = mat_no.size()
+		band[m] = reach_band(m)
+	for i in pieces.size():
+		var p := pieces[i]
+		var b: int = band.get(p.mat, 0)
+		var grid: Dictionary = _band_grid[b]
+		var k := _cell(p.pos)
+		if not grid.has(k):
+			grid[k] = PackedInt32Array()
+		grid[k].append(i)
+		var hd := p.size.length() / 2
+		_largest = maxf(_largest, hd)
+		_band_largest[b] = maxf(_band_largest[b], hd)
+		_built_at[i] = p.pos
+		_half_diag[i] = hd
+		_mat_no[i] = mat_no.get(p.mat, 0)
+		_band_of[i] = b
+		_mass[i] = p.mass
+		_safe_hit[i] = Structure.MATERIALS[p.mat].safe_impact * IMPACT_K
+		var fam := Structure.family(p.mat)
+		_hit_kind[i] = (HIT_STEEL if fam == "steel" else 0) | (HIT_BRITTLE if fam in ["brick", "concrete", "stone", "plaster"] else 0) \
+			| (HIT_TILE if p.mat == "ceiling_tile" else 0)
 
 
 ## Works out what still stands. Weight flows down from every still piece to the ground: straight down through what
@@ -979,6 +1046,11 @@ func check_support() -> void:
 ## For tests and tools: lets every overloaded piece give now instead of after its delay, until nothing more fails.
 func flush_pending() -> void:
 	for round in 20:
+		for i in _glass_later:
+			if alive[i]:
+				destroy(i, Vector3(0, -1, 0))
+		_glass_later.clear()
+		_glass_queued.clear()
 		if pending.is_empty() and dirty.is_empty():
 			return
 		var now := PackedInt32Array()
@@ -1084,6 +1156,12 @@ func _check_drop(which: Array) -> void:
 				destroy(i, Vector3(0, -1, 0))
 			else:
 				solid.append(i)
+		# What stands up there may be only panes by now (the frame came down in sections already): nothing to drop as
+		# one body, and a body of no pieces would fall for ever.
+		if solid.size() < CLUSTER_MIN:
+			for i in solid:
+				free_piece(i, Vector3(0, -0.3, 0))
+			continue
 		_make_cluster(solid, false)
 
 
@@ -1324,7 +1402,7 @@ func _fall(failed: PackedInt32Array) -> void:
 		var solid := PackedInt32Array()
 		for a in group:
 			if pieces[a].mat == "glass":
-				destroy(a, Vector3(0, -1, 0))
+				_shatter_later(a)
 			else:
 				solid.append(a)
 		# A big run is cut into sections about a storey high and a few metres across, so a falling building comes
@@ -1408,6 +1486,8 @@ func _physics_process(_dt: float) -> void:
 
 func _frame_phys(_dt: float) -> void:
 	var tb := Time.get_ticks_usec()
+	if not _glass_later.is_empty():
+		_shatter_glass()
 	if not blast_queue.is_empty():
 		_run_blasts()
 	Perf.add("pieces.blasts", Time.get_ticks_usec() - tb)
@@ -1433,6 +1513,8 @@ func _frame_phys(_dt: float) -> void:
 		if reporting[i] and alive[i] and moving[i]:
 			fast_now.append(i)
 	fast_list = fast_now
+	if _fixed_count != pieces.size():
+		_index()
 	for n in fast_list.size():
 		if (n & 1) != parity:
 			continue
@@ -1445,15 +1527,19 @@ func _frame_phys(_dt: float) -> void:
 			continue
 		var v := st.linear_velocity
 		var speed := v.length()
+		# Read once: each read is a call into the physics engine, and this loop runs over every fast piece.
+		var contacts := st.get_contact_count()
+		var origin := st.transform.origin
+		var mass := _mass[i]
 		if speed < REST_SPEED:
-			_note_resting(i, st, pieces[i].mass)
+			_note_resting(i, st, mass)
 		elif rest_from.has(i):
 			_rest(i, {})
 		# Landed rubble loses its sideways speed (see RUBBLE_DRAG). Landing means touching something below it, not a
 		# glancing knock from another piece in the air.
 		if not landed_on[i]:
-			for e in st.get_contact_count():
-				if st.get_contact_local_position(e).y < st.transform.origin.y - 0.05:
+			for e in contacts:
+				if st.get_contact_local_position(e).y < origin.y - 0.05:
 					landed_on[i] = 1
 					break
 		if landed_on[i]:
@@ -1464,40 +1550,34 @@ func _frame_phys(_dt: float) -> void:
 		if not reporting[i]:
 			_report(i, true)
 			continue
+		var hits := _hit_kind[i]
 		# Steel striking something hard throws sparks.
-		if Structure.family(pieces[i].mat) == "steel" and speed > 5.0 and st.get_contact_count() > 0 and sparked < 6:
+		if hits & HIT_STEEL and speed > 5.0 and contacts > 0 and sparked < 6:
 			steel_hit.emit(st.get_contact_local_position(0), v)
 			sparked += 1
 		# Heavy pieces striking the ground: what adds up to a collapse's dust surge.
-		if speed > 4.0 and thuds < 12 and st.transform.origin.y < 3.0 and st.get_contact_count() > 0:
-			thudded.emit(st.transform.origin, pieces[i].mass * speed)
+		if speed > 4.0 and thuds < 12 and origin.y < 3.0 and contacts > 0:
+			thudded.emit(origin, mass * speed)
 			thuds += 1
 		# Brittle pieces that land very hard break into chunks.
 		# Ceiling tiles crumble at a far gentler knock, and leave only dust (fragments.gd makes no chunks of them).
-		var brittle := Structure.family(pieces[i].mat) in ["brick", "concrete", "stone", "plaster"]
-		var tile := pieces[i].mat == "ceiling_tile"
-		if ((brittle and speed > SMASH_SPEED) or (tile and speed > TILE_SMASH_SPEED)) and st.get_contact_count() > 0 and smashed < MAX_SMASH_PER_STEP:
+		if (((hits & HIT_BRITTLE) and speed > SMASH_SPEED) or ((hits & HIT_TILE) and speed > TILE_SMASH_SPEED)) and contacts > 0 and smashed < MAX_SMASH_PER_STEP:
 			destroy(i, v * 0.4)
 			smashed += 1
 			continue
-		for c in st.get_contact_count():
-			var other: RID = st.get_contact_collider(c)
-			if not rid_to_piece.has(other):
+		for c in contacts:
+			var j: int = rid_to_piece.get(st.get_contact_collider(c), -1)
+			if j < 0 or not alive[j] or moving[j]:
 				continue
-			var j: int = rid_to_piece[other]
-			if not alive[j] or moving[j]:
-				continue
-			var q := pieces[j]
-			var safe: float = Structure.MATERIALS[q.mat].safe_impact * IMPACT_K
 			# A light piece can't knock a heavy one loose however fast it goes.
-			var heft := clampf(pieces[i].mass / maxf(q.mass, 0.05), 0.0, 2.0)
-			if speed * sqrt(heft) > safe:
+			var heft := clampf(mass / maxf(_mass[j], 0.05), 0.0, 2.0)
+			if speed * sqrt(heft) > _safe_hit[j]:
 				free_piece(j, v * 0.3)
 				knocked += 1
 		if knocked >= MAX_KNOCKS_PER_STEP:
 			break
 		# Pieces that fall out of the world are tidied away.
-		if st.transform.origin.y < -20:
+		if origin.y < -20:
 			destroy(i)
 	Perf.add("pieces.knocks", Time.get_ticks_usec() - tb)
 	tb = Time.get_ticks_usec()
@@ -2214,6 +2294,34 @@ func _make_cluster(members: PackedInt32Array, hinge := true) -> int:
 
 
 var rid_to_cluster := {}
+
+## Panes whose frame has given way burst over the next few steps rather than all in the step the structural check
+## lands: a glass tower dropping a storey lets go of a hundred panes at once, and bursting them (shards, dust, the
+## sound of it) all in one step was a third of that frame. Glass carries nothing, so a pane bursting a frame or two
+## later changes nothing about what stands.
+const GLASS_PER_STEP := 12           # at least this many each step
+const GLASS_BUDGET_MS := 3.0         # and then no more than this
+var _glass_later := PackedInt32Array()
+var _glass_queued := {}
+
+func _shatter_later(i: int) -> void:
+	if not _glass_queued.has(i):
+		_glass_queued[i] = true
+		_glass_later.append(i)
+
+
+func _shatter_glass() -> void:
+	var t0 := Time.get_ticks_usec()
+	var n := 0
+	while n < _glass_later.size():
+		var i := _glass_later[n]
+		n += 1
+		_glass_queued.erase(i)
+		if alive[i]:
+			destroy(i, Vector3(0, -1, 0))
+		if n >= GLASS_PER_STEP and (Time.get_ticks_usec() - t0) / 1000.0 > GLASS_BUDGET_MS:
+			break
+	_glass_later = _glass_later.slice(n)
 
 var _trail_budget := 0
 

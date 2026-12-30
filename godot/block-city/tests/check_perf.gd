@@ -6,8 +6,9 @@ extends SceneTree
 ## followed came in a single frame of 70 to 80 ms), wires the chunks and the broken insides as main.gd does, puts a
 ## charge at the foot of every bearing piece on the ground (as --bench does) and sets them all off in one frame. Then,
 ## for SECONDS of game time, it times each physics step's blast work (Perf "pieces.blasts") and counts what is out:
-##   - no frame's blast work may run past BLAST_FRAME_MS (the budget is PieceWorld.BLAST_BUDGET_MS, plus one charge
-##     that started inside it; on a 4-core cloud machine one charge is 2 to 7 ms);
+##   - no frame's blast work may run past BLAST_FRAME_MS (at least PieceWorld.BLASTS_MIN_PER_FRAME charges a frame, then
+##     the PieceWorld.BLAST_BUDGET_MS budget; on a 4-core cloud machine a frame of them is 15 to 30 ms, against 70 to
+##     80 ms when every charge went off in one frame, so the limit sits between with room for a slow machine);
 ##   - every charge must have gone off within CHARGES_WITHIN seconds of the first;
 ##   - chunks awake may never pass Fragments.MAX_ALIVE;
 ##   - the dust shader must still fade the puffs right in front of the camera and stop at each puff's edge (the two
@@ -16,7 +17,7 @@ extends SceneTree
 ##   godot --headless --path godot/block-city --script res://tests/check_perf.gd
 
 const SECONDS := 4.0
-const BLAST_FRAME_MS := 30.0
+const BLAST_FRAME_MS := 45.0
 const CHARGES_WITHIN := 0.6
 
 var f := 0
