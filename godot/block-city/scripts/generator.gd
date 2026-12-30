@@ -315,6 +315,15 @@ static func masonry(at: Vector2, lot: Vector2, detail: int, id_base: int, rng: R
 	const CW := 0.8
 	const PIER := 0.9
 	var walls: String = _pick(rng, ["brick", "brick", "brick_buff", "brick_dark", "stone", "sandstone", "concrete", "precast"])
+	# The further materials of the registry (MaterialLib), drawn from a generator of their own so the seed's other
+	# choices stay as they were: pale sand-lime brick in place of some red, glazed brick in place of some engineering
+	# brick, and marble or terracotta dressing now and then.
+	var mrng := Members.own_rng(rng, "masonry materials")
+	var m_roll := mrng.randf()
+	if walls == "brick" and m_roll < 0.3:
+		walls = "calcium_silicate"
+	elif walls == "brick_dark" and m_roll < 0.35:
+		walls = "glazed_tile"
 	# How it stands above the shops: brick or stone piers are load-bearing masonry; cast or precast ones are the
 	# columns of a concrete frame. Either way the walls under and over each window only fill the bay (infill).
 	var pier_role := "column" if walls in ["concrete", "precast"] else "bearing_wall"
@@ -324,6 +333,11 @@ static func masonry(at: Vector2, lot: Vector2, detail: int, id_base: int, rng: R
 	# or another for the sills, bases, parapet and coping, and sometimes a granite ground floor.
 	var band_mat: String = _pick(rng, ["concrete", "precast"])
 	var dress: String = _pick(rng, ["stone", "sandstone", "granite"])
+	var d_roll := mrng.randf()
+	if d_roll < 0.15:
+		dress = "marble"
+	elif d_roll < 0.3:
+		dress = "terracotta"
 	var ground_mat: String = "granite" if rng.randf() < 0.25 else walls
 	var frame_paint: int = _pick(rng, FRAMES)
 	var shops := rng.randf() < 0.7
@@ -552,7 +566,8 @@ static func masonry(at: Vector2, lot: Vector2, detail: int, id_base: int, rng: R
 	Interiors.fit_out(b, {"kind": "apartments" if balconies != "none" or not shops else "shops", "W": W, "D": D, "wall": WALL,
 		"xs": xs, "zs": zs, "col": 0.6, "floors": floors, "beam": 0.4, "core": Rect2(), "front": "+z"})
 	Buildings.fixtures(b, "panel")
-	var WALL_NAMES := {"brick": "Red brick", "brick_buff": "Yellow brick", "brick_dark": "Dark brick", "stone": "Limestone", "sandstone": "Sandstone", "concrete": "Rendered", "precast": "Precast"}
+	var WALL_NAMES := {"brick": "Red brick", "brick_buff": "Yellow brick", "brick_dark": "Dark brick", "stone": "Limestone", "sandstone": "Sandstone", "concrete": "Rendered", "precast": "Precast",
+		"calcium_silicate": "Sand-lime brick", "glazed_tile": "Glazed brick"}
 	var label: String = WALL_NAMES[walls] + (" apartments" if balconies != "none" else (" shops and flats" if shops else " building"))
 	return {"structure": b.finish(name, label), "size": Vector3(W, roof + 0.9, D), "drop_y": G + T + 1.6,
 		"kind": "masonry", "storeys": N + 1, "basement": levels}
@@ -709,6 +724,11 @@ static func office(at: Vector2, lot: Vector2, detail: int, id_base: int, rng: Ra
 	# Bands, fins and canopy in painted steel or bare aluminium; the roof upstand cast or precast.
 	var clad: String = _pick(rng, ["steel", "aluminium"])
 	var upstand: String = _pick(rng, ["concrete", "precast"])
+	# The registry's further materials, from their own generator: stainless bands and fins on some, and the columns of
+	# a taller office in higher-strength S355 steel.
+	var orng := Members.own_rng(rng, "office materials")
+	if clad == "aluminium" and orng.randf() < 0.35:
+		clad = "stainless"
 	var fins := rng.randf() < 0.5
 	var panes := rng.randi_range(2, 3)
 	# How it keeps square, drawn from its own generator so the seed's other choices stay as they were: a moment frame
@@ -738,9 +758,10 @@ static func office(at: Vector2, lot: Vector2, detail: int, id_base: int, rng: Ra
 		var h: float = height.call(s)
 		var top := y0 + h
 		b.with_mat("steel", func():
-			for x in xs:
-				for z in zs:
-					Buildings.column(b, col_at.call(x, CW), y0, col_at_z.call(z, CW), CW, h, CW, 3 if s == 0 else 1)
+			b.with_mat("steel_s355" if N >= 7 else "steel", func():
+				for x in xs:
+					for z in zs:
+						Buildings.column(b, col_at.call(x, CW), y0, col_at_z.call(z, CW), CW, h, CW, 3 if s == 0 else 1))
 			# The frame under the floor above. Girders along x on every grid line, welded to the columns (with no
 			# core or bracing, the welded frame is what keeps it square); beams along z on the column lines, bolted
 			# to the columns; and a lighter beam across the middle of each bay framing into the girders either side
@@ -764,7 +785,8 @@ static func office(at: Vector2, lot: Vector2, detail: int, id_base: int, rng: Ra
 				_curtain(b, false, cxs[i] - 0.05, czs[j] + CW / 2, czs[j + 1] - CW / 2, y0, gh, panes)
 		_slab_grid(b, W, D, top, T, cxs, czs, CW, n)
 		if braced:
-			_office_braces(b, system, cxs, czs, CW, y0, top - BD)
+			# Heavier braces low in a tall office, where they hold the most storeys above them.
+			_office_braces(b, system, cxs, czs, CW, y0, top - BD, N - s >= 6)
 	var roof: float = storey.call(N + 1)
 	# A low concrete upstand round the roof, and the plant on it.
 	b.with_mat(upstand, func():
@@ -823,7 +845,8 @@ static func office(at: Vector2, lot: Vector2, detail: int, id_base: int, rng: Ra
 ## floor (y0) up under the beam or girder over that bay (y1). X braces cross the whole bay; chevrons rise from its
 ## bottom corners to meet under the middle of the girder. The +x and -z faces brace their first bay, the -x and +z
 ## faces their last, so the four sit round the building like a pinwheel and resist a push from any side.
-static func _office_braces(b: Structure.Builder, system: String, cxs: Array, czs: Array, CW: float, y0: float, y1: float) -> void:
+## heavy: the heavier sections (Members.BRACE_SECTIONS), for the storeys low in a tall office.
+static func _office_braces(b: Structure.Builder, system: String, cxs: Array, czs: Array, CW: float, y0: float, y1: float, heavy := false) -> void:
 	const IN := 0.12      # from the column line to the first diagonal's centre, inside the glass and its mullions
 	const SEC := 0.09
 	var nx := cxs.size() - 1
@@ -842,9 +865,9 @@ static func _office_braces(b: Structure.Builder, system: String, cxs: Array, czs
 		var u0: float = bay[3] + CW / 2 + 0.04
 		var u1: float = bay[4] - CW / 2 - 0.04
 		if system == "steel_braced_x":
-			Members.x_brace(b, along, plane, u0, u1, y0, y1, SEC, side)
+			Members.x_brace(b, along, plane, u0, u1, y0, y1, SEC, side, "RHS 250x150x12.5" if heavy else "RHS 200x100x10")
 		else:
-			Members.chevron(b, along, plane, u0, u1, y0, y1, SEC)
+			Members.chevron(b, along, plane, u0, u1, y0, y1, SEC, "SHS 200x200x12.5" if heavy else "SHS 150x150x10")
 
 
 ## A floor slab cut so that a cell lies exactly over each column: the column above stands squarely on it and it stands
