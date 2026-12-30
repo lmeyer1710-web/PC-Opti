@@ -12,8 +12,9 @@ extends Node3D
 ## in the firing order on a badge over it. I opens the inventory (everything that can be placed: pick what
 ## a click places); Tab opens the charge panel (kind, group, each group's delay and how far apart its charges go off);
 ## L opens the demolition sequence (every charge on a time axis: group, reorder, time and preview them); B fires; T plays it in slow motion; R builds the block again; G turns the settings beyond the web version
-## (bounced light and volumetric dust) on and off; F2 cycles the quality preset; F1 hides the key hints; Esc pauses
-## (resume, rebuild, change map, main menu, quit).
+## (bounced light and volumetric dust) on and off; F2 cycles the quality preset; F1 hides the menus and panels; Esc
+## pauses (resume, rebuild, change map, main menu, quit). Every one of these, and every setting, is also in the menu
+## bar along the top (scripts/ui/menu_bar.gd), and the panels can be moved, folded and closed (scripts/ui/ui_window.gd).
 ##
 ## Maps: the classic block, or a map made from a seed (Generator): 1 to 3 buildings of their own, the same every time
 ## for that seed. The map picker (main menu, or Change map in the pause menu) shows what a seed makes before building
@@ -51,10 +52,13 @@ var bench_charges: Array = []
 var detail := 1
 var beyond := true
 var preset := "high"            # quality preset (see Quality), recorded with every bench run; High until presets get their turn
+var preset_arg := ""            # --preset: the preset the command line asked for (over the player's own choice)
 var preset_changed := false     # the preset was changed after the charges went off: the run can't be compared
 var yaw := 0.0
 var pitch := 0.0
 const LOOK_SENSITIVITY := 0.0015
+var look_speed := 1.0           # the player's mouse speed (Settings, Camera), times LOOK_SENSITIVITY
+var fly_speed := 9.0            # metres a second flying with WASD (Shift: a little over three times that)
 const LOOK_PITCH_LIMIT := 1.3
 var capture_dir := ""
 var shot := "hotel"
@@ -106,6 +110,7 @@ func _ready() -> void:
 			"--preset":
 				if Quality.valid(args[i + 1]):
 					preset = args[i + 1]
+					preset_arg = preset
 			"--frame": frame_arg = "frame"
 			"--classic-check": frame_arg = "classic"
 	# The structural check: the player's own choice (kept in user://settings.cfg), or what the command line says. The
@@ -290,6 +295,23 @@ func set_beyond(on: bool) -> void:
 	fx.volumes = on
 	if ui:
 		ui.hud.set_toggle("graphics", on)
+	_apply_settings()
+
+
+## The player's own settings (Settings panel), on top of the preset and extra graphics. Not in the headless modes,
+## whose pictures and timings stay as they were.
+func _apply_settings() -> void:
+	if ui == null or capture_dir != "" or bench:
+		return
+	ui.settings.apply(self)
+	fx.volumes = world.env.volumetric_fog_enabled
+
+
+func _on_setting(key: String) -> void:
+	if key == "preset" or key == "":
+		set_preset(str(ui.settings.get_value("preset")))
+	else:
+		_apply_settings()
 
 
 ## The game's own actions, the same whether a key or a toolbar button asked for them (see Hud.HINTS).
@@ -300,9 +322,26 @@ func do_action(id: String) -> void:
 		"new_map": load_seed(randi_range(1, 999999))
 		"classic": load_seed(0)
 		"graphics":
+			# Extra graphics takes back bounced light and haze set on their own in Settings.
+			ui.settings.values.bounce = "preset"
+			ui.settings.values.haze = "preset"
+			ui.settings.save()
+			ui.settings_panel.refresh()
 			set_beyond(not beyond)
 			ui.hud.toast("Extra graphics on" if beyond else "Extra graphics off")
-		"quality": set_preset(Quality.next(preset))
+		"quality": ui.settings.set_value("preset", Quality.next(preset))
+		_ when id.begins_with("preset:"):
+			if Quality.valid(id.trim_prefix("preset:")):
+				ui.settings.set_value("preset", id.trim_prefix("preset:"))
+		_ when id.begins_with("camera:"):
+			place_camera(id.trim_prefix("camera:"))
+		_ when id.begins_with("speed:"):
+			Engine.time_scale = clampf(float(id.trim_prefix("speed:")), 0.05, 1.0)
+			ui.hud.set_toggle("slow", Engine.time_scale < 1.0)
+			ui.hud.toast("Full speed" if Engine.time_scale >= 1.0 else "Speed: %d%%" % roundi(Engine.time_scale * 100.0))
+		_ when id.begins_with("check_kind:"):
+			if id.trim_prefix("check_kind:") != PieceWorld.check_kind:
+				do_action("check")
 		"overlay", "overlay_back": show_overlay(overlays.cycle(id == "overlay_back"))
 		_ when id.begins_with("overlay:"):
 			overlays.set_mode(id.trim_prefix("overlay:"))
@@ -394,6 +433,7 @@ func set_preset(name: String, by_player := true) -> void:
 		ui.hud.set_preset(name)
 		if by_player:
 			ui.hud.toast("Quality: %s" % name)
+	_apply_settings()
 
 
 ## Builds the map for a seed (0: the classic block) and puts the camera on it.
@@ -492,6 +532,10 @@ func _make_overlay() -> void:
 	layer.add_child(ui)
 	ui.setup(rig, detail)
 	panel = ui.panel
+	ui.stats = func(): return {"moving": pieces.awake_count() if pieces else 0, "pieces": pieces.pieces.size() if pieces else 0}
+	ui.settings_changed.connect(_on_setting)
+	if capture_dir == "" and not bench and preset_arg == "":
+		preset = str(ui.settings.get_value("preset"))
 	ui.load_map.connect(func(s):
 		if s == 0:
 			play_classic()
@@ -669,8 +713,8 @@ func _unhandled_input(e: InputEvent) -> void:
 	if ui and (ui.blocking() or (e is InputEventKey and ui.typing())):
 		return
 	if e is InputEventMouseMotion and Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT):
-		yaw -= e.relative.x * LOOK_SENSITIVITY
-		pitch = clampf(pitch - e.relative.y * LOOK_SENSITIVITY, -LOOK_PITCH_LIMIT, LOOK_PITCH_LIMIT)
+		yaw -= e.relative.x * LOOK_SENSITIVITY * look_speed
+		pitch = clampf(pitch - e.relative.y * LOOK_SENSITIVITY * look_speed, -LOOK_PITCH_LIMIT, LOOK_PITCH_LIMIT)
 		cam.rotation = Vector3(pitch, yaw, 0)
 	elif e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_LEFT:
 		click_at(e.position, e.ctrl_pressed, e.shift_pressed)
@@ -682,7 +726,6 @@ func _unhandled_input(e: InputEvent) -> void:
 			KEY_M: do_action("classic")
 			KEY_G: do_action("graphics")
 			KEY_F2: do_action("quality")
-			KEY_F1: ui.hud.toggle_hints()
 			KEY_T: do_action("slow")
 			KEY_F: do_action("check")
 			KEY_O: do_action("overlay_back" if e.shift_pressed else "overlay")
@@ -715,7 +758,7 @@ func _process(dt: float) -> void:
 			float(Input.is_key_pressed(KEY_D)) - float(Input.is_key_pressed(KEY_A)),
 			float(Input.is_key_pressed(KEY_E)) - float(Input.is_key_pressed(KEY_Q)),
 			float(Input.is_key_pressed(KEY_S)) - float(Input.is_key_pressed(KEY_W)))
-		var speed := 30.0 if Input.is_key_pressed(KEY_SHIFT) else 9.0
+		var speed := fly_speed * (3.33 if Input.is_key_pressed(KEY_SHIFT) else 1.0)
 		# The camera flies at full speed in slow motion too.
 		cam.position += cam.global_basis * v * speed * dt / maxf(Engine.time_scale, 0.01)
 

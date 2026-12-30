@@ -1,7 +1,8 @@
 extends SceneTree
-## Saves a picture of each of the game's screens, for checking the UI by eye: the HUD and toolbar with numbered charges
-## on the hotel, a close look at the badges, the charge panel, the demolition sequence (a charge picked, the toolbar
-## above it), the inventory, the pause menu, the map picker and the main menu. Needs a window (run under xvfb-run on a
+## Saves a picture of each of the game's screens, for checking the UI by eye: the main menu, the map picker, the menu
+## bar and its panels with numbered charges on the hotel, a close look at the badges, the charge panel, the demolition
+## sequence (a charge picked), the inventory, the Charges and View menus open, the settings, simulation and
+## performance panels, the badges with numbers and colours switched off, and the pause menu. Needs a window (run under xvfb-run on a
 ## machine without a screen):
 ##
 ##   xvfb-run -s "-screen 0 1920x1080x24" godot --path godot/block-city --resolution 1600x900 \
@@ -44,8 +45,24 @@ func _initialize() -> void:
 		["inventory", func():
 			main.ui.show_sequence(false)
 			main.ui.show_inventory(true)],
-		["pause-menu", func():
+		["menu-charges", func():
 			main.ui.show_inventory(false)
+			main.ui.menubar.open("Charges")],
+		["menu-view", func(): main.ui.menubar.open("View")],
+		["panels", func():
+			main.ui.menubar.close_menu()
+			for w in ["settings", "simulation", "performance"]:
+				main.ui.desk.open(w)
+			main.ui.desk.window("settings").position = Vector2(470, 120)
+			main.ui.desk.window("simulation").position = Vector2(main.ui.get_viewport_rect().size.x - 400, 200)
+			main.ui.desk.window("performance").position = Vector2(8, 300)],
+		["labels-off", func():
+			for w in ["settings", "simulation", "performance"]:
+				main.ui.desk.close(w)
+			main.rig.set_labels(true, false, false)
+			_close_up()],
+		["pause-menu", func():
+			main.rig.set_labels(true, true, true)
 			main.ui.open_pause()],
 		]:
 		steps.append([t, s[1]])
