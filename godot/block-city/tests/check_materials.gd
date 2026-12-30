@@ -13,7 +13,7 @@ var fails := 0
 const GAME := ["span", "density", "reach", "safe_impact", "crush", "bend", "shear", "E", "G", "tension", "ductile", "cracks"]
 const REAL := ["rho", "fc", "ft", "fv", "E", "G", "elong", "grade"]
 const FIRE := ["euroclass", "combustible", "ignition_c", "heat_mj_kg", "char_mm_min", "burn_g_m2_s", "melt_c", "cracks_c",
-	"smoke", "retention", "rating_min", "note"]
+	"smoke", "smoke_k", "hrr_kw_m2", "grow_s", "ember_s", "retention", "rating_min", "note"]
 const EUROCLASSES := ["A1", "A2", "B", "C", "D", "E", "F"]
 ## The old materials' figures as they were tuned before the registry: they must not move.
 const PINNED := {"concrete": [1800.0, 1500.0, 220.0, 2.4], "steel": [6000.0, 90000.0, 3600.0, 4.5],
@@ -73,8 +73,8 @@ func _check_registry() -> void:
 			_fail("%s: Euroclass %s" % [n, fi.euroclass])
 		if bool(fi.combustible) != not (String(fi.euroclass) in ["A1", "A2"]):
 			_fail("%s: combustible %s against Euroclass %s" % [n, fi.combustible, fi.euroclass])
-		if bool(fi.combustible) and int(fi.ignition_c) < 100:
-			_fail("%s burns but has no ignition temperature" % n)
+		if bool(fi.combustible) and (int(fi.ignition_c) < 100 or float(fi.hrr_kw_m2) <= 0.0 or float(fi.grow_s) <= 0.0):
+			_fail("%s burns but has no ignition temperature, heat release or growth time" % n)
 		if not bool(fi.combustible) and float(fi.char_mm_min) > 0.0:
 			_fail("%s doesn't burn but chars" % n)
 		var ret: Array = fi.retention
@@ -85,7 +85,9 @@ func _check_registry() -> void:
 				_fail("%s: retention not falling with heat at %s" % [n, ret[k]])
 		if MaterialLib.strength_at(n, 20.0) != 1.0 or MaterialLib.strength_at(n, 3000.0) > MaterialLib.strength_at(n, 20.0):
 			_fail("%s: strength_at is wrong" % n)
-		if not (e.debris in Fragments.MATS or Structure.family(e.debris) in ["steel", "glass"]):
+		# The added materials break through the fragment pools (the old insides, fixtures, ceiling tiles and fabric,
+		# go to InteriorDebris instead).
+		if n in MaterialLib.ADDED and not (e.debris in Fragments.MATS or Structure.family(e.debris) in ["steel", "glass"]):
 			_fail("%s borrows the debris of %s, which has no pools" % [n, e.debris])
 	for n in PINNED:
 		var p: Array = PINNED[n]
@@ -182,6 +184,7 @@ func _process(_d: float) -> bool:
 	var x := 0.0
 	for n in MaterialLib.ADDED:
 		var before := frags.live.size()
+		frags.spawned_step = -1   # each smash its own step: Fragments caps what one physics step may spawn
 		frags.smash(Vector3(x, 3, 0), Vector3(1.0, 0.6, 0.5), n, Vector3.ZERO, 1.0)
 		if frags.live.size() == before and not (Structure.family(n) in ["fabric"]):
 			_fail("smashing %s made no debris" % n)

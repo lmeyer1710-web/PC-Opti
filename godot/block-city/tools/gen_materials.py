@@ -64,13 +64,27 @@ FABRIC_FIRE = [[20, 1.0], [150, 0.5], [250, 0.0]]
 STONE_WOOL_FIRE = [[20, 1.0], [600, 0.9], [1000, 0.5], [1100, 0.0]]
 
 
+# name: (peak HRR kW/m2, seconds to peak, seconds of embers), for what burns.
+FIRE_BEHAVIOUR = {
+    "wood": (180, 90, 600), "glulam": (160, 110, 900), "clt": (160, 110, 900), "lvl": (170, 100, 700),
+    "oak": (150, 130, 1200), "plywood": (230, 60, 300), "osb": (210, 70, 300), "shingle": (320, 60, 120),
+    "membrane": (380, 60, 60), "fabric": (450, 20, 30), "eps": (550, 15, 0), "fixture": (400, 40, 0),
+    "sandwich_panel": (150, 120, 60),
+}
+
+
 def fire(euro, rating, retention, ignition=-1, heat=0.0, char=0.0, loss=0.0, melt=-1, cracks=-1, smoke="none", note=""):
     """euro: Euroclass of reaction to fire (EN 13501-1): A1, A2 non-combustible; B to F combustible, F worst.
     rating: typical fire resistance (minutes, as R / REI) of an ordinary element made of it, unprotected.
     ignition: surface temperature (C) at which it lights from a flame, -1 never. heat: heat of combustion (MJ/kg).
     char: char rate (mm/min, EN 1995-1-2 beta_n). loss: mass burnt off once alight (g/m2/s). melt: melts or softens to
     nothing (C), -1 none. cracks: temperature (C) it cracks, spalls or falls away, -1 none. smoke: none/light/heavy/toxic."""
-    return {"euroclass": euro, "combustible": euro not in ("A1", "A2"), "ignition_c": ignition, "heat_mj_kg": heat,
+    burns = euro not in ("A1", "A2")
+    # Peak heat release (kW/m2, cone calorimeter at about 50 kW/m2), seconds from ignition to that peak, and seconds
+    # it glows as embers after the flames die: typical published figures by kind (timber, panels, foams, bitumen).
+    hrr, grow, ember = 0, 0, 0   # filled in by mat() from FIRE_BEHAVIOUR
+    return {"euroclass": euro, "combustible": burns, "ignition_c": ignition, "heat_mj_kg": heat,
+            "hrr_kw_m2": hrr, "grow_s": grow, "ember_s": ember, "smoke_k": {"none": 0.0, "light": 0.2, "heavy": 0.6, "toxic": 0.9}[smoke],
             "char_mm_min": char, "burn_g_m2_s": loss, "melt_c": melt, "cracks_c": cracks, "smoke": smoke,
             "retention": retention, "rating_min": rating, "note": note}
 
@@ -82,6 +96,8 @@ M = {}
 
 
 def mat(name, label, family, real, fire_, look, game=None, ref=None, debris=None, breaks="", over=None):
+    if fire_["combustible"]:
+        fire_["hrr_kw_m2"], fire_["grow_s"], fire_["ember_s"] = FIRE_BEHAVIOUR[name]
     M[name] = {"label": label, "family": family, "real": real, "fire": fire_, "look": look, "game": game, "ref": ref,
                "debris": debris or name, "breaks": breaks, "over": over or {}}
 
@@ -426,7 +442,9 @@ w("##     yield, ultimate), E, G (GPa), elong (% at break), ductile, cracks, gra
 w("##   fire: euroclass (EN 13501-1 reaction to fire: A1 and A2 do not burn, B to F do, F worst), combustible,")
 w("##     ignition_c (surface temperature it lights at from a flame, -1 never), heat_mj_kg (heat of combustion), char_mm_min")
 w("##     (char rate, EN 1995-1-2), burn_g_m2_s (mass burnt off once alight), melt_c (melts or softens away, -1 never),")
-w("##     cracks_c (cracks, spalls or falls away, -1 never), smoke, retention ([[temperature C, share of strength kept],")
+w("##     cracks_c (cracks, spalls or falls away, -1 never), smoke (none/light/heavy/toxic) and smoke_k (0 to 1, how sooty),")
+w("##     hrr_kw_m2 (peak heat release, cone calorimeter), grow_s (seconds from ignition to that peak), ember_s (seconds it")
+w("##     glows after its flames die), retention ([[temperature C, share of strength kept],")
 w("##     ...], from the Eurocode fire parts), rating_min (fire resistance of an ordinary unprotected element in minutes,")
 w("##     as R or REI), note.")
 w("## Read fire data with fire(m) and strength at a temperature with strength_at(m, celsius).")
