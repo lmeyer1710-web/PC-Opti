@@ -17,6 +17,12 @@ uniform float squash = 1.0;
 uniform float lift = 0.0;
 // How far the puff's colour is pulled down in its thick, shaded middle.
 uniform float core_shade = 0.3;
+// A puff right in front of the camera fades out between these distances (m). From inside a cloud, the puffs nearest
+// the eye are each a quad filling the screen, and a few dozen of them drawn over one another were most of the cost of
+// a frame full of dust, while what they showed was a flat grey veil: the volumetric fog round the camera already does
+// that, and the billows a few metres off are what reads as a dust cloud.
+uniform float near_fade_from = 1.2;
+uniform float near_fade_to = 4.5;
 
 varying vec3 tint;
 varying float alpha;
@@ -35,10 +41,12 @@ void vertex() {
 	MODELVIEW_MATRIX = mat4(vec4(1, 0, 0, 0), vec4(0, 1, 0, 0), vec4(0, 0, 1, 0), c);
 	vec2 v = VERTEX.xy;
 	v.y = v.y * squash + lift;
-	VERTEX = vec3(v * sc, 0.0);
-	NORMAL = vec3(0.0, 0.0, 1.0);
 	tint = COLOR.rgb;
-	alpha = COLOR.a;
+	// Faded by how far its centre is in front of the camera; a puff wholly faded is folded to a point, so the graphics
+	// card draws none of its pixels at all.
+	alpha = COLOR.a * smoothstep(near_fade_from, near_fade_to, -c.z);
+	VERTEX = vec3(v * sc * step(0.002, alpha), 0.0);
+	NORMAL = vec3(0.0, 0.0, 1.0);
 	seed = float(INSTANCE_ID % 61) * 0.173 + ang * 0.05;
 	life = clamp(INSTANCE_CUSTOM.y, 0.0, 1.0);
 }
@@ -51,6 +59,11 @@ void fragment() {
 	// slowly rolling as the puff ages.
 	float lobe = texture(billow_tex, dir * 0.23 + vec2(seed, seed * 0.7) + life * 0.05).r;
 	float edge = 0.62 + 0.5 * lobe;
+	// Outside its lobed edge the puff shows nothing: stop here, before the rest of its texture reads and its lighting
+	// (about two pixels in five of every quad).
+	if (r >= edge) {
+		discard;
+	}
 	// Folds inside, drifting a little over its life so it churns rather than sits still.
 	vec2 q = UV * 0.55 + vec2(seed * 1.9, seed * 1.3) + vec2(life * 0.06, -life * 0.09);
 	float n = fbm(q);
@@ -59,6 +72,9 @@ void fragment() {
 	float inner = mix(0.3, 0.0, life);
 	float shape = 1.0 - smoothstep(inner, 1.0, d);
 	shape *= smoothstep(0.05 + 0.3 * life, 0.62, n + 0.4 * (1.0 - d));
+	if (shape * alpha < 0.004) {
+		discard;
+	}
 	// Soft against whatever is behind.
 	float depth = texture(depth_tex, SCREEN_UV).r;
 	vec4 world = INV_PROJECTION_MATRIX * vec4(SCREEN_UV * 2.0 - 1.0, depth, 1.0);

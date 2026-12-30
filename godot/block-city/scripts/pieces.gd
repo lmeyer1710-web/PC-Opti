@@ -249,6 +249,9 @@ func build(w: World, list: Array[Structure]) -> void:
 	pending.clear()
 	for i in sag_target:
 		sag[i] = sag_target[i]
+	# The blasts' lookup grid and each piece's size and material, made now rather than in the frame the first charge
+	# goes off (on the diagrid towers that alone was a stutter).
+	_near(Vector3.ZERO, 0.0)
 
 
 func _make_solver() -> StructureSolver:
@@ -587,15 +590,23 @@ func queue_blast(at: Vector3, power := 1.0, kind := "standard") -> void:
 
 var _blast_frame := -1
 
+## And no more than this many milliseconds of them in one frame: the rest go off in the next frame, a sixtieth of a
+## second later, which no one can see, instead of every charge on a big building landing in one long frame.
+const BLAST_BUDGET_MS := 6.0
+
 func _run_blasts() -> void:
 	# At most one batch a drawn frame (a slow frame runs several physics steps, and they shouldn't all take a batch).
 	if Engine.get_process_frames() == _blast_frame:
 		return
 	_blast_frame = Engine.get_process_frames()
-	var n := mini(blast_queue.size(), BLASTS_PER_STEP)
-	for k in n:
-		var b: Array = blast_queue[k]
+	var t0 := Time.get_ticks_usec()
+	var n := 0
+	while n < mini(blast_queue.size(), BLASTS_PER_STEP):
+		var b: Array = blast_queue[n]
 		blast(b[0], b[1], b[2])
+		n += 1
+		if (Time.get_ticks_usec() - t0) / 1000.0 > BLAST_BUDGET_MS:
+			break
 	blast_queue = blast_queue.slice(n)
 
 
@@ -620,14 +631,21 @@ func blast(at: Vector3, power := 1.0, kind := "standard") -> void:
 	# (Sorted as whole numbers, distance in millimetres above the piece's index: far quicker than sorting pairs.)
 	var keys := PackedInt64Array()
 	var limit := {}             # how far the blast does anything to each material
+	var lim_no := PackedFloat32Array()   # the same by material number (_mat_no)
 	for m in Structure.MATERIALS:
 		var mr: float = Structure.MATERIALS[m].reach * power * Charges.reach_for(kind, m)
 		limit[m] = 11.0 * mr / Structure.MATERIALS.glass.reach if m == "glass" else 4.0 * mr
+		lim_no.append(limit[m])
 	for i in _near(at, _blast_radius(kind) * power):
 		if not alive[i]:
 			continue
+		var still := _still(i) and cluster_of[i] < 0
+		# Most of what is in reach of the blast's widest kind (glass) is solid and too far away for its own material:
+		# its centre alone says so, without its size or its body's place.
+		if still and _built_at[i].distance_to(at) - _half_diag[i] > lim_no[_mat_no[i]]:
+			continue
 		var p := pieces[i]
-		var c := p.pos if _still(i) and cluster_of[i] < 0 else transform_of(i).origin
+		var c := p.pos if still else transform_of(i).origin
 		var q := (at - c).abs() - p.size / 2
 		var dist := Vector3(maxf(q.x, 0), maxf(q.y, 0), maxf(q.z, 0)).length()
 		if dist < limit[p.mat]:
@@ -838,6 +856,12 @@ var _fixed_count := -1
 var _loose_grid := {}           # pieces that have come loose, where they are now
 var _grid_step := -1
 var _largest := 0.0
+## Per piece, for the blasts' quick first look: where it was built, half its diagonal (no point of it is further than
+## this from its centre) and the number of its material in Structure.MATERIALS, so a charge can pass over the hundreds
+## of pieces in its reach that are too far away for their material without reading the piece itself.
+var _built_at := PackedVector3Array()
+var _half_diag := PackedFloat32Array()
+var _mat_no := PackedInt32Array()
 
 static func _cell(v: Vector3) -> int:
 	var c := Vector3i((v / GRID).floor()) + Vector3i(512, 512, 512)
@@ -848,12 +872,21 @@ func _near(at: Vector3, radius: float) -> PackedInt32Array:
 		_fixed_count = pieces.size()
 		_fixed_grid.clear()
 		_largest = 0.0
+		_built_at.resize(pieces.size())
+		_half_diag.resize(pieces.size())
+		_mat_no.resize(pieces.size())
+		var mat_no := {}
+		for m in Structure.MATERIALS:
+			mat_no[m] = mat_no.size()
 		for i in pieces.size():
 			var k := _cell(pieces[i].pos)
 			if not _fixed_grid.has(k):
 				_fixed_grid[k] = PackedInt32Array()
 			_fixed_grid[k].append(i)
 			_largest = maxf(_largest, pieces[i].size.length() / 2)
+			_built_at[i] = pieces[i].pos
+			_half_diag[i] = pieces[i].size.length() / 2
+			_mat_no[i] = mat_no.get(pieces[i].mat, 0)
 	var step := Engine.get_physics_frames()
 	if step != _grid_step:
 		_grid_step = step
@@ -1368,8 +1401,17 @@ func _still(i: int) -> bool:
 
 
 func _physics_process(_dt: float) -> void:
+	var t0 := Time.get_ticks_usec()
+	_frame_phys(_dt)
+	Perf.add("pieces.phys", Time.get_ticks_usec() - t0)
+
+
+func _frame_phys(_dt: float) -> void:
+	var tb := Time.get_ticks_usec()
 	if not blast_queue.is_empty():
 		_run_blasts()
+	Perf.add("pieces.blasts", Time.get_ticks_usec() - tb)
+	tb = Time.get_ticks_usec()
 	if not weakening.is_empty():
 		_step_weaken(_dt)
 	if not _lost_boxes.is_empty():
@@ -1457,8 +1499,14 @@ func _physics_process(_dt: float) -> void:
 		# Pieces that fall out of the world are tidied away.
 		if st.transform.origin.y < -20:
 			destroy(i)
+	Perf.add("pieces.knocks", Time.get_ticks_usec() - tb)
+	tb = Time.get_ticks_usec()
 	_step_clusters(_dt)
+	Perf.add("pieces.clusters", Time.get_ticks_usec() - tb)
+	tb = Time.get_ticks_usec()
 	_step_links()
+	Perf.add("pieces.links", Time.get_ticks_usec() - tb)
+	tb = Time.get_ticks_usec()
 	support_wait -= _dt
 	_tick_pending(_dt)
 	_poll_support()
@@ -1469,10 +1517,13 @@ func _physics_process(_dt: float) -> void:
 			check_support()
 		stats.support_ms = _last_check_ms
 		support_wait = SUPPORT_EVERY
+	Perf.add("pieces.support", Time.get_ticks_usec() - tb)
+	tb = Time.get_ticks_usec()
 	settle_timer += _dt
 	if settle_timer >= 0.25:
 		_settle(settle_timer)
 		settle_timer = 0.0
+	Perf.add("pieces.settle", Time.get_ticks_usec() - tb)
 
 
 ## Landed rubble's sideways velocity after dt seconds of RUBBLE_DRAG, kept below RUBBLE_SIDE_MAX.
@@ -2785,6 +2836,12 @@ func _smooth(b: RID) -> Transform3D:
 
 
 func _process(dt: float) -> void:
+	var t0 := Time.get_ticks_usec()
+	_frame_draw(dt)
+	Perf.add("pieces.draw", Time.get_ticks_usec() - t0)
+
+
+func _frame_draw(dt: float) -> void:
 	var step := Engine.get_physics_frames()
 	_refresh = step != _xf_step
 	_xf_step = step

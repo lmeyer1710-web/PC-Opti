@@ -724,6 +724,12 @@ func _take_blows() -> void:
 
 
 func _physics_process(dt: float) -> void:
+	var t0 := Time.get_ticks_usec()
+	_frame_phys(dt)
+	Perf.add("loads.phys", Time.get_ticks_usec() - t0)
+
+
+func _frame_phys(dt: float) -> void:
 	if pw == null or not is_instance_valid(pw):
 		return
 	var t0 := Time.get_ticks_usec()

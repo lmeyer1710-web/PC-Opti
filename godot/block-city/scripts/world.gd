@@ -577,6 +577,12 @@ func set_quality(name: String) -> void:
 
 
 func _process(dt: float) -> void:
+	var t0 := Time.get_ticks_usec()
+	_frame_draw(dt)
+	Perf.add("world.draw", Time.get_ticks_usec() - t0)
+
+
+func _frame_draw(dt: float) -> void:
 	_settle_probes()
 	if dust_haze <= 0.0005:
 		return

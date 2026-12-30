@@ -63,9 +63,12 @@ var busy := 0.0                  # seconds left in which the rubble may still be
 ## Charges set off together within this distance (m) share one flash and one dust cloud: a hundred charges round a
 ## building read as one blast, and a hundred lights and fog volumes made in the same frame would stall it.
 const GROUP_RADIUS := 9.0
-## Lights that cast shadows are the dearest thing a flash can add (each one draws the scene six times), so only the
-## biggest few groups get them.
+## Lights that cast shadows are the dearest thing a flash can add, so only the biggest few groups get them, drawn as two
+## half-spheres (dual paraboloid: the scene drawn twice per light, not six times as a cube), and only while the flash
+## is bright (SHADOW_FOR seconds; after that it is under a tenth of its peak and its shadows can't be told apart). On a
+## software renderer the blast frames cost 60% more than the frames after them while three cube shadows were drawn.
 const SHADOWED_FLASHES := 3
+const SHADOW_FOR := 0.12
 const MAX_FLASHES := 16
 const MAX_CLOUDS := 28
 const CLOUD_LIFE := 45.0
@@ -1155,6 +1158,7 @@ func _flash(at: Vector3, count: int, shadow: bool) -> void:
 	l.omni_range = 24.0 + 4.0 * sqrt(float(count - 1))
 	l.omni_attenuation = 1.4
 	l.shadow_enabled = shadow
+	l.omni_shadow_mode = OmniLight3D.SHADOW_DUAL_PARABOLOID
 	l.light_volumetric_fog_energy = 4.0
 	l.position = at + Vector3(0, 1.0, 0)
 	add_child(l)
@@ -1236,6 +1240,12 @@ func _cloud(at: Vector3, count := 1, push := Vector3.ZERO, flat := 1.0) -> void:
 
 
 func _process(dt: float) -> void:
+	var t0 := Time.get_ticks_usec()
+	_frame_draw(dt)
+	Perf.add("fx.draw", Time.get_ticks_usec() - t0)
+
+
+func _frame_draw(dt: float) -> void:
 	clock += dt
 	_frame_ms = lerpf(_frame_ms, dt * 1000.0 / maxf(Engine.time_scale, 0.01), 0.1)
 	throttle = 1.0 if steady or _frame_ms < 20.0 else (0.6 if _frame_ms < 33.0 else 0.3)
@@ -1279,6 +1289,8 @@ func _process(dt: float) -> void:
 		var l: OmniLight3D = f[0]
 		# Gone in about a quarter of a second: bright for a blink, then nothing.
 		l.light_energy = f[2] * exp(-f[1] * 18.0)
+		if l.shadow_enabled and f[1] > SHADOW_FOR:
+			l.shadow_enabled = false
 		if f[1] > 0.3:
 			l.queue_free()
 			flashes.erase(f)
