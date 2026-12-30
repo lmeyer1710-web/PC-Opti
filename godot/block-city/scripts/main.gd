@@ -41,7 +41,8 @@ var dressing: Dressing          # window frames, sills, roof plant, shop fronts,
 var fragments: Fragments
 var debris: InteriorDebris
 var overlays: Overlays          # stress, load, load paths and the rest drawn over the block (scripts/overlays.gd)
-var loads: OuterLoads           # ground shock, soil under the footings, fire heat (scripts/loads.gd)
+var loads: OuterLoads           # ground shock, soil under the footings, what heat does to strength (scripts/loads.gd)
+var fire: Fire                  # what burns, how fire spreads and burns out, its heat, flames and fireballs (scripts/fire.gd)
 var cables: Cables
 var wiring: Wiring
 var cam: Camera3D
@@ -148,8 +149,15 @@ func _ready() -> void:
 	loads = OuterLoads.new()
 	add_child(loads)
 	loads.fx = fx
-	loads.fire.fx = fx
-	loads.fire.setup(fx.billow_tex)
+	fire = Fire.new()
+	add_child(fire)
+	fire.fx = fx
+	fire.loads = loads
+	fire.setup(fx.billow_tex)
+	# The fire owns the heat; OuterLoads takes it from there and works out what it does to steel, timber, glass and
+	# concrete (and runs no fire of its own).
+	loads.heat_from = fire.heat_map
+	loads.char_from = fire.char_map
 	loads.rumble.connect(func(at, v): _rumble(at, v))
 	build()
 	cam = Camera3D.new()
@@ -216,6 +224,9 @@ func build() -> void:
 		overlays.set_world(pieces)
 	if loads:
 		loads.set_world(pieces)
+	if fire:
+		fire.set_world(pieces)
+		pieces.ignited.connect(func(i): fire.ignite(i, 0.2))
 	world.pave(map.lots, map.pits)
 	world.place_probes(map.structures, map.focus.at)
 	world.dig(map.pits)
@@ -255,7 +266,7 @@ func build() -> void:
 	world.refresh_reflections()
 	cables = Cables.new()
 	add_child(cables)
-	cables.fire = loads.fire if loads else null
+	cables.fire = fire
 	cables.build(pieces, map.power)
 	wiring = Wiring.new()
 	add_child(wiring)
@@ -431,7 +442,7 @@ func set_preset(name: String, by_player := true) -> void:
 	Quality.apply_viewport(get_viewport(), name)
 	world.set_quality(name)
 	fx.set_budget(Quality.PRESETS[name].particles)
-	loads.fire.set_budget(Quality.PRESETS[name].particles)
+	fire.set_budget(Quality.PRESETS[name].particles)
 	if by_player and detonated_at >= 0:
 		preset_changed = true
 	if ui:
@@ -705,7 +716,7 @@ func _set_off(due: Array) -> void:
 			fx.crack(c.at, "concrete")
 	if not loud.is_empty():
 		fx.charges(loud)
-		loads.fire.charges(hot)
+		fire.charges(hot)
 	detonated_at = frame
 	untouched = false
 
@@ -798,7 +809,7 @@ func _capture_step() -> void:
 			script_hotel()
 	if frame == 40 + 2 and fire_capture:
 		loads.fire_speed = 6.0
-		print("fire: ", loads.ignite_storey(pieces.structures[1].name if seed == 0 else map.focus.name, 6.0), " pieces alight")
+		print("fire: ", fire.ignite_storey(pieces.structures[1].name if seed == 0 else map.focus.name, 6.0), " pieces alight")
 	elif frame == 40 + 2:
 		detonate()
 	if short_capture or fire_capture:
@@ -847,7 +858,7 @@ func _bench_step() -> void:
 			fragments.blast(c[0])
 			debris.blast(c[0])
 		fx.charges(bench_charges.map(func(c): return c[0]))
-		loads.fire.charges(bench_charges.map(func(c): return [c[0], 1.0]))
+		fire.charges(bench_charges.map(func(c): return [c[0], 1.0]))
 		bench_charges.clear()
 		detonated_at = frame
 		return
@@ -889,7 +900,9 @@ func _bench_report(t: float) -> void:
 		fragments.local_stats.grit, fragments.local_stats.bars, pieces.stats.crushed, " (whole breaks)" if whole_breaks else ""])
 	print("bench: interior parts %d (woken again %d), rubble woken when its support went %d" % [debris.stats.made, debris.stats.woken, pieces.stats.get("woken", 0)])
 	print("bench: outside loads %.1f ms all told, %.2f ms at most in one step; shocks %d, panes broken by shaking %d, footings settled %d and punched %d, burning %d" % [
-		loads.stats.ms, loads.stats.ms_peak, loads.stats.shocks, loads.stats.glass, loads.footings.filter(func(f): return f.settle > 0.0).size(), loads.stats.punched, loads.burning.size()])
+		loads.stats.ms, loads.stats.ms_peak, loads.stats.shocks, loads.stats.glass, loads.footings.filter(func(f): return f.settle > 0.0).size(), loads.stats.punched, fire.burning.size()])
+	print("bench: fire %.1f ms all told, %.2f ms at most in one step; %d fireball(s), %d caught, %d burnt through, most alight at once %d; solid debris thrown %d" % [
+		fire.stats.ms, fire.stats.ms_peak, fire.stats.fireballs, fire.stats.ignited, fire.stats.burnt_out, fire.stats.peak_burning, fx.debris_thrown])
 	print("bench: frames in ", ProjectSettings.globalize_path("user://bench.csv"))
 	_record_run({"peak_ms": worst[1], "peak_at_s": worst[0], "p95_ms": p95, "frames": bench_log.size(),
 		"over_20": over[20], "over_33": over[33], "over_50": over[50], "still_after_s": t,

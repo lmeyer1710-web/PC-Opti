@@ -8,11 +8,12 @@ extends Node3D
 ## through it stops flaming: a member that was carrying something gives way and drops, furniture slumps, and what is
 ## left glows as embers for a while, then lies as black charcoal, out.
 ##
-## The heat itself is shared with OuterLoads (scripts/loads.gd), which owns temperatures for what still stands (steel
-## weakening on the Eurocode curve, glass cracking, concrete spalling) and calls ignite() when timber or fabric there
-## reaches its ignition temperature. This file owns the burn state and spreads fire across fallen rubble, where
-## OuterLoads' grid of pieces as built can't see: burning pieces heat a coarse grid of the air in world space (hotter
-## straight above a fire, where its plume rises), and loose pieces that burn catch from it.
+## This file owns the fire's heat too: how hot every piece near a fire gets. What still stands is heated from each
+## burning piece by distance (OuterLoads' grid of pieces as built finds them; the hot layer under a ceiling makes what
+## is above nearer); fallen rubble, which that grid can't see, from a coarse grid of the air in world space that the
+## fires heat (hotter straight above a fire, where its plume rises). OuterLoads (scripts/loads.gd) reads the result
+## (heat_map, char_map) and works out what heat does to strength: steel on the Eurocode curve, timber by the section
+## its char leaves, glass cracking, concrete spalling.
 ##
 ## What starts a fire: a charge's fireball (fireball()), sparks from cut live wiring and a pole's transformer bursting
 ## (spark()), timber thrown by a charge (PieceWorld.ignited), and fire itself, spreading by heat.
@@ -67,7 +68,8 @@ var burning := {}
 var embers := {}
 ## Pieces burnt out (charcoal): they never catch again.
 var out := {}
-## Loose pieces' temperatures (C), for those near a fire (OuterLoads keeps those of what still stands).
+## Temperatures (C) of the pieces warmer than the air round them, standing or loose (burning ones are at flame
+## temperature: heat_of).
 var temp := {}
 var flammable := PackedInt32Array()
 var stats := {"ignited": 0, "burnt_out": 0, "out": 0, "fireballs": 0, "sparks_caught": 0, "ms": 0.0, "ms_peak": 0.0,
@@ -81,6 +83,8 @@ var air := {}
 ## Loose pieces that burn, by the cell they lay in at the last look (refreshed every LOOSE_EVERY s).
 const LOOSE_EVERY := 1.0
 var _loose := {}
+## Every piece as built, by the cells of the air grid its box lies across: how the air's heat finds what still stands.
+var _still_cells := {}
 var _loose_clock := 0.0
 var _where := {}         # piece -> its position this step (burning pieces)
 
@@ -96,9 +100,17 @@ func set_world(world: PieceWorld) -> void:
 	for k in stats:
 		stats[k] = 0
 	flammable = PackedInt32Array()
+	_still_cells.clear()
 	for i in pw.pieces.size():
 		if not props(pw.pieces[i].mat).is_empty():
 			flammable.append(i)
+		var cells := {}
+		for at in _along(i, Transform3D(Basis(), pw.pieces[i].pos)):
+			cells[Vector3i((at / CELL).floor())] = true
+		for c in cells:
+			if not _still_cells.has(c):
+				_still_cells[c] = PackedInt32Array()
+			_still_cells[c].append(i)
 	_clear_fx()
 
 
@@ -108,19 +120,39 @@ static func props(mat: String) -> Dictionary:
 	return rating(Structure.MATERIALS.get(mat, {}), mat)
 
 
-## The fire rating given a material's entry `m` (as in Structure.MATERIALS) for material `mat`.
+## The fire rating given a material's entry `m` (as in Structure.MATERIALS) for material `mat`. The material
+## registry's own `fire` entry (MaterialLib: combustible, ignition_c, char_mm_min, burn_g_m2_s, heat_mj_kg, smoke)
+## wins; flat fields of the same meaning are taken too; what neither gives comes from PROPS.
 static func rating(m: Dictionary, mat: String) -> Dictionary:
 	var fam := Structure.family(mat)
 	var base: Dictionary = PROPS.get(mat, PROPS.get(fam, {}))
-	if m.has("combustible"):
-		if not m.combustible:
-			return {}
-		var out_p := base.duplicate() if not base.is_empty() else PROPS.wood.duplicate()
-		for f in FIELDS:
-			if m.has(f):
-				out_p[f] = float(m[f])
-		return out_p
-	return base
+	var f: Dictionary = m.get("fire", m)
+	if not f.has("combustible"):
+		return base
+	if not f.combustible:
+		return {}
+	var r: Dictionary = base.duplicate() if not base.is_empty() else PROPS.wood.duplicate()
+	var ign: float = float(f.get("ignition_c", f.get("ignite_c", r.ignite_c)))
+	if ign > 0.0:
+		r.ignite_c = ign
+	if f.has("char_mm_min") and float(f.char_mm_min) > 0.0:
+		r.char_mm_min = float(f.char_mm_min)
+		if not base.has("grow_s") or base.is_empty():
+			# What chars fast flares up fast: upholstery in seconds, timber over minutes.
+			r.grow_s = clampf(200.0 / r.char_mm_min, 15.0, 300.0)
+			r.ember_s = clampf(700.0 / sqrt(r.char_mm_min), 60.0, 900.0)
+	if f.has("burn_g_m2_s") and f.has("heat_mj_kg"):
+		# Heat release per square metre: how fast it burns times the heat in each gram (g/s x MJ/kg = kW).
+		r.hrr = clampf(float(f.burn_g_m2_s) * float(f.heat_mj_kg), 60.0, 900.0)
+	elif f.has("hrr"):
+		r.hrr = float(f.hrr)
+	if f.has("smoke"):
+		var sm = f.smoke
+		r.smoke = float({"none": 0.1, "light": 0.3, "heavy": 0.75, "toxic": 1.0}.get(sm, 0.5)) if sm is String else float(sm)
+	for k in ["grow_s", "ember_s"]:
+		if f.has(k):
+			r[k] = float(f[k])
+	return r
 
 
 func is_burning(i: int) -> bool:
@@ -146,14 +178,35 @@ func char_mm(i: int) -> float:
 	return 0.0
 
 
-## How hot it is round piece i (C): flame temperature for what burns, the air over a fire for loose pieces, and
-## OuterLoads' figure for what still stands. For the structural checks (steel, charring) to read.
+## How hot piece i is (C): near a flame's temperature for what burns, else what the fires round it have warmed it to.
 func heat_of(i: int) -> float:
 	if burning.has(i):
-		return OuterLoads.FLAME_T * (0.5 + 0.5 * burning[i].inten)
-	if loads and loads.temp.has(i):
-		return loads.temp[i]
+		return AMBIENT + (OuterLoads.FLAME_T - AMBIENT) * (0.5 + 0.5 * burning[i].inten)
 	return temp.get(i, AMBIENT)
+
+
+## Below this (C) heat does nothing OuterLoads works out (glass cracks from 150 C, steel weakens from 400 C).
+const HOT := 100.0
+
+## Every piece hot enough to matter and its temperature (C): what OuterLoads works heat damage out from (its heat_from).
+func heat_map() -> Dictionary:
+	var d := {}
+	for i in temp:
+		if temp[i] > HOT:
+			d[i] = temp[i]
+	for i in burning:
+		d[i] = heat_of(i)
+	return d
+
+
+## How deep each burning piece has charred (mm): for the strength its section keeps (OuterLoads' char_from).
+func char_map() -> Dictionary:
+	var d := {}
+	for i in burning:
+		d[i] = burning[i].char
+	for i in embers:
+		d[i] = char_mm(i)
+	return d
 
 
 ## A flame's strength 0..1 (for OuterLoads' heat from it).
@@ -176,11 +229,9 @@ func ignite(i: int, start := 0.08) -> void:
 	var s: Vector3 = pw.pieces[i].size
 	burning[i] = {"char": 0.0, "half": minf(minf(s.x, s.y), s.z) * 500.0, "inten": clampf(start, 0.02, 1.0), "p": p,
 		"flame": 0.0, "smoke": 0.0, "spark": 0.0}
-	temp.erase(i)
+	temp[i] = maxf(temp.get(i, AMBIENT), p.ignite_c)
 	stats.ignited += 1
 	stats.peak_burning = maxi(stats.peak_burning, burning.size())
-	if loads:
-		loads.temp[i] = maxf(loads.temp.get(i, AMBIENT), p.ignite_c)
 	ignited_piece.emit(i)
 
 
@@ -194,22 +245,53 @@ func ignite_at(at: Vector3, r := 1.5, start := 0.3) -> int:
 	return n
 
 
+## Sets alight everything that burns on the lowest storey of building `name` with its floor above min_y: the desks,
+## chairs and partitions of an office floor (the --fire capture). Returns how many caught.
+func ignite_storey(name: String, min_y: float) -> int:
+	var base := 0
+	for st in pw.structures:
+		if st.name == name:
+			break
+		base += st.pieces.size()
+	if base >= pw.pieces.size():
+		return 0
+	var floor_y := INF
+	var burnable := PackedInt32Array()
+	for i in range(base, base + pw.structures[pw.owner_of[base]].pieces.size()):
+		var p := pw.pieces[i]
+		if pw.interior[i] and not props(p.mat).is_empty() and p.pos.y > min_y:
+			burnable.append(i)
+			floor_y = minf(floor_y, p.pos.y - p.size.y / 2)
+	var n := 0
+	for i in burnable:
+		if pw.pieces[i].pos.y - pw.pieces[i].size.y / 2 < floor_y + 1.5:
+			var before := burning.size()
+			ignite(i, 0.3)
+			n += burning.size() - before
+	return n
+
+
 ## What burns within r metres of `at`, standing or loose.
 func _burnable_near(at: Vector3, r: float) -> PackedInt32Array:
 	var found := PackedInt32Array()
-	if loads:
-		for i in loads.near_still(at, r):
-			if not props(pw.pieces[i].mat).is_empty() and _dist_to(i, pw.pieces[i].pos, at) < r:
-				found.append(i)
+	var seen := {}
 	var a := Vector3i(((at - Vector3.ONE * r) / CELL).floor())
 	var b := Vector3i(((at + Vector3.ONE * r) / CELL).floor())
 	for x in range(a.x, b.x + 1):
 		for y in range(a.y, b.y + 1):
 			for z in range(a.z, b.z + 1):
 				var c := Vector3i(x, y, z)
+				if _still_cells.has(c):
+					for i in _still_cells[c]:
+						if seen.has(i) or not pw._still(i) or props(pw.pieces[i].mat).is_empty():
+							continue
+						seen[i] = true
+						if _dist_to(i, pw.pieces[i].pos, at) < r:
+							found.append(i)
 				if _loose.has(c):
 					for e in _loose[c]:
-						if pw.alive[e[0]] and (e[1] as Vector3).distance_to(at) < r + pw.pieces[e[0]].size.length() * 0.5:
+						if not seen.has(e[0]) and pw.alive[e[0]] and (e[1] as Vector3).distance_to(at) < r + pw.pieces[e[0]].size.length() * 0.5:
+							seen[e[0]] = true
 							found.append(e[0])
 	return found
 
@@ -275,8 +357,8 @@ func _heat_round(at: Vector3, power: float) -> void:
 		var chance := (1.0 - d / r) * clampf(300.0 / p.ignite_c, 0.6, 1.4) * (1.3 if thin < 0.06 else (0.95 if thin < 0.2 else 0.7))
 		if rng.randf() < chance:
 			ignite(i, 0.25 + 0.5 * (1.0 - d / r))
-		elif loads and pw._still(i):
-			loads.temp[i] = maxf(loads.temp.get(i, AMBIENT), lerpf(AMBIENT, p.ignite_c * 0.9, 1.0 - d / r))
+		else:
+			temp[i] = maxf(temp.get(i, AMBIENT), lerpf(AMBIENT, p.ignite_c * 0.9, 1.0 - d / r))
 
 
 ## Sparks from an electric arc at `at` (n of them): a small chance to set fabric or thin timber touching it alight.
@@ -293,6 +375,20 @@ func spark(at: Vector3, n: int) -> void:
 
 # --- Burning and spreading ------------------------------------------------------------------------------------------
 
+var _clock := 0.0
+
+func _physics_process(dt: float) -> void:
+	if pw == null or not is_instance_valid(pw):
+		return
+	_clock += dt
+	if _clock < STEP_EVERY:
+		return
+	var step := _clock
+	_clock = 0.0
+	if busy():
+		step_fire(step)
+
+
 ## Anything still burning, glowing or cooling (OuterLoads steps the heat while this is true).
 func busy() -> bool:
 	return not burning.is_empty() or not embers.is_empty() or not temp.is_empty()
@@ -308,7 +404,10 @@ func step_fire(step: float) -> void:
 	if _loose_clock >= LOOSE_EVERY:
 		_refresh_loose()
 	_heat_air()
-	_spread_loose(fs)
+	var target := {}
+	_gas_standing(target)
+	_gas_loose(target)
+	_warm(target, fs)
 	for i in burning.keys():
 		_burn(i, fs)
 	for i in embers.keys():
@@ -330,20 +429,22 @@ func _heat_air() -> void:
 		_where[i] = xf.origin
 		var b: Dictionary = burning[i]
 		# A long piece burns along its length: its heat goes into every cell it lies across.
-		var pts := _along(i, xf)
-		var q := _heat_power(i, b) / sqrt(float(pts.size()))
 		var cells := {}
-		for at in pts:
+		for at in _along(i, xf):
 			cells[Vector3i((at / CELL).floor())] = true
+		var q := _heat_power(i, b) / sqrt(float(cells.size()))
 		for c in cells:
 			_add_air(c, q)
-			_add_air(c + Vector3i(0, 1, 0), q * 0.9)
-			_add_air(c + Vector3i(0, 2, 0), q * 0.55)
-			_add_air(c + Vector3i(0, 3, 0), q * 0.25)
+			# Calibrated to the radiant fall-off the heat used to be worked out by (gas at a box's distance d, flame
+			# temperature times exp(-d / 1.1 m)): a cell over, about 0.75 m between the faces, is near 470 C under a
+			# full flame of a square metre; straight above, in the plume and the hot layer under a ceiling, hotter.
+			_add_air(c + Vector3i(0, 1, 0), q * 0.8)
+			_add_air(c + Vector3i(0, 2, 0), q * 0.45)
+			_add_air(c + Vector3i(0, 3, 0), q * 0.2)
 			for d in [Vector3i(1, 0, 0), Vector3i(-1, 0, 0), Vector3i(0, 0, 1), Vector3i(0, 0, -1)]:
-				_add_air(c + d, q * 0.5 * spread)
-				_add_air(c + d + Vector3i(0, 1, 0), q * 0.4 * spread)
-			_add_air(c + Vector3i(0, -1, 0), q * 0.15)
+				_add_air(c + d, q * 0.25 * spread)
+				_add_air(c + d + Vector3i(0, 1, 0), q * 0.3 * spread)
+			_add_air(c + Vector3i(0, -1, 0), q * 0.1)
 
 
 ## A flame's heat: its strength, its material's heat release, and the burning surface (square metres, capped so one
@@ -354,21 +455,19 @@ func _heat_power(i: int, b: Dictionary) -> float:
 	return b.inten * (b.p.hrr / 250.0) * sqrt(area)
 
 
-## Points along piece i's longest side (placed as xf), a cell apart, at most six: where it lies, for the air grid.
+## Points spread through piece i (placed as xf), about a cell apart along each of its sides, at most three a side:
+## where it lies, for the air grid.
 func _along(i: int, xf: Transform3D) -> Array:
 	var s: Vector3 = pw.pieces[i].size
-	var a := 0
-	for k in 3:
-		if s[k] > s[a]:
-			a = k
-	var n := clampi(ceili(s[a] / CELL), 1, 6)
-	if n == 1:
+	var n := Vector3i(clampi(ceili(s.x / CELL), 1, 3), clampi(ceili(s.y / CELL), 1, 3), clampi(ceili(s.z / CELL), 1, 3))
+	if n == Vector3i.ONE:
 		return [xf.origin]
 	var pts: Array = []
-	for k in n:
-		var local := Vector3.ZERO
-		local[a] = (float(k) / (n - 1) - 0.5) * s[a] * 0.9
-		pts.append(xf * local)
+	for x in n.x:
+		for y in n.y:
+			for z in n.z:
+				var f := Vector3((x + 0.5) / n.x, (y + 0.5) / n.y, (z + 0.5) / n.z) - Vector3(0.5, 0.5, 0.5)
+				pts.append(xf * (f * s))
 	return pts
 
 
@@ -402,9 +501,25 @@ func _refresh_loose() -> void:
 			_loose[c].append([i, cells[c]])
 
 
-## Loose pieces in hot air warm toward it (at their material's pace) and catch at their ignition temperature.
-func _spread_loose(fs: float) -> void:
-	var seen := {}
+## The gas round each standing piece near a fire (into `target`, the hottest cell of the air grid its box lies
+## across). One look per hot cell at what was built there, so the cost goes with the size of the fire, not with how
+## many pieces stand near it.
+const WARM_FROM := 50.0     # C: cooler air than this warms nothing worth following
+
+func _gas_standing(target: Dictionary) -> void:
+	for c in air:
+		if not _still_cells.has(c):
+			continue
+		var g := gas_temp(air[c])
+		if g < WARM_FROM:
+			continue
+		for j in _still_cells[c]:
+			if g > target.get(j, AMBIENT) and not burning.has(j) and pw._still(j):
+				target[j] = g
+
+
+## The hot air round each loose piece that burns (into `target`): the hottest cell of the air grid it lies across.
+func _gas_loose(target: Dictionary) -> void:
 	for c in air:
 		if not _loose.has(c):
 			continue
@@ -413,28 +528,39 @@ func _spread_loose(fs: float) -> void:
 			var i: int = e[0]
 			if burning.has(i) or not pw.alive[i]:
 				continue
-			seen[i] = maxf(seen.get(i, AMBIENT), g)
-	for i in seen:
-		if burning.has(i):
+			if g > target.get(i, AMBIENT) and g >= WARM_FROM:
+				target[i] = g
+
+
+## Every piece near a fire warms toward the gas round it at its material's pace (thin steel in minutes, glass in a
+## minute, a concrete member barely in the length of a fire), cools again once the fire has moved on, and what burns
+## catches at its ignition temperature.
+func _warm(target: Dictionary, fs: float) -> void:
+	for j in target:
+		if not temp.has(j):
+			temp[j] = AMBIENT
+	for j in temp.keys():
+		if burning.has(j):
 			continue
-		var g: float = seen[i]
-		var p := props(pw.pieces[i].mat)
-		var tau: float = OuterLoads.HEAT_TAU.get(pw.pieces[i].mat, OuterLoads.HEAT_TAU.get(Structure.family(pw.pieces[i].mat), 240.0))
-		var t: float = temp.get(i, AMBIENT)
+		if not pw.alive[j]:
+			temp.erase(j)
+			continue
+		var mat := pw.pieces[j].mat
+		var tau: float = OuterLoads.HEAT_TAU.get(mat, OuterLoads.HEAT_TAU.get(Structure.family(mat), 3000.0))
+		var g: float = target.get(j, AMBIENT)
+		var t: float = temp[j]
 		t += (g - t) * (1.0 - exp(-fs / tau))
-		temp[i] = t
-		if t >= p.ignite_c:
-			ignite(i)
-			stats.spread_loose += 1
-	# Loose pieces no longer near a fire cool back down.
-	for i in temp.keys():
-		if not seen.has(i):
-			var t: float = temp[i]
-			t += (AMBIENT - t) * (1.0 - exp(-fs / 300.0))
-			if t < AMBIENT + 10.0:
-				temp.erase(i)
-			else:
-				temp[i] = t
+		if t < AMBIENT + 5.0 and not target.has(j):
+			temp.erase(j)
+			continue
+		temp[j] = t
+		if embers.has(j) or out.has(j):
+			continue
+		var p := props(mat)
+		if not p.is_empty() and t >= p.ignite_c:
+			if not pw._still(j):
+				stats.spread_loose += 1
+			ignite(j)
 
 
 ## Piece i burns on for `fs` fire seconds: its flame grows toward full, held back as its fuel runs low; it chars from
@@ -454,11 +580,7 @@ func _burn(i: int, fs: float) -> void:
 	b.inten = minf(b.inten + fs / b.p.grow_s * boost, room) if b.inten < room else lerpf(b.inten, room, 0.5)
 	b.char += b.p.char_mm_min * fs / 60.0 * (0.35 + 0.65 * b.inten)
 	left = 1.0 - minf(b.char / maxf(b.half, 1.0), 1.0)
-	# Strength goes with the section left: a beam charred halfway through is a beam of half the depth (and its
-	# stiffness a quarter: the square below is the bending strength of what is left).
-	var want := clampf((1.0 - left * left) / StructureSolver.DAMAGE_WEAKENS, 0.0, 1.0)
-	if pw._still(i) and want > pw.damage[i] + 0.02:
-		pw._hurt(i, want - pw.damage[i])
+	# (The strength its char costs it, by the section left, is OuterLoads' to work out: it reads char_map.)
 	pw.set_burn_look(i, clampf(0.3 + (1.0 - left) * 1.4, 0.0, 0.999), clampf(0.15 + 0.7 * (1.0 - left), 0.0, 1.0) * maxf(b.inten, 0.25))
 	if left <= BURNT:
 		_burn_through(i)
@@ -469,8 +591,7 @@ func _burn(i: int, fs: float) -> void:
 func _burn_through(i: int) -> void:
 	var p: Dictionary = burning[i].p
 	burning.erase(i)
-	if loads:
-		loads.temp.erase(i)
+	temp.erase(i)
 	stats.burnt_out += 1
 	pw.damage[i] = maxf(pw.damage[i], 0.9)
 	if pw._still(i):

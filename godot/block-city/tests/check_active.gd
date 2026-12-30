@@ -19,6 +19,7 @@ var pw: PieceWorld
 var fx: Fx
 var frags: Fragments
 var ld: OuterLoads
+var fire: Fire
 var start := 0
 var peak_moving := 0
 var peak_awake_chunks := 0
@@ -53,8 +54,16 @@ func _process(_d: float) -> bool:
 		ld = OuterLoads.new()
 		holder.add_child(ld)
 		ld.fx = fx
-		ld.fire.fx = fx
+		fire = Fire.new()
+		holder.add_child(fire)
+		fire.fx = fx
+		fire.loads = ld
+		fire.setup(fx.billow_tex)
+		ld.heat_from = fire.heat_map
+		ld.char_from = fire.char_map
 		ld.set_world(pw)
+		fire.set_world(pw)
+		pw.ignited.connect(func(i): fire.ignite(i, 0.2))
 		pw.piece_destroyed.connect(func(_i, pos, size, mat, vel, debris):
 			fx.burst(pos, size, mat, vel, debris)
 			frags.smash(pos, size, mat, vel, debris))
@@ -75,7 +84,7 @@ func _process(_d: float) -> bool:
 			loud.append(at)
 			hot.append([at, 1.0])
 		fx.charges(loud)
-		ld.fire.charges(hot)
+		fire.charges(hot)
 		start = Engine.get_physics_frames()
 		return false
 	if f < 3:
@@ -87,7 +96,7 @@ func _process(_d: float) -> bool:
 	peak_moving = maxi(peak_moving, moving)
 	peak_awake_chunks = maxi(peak_awake_chunks, frags.awake_list.size())
 	peak_live = maxi(peak_live, frags.live.size())
-	peak_burning = maxi(peak_burning, ld.burning.size())
+	peak_burning = maxi(peak_burning, fire.burning.size())
 	if Engine.get_physics_frames() - start < FRAMES:
 		return false
 	var awake_chunks := 0
@@ -100,7 +109,7 @@ func _process(_d: float) -> bool:
 			grew = true
 	print("hotel demolition, %d s: falling pieces at most %d, awake %d at the end; chunks kept at most %d (cap %d), awake at most %d, %d at the end" % [
 		FRAMES / 60, peak_moving, moving, peak_live, Fragments.MAX_ALIVE, peak_awake_chunks, awake_chunks])
-	print("solid debris thrown %d into pools %s; burning at most %d (cap %d), %d fireball(s), %d caught" % [fx.debris_thrown, str(pools), peak_burning, Fire.MAX_BURNING, ld.fire.stats.fireballs, ld.fire.stats.ignited])
+	print("solid debris thrown %d into pools %s; burning at most %d (cap %d), %d fireball(s), %d caught" % [fx.debris_thrown, str(pools), peak_burning, Fire.MAX_BURNING, fire.stats.fireballs, fire.stats.ignited])
 	var bad := false
 	if peak_live > Fragments.MAX_ALIVE:
 		push_error("more chunks kept than Fragments.MAX_ALIVE")

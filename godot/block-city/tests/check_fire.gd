@@ -47,11 +47,25 @@ func _fresh() -> Array:
 	pw.build(top.get_child(0), Generator.classic(1).structures)
 	var ld := OuterLoads.new()
 	top.add_child(ld)
+	var fire := Fire.new()
+	top.add_child(fire)
+	fire.loads = ld
+	ld.heat_from = fire.heat_map
+	ld.char_from = fire.char_map
 	ld.set_world(pw)
-	return [pw, ld]
+	fire.set_world(pw)
+	pw.ignited.connect(func(i): fire.ignite(i, 0.2))
+	return [pw, ld, fire]
+
+
+## One step of a quarter of a second: the fire, then what its heat does (as the game runs them).
+func _step(pair: Array) -> void:
+	pair[2].step_fire(OuterLoads.HEAT_EVERY)
+	pair[1]._step_heat(OuterLoads.HEAT_EVERY)
 
 
 func _drop(pair: Array) -> void:
+	pair[2].free()
 	pair[1].free()
 	pair[0].free()
 
@@ -94,7 +108,7 @@ func _check_burn() -> void:
 	var pair := _fresh()
 	var pw: PieceWorld = pair[0]
 	var ld: OuterLoads = pair[1]
-	var fire: Fire = ld.fire
+	var fire: Fire = pair[2]
 	var r := _range(pw, "warehouse")
 	var start := -1
 	var best := -1e9
@@ -107,14 +121,14 @@ func _check_burn() -> void:
 		_fail("no timber found in the warehouse roof")
 		_drop(pair)
 		return
-	var n0 := ld.ignite_at(pw.pieces[start].pos, 1.0)
+	var n0 := fire.ignite_at(pw.pieces[start].pos, 1.0)
 	var caught_at := {}
 	var max_burning := 0
 	var looks := 0
 	var steps := 0
 	# Up to 6 minutes of play (6 fire-hours) at 4 steps a second, until nothing burns or glows.
 	for k in 1440:
-		ld._step_heat(OuterLoads.HEAT_EVERY)
+		_step(pair)
 		steps += 1
 		max_burning = maxi(max_burning, fire.burning.size())
 		for i in fire.burning:
@@ -123,12 +137,20 @@ func _check_burn() -> void:
 		if k % 8 == 7:
 			pw.check_support()
 			pw.flush_pending()
-		if not fire.busy() and k > 40:
+		if fire.burning.is_empty() and fire.embers.is_empty() and k > 40:
 			break
 	for i in caught_at:
 		if pw.burn_look.has(i):
 			looks += 1
 	var still_burning := fire.burning.size() + fire.embers.size()
+	var hottest_steel := 0.0
+	var steel_weak := 0
+	for j in fire.temp:
+		if Structure.family(pw.pieces[j].mat) == "steel":
+			hottest_steel = maxf(hottest_steel, fire.temp[j])
+			if pw.damage[j] > 0.1:
+				steel_weak += 1
+	print("(2) hottest steel near it %.0f C, %d steel members weakened by the heat (OuterLoads, from the fire's heat)" % [hottest_steel, steel_weak])
 	print("(2) warehouse roof fire: lit %d, caught %d in all (most at once %d), %d burnt through, %d out; %d drawn charred; done after %.0f s of play, %.1f ms of fire step at most" % [
 		n0, fire.stats.ignited, max_burning, fire.stats.burnt_out, fire.stats.out, looks, steps * OuterLoads.HEAT_EVERY, fire.stats.ms_peak])
 	if n0 < 1:
@@ -155,7 +177,7 @@ func _check_rubble() -> void:
 	var pair := _fresh()
 	var pw: PieceWorld = pair[0]
 	var ld: OuterLoads = pair[1]
-	var fire: Fire = ld.fire
+	var fire: Fire = pair[2]
 	# Two timber pieces close together that can come loose.
 	var a := -1
 	var b := -1
@@ -182,10 +204,12 @@ func _check_rubble() -> void:
 	fire.ignite(a, 0.6)
 	var caught := -1
 	for k in 240:
-		ld._step_heat(OuterLoads.HEAT_EVERY)
+		_step(pair)
 		if fire.burning.has(b) or fire.embers.has(b) or fire.out.has(b):
 			caught = k
 			break
+		if OS.get_environment("FIRE_DBG") != "" and k % 8 == 0:
+			print("  k=%d a burning %s inten %.2f at %s; b at %s temp %.0f; air cells %d, loose cells %d" % [k, fire.burning.has(a), fire.intensity(a), pw.transform_of(a).origin, pw.transform_of(b).origin, fire.temp.get(b, 20.0), fire.air.size(), fire._loose.size()])
 	print("(3) loose timber beside a loose fire: caught after %s s of play (%d caught from the hot air in all)" % [str(caught * OuterLoads.HEAT_EVERY) if caught >= 0 else "never", fire.stats.spread_loose])
 	if caught < 0:
 		_fail("a loose piece of timber lying against a burning one should catch")
@@ -197,7 +221,7 @@ func _check_fireball() -> void:
 	var pair := _fresh()
 	var pw: PieceWorld = pair[0]
 	var ld: OuterLoads = pair[1]
-	var fire: Fire = ld.fire
+	var fire: Fire = pair[2]
 	fire.rng.seed = 5
 	# Furniture: the first piece of fabric inside a building, with the fireball a metre from it.
 	var target := -1
@@ -236,11 +260,11 @@ func _check_caps() -> void:
 	var pair := _fresh()
 	var pw: PieceWorld = pair[0]
 	var ld: OuterLoads = pair[1]
-	var fire: Fire = ld.fire
+	var fire: Fire = pair[2]
 	for i in fire.flammable:
 		fire.ignite(i, 1.0)
 	for k in 20:
-		ld._step_heat(OuterLoads.HEAT_EVERY)
+		_step(pair)
 	print("(5) %d pieces that burn on the block, all lit at once: %d burning (cap %d)" % [fire.flammable.size(), fire.burning.size(), Fire.MAX_BURNING])
 	if fire.burning.size() > Fire.MAX_BURNING:
 		_fail("more pieces burning than the cap")
