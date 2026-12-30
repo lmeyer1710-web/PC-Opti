@@ -88,6 +88,7 @@ var el_la := PackedInt32Array()
 var el_lb := PackedInt32Array()
 var el_of_key := {}                ## smaller piece * 1000003 + larger -> contact
 var _torn_seen := 0
+var hinge_axis := {}               ## structure -> the line its hinges turn about (the first one's)
 var _step := 0
 var _last_t := 0.0
 var stats := {"blocks": 0, "joints": 0, "contacts": 0, "awake": 0, "torn": 0, "yielded": 0, "crushed": 0,
@@ -623,6 +624,13 @@ func _hand_over(b: int) -> void:
 	var blk: Dictionary = blocks[b]
 	if blk.gone:
 		return
+	var solid := 0
+	for i in blk.members:
+		if _solid(i) and pw.alive[i]:
+			solid += 1
+	if solid == 0:
+		_remove_block(b)     # nothing left of it to fall
+		return
 	blk.gone = true
 	_groups_dirty = true
 	rid_block.erase(blk.body)
@@ -1140,6 +1148,18 @@ func _apply(failed: Array) -> void:
 	# one cut on the same line, so they turn together.
 	for jn in touched:
 		var ax: Vector3 = touched[jn][0]
+		# A building turns on parallel hinges, whichever storey they form in and whenever: a storey's columns bent at
+		# their head and at their foot, or the floor above a cut and the ground under it. Hinges on lines that cross
+		# lock each other, and the building jams half over instead of going on over. The first hinge a building forms
+		# sets the line for the rest (a line it has turned about stays the same line in the world).
+		if ax != Vector3.ZERO:
+			var k: int = blocks[joints[jn].a].owner
+			if hinge_axis.has(k):
+				var h: Vector3 = hinge_axis[k]
+				ax = h if h.dot(ax) >= 0.0 else -h
+			else:
+				ax = Vector3(ax.x, 0.0, ax.z).normalized() if Vector2(ax.x, ax.z).length() > 0.1 else ax
+				hinge_axis[k] = ax
 		_review_joint(jn, ax, touched[jn][1])
 
 
