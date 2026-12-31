@@ -590,26 +590,18 @@ func queue_blast(at: Vector3, power := 1.0, kind := "standard") -> void:
 
 var _blast_frame := -1
 
-## And no more than this many milliseconds of them in one frame: the rest go off in the next frame, a sixtieth of a
-## second later, which no one can see, instead of every charge on a big building landing in one long frame.
-const BLAST_BUDGET_MS := 10.0
-## Never fewer than this many a frame, so a block's worth of charges isn't strung out over seconds while the frames are
-## slow (and charges set off together on one building, usually fewer than this, still all go in the same step).
-const BLASTS_MIN_PER_FRAME := 8
-
 func _run_blasts() -> void:
 	# At most one batch a drawn frame (a slow frame runs several physics steps, and they shouldn't all take a batch).
 	if Engine.get_process_frames() == _blast_frame:
 		return
 	_blast_frame = Engine.get_process_frames()
-	var t0 := Time.get_ticks_usec()
-	var n := 0
-	while n < mini(blast_queue.size(), BLASTS_PER_STEP):
-		var b: Array = blast_queue[n]
+	# A batch is still up to BLASTS_PER_STEP charges together, as the structural check expects (it runs once after
+	# them): spreading a building's charges over frames changed how it comes down. What changed is each blast's cost
+	# (_near_bands and the quick look in blast()), which was what made the batch one long frame.
+	var n := mini(blast_queue.size(), BLASTS_PER_STEP)
+	for k in n:
+		var b: Array = blast_queue[k]
 		blast(b[0], b[1], b[2])
-		n += 1
-		if n >= BLASTS_MIN_PER_FRAME and (Time.get_ticks_usec() - t0) / 1000.0 > BLAST_BUDGET_MS:
-			break
 	blast_queue = blast_queue.slice(n)
 
 
