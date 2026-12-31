@@ -205,7 +205,10 @@ public:
 	}
 	// A slab resting on a column punches through round the column's head when the weight it passes down there is more
 	// than this (tonnes, whole strength), per contact in the order given to set_contacts (0: no punching check).
-	void set_punching(const std::vector<float> &cap) { punch_cap = cap; }
+	void set_punching(const std::vector<float> &cap) {
+		punch_cap = cap;
+		piece_cons.clear();
+	}
 	void set_materials(const std::vector<Material> &m) { mats = m; }
 	void set_joint_types(const std::vector<JointType> &j) { jtypes = j; }
 	void reset_state();
@@ -240,6 +243,7 @@ private:
 	std::vector<Material> mats;
 	std::vector<JointType> jtypes;
 	std::vector<float> buck_chi, buck_ncr, punch_cap;
+	std::vector<std::vector<int>> piece_cons;   // per piece, the contacts it is part of (for punching)
 	std::unordered_map<int64_t, int> con_of;
 	// Lasting damage: plastic hinges (rotation already taken) and cracks, per contact and per internal face.
 	std::vector<double> hinge_rot;      // per contact; < 0: no hinge

@@ -121,6 +121,7 @@ var buckle_r := PackedFloat32Array()
 ## Slab-on-column contacts (an index into nb) -> what the ring of slab round the column's head holds (tonnes), and the
 ## slabs punched through in the last run (slab -> column).
 var punch_e := {}
+var punch_pair := {}           ## the same, keyed by the pair (smaller index * 1000003 + larger), for the frame check
 var punch_r := PackedFloat32Array()
 var punched := {}
 ## Floors that can hang as a cable from the columns either side once one under them has gone (MemberChecks.can_hang),
@@ -339,6 +340,7 @@ func _find_punching(p: Array[Structure.Piece]) -> void:
 			if role_s[j] != "column" or fam_s[j] != "concrete" or not _rests_on(i, j) or not _on_top(j, i):
 				continue
 			punch_e[e] = MemberChecks.punch_capacity(size[i].y, size[j].x, size[j].z, p[i].rebar)
+			punch_pair[mini(i, j) * 1000003 + maxi(i, j)] = punch_e[e]
 
 
 ## Damage per piece (0 to 1) for the next run: a damaged piece keeps only part of its strength.

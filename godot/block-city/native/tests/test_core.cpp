@@ -319,6 +319,25 @@ int main() {
 		load[1] = 45.0;
 		fc.solve_pieces(act, load, dmg, {});
 		check("punching: a damaged slab punches sooner", fc.punched >= 1 ? 1 : 0, 1, 0);
+		// A column standing on the slab over the one below passes its load through the slab's middle, not the ring.
+		std::vector<Piece> q = p;
+		Piece up;
+		up.pos = V3(0, 4.7, 0);
+		up.size = V3(0.5, 3.0, 0.5);
+		q.push_back(up);
+		fc.set_pieces(q);
+		std::vector<Contact> c2(2);
+		c2[0].a = 0;
+		c2[0].b = 1;
+		c2[1].a = 1;
+		c2[1].b = 2;
+		fc.set_contacts(c2);
+		fc.set_punching({50.0f, 0.0f});
+		std::vector<uint8_t> act3(3, 1);
+		std::vector<double> l3 = {0, 30.0, 200.0};
+		fc.reset_state();
+		fc.solve_pieces(act3, l3, {}, {});
+		check("punching: a column above passes through, the slab holds", fc.punched == 0 ? 1 : 0, 1, 0);
 	}
 
 	std::printf(failures ? "%d FAILED\n" : "all passed\n", failures);

@@ -242,6 +242,7 @@ void FrameCore::face_geometry(Contact &c) const {
 
 void FrameCore::set_contacts(const std::vector<Contact> &c) {
 	cons = c;
+	piece_cons.clear();
 	con_of.clear();
 	for (size_t k = 0; k < cons.size(); k++) {
 		face_geometry(cons[k]);
@@ -743,14 +744,6 @@ bool FrameCore::solve_pieces(const std::vector<uint8_t> &active, const std::vect
 			if (c.vertical) {
 				end_force(c.a, f);
 				end_force(c.b, f);
-				// A slab on a column's head punches through round it: a cone of concrete tears out of the slab and
-				// the slab drops off the column (its bars alone can't hold it up), however strong the column is.
-				if (punch_cap.size() > size_t(k) && punch_cap[size_t(k)] > 0.0f && -f.N > punch_cap[size_t(k)] * st) {
-					lets_go = true;
-					punched++;
-					if (getenv("BCF_DEBUG"))
-						fprintf(stderr, "punches %d-%d N %.2f cap %.2f\n", c.a, c.b, -f.N, punch_cap[size_t(k)] * st);
-				}
 			}
 			if (lets_go) {
 				broken.push_back({c.a, c.b, c.type});
@@ -843,6 +836,46 @@ bool FrameCore::solve_pieces(const std::vector<uint8_t> &active, const std::vect
 				double ends = (r.u[size_t(first[i]) * 6 + 1] + r.u[size_t(first[i] + segs - 1) * 6 + 1]) / 2;
 				for (int s = 1; s + 1 < segs; s++)
 					pr.sag = std::max(pr.sag, float(ends - r.u[size_t(first[i] + s) * 6 + 1]));
+			}
+		}
+		// A slab on a column's head punches through round it: a cone of concrete tears out of the slab and the slab
+		// drops off the column (its bars alone can't hold it up), however strong the column is. What passes through
+		// the ring round the head is the push on the column's head less what comes straight down onto the slab over
+		// the head (a column standing on the slab above passes its load through the slab's middle, not the ring).
+		if (punch_cap.size() >= cons.size()) {
+			if (piece_cons.size() != np) {
+				piece_cons.assign(np, {});
+				for (size_t k2 = 0; k2 < cons.size(); k2++) {
+					piece_cons[size_t(cons[k2].a)].push_back(int(k2));
+					piece_cons[size_t(cons[k2].b)].push_back(int(k2));
+				}
+			}
+			for (size_t k = 0; k < cons.size(); k++) {
+				const Contact &c = cons[k];
+				if (punch_cap[k] <= 0.0f || torn[k] || !c.vertical || !in(c.a) || !in(c.b))
+					continue;
+				bool b_up = pieces[size_t(c.b)].pos.y > pieces[size_t(c.a)].pos.y;
+				int col = b_up ? c.a : c.b, slab = b_up ? c.b : c.a;
+				const Piece &pc = pieces[size_t(col)];
+				double through = std::max(-contact_force[k].N, 0.0);
+				for (int k2 : piece_cons[size_t(slab)]) {
+					const Contact &c2 = cons[size_t(k2)];
+					if (size_t(k2) == k || torn[size_t(k2)] || !c2.vertical)
+						continue;
+					int other = c2.a == slab ? c2.b : c2.a;
+					if (!in(other) || pieces[size_t(other)].pos.y < pieces[size_t(slab)].pos.y)
+						continue;
+					if (std::abs(c2.at.x - pc.pos.x) > pc.size.x / 2 + 0.05 || std::abs(c2.at.z - pc.pos.z) > pc.size.z / 2 + 0.05)
+						continue;
+					through -= std::max(-contact_force[size_t(k2)].N, 0.0);
+				}
+				double cap = punch_cap[k] * strength(slab);
+				if (through > cap) {
+					broken.push_back({c.a, c.b, c.type});
+					punched++;
+					if (getenv("BCF_DEBUG"))
+						fprintf(stderr, "punches %d-%d through %.2f cap %.2f\n", c.a, c.b, through, cap);
+				}
 			}
 		}
 		// Columns and walls that can buckle: the beam-column check. The push P through it against what it holds

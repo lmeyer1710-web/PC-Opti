@@ -199,6 +199,10 @@ func build(w: World, list: Array[Structure]) -> void:
 	reporting.resize(n)
 	damage.resize(n)
 	drawn_damage.resize(n)
+	peak_util.resize(n)
+	peak_util.fill(-1.0)
+	fatigued = 0
+	_blow_seen.clear()
 	ductility.resize(n)
 	for i in n:
 		var q := pieces[i]
@@ -1096,6 +1100,7 @@ func _take_strain(which: Array) -> void:
 		if not pending.has(i):
 			straining.emit(pieces[i].pos - Vector3(0, pieces[i].size.y / 2, 0), pieces[i].mat)
 		pending[i] = minf(pending.get(i, INF), t)
+	_fatigue(which)
 	for k in which:
 		for i in by_height[k]:
 			if solver.util[i] > 0.5 or drawn_damage[i] > 0.0:
@@ -1109,6 +1114,9 @@ func _take_strain(which: Array) -> void:
 				own = minf((solver as FrameSolver).sag[i] * FRAME_SAG_DRAW, FRAME_SAG_MAX)
 			elif _flat(pieces[i]):
 				own = SAG_MAX * smoothstep(SAG_FROM, 1.0, solver.util[i])
+			# A floor hanging as a cable from the columns either side of a lost one drapes deeply (StructureSolver).
+			if solver.hang_sag.size() > i and solver.hang_sag[i] > 0.0:
+				own = maxf(own, solver.hang_sag[i])
 			var from_below := 0.0
 			var nb := 0
 			for j in below[i]:
@@ -1122,6 +1130,72 @@ func _take_strain(which: Array) -> void:
 					sag[i] = 0.0
 			else:
 				sag_target.erase(i)
+
+
+## Damage that builds up (low-cycle fatigue, as seismic engineering's damage indices count it): a member worked near its
+## limit and surviving is not as good as new. Each time the check finds it working harder than it ever has since the
+## building went up (past FATIGUE_FROM of its strength), it takes damage for the excursion; and every time something
+## lands on its building while it is working that hard (a blow, a falling floor, another charge), it takes a little more
+## for the cycle, whether or not it is its worst yet. Brittle materials lose most each time, steel least
+## (MemberChecks.fatigue_rate). So a column hammered by falling debris, or hit by a second charge after the first left it
+## straining, gives in the end. The first check after a building goes up only records how hard each piece works.
+const FATIGUE_FROM := 0.8
+const FATIGUE_CYCLE := 0.3         ## a blow's share of a full excursion, per new blow on its building
+const FATIGUE_MIN := 0.004         ## less than this is not worth a new check
+var peak_util := PackedFloat32Array()   ## the hardest each piece has worked so far (-1: not yet looked at)
+var fatigued := 0                  ## pieces that took damage this way since the map was built (for the tests)
+var _blow_seen := {}               ## landing load per piece at the last look, to tell a new blow from a fading one
+
+
+func _fatigue(which: Array) -> void:
+	if peak_util.size() != pieces.size():
+		peak_util.resize(pieces.size())
+		peak_util.fill(-1.0)
+	var u := solver.util
+	for k in which:
+		# A new blow on the building: weight landing that wasn't there, or more of it, since the last look (a landing's
+		# load fades over half a second, and the checks it sets off while it fades are the same blow).
+		var shocked := false
+		for i in impact_load:
+			if owner_of[i] == k and float(impact_load[i]) > float(_blow_seen.get(i, 0.0)) * 1.05 + 0.01:
+				shocked = true
+		for i in _blow_seen.keys():
+			if owner_of[i] == k:
+				_blow_seen.erase(i)
+		for i in impact_load:
+			if owner_of[i] == k:
+				_blow_seen[i] = impact_load[i]
+		var grew := false
+		for i in range(ranges[k][0], ranges[k][0] + ranges[k][1]):
+			if not _still(i) or interior[i] or pieces[i].mat == "glass":
+				continue
+			# How hard it is worked against what it held when new: the damage it already has makes it work harder, but
+			# that is not a new excursion (or each check would feed the next).
+			var now := u[i] * solver._strength(i)
+			var was := peak_util[i]
+			if was < 0.0:
+				peak_util[i] = now
+				continue
+			if now <= FATIGUE_FROM:
+				peak_util[i] = maxf(was, now)
+				continue
+			var span := 1.0 - FATIGUE_FROM
+			var add := 0.0
+			if now > maxf(was, FATIGUE_FROM):
+				add += (now - maxf(was, FATIGUE_FROM)) / span
+			if shocked:
+				add += FATIGUE_CYCLE * minf((now - FATIGUE_FROM) / span, 1.0)
+			peak_util[i] = maxf(was, now)
+			add *= MemberChecks.fatigue_rate(pieces[i].mat, pieces[i].rebar)
+			add = minf(add, 0.25)
+			if add < FATIGUE_MIN:
+				continue
+			damage[i] = minf(damage[i] + add, 1.0)
+			fatigued += 1
+			grew = true
+		if grew:
+			dirty[k] = true
+			support_dirty = true
 
 
 ## A slow loose piece (or section, key -1 - its index) touching still pieces below it: its weight goes on them.

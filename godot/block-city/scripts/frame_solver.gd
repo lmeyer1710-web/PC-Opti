@@ -82,6 +82,9 @@ var modelled := PackedByteArray()
 ## Per piece not in the model: the modelled piece its weight goes to (the insides to their host; glass, trim and what
 ## hangs to the modelled piece they touch most), or -1.
 var lump_to := PackedInt32Array()
+## Whether the extension has the member checks (buckling, punching, grain); an older build leaves them to the classic
+## check's figures only.
+var members_native := false
 
 
 static func available() -> bool:
@@ -150,6 +153,16 @@ func _init(p: Array[Structure.Piece], r: Array, inside := PackedByteArray()) -> 
 				wk = SHEET_LAP
 			cw.append(wk)
 	native.set_contacts(ca, cb, ct, cw)
+	# The member checks (MemberChecks): timber across its grain, and what each slab-on-column ring holds before the slab
+	# punches through (buckling goes in before every solve, as the bracing changes).
+	members_native = native.has_method("set_buckling")
+	if members_native:
+		native.set_crush_k(crush_k)
+		var caps := PackedFloat32Array()
+		caps.resize(ca.size())
+		for k in ca.size():
+			caps[k] = punch_pair.get(mini(ca[k], cb[k]) * 1000003 + maxi(ca[k], cb[k]), 0.0) if punch_on else 0.0
+		native.set_punching(caps)
 	var mats: Array = []
 	for m in MAT_NAMES:
 		var d: Dictionary = STIFF[m].duplicate()
@@ -286,6 +299,9 @@ func _support_pass(first: int, count: int, mask: PackedByteArray) -> PackedInt32
 		for i in range(first, last):
 			if active[i] and damage.size() > i and damage[i] > 0.0:
 				lost[i] = 1.0 - _strength(i)
+	if members_native:
+		buckling(first, last, mask)
+		native.set_buckling(chi_of, ncr_of)
 	var ok: bool = native.solve(active, loads, lost, keys, rank)
 	frame_ms += native.get_last_ms()
 	frame_dofs = maxi(frame_dofs, native.get_last_dofs())
@@ -305,12 +321,16 @@ func _support_pass(first: int, count: int, mask: PackedByteArray) -> PackedInt32
 	var fa: PackedVector3Array = native.get_fail_at()
 	var fl: PackedByteArray = native.get_flags()
 	var br: PackedInt32Array = native.get_broken()
+	var bk: PackedFloat32Array = native.get_buckle() if members_native else PackedFloat32Array()
 	for k in range(0, br.size(), 3):
 		_break(br[k], br[k + 1], br[k + 2])
 	for i in range(first, last):
 		if not active[i]:
 			continue
 		crush_r[i] = cr[i]
+		if not bk.is_empty() and bk[i] > 0.0:
+			buckle_r[i] = bk[i]
+			crush_r[i] = maxf(cr[i], bk[i])
 		bend_r[i] = be[i]
 		shear_r[i] = sh[i]
 		load_of[i] = ld[i]
