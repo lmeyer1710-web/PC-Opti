@@ -87,6 +87,11 @@ const SYSTEMS := {
 	"bearing_masonry": "Load-bearing brick walls with steel lintels over the openings",
 	"bearing_stone": "Load-bearing stone walls with arches and lintels, a timber roof",
 	"timber_frame": "Timber stud walls, joists and rafters to a ridge beam",
+	# The towers (towers.gd).
+	"rc_core_flat_slab": "Concrete core and a ring of columns under flat slabs, the balconies cantilevered off the slab edge",
+	"rc_core_perimeter": "Concrete core and perimeter columns under flat slabs, the core keeping it square",
+	"steel_diagrid": "Steel diagrid on the outside carrying the floor edges round a concrete core, the lattice keeping it square",
+	"steel_diagrid_linked": "Two leaning steel towers in diagrid round concrete cores, tied at the top by a bridge of trusses",
 }
 
 
@@ -606,7 +611,9 @@ const SHORT := {"rc_frame_masonry": "concrete frame, brick bearing walls", "rc_f
 	"rc_flat_slab": "concrete flat slabs", "steel_core": "steel frame on a concrete core", "steel_moment": "steel moment frame",
 	"steel_braced_x": "steel frame, X braces", "steel_braced_chevron": "steel frame, chevron braces",
 	"steel_portal": "steel portal frames", "bearing_masonry": "brick bearing walls", "bearing_stone": "stone bearing walls",
-	"timber_frame": "timber frame"}
+	"timber_frame": "timber frame", "rc_core_flat_slab": "concrete core, flat slabs, cantilevered balconies",
+	"rc_core_perimeter": "concrete core and perimeter columns", "steel_diagrid": "steel diagrid round a core",
+	"steel_diagrid_linked": "leaning steel diagrid towers tied by a bridge"}
 
 
 ## A building's structure in a few words: its system and, where it isn't ordinary, how well it is tied together.

@@ -91,6 +91,8 @@ jobs:
         run: ~/godot/godot --headless --path godot/block-city --script res://tests/check_fracture.gd
       - name: Check the menus, the HUD and the charge panel work
         run: ~/godot/godot --headless --path godot/block-city --script res://tests/check_ui.gd
+      - name: Check the menu bar, the pop-out panels and the settings
+        run: ~/godot/godot --headless --path godot/block-city --script res://tests/check_menu.gd
       - name: Check the inventory and the demolition sequence plan the charges
         run: ~/godot/godot --headless --path godot/block-city --script res://tests/check_sequence.gd
       - name: Charge numbers, badges, toolbar and click tools
@@ -123,10 +125,18 @@ jobs:
         run: ~/godot/godot --headless --path godot/block-city --script res://tests/check_topple_charges.gd
       - name: Check every further building kind stands on every lot and comes down when cut
         run: ~/godot/godot --headless --path godot/block-city --script res://tests/check_kinds.gd -- --ci
+      - name: Check each tower comes down its own way (the leaning towers through their bridge, the diagrid round a lost foot)
+        run: ~/godot/godot --headless --path godot/block-city --script res://tests/check_towers.gd
       - name: Check the decals mark the street and the walls within their cap, blasts leave cracks and soot, and a rebuild clears them
         run: ~/godot/godot --headless --path godot/block-city --script res://tests/check_decals.gd
+      - name: Check the dressing frames windows, fills roofs and lays kerbs on every kind, rides on loose pieces and goes with broken ones
+        run: ~/godot/godot --headless --path godot/block-city --script res://tests/check_dressing.gd
       - name: Check the reflection probes cover every glazed face, on the classic block and a seed, and follow a new map
         run: ~/godot/godot --headless --path godot/block-city --script res://tests/check_probes.gd
+      - name: Check the loads from outside the frame (a landing's blow, footings in their soil, ground shock, fire heat)
+        run: ~/godot/godot --headless --path godot/block-city --script res://tests/check_loads.gd
+      - name: Check the hotel topple with the ground shock, soil and fire running leaves the buildings it misses standing
+        run: ~/godot/godot --headless --path godot/block-city --script res://tests/check_loads_collapse.gd
       - name: Check the frame solver loads, matches beam theory in the game, and every building stands under it
         run: ~/godot/godot --headless --path godot/block-city --script res://tests/check_frame.gd
       - name: Check the block stands and falls when cut, and the hotel topples onto the warehouse, under the frame solver

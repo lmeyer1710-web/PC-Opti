@@ -402,6 +402,26 @@ func place_probes(structures: Array, focus := Vector2.ZERO) -> void:
 				if n == 0:
 					continue
 				faces.append(_probe_face(b, axis, sgn, face, n, AABB(flo, fhi - flo), walls))
+		# How far back into the building each face's box reaches: the rooms behind the glass take their ambient light
+		# from the probe whose box they stand in (see below), and a room outside every box is left with what SDFGI
+		# gives an enclosed space, next to nothing; so the box runs back through the building, to the middle where
+		# the face opposite has glass (and a probe of its own, which takes the other half), else to the back wall.
+		var mine := faces.filter(func(f): return f.name == b[0])
+		for f in mine:
+			var ax := 0 if absf(f.normal.x) > 0.5 else 2
+			var sg: float = f.normal[ax]
+			var opposite := mine.any(func(o): return o.normal[ax] == -sg)
+			var front: float = hi[ax] if sg > 0 else lo[ax]
+			var deep: float = (hi[ax] - lo[ax]) * (0.5 if opposite else 1.0)
+			var back := front - sg * maxf(deep, PROBE_BACK)
+			var box: AABB = f.box
+			var blo := box.position
+			var bhi := box.end
+			if sg > 0:
+				blo[ax] = minf(blo[ax], back)
+			else:
+				bhi[ax] = maxf(bhi[ax], back)
+			f.box = AABB(blo, bhi - blo)
 	# Too many faces for the atlas: keep the most glazed. Then the building the camera starts on first.
 	if faces.size() > PROBE_MAX:
 		faces.sort_custom(func(a, b): return a.glass > b.glass)
@@ -695,6 +715,9 @@ func furnish(structures: Array, pits: Array, poles: Array) -> int:
 	return props.furnish(keep_out, points)
 
 
+## The grass verges outside the block: [centre x, centre z, size x, size z] (the dressing grows tufts on them).
+const VERGES := [[-46, 0, 14, 90], [48, 0, 14, 90], [-23.5, 40, 33, 12], [25.5, 40, 29, 12], [0, -46, 80, 12]]
+
 func make_scenery() -> void:
 	var decor := {}
 	var put := func(s: String, x: float, y: float, z: float, sx: float, sy: float, sz: float, rot := 0.0):
@@ -707,7 +730,7 @@ func make_scenery() -> void:
 		put.call("concrete", k * 7, 0.012, -5.5, 3, 0.01, 0.18)
 		put.call("concrete", 14.5, 0.012, k * 7, 0.18, 0.01, 3)
 	# Grass verges outside the block, trees along them.
-	for v in [[-46, 0, 14, 90], [48, 0, 14, 90], [-23.5, 40, 33, 12], [25.5, 40, 29, 12], [0, -46, 80, 12]]:
+	for v in VERGES:
 		put.call("grass", v[0], 0.015, v[1], v[2], 0.03, v[3])
 	# Street trees in rows along the verges, about ten metres apart, the rows staggered on the wide verges (trees.gd).
 	var spots: Array = []

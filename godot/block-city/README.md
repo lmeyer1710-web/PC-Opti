@@ -19,7 +19,9 @@ Open the folder in Godot 4.8 and press F5, or `godot --path godot/block-city`.
 
 The game opens on the main menu, over a slowly turning view of the block: play the classic block, a new random map,
 or choose a map by its seed. The map picker shows what a seed makes (each building's name, storeys, frame and basement
-levels) before you build it, rolls random seeds, and lists the maps you've built this session.
+levels) before you build it, rolls random seeds, and lists the maps you've built this session. About a quarter of maps
+end on a tower: a round tower of petal balconies over a spiral car park, a tower of shifting bay windows, twin diagrid
+towers, a tapered glass tower, or two leaning towers joined by a bridge (`scripts/towers.gd`).
 
 Hold right mouse to capture the pointer and fly with WASD (Q/E down and up, Shift faster); releasing it returns the
 pointer. A left click puts a charge where you click (Ctrl+click takes one away), B fires, T switches slow motion (a

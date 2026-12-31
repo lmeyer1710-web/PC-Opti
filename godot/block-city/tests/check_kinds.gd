@@ -1,5 +1,5 @@
 extends SceneTree
-## Checks the further building kinds (more_buildings.gd): each kind is built on every lot for several seeds, alone,
+## Checks the further building kinds (more_buildings.gd, and the towers in towers.gd): each kind is built on every lot for several seeds, alone,
 ## and must stand untouched (nothing unsupported, nothing comes loose, nothing overloaded) with no two pieces
 ## overlapping. Then, unless --quick, one of each kind is cut twice and the physics run: its whole ground storey (most
 ## of the building must come down), and its left half with the middle line of columns (how much follows is printed:
@@ -10,7 +10,7 @@ extends SceneTree
 ##   godot --headless --path godot/block-city --script res://tests/check_kinds.gd [-- --quick] [-- --ci] [-- --kind terrace]
 ## --ci checks two seeds instead of six (CI's time), and still cuts one of each kind.
 
-const KINDS := ["terrace", "house", "factory", "car_park", "shaped", "stepped"]
+const KINDS := ["terrace", "house", "factory", "car_park", "shaped", "stepped", "petal", "bays", "diagrid", "tapered", "leaning"]
 const SEEDS := [1, 2, 3, 5, 8, 13]
 const RUN_FOR := 30.0
 
