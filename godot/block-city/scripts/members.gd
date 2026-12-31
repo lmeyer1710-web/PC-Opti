@@ -92,6 +92,11 @@ const SYSTEMS := {
 	"rc_core_perimeter": "Concrete core and perimeter columns under flat slabs, the core keeping it square",
 	"steel_diagrid": "Steel diagrid on the outside carrying the floor edges round a concrete core, the lattice keeping it square",
 	"steel_diagrid_linked": "Two leaning steel towers in diagrid round concrete cores, tied at the top by a bridge of trusses",
+	# The large building variations (variants.gd, mill.gd).
+	"rc_core_frame": "Concrete columns, girders and slabs round a concrete core of stair and lift walls, which keeps it square",
+	"rc_crosswall": "Concrete frame with concrete cross walls between the flats, carrying the floors and keeping it square across its depth",
+	"timber_core": "Glulam columns and girders under cross-laminated timber floors, round a concrete core that keeps it square",
+	"mill": "Thick load-bearing brick walls round iron columns and heavy timber beams under plank floors",
 }
 
 
@@ -613,7 +618,9 @@ const SHORT := {"rc_frame_masonry": "concrete frame, brick bearing walls", "rc_f
 	"steel_portal": "steel portal frames", "bearing_masonry": "brick bearing walls", "bearing_stone": "stone bearing walls",
 	"timber_frame": "timber frame", "rc_core_flat_slab": "concrete core, flat slabs, cantilevered balconies",
 	"rc_core_perimeter": "concrete core and perimeter columns", "steel_diagrid": "steel diagrid round a core",
-	"steel_diagrid_linked": "leaning steel diagrid towers tied by a bridge"}
+	"steel_diagrid_linked": "leaning steel diagrid towers tied by a bridge",
+	"rc_core_frame": "concrete frame round a core", "rc_crosswall": "concrete frame, cross walls",
+	"timber_core": "mass timber round a concrete core", "mill": "brick walls, iron columns, timber floors"}
 
 
 ## A building's structure in a few words: its system and, where it isn't ordinary, how well it is tied together.
