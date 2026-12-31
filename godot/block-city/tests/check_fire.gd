@@ -98,6 +98,14 @@ func _check_props() -> void:
 	own["ignite_c"] = 280.0
 	if absf(Fire.rating(own, "wood").ignite_c - 280.0) > 0.01:
 		_fail("a material's own ignition temperature should win over the fallback")
+	# The material registry's shape: the fire entry one level down, with its own names.
+	var reg := {"fire": {"combustible": true, "ignition_c": 260.0, "char_mm_min": 0.65, "hrr_kw_m2": 180.0, "smoke_k": 0.4, "grow_s": 200.0, "ember_s": 700.0}}
+	var rr := Fire.rating(reg, "glulam")
+	if absf(rr.ignite_c - 260.0) > 0.01 or absf(rr.hrr - 180.0) > 0.01 or absf(rr.char_mm_min - 0.65) > 0.001:
+		_fail("the material registry's fire entry should be read")
+	reg.fire.combustible = false
+	if not Fire.rating(reg, "glulam").is_empty():
+		_fail("a material the registry rates not combustible should not burn")
 	own["combustible"] = false
 	if not Fire.rating(own, "wood").is_empty():
 		_fail("a material rated not combustible should not burn")

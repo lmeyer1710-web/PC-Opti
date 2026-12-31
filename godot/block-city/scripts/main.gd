@@ -66,6 +66,7 @@ var capture_dir := ""
 var shot := "hotel"
 var capture_kind := ""          # --kind: the charge kind the scripted demolitions use in a capture
 var short_capture := false      # --short: three frames instead of six
+var fx_capture := false         # --fx: the moments of a collapse that show its dust, debris and fire
 var capture_overlay := ""       # --overlay <mode>: draw that overlay (Overlays.MODES) in a capture, e.g. members
 var seed := 0                # 0: the classic block; any other: a map made from it (Generator)
 var map := {}                # the map in use (Generator.classic or Generator.map)
@@ -101,6 +102,10 @@ func _ready() -> void:
 			"--bench": bench = true
 			"--kind": capture_kind = args[i + 1]
 			"--short": short_capture = true
+			"--fx":
+				# The same collapse at the moments the dust, debris and fire tell most (only the saved frames drawn).
+				short_capture = true
+				fx_capture = true
 			"--still": still = true
 			"--whole-breaks": whole_breaks = true
 			"--fire": fire_capture = true
@@ -186,6 +191,8 @@ func _ready() -> void:
 		elif fire_capture:
 			# A fire runs six times faster than in play here, so 8 s of pictures are 48 minutes of fire.
 			schedule = {40: "before", 40 + 120: "fire-12min", 40 + 300: "fire-30min", 40 + 480: "fire-48min"}
+		elif fx_capture:
+			schedule = {40: "before", 40 + 15: "blast-025s", 40 + 36: "blast-06s", 40 + 90: "collapse-15s", 40 + 180: "collapse-3s", 40 + 480: "collapse-8s", 40 + 960: "settled-16s"}
 		elif short_capture:
 			schedule = {40: "before", 40 + 36: "blast-06s", 40 + 150: "collapse-25s"}
 			if Charges.mode_of(capture_kind) == "weaken":

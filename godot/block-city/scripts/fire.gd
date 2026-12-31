@@ -141,16 +141,20 @@ static func rating(m: Dictionary, mat: String) -> Dictionary:
 			# What chars fast flares up fast: upholstery in seconds, timber over minutes.
 			r.grow_s = clampf(200.0 / r.char_mm_min, 15.0, 300.0)
 			r.ember_s = clampf(700.0 / sqrt(r.char_mm_min), 60.0, 900.0)
-	if f.has("burn_g_m2_s") and f.has("heat_mj_kg"):
+	if float(f.get("hrr_kw_m2", 0.0)) > 0.0:
+		r.hrr = float(f.hrr_kw_m2)
+	elif f.has("burn_g_m2_s") and f.has("heat_mj_kg") and float(f.burn_g_m2_s) > 0.0:
 		# Heat release per square metre: how fast it burns times the heat in each gram (g/s x MJ/kg = kW).
 		r.hrr = clampf(float(f.burn_g_m2_s) * float(f.heat_mj_kg), 60.0, 900.0)
 	elif f.has("hrr"):
 		r.hrr = float(f.hrr)
-	if f.has("smoke"):
+	if f.has("smoke_k"):
+		r.smoke = float(f.smoke_k)
+	elif f.has("smoke"):
 		var sm = f.smoke
 		r.smoke = float({"none": 0.1, "light": 0.3, "heavy": 0.75, "toxic": 1.0}.get(sm, 0.5)) if sm is String else float(sm)
 	for k in ["grow_s", "ember_s"]:
-		if f.has(k):
+		if float(f.get(k, 0.0)) > 0.0:
 			r[k] = float(f[k])
 	return r
 

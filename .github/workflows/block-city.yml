@@ -137,6 +137,10 @@ jobs:
         run: ~/godot/godot --headless --path godot/block-city --script res://tests/check_loads.gd
       - name: Check the hotel topple with the ground shock, soil and fire running leaves the buildings it misses standing
         run: ~/godot/godot --headless --path godot/block-city --script res://tests/check_loads_collapse.gd
+      - name: Check fire catches, spreads (over standing and fallen timber), burns through to embers and charcoal, and goes out
+        run: ~/godot/godot --headless --path godot/block-city --script res://tests/check_fire.gd
+      - name: Check a big demolition keeps its moving pieces, chunks, debris and fires within their caps and comes to rest
+        run: ~/godot/godot --headless --path godot/block-city --script res://tests/check_active.gd
       - name: Check the frame solver loads, matches beam theory in the game, and every building stands under it
         run: ~/godot/godot --headless --path godot/block-city --script res://tests/check_frame.gd
       - name: Check the block stands and falls when cut, and the hotel topples onto the warehouse, under the frame solver

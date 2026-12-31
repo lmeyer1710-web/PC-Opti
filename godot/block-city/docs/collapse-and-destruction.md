@@ -484,3 +484,65 @@ running: shocks break windows, the hotel still goes over, untouched buildings ke
 
 Not done yet: wind (worth adding with a storm setting, for tall and leaning towers), rubble pushing sideways on the
 walls it is heaped against (needs a sideways load in the checks), the ground's surface cratering, burst water mains.
+
+## 11. Dust, debris and fire (Dec 30)
+
+Louis found collapses "super foggy" and wanted pieces flying, fireballs, and flammable things burning down to coal.
+
+### Why it was foggy
+
+- **Every dust puff was drawn white.** Godot's particle process material sets each particle's colour from its own
+  settings every frame unless `particle_flag_preserve_color` is on, so the grey-brown, per-material colour each puff
+  was emitted with was thrown away (an earlier note in fx.gd had found this for the chips; it applied to the dust,
+  the ground banks and the smoke too). Pale grey-white billows read as steam or fog. The flag is now on.
+- **Huge, long-lived sprites.** Puffs started 4.6 m across and grew to 11 m; ground banks started 8 m and grew to 25 m,
+  hanging for 12 to 16 s. Now 2.8 m growing to about 6 m (7.5 s), and 4.2 m banks growing to about 10 m (9 s): many
+  smaller, denser shapes with air between them.
+- **Fog volumes everywhere.** Up to 28 cloud volumes (to 20 m wide, density 0.6, 45 s) and 24 pockets round breaks
+  dense enough to swallow storeys. Now at most 10 clouds, 6 to 10 m, density 0.2 thinning after 2.5 s and sinking as
+  the dust settles out; pockets a quarter as dense, smaller, half as long.
+- **The whole city's haze thickened.** Every blast and landing raised `World.dust_haze`, which multiplied the
+  map-wide fog by up to 1.9 (volumetric 2.2) and lasted about 45 s. Now a fifth of the gain, a 0.45 cap, 18 s decay
+  and far smaller multipliers: dust is drawn where it is.
+- Dust now drifts with the breeze and settles: heavy damping at first (the air stops what was thrown), then barely
+  any, with the sideways part of gravity along `Fx.WIND` and a slight downward part.
+
+### Solid debris
+
+`Fx.throw_debris`: five GPU pools (`Fx.DEBRIS_POOL`: concrete and stone chunks, whole and half bricks, timber
+splinters, glass panes, bent steel and sheet bits), coloured by what they broke from, thrown with the velocity of the
+piece that burst plus scatter, real arcs under gravity, tumbling, bouncing on the street and rubble height field, lying
+where they stop for 32 s and then sinking into the heap. Charges throw fast spall; heavy landings kick pieces out of the
+heap. No physics bodies, no growth: the pools are fixed and scale with the quality preset.
+
+### Fire
+
+`scripts/fire.gd` (`Fire`) owns burning and the fire's heat; OuterLoads (section 10) reads the heat (`heat_from` =
+`Fire.heat_map`, `char_from` = `Fire.char_map`) and works out only what it does to strength.
+
+- **Ratings**: each material's fire entry in the material registry (`MaterialLib`, `fire`: combustible, ignition_c,
+  char_mm_min, burn_g_m2_s x heat_mj_kg for heat release, smoke) wins; `Fire.PROPS` fills gaps (wood 300 C, 0.8
+  mm/min; upholstery 250 C, 12 mm/min, full flame in 25 fire-seconds; asphalt shingle).
+- **Burning**: a piece catches small and grows to full flame over its growth time (faster in hot air), chars from its
+  faces, and its flame dies down as its fuel runs out. Charred to 12% of its section it stops flaming: if it was still
+  standing it gives way and drops (OuterLoads has been taking strength away from its char all along), loose ones lose
+  two thirds of their mass, and it glows as embers for its ember time, then lies as black charcoal, out for good.
+- **Heat**: burning pieces heat a 1.5 m grid of the air in world space, over every cell their box lies across, most in
+  their own cells and the plume above, some to the sides. Standing pieces (by the cells they were built across) and
+  loose rubble (re-binned once a second) warm toward the hottest cell they touch at their material's pace (OuterLoads'
+  `HEAT_TAU`), and what burns catches at its ignition temperature. Calibrated to the radiant fall-off section 10 used.
+  This also made the heat cheap: the per-source neighbour search cost about 100 ms a step at 240 fires; the air grid
+  costs about 10 ms every quarter second at the 240-fire cap (cloud CPU), under 2 ms for a typical demolition's fires.
+- **What starts fires**: charges' fireballs (`Fire.charges`, grouped within 4 m, heat by distance, thin things and
+  low ignition temperatures first), timber thrown by a blast (`PieceWorld.ignited`), sparks from cut live wiring and
+  ripped cables (`Cables.arc` -> `Fire.spark`), a pole transformer bursting (a small fireball), and fire itself.
+- **Look**: flame tongues (`shaders/flame.gdshader`, added light, noise rising through a teardrop), fireballs
+  (`shaders/fireball.gdshader`, white-yellow to orange to soot), smoke columns (sooty for fabric and shingle, grey-brown
+  for timber), sparks on the hot air, six pooled lights following the biggest fires, and charred timber in the piece
+  shader (black, crazed into char blocks, embers glowing in the cracks and fading), set by `PieceWorld.set_burn_look`
+  through a negative `INSTANCE_CUSTOM.w`.
+- **Settings for the menu**: `Fx.dust_amount` (0 to 1), `Fire.enabled`, `Fire.spread`, `Fire.speed`, `Fire.fireballs`.
+
+Checks: `check_fire.gd` (ratings, spread and burn-out in the warehouse roof, spread over loose rubble, fireball
+ignition by distance, caps) and `check_active.gd` (the hotel demolition with effects, chunks and fire: chunks within
+`Fragments.MAX_ALIVE`, debris pools never grow, fires within `Fire.MAX_BURNING`, everything at rest by 20 s).
