@@ -225,6 +225,102 @@ int main() {
 		check("block: base piece carries the column above it", fc.result[id(10, 0, 5)].load, 2.4 * ny, 0.1);
 	}
 
+	// 6. Buckling and P-delta: a slender steel column standing on the ground with a load on its head. Told that it
+	// buckles well above the load it is checked as before; told it is slender (chi < 1) its use rises by 1 / chi;
+	// pushed sideways as well, the lean that push gives it grows as the load nears Ncr.
+	{
+		FrameCore fc;
+		Material steel;
+		steel.E = 1e7;
+		steel.G = 3.9e6;
+		steel.crush = 6000;
+		steel.bend = 90000;
+		steel.shear = 3600;
+		steel.tension = 6000;
+		steel.ductile = true;
+		fc.set_materials({steel});
+		fc.set_joint_types({JointType()});
+		std::vector<Piece> p(1);
+		p[0].pos = V3(0, 3.0, 0);
+		p[0].size = V3(0.2, 6.0, 0.2);
+		p[0].grounded = p[0].tied = true;
+		fc.set_pieces(p);
+		fc.set_contacts({});
+		std::vector<uint8_t> act(1, 1);
+		double P = 100.0;   // tonnes on its head; it crushes at 6000 * 0.04 = 240 t
+		std::vector<double> load = {P};
+		fc.set_buckling({1.0f}, {1e6f});
+		fc.solve_pieces(act, load, {}, {});
+		double stocky = fc.result[0].buckle;
+		check("buckling: stocky column, use is P over its crushing strength", stocky, P / 240.0, 0.03);
+		fc.set_buckling({0.5f}, {1e6f});
+		fc.solve_pieces(act, load, {}, {});
+		check("buckling: chi 0.5 doubles the use", fc.result[0].buckle, 2 * P / 240.0, 0.03);
+		fc.set_buckling({1.0f}, {90.0f});
+		fc.solve_pieces(act, load, {}, {});
+		check("buckling: past Ncr it has buckled", fc.result[0].util >= 2.0 ? 1 : 0, 1, 0);
+		check("buckling: flagged buckled", fc.result[0].buckled, 1, 0);
+		// A bracket welded to the side of its head with a weight on it bends the column and leans its head over; the
+		// same column with the load nearer Ncr must be worked harder by the lean, by about 1 / (1 - P / Ncr).
+		std::vector<Piece> q(2);
+		q[0] = p[0];
+		q[1].pos = V3(0.6, 5.8, 0);
+		q[1].size = V3(1.0, 0.3, 0.2);
+		fc.set_pieces(q);
+		std::vector<Contact> cc(1);
+		cc[0].a = 0;
+		cc[0].b = 1;
+		fc.set_contacts(cc);
+		std::vector<uint8_t> act2(2, 1);
+		std::vector<double> l2 = {P, 10.0};
+		fc.set_buckling({1.0f, 1.0f}, {1e6f, 0.0f});
+		fc.solve_pieces(act2, l2, {}, {});
+		double base = fc.result[0].buckle;
+		fc.set_buckling({1.0f, 1.0f}, {137.5f, 0.0f});
+		fc.solve_pieces(act2, l2, {}, {});
+		double near = fc.result[0].buckle;
+		std::printf("     buckle use far from Ncr %.4f, at P/Ncr 0.8 %.4f\n", base, near);
+		check("p-delta: the lean works it harder near Ncr", near > base * 1.05 ? 1 : 0, 1, 0);
+	}
+
+	// 7. Punching: a slab resting on a column's head lets go once the weight it passes down there passes its cap.
+	{
+		FrameCore fc;
+		Material conc;
+		conc.E = 1.8e6;
+		conc.G = 7.5e5;
+		conc.crush = 1800;
+		conc.bend = 1500;
+		conc.shear = 220;
+		conc.tension = 260;
+		conc.cracks = true;
+		fc.set_materials({conc});
+		fc.set_joint_types({JointType()});
+		std::vector<Piece> p(2);
+		p[0].pos = V3(0, 1.5, 0);
+		p[0].size = V3(0.5, 3.0, 0.5);
+		p[0].grounded = p[0].tied = true;
+		p[1].pos = V3(0, 3.1, 0);
+		p[1].size = V3(3.0, 0.2, 3.0);
+		fc.set_pieces(p);
+		std::vector<Contact> c(1);
+		c[0].a = 0;
+		c[0].b = 1;
+		fc.set_contacts(c);
+		std::vector<uint8_t> act(2, 1);
+		std::vector<double> load = {0, 30.0};
+		fc.set_punching({50.0f});
+		fc.solve_pieces(act, load, {}, {});
+		check("punching: under its cap the slab holds", fc.broken.empty() ? 1 : 0, 1, 0);
+		load[1] = 80.0;
+		fc.solve_pieces(act, load, {}, {});
+		check("punching: over its cap it punches through", fc.punched >= 1 && !fc.broken.empty() ? 1 : 0, 1, 0);
+		std::vector<float> dmg = {0.0f, 0.6f};
+		load[1] = 45.0;
+		fc.solve_pieces(act, load, dmg, {});
+		check("punching: a damaged slab punches sooner", fc.punched >= 1 ? 1 : 0, 1, 0);
+	}
+
 	std::printf(failures ? "%d FAILED\n" : "all passed\n", failures);
 	return failures ? 1 : 0;
 }

@@ -129,6 +129,9 @@ struct Piece {
 	double bend_k = 1;       // its bending strength against the material's (reinforcing in concrete)
 	double tension_k = 1;    // its own pull strength against the material's (reinforcing in concrete)
 	double tie = 1;          // how strongly it is tied into the building: scales what its connections hold
+	// What it holds pressed across its top and bottom faces against the material's crushing strength: timber is
+	// many times weaker pressed across its grain (a beam lying on a post) than along it (the post itself).
+	double crush_k = 1;
 };
 
 // One contact between two pieces (a < b), from the game's neighbour lists.
@@ -152,6 +155,8 @@ struct PieceResult {
 	float fx = 0, fy = 0, fz = 0;   // middle of the face where it is worked hardest
 	uint8_t hinge = 0;     // 1: a plastic hinge has formed in it or at one of its joints
 	uint8_t cracked = 0;   // 1: it has cracked somewhere
+	float buckle = 0;      // a column's use against buckling with its lean (beam-column check), 0 when not checked
+	uint8_t buckled = 0;   // 1: it has gone past its buckling load
 };
 
 struct Broken {
@@ -185,6 +190,22 @@ public:
 			pieces[i].tie = i < tie.size() ? tie[i] : 1.0;
 		}
 	}
+	// Timber across its grain (Piece::crush_k), per piece; empty leaves 1.
+	void set_crush_k(const std::vector<float> &k) {
+		for (size_t i = 0; i < pieces.size(); i++)
+			pieces[i].crush_k = i < k.size() ? std::max(0.05, double(k[i])) : 1.0;
+	}
+	// Columns and walls that can buckle, for the next solves (StructureSolver works out how far each is free to bow
+	// between the floors that brace it, which changes as members fall): chi, the share of its crushing strength it
+	// keeps against buckling (1 for a stocky one), and ncr, the load (tonnes) at which it buckles outright (0: not
+	// checked). Its lean then adds to the bending at its ends, more the nearer it is to ncr (P-delta).
+	void set_buckling(const std::vector<float> &chi, const std::vector<float> &ncr) {
+		buck_chi = chi;
+		buck_ncr = ncr;
+	}
+	// A slab resting on a column punches through round the column's head when the weight it passes down there is more
+	// than this (tonnes, whole strength), per contact in the order given to set_contacts (0: no punching check).
+	void set_punching(const std::vector<float> &cap) { punch_cap = cap; }
 	void set_materials(const std::vector<Material> &m) { mats = m; }
 	void set_joint_types(const std::vector<JointType> &j) { jtypes = j; }
 	void reset_state();
@@ -208,6 +229,8 @@ public:
 	int last_dofs = 0;
 	int last_rounds = 0;
 	int hinges_formed = 0;
+	int punched = 0;       // slab-column connections punched through in the last solve
+	int buckled = 0;       // columns past their buckling load in the last solve
 
 	const std::vector<Contact> &contacts() const { return cons; }
 
@@ -216,6 +239,7 @@ private:
 	std::vector<Contact> cons;
 	std::vector<Material> mats;
 	std::vector<JointType> jtypes;
+	std::vector<float> buck_chi, buck_ncr, punch_cap;
 	std::unordered_map<int64_t, int> con_of;
 	// Lasting damage: plastic hinges (rotation already taken) and cracks, per contact and per internal face.
 	std::vector<double> hinge_rot;      // per contact; < 0: no hinge

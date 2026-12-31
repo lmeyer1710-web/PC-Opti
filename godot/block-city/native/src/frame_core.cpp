@@ -306,6 +306,8 @@ bool FrameCore::solve_pieces(const std::vector<uint8_t> &active, const std::vect
 	contact_force.assign(cons.size(), FaceForce());
 	last_rounds = 0;
 	last_dofs = 0;
+	punched = 0;
+	buckled = 0;
 
 	std::vector<uint8_t> torn(cons.size(), 0);
 	for (int64_t k : torn_keys) {
@@ -530,8 +532,20 @@ bool FrameCore::solve_pieces(const std::vector<uint8_t> &active, const std::vect
 		result.assign(np, PieceResult());
 		broken.clear();
 		bool changed = false;
+		punched = 0;
+		buckled = 0;
 		std::vector<double> best_comp(np, 0.0);
 		std::vector<double> best_hold(np, -1.0);
+		// For the beam-column check: the largest push through each piece's top or bottom faces (tonnes) and the
+		// largest bending moment there (tonne-metres).
+		const bool buckling = buck_ncr.size() >= np;
+		std::vector<double> bc_p(buckling ? np : 0, 0.0), bc_m(buckling ? np : 0, 0.0);
+		auto end_force = [&](int i, const FaceForce &f) {
+			if (!buckling || size_t(i) >= np || buck_ncr[size_t(i)] <= 0.0f)
+				return;
+			bc_p[size_t(i)] = std::max(bc_p[size_t(i)], -f.N);
+			bc_m[size_t(i)] = std::max(bc_m[size_t(i)], std::hypot(f.M1, f.M2));
+		};
 		const bool ranked = rank.size() >= np;
 		auto apply = [&](int i, const Side &s, const V3 &at) {
 			PieceResult &pr = result[size_t(i)];
@@ -549,7 +563,7 @@ bool FrameCore::solve_pieces(const std::vector<uint8_t> &active, const std::vect
 		};
 		// One side of a face: piece i's own material against the forces through it.
 		auto weigh = [&](int i, const FaceForce &f, double w1, double w2, const JointType *jt, bool hinged,
-							 double hinge_phi) {
+							 double hinge_phi, bool horiz) {
 			const Material &mt = mat_of(i);
 			double st = strength(i);
 			double A = w1 * w2;
@@ -560,7 +574,9 @@ bool FrameCore::solve_pieces(const std::vector<uint8_t> &active, const std::vect
 			double V = std::hypot(std::hypot(f.V1, f.V2), 0.5 * tau_t * A);
 			double sb = std::abs(f.M1) / S1 + std::abs(f.M2) / S2;
 			Side s;
-			s.crush = std::max(-f.N, 0.0) / (mt.crush * A * st);
+			// Pressed across a top or bottom face, timber lying flat is pressed across its grain (crush_k).
+			double ck = horiz ? pieces[size_t(i)].crush_k : 1.0;
+			s.crush = std::max(-f.N, 0.0) / (mt.crush * A * st * ck);
 			s.shear = V / (mt.shear * A * st);
 			bool pin = jt && jt->moment <= 0.0;
 			const Piece &pc = pieces[size_t(i)];
@@ -582,7 +598,10 @@ bool FrameCore::solve_pieces(const std::vector<uint8_t> &active, const std::vect
 				int i = tg.index;
 				int64_t hk = int64_t(i) * 64 + tg.face;
 				bool hinged = inner_hinge.count(hk) > 0;
-				Side s = weigh(i, f, tg.w1, tg.w2, nullptr, hinged, phi);
+				bool horiz = cut[size_t(i)].axis == 1;
+				Side s = weigh(i, f, tg.w1, tg.w2, nullptr, hinged, phi, horiz);
+				if (horiz)
+					end_force(i, f);
 				const Material &mt = mat_of(i);
 				if (!hinged && mt.ductile && s.bend > 1.0) {
 					inner_hinge[hk] = phi;
@@ -602,7 +621,8 @@ bool FrameCore::solve_pieces(const std::vector<uint8_t> &active, const std::vect
 			if (tg.kind == GROUND) {
 				int i = tg.index;
 				const Piece &p = pieces[size_t(i)];
-				Side s = weigh(i, f, tg.w1, tg.w2, nullptr, false, 0);
+				Side s = weigh(i, f, tg.w1, tg.w2, nullptr, false, 0, true);
+				end_force(i, f);
 				// The ground holds no pull on what only stands on it; a bolted footing it does.
 				if (!p.tied)
 					s.tension = 0;
@@ -642,8 +662,8 @@ bool FrameCore::solve_pieces(const std::vector<uint8_t> &active, const std::vect
 					if (c.vertical)
 						continue;
 					// An opened side face still passes its weight by bearing: its shear counts, nothing else.
-					sa = weigh(c.a, f, c.w1, c.w2, &jt, false, 0);
-					sb = weigh(c.b, f, c.w1, c.w2, &jt, false, 0);
+					sa = weigh(c.a, f, c.w1, c.w2, &jt, false, 0, c.vertical);
+					sb = weigh(c.b, f, c.w1, c.w2, &jt, false, 0, c.vertical);
 					sa.shear = sb.shear = std::min(sa.shear, sb.shear);
 					sa.crush = sb.crush = sa.bend = sb.bend = sa.tension = sb.tension = 0;
 					apply(c.a, sa, c.at);
@@ -674,8 +694,8 @@ bool FrameCore::solve_pieces(const std::vector<uint8_t> &active, const std::vect
 						changed = true;
 				}
 				bool rocking = rock < 0.999f;
-				sa = weigh(c.a, f, c.w1, c.w2, &jt, false, 0);
-				sb = weigh(c.b, f, c.w1, c.w2, &jt, false, 0);
+				sa = weigh(c.a, f, c.w1, c.w2, &jt, false, 0, c.vertical);
+				sb = weigh(c.b, f, c.w1, c.w2, &jt, false, 0, c.vertical);
 				// Bending on a pressed face only cracks it where it pulls: the bending stress beyond the press.
 				double net = std::max(std::abs(f.M1) / S1 + std::abs(f.M2) / S2 - comp / A, 0.0);
 				// Pressed together, a bed or head joint also holds by friction (Coulomb: the bond plus 0.6 of the push).
@@ -687,8 +707,8 @@ bool FrameCore::solve_pieces(const std::vector<uint8_t> &active, const std::vect
 				sa.tension = sb.tension = 0;
 			} else {
 				bool ya_d = ma.ductile, yb_d = mb.ductile;
-				sa = weigh(c.a, f, c.w1, c.w2, &jt, hinged && ya_d, phi);
-				sb = weigh(c.b, f, c.w1, c.w2, &jt, hinged && yb_d, phi);
+				sa = weigh(c.a, f, c.w1, c.w2, &jt, hinged && ya_d, phi, c.vertical);
+				sb = weigh(c.b, f, c.w1, c.w2, &jt, hinged && yb_d, phi, c.vertical);
 				// A moment connection between members that yield forms a plastic hinge where one yields.
 				if (!hinged && jt.moment >= 1.0) {
 					bool ya = ya_d && sa.bend > 1.0, yb = yb_d && sb.bend > 1.0;
@@ -720,6 +740,18 @@ bool FrameCore::solve_pieces(const std::vector<uint8_t> &active, const std::vect
 				lets_go = true;
 			if (!uni && jm > 0 && jm < 1 && sbend > jm * std::min(ma.bend, mb.bend) * st)
 				lets_go = true;
+			if (c.vertical) {
+				end_force(c.a, f);
+				end_force(c.b, f);
+				// A slab on a column's head punches through round it: a cone of concrete tears out of the slab and
+				// the slab drops off the column (its bars alone can't hold it up), however strong the column is.
+				if (punch_cap.size() > size_t(k) && punch_cap[size_t(k)] > 0.0f && -f.N > punch_cap[size_t(k)] * st) {
+					lets_go = true;
+					punched++;
+					if (getenv("BCF_DEBUG"))
+						fprintf(stderr, "punches %d-%d N %.2f cap %.2f\n", c.a, c.b, -f.N, punch_cap[size_t(k)] * st);
+				}
+			}
 			if (lets_go) {
 				broken.push_back({c.a, c.b, c.type});
 				if (getenv("BCF_DEBUG"))
@@ -811,6 +843,57 @@ bool FrameCore::solve_pieces(const std::vector<uint8_t> &active, const std::vect
 				double ends = (r.u[size_t(first[i]) * 6 + 1] + r.u[size_t(first[i] + segs - 1) * 6 + 1]) / 2;
 				for (int s = 1; s + 1 < segs; s++)
 					pr.sag = std::max(pr.sag, float(ends - r.u[size_t(first[i] + s) * 6 + 1]));
+			}
+		}
+		// Columns and walls that can buckle: the beam-column check. The push P through it against what it holds
+		// pressed once buckling is allowed for (chi), plus the bending its lean adds: P times how far its top has moved
+		// sideways from its foot (the P-delta moment), and the end moments the frame already found, both made larger
+		// by 1 / (1 - P / Ncr) as P nears the load at which it buckles outright (the amplification design codes use).
+		// The first-order end moments are checked on their own at each face already, so only what buckling adds to
+		// them counts here. Past Ncr it has buckled whatever else holds.
+		if (buckling) {
+			for (size_t i = 0; i < np; i++) {
+				if (first[i] < 0 || buck_ncr[i] <= 0.0f || bc_p[i] <= 0.0)
+					continue;
+				const Piece &p = pieces[i];
+				const Material &mt = mat_of(int(i));
+				double st = strength(int(i));
+				double P = bc_p[i];
+				double big = std::max(p.size.x, p.size.z), small = std::min(p.size.x, p.size.z);
+				double pc = mt.crush * p.size.x * p.size.z * st * p.crush_k;
+				double mc = mt.bend * p.bend_k * st * big * small * small / 6.0;
+				double chi = std::clamp(double(buck_chi.size() > i ? buck_chi[i] : 1.0f), 0.02, 1.0);
+				double ncr = double(buck_ncr[i]) * st;
+				// How far it leans: its top against its foot if it is cut into a chain along its height, else its own
+				// tilt over its height.
+				double drift;
+				int segs = cut[i].axis < 0 ? 1 : cut[i].segs;
+				if (cut[i].axis == 1 && segs > 1) {
+					const double *u0 = &r.u[size_t(first[i]) * 6];
+					const double *u1 = &r.u[size_t(first[i] + segs - 1) * 6];
+					drift = std::hypot(u1[0] - u0[0], u1[2] - u0[2]) * double(segs) / double(segs - 1);
+				} else {
+					const double *u = &r.u[size_t(first[i]) * 6];
+					drift = std::hypot(u[3], u[5]) * p.size.y;
+				}
+				double amp = 1.0 / std::max(1.0 - P / std::max(ncr, 1e-9), 0.04);
+				double u = P / (chi * std::max(pc, 1e-9)) + (P * drift * amp + bc_m[i] * (amp - 1.0)) / std::max(mc, 1e-9);
+				bool gone = P >= ncr;
+				if (gone)
+					u = std::max(u, 2.0);
+				PieceResult &pr = result[i];
+				pr.buckle = float(u);
+				if (u > 1.0) {
+					pr.buckled = 1;
+					buckled++;
+				}
+				if (u > pr.util) {
+					pr.util = float(u);
+					// It kinks halfway up, where a buckled column bows furthest.
+					pr.fx = float(p.pos.x);
+					pr.fy = float(p.pos.y);
+					pr.fz = float(p.pos.z);
+				}
 			}
 		}
 		// Bowing between supports: how much further down a whole piece went than what holds it, where it is held.

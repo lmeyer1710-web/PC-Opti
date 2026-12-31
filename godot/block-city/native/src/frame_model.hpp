@@ -32,6 +32,9 @@ public:
 			const PackedFloat32Array &tie);
 	void set_contacts(const PackedInt32Array &a, const PackedInt32Array &b, const PackedInt32Array &type,
 			const PackedFloat32Array &weak);
+	void set_crush_k(const PackedFloat32Array &k);
+	void set_buckling(const PackedFloat32Array &chi, const PackedFloat32Array &ncr);
+	void set_punching(const PackedFloat32Array &cap);
 	void set_materials(const Array &table);
 	void set_joint_types(const Array &table);
 	void set_param(const String &name, double value);
@@ -46,6 +49,9 @@ public:
 	PackedFloat32Array get_tension() const;
 	PackedFloat32Array get_load() const;
 	PackedFloat32Array get_sag() const;
+	PackedFloat32Array get_buckle() const;
+	int get_punched() const { return core.punched; }
+	int get_buckled() const { return core.buckled; }
 	PackedInt32Array get_holder() const;
 	PackedVector3Array get_disp() const;
 	PackedVector3Array get_fail_at() const;
@@ -56,7 +62,7 @@ public:
 	int get_last_dofs() const { return core.last_dofs; }
 	int get_last_rounds() const { return core.last_rounds; }
 	int get_hinges_formed() const { return core.hinges_formed; }
-	String version() const { return "1"; }
+	String version() const { return "2"; }
 };
 
 } // namespace godot

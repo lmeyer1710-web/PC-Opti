@@ -8,6 +8,12 @@ void BlockFrame::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_pieces", "pos", "size", "mat", "grounded", "tied"), &BlockFrame::set_pieces);
 	ClassDB::bind_method(D_METHOD("set_contacts", "a", "b", "type", "weak"), &BlockFrame::set_contacts);
 	ClassDB::bind_method(D_METHOD("set_piece_factors", "bend_k", "tension_k", "tie"), &BlockFrame::set_piece_factors);
+	ClassDB::bind_method(D_METHOD("set_crush_k", "k"), &BlockFrame::set_crush_k);
+	ClassDB::bind_method(D_METHOD("set_buckling", "chi", "ncr"), &BlockFrame::set_buckling);
+	ClassDB::bind_method(D_METHOD("set_punching", "cap"), &BlockFrame::set_punching);
+	ClassDB::bind_method(D_METHOD("get_buckle"), &BlockFrame::get_buckle);
+	ClassDB::bind_method(D_METHOD("get_punched"), &BlockFrame::get_punched);
+	ClassDB::bind_method(D_METHOD("get_buckled"), &BlockFrame::get_buckled);
 	ClassDB::bind_method(D_METHOD("set_materials", "table"), &BlockFrame::set_materials);
 	ClassDB::bind_method(D_METHOD("set_joint_types", "table"), &BlockFrame::set_joint_types);
 	ClassDB::bind_method(D_METHOD("set_param", "name", "value"), &BlockFrame::set_param);
@@ -54,6 +60,18 @@ void BlockFrame::set_piece_factors(const PackedFloat32Array &bend_k, const Packe
 			std::vector<float>(tension_k.ptr(), tension_k.ptr() + tension_k.size()),
 			std::vector<float>(tie.ptr(), tie.ptr() + tie.size()));
 }
+
+static std::vector<float> fvec(const PackedFloat32Array &a) {
+	return std::vector<float>(a.ptr(), a.ptr() + a.size());
+}
+
+void BlockFrame::set_crush_k(const PackedFloat32Array &k) { core.set_crush_k(fvec(k)); }
+
+void BlockFrame::set_buckling(const PackedFloat32Array &chi, const PackedFloat32Array &ncr) {
+	core.set_buckling(fvec(chi), fvec(ncr));
+}
+
+void BlockFrame::set_punching(const PackedFloat32Array &cap) { core.set_punching(fvec(cap)); }
 
 void BlockFrame::set_contacts(const PackedInt32Array &a, const PackedInt32Array &b, const PackedInt32Array &type,
 		const PackedFloat32Array &weak) {
@@ -145,6 +163,7 @@ PER_PIECE_F(get_shear, shear)
 PER_PIECE_F(get_tension, tension)
 PER_PIECE_F(get_load, load)
 PER_PIECE_F(get_sag, sag)
+PER_PIECE_F(get_buckle, buckle)
 
 PackedInt32Array BlockFrame::get_holder() const {
 	PackedInt32Array a;
@@ -174,7 +193,7 @@ PackedByteArray BlockFrame::get_flags() const {
 	PackedByteArray a;
 	a.resize(int64_t(core.result.size()));
 	for (size_t i = 0; i < core.result.size(); i++)
-		a.set(int64_t(i), uint8_t(core.result[i].hinge | (core.result[i].cracked << 1)));
+		a.set(int64_t(i), uint8_t(core.result[i].hinge | (core.result[i].cracked << 1) | (core.result[i].buckled << 2)));
 	return a;
 }
 
