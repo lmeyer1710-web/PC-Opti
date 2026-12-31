@@ -21,6 +21,9 @@ static var site := Ground.CLASSIC
 ## pile's centre keeps from the raft's edge.
 const GROUP_SPACING := 1.5
 const EDGE := 0.35
+## The pile caps under a basement raft: how deep (m, under the raft) and half their width round the column.
+const CAP := 1.0
+const CAP_HALF := 1.15
 
 
 ## The building is finished: makes its footings and pile caps what its site calls for, and records which (s.foundation).
@@ -49,15 +52,16 @@ static func adapt(s: Structure, storeys: int, basement_levels: int, tower := fal
 
 
 ## A basement's foundation under a pit W by D (centred on the building), whose lowest floor is at `bottom` (m, negative).
-## Columns stand at cxs by czs (centre lines). Lays the raft (RAFT thick under the whole pit, in cells about 4 m
-## across), and where the site calls for it the piles under it. b.ground is left at the raft's underside, as before; a
-## raft on piles is then marked as standing on its piles rather than on the ground. levels: how many basement storeys;
-## storeys: the building's storeys above the street.
+## Columns stand at cxs by czs (centre lines). Lays the raft (`raft` thick under the whole pit, a cell round each
+## column), and where the site calls for it a pile cap under each cell on four piles. b.ground is left at the raft's
+## underside, as before; a raft on piles is then marked as standing on its caps, and the caps on their piles, rather
+## than on the ground. levels: how many basement storeys; storeys: the building's storeys above the street.
 static func basement(b: Structure.Builder, W: float, D: float, bottom: float, raft: float, cxs: Array, czs: Array, levels: int, storeys: int) -> void:
 	var kind := Ground.choose(site, storeys, levels)
 	b.foundation = kind
 	var under := bottom - raft
 	var cells: Array[Structure.Piece] = []
+	var caps: Array[Structure.Piece] = []
 	# The raft in cells, one round each column: split halfway between the column lines, so each column stands at the
 	# middle of its own cell over its own pile group, and a cell bears on its piles evenly rather than off one corner.
 	var bx := _bounds(cxs, W)
@@ -69,38 +73,61 @@ static func basement(b: Structure.Builder, W: float, D: float, bottom: float, ra
 					cells.append(b.box("block", bx[i], under, bz[j], bx[i + 1] - bx[i], raft, bz[j + 1] - bz[j], -1.0, true)))
 		if kind != "piled_raft":
 			return
-		# The piles: down from the raft's underside to the site's toe (to rock where it is in reach). A deeper basement,
-		# or a taller building, sends them to rock wherever the site has it.
-		var toe := maxf(Ground.pile_toe(site, true), -under + 6.0)
-		var length := toe + under
-		var at: Array[Vector2] = []
-		for x in cxs:
-			for z in czs:
-				for dx in [-0.5, 0.5]:
-					for dz in [-0.5, 0.5]:
-						var px := clampf(float(x) + dx * GROUP_SPACING, -W / 2 + EDGE, W / 2 - EDGE)
-						var pz := clampf(float(z) + dz * GROUP_SPACING, -D / 2 + EDGE, D / 2 - EDGE)
-						_add_pile(at, Vector2(px, pz))
-		# Every cell of the raft has a pile under it (one at its middle where its column's group didn't fit).
+		# Under each column a pile cap, thickening the raft under its cell, on a group of four piles going down from it
+		# to the site's toe (to rock where it is in reach). The cell bears squarely on its cap and the cap on its piles,
+		# so the column's load goes down through them rather than sideways along the raft.
+		var toe := maxf(Ground.pile_toe(site, true), -(under - CAP) + 6.0)
+		var length := toe + (under - CAP)
+		var ps := Ground.RAFT_PILE
 		for i in bx.size() - 1:
 			for j in bz.size() - 1:
-				var lo := Vector2(bx[i], bz[j])
-				var hi := Vector2(bx[i + 1], bz[j + 1])
-				var has := false
-				for q in at:
-					if q.x > lo.x + 0.05 and q.x < hi.x - 0.05 and q.y > lo.y + 0.05 and q.y < hi.y - 0.05:
-						has = true
-						break
-				if not has:
-					_add_pile(at, (lo + hi) / 2)
-		var ps := Ground.RAFT_PILE
-		Members.member(b, "pile", func():
-			for q in at:
-				b.box("post", q.x - ps / 2, under - length, q.y - ps / 2, ps, length, ps, -1.0, true)))
-	# The raft stands on its piles, not on the ground: the checks carry it down through them.
+				var cell := Rect2(bx[i], bz[j], bx[i + 1] - bx[i], bz[j + 1] - bz[j])
+				var col := _column_in(cell, cxs, czs)
+				var r := Rect2(col - Vector2(CAP_HALF, CAP_HALF), Vector2(2 * CAP_HALF, 2 * CAP_HALF))
+				# Wide enough to reach under the cell's middle (a cell at the edge has its column off to one side),
+				# inside the cell so no two caps touch.
+				r = r.merge(Rect2(cell.get_center() - Vector2(0.3, 0.3), Vector2(0.6, 0.6)))
+				r = r.intersection(cell.grow(-0.05))
+				if r.size.x < 0.8 or r.size.y < 0.8:
+					continue
+				caps.append(b_cap(b, r, under))
+				var at: Array[Vector2] = []
+				for dx in [-0.5, 0.5]:
+					for dz in [-0.5, 0.5]:
+						var q := Vector2(clampf(col.x + dx * GROUP_SPACING, r.position.x + 0.3, r.end.x - 0.3),
+							clampf(col.y + dz * GROUP_SPACING, r.position.y + 0.3, r.end.y - 0.3))
+						_add_pile(at, q)
+				Members.member(b, "pile", func():
+					for q in at:
+						b.box("post", q.x - ps / 2, under - CAP - length, q.y - ps / 2, ps, length, ps, -1.0, true)))
+	# The raft stands on its pile caps and the caps on their piles, not on the ground: the checks carry it down through
+	# them.
 	if kind == "piled_raft":
 		for c in cells:
 			c.anchored = false
+		for c in caps:
+			c.anchored = false
+
+
+## A pile cap under a basement raft, over rect r (x and z), its top against the raft's underside at `under`.
+static func b_cap(b: Structure.Builder, r: Rect2, under: float) -> Structure.Piece:
+	var made: Array[Structure.Piece] = []
+	Members.member(b, "pile_cap", func():
+		made.append(b.box("block", r.position.x, under - CAP, r.position.y, r.size.x, CAP, r.size.y, -1.0, true)))
+	return made[0]
+
+
+## The column line crossing inside a cell (its middle if none is).
+static func _column_in(cell: Rect2, cxs: Array, czs: Array) -> Vector2:
+	var best := cell.get_center()
+	var near := INF
+	for x in cxs:
+		for z in czs:
+			var q := Vector2(float(x), float(z))
+			if cell.has_point(q) and q.distance_to(cell.get_center()) < near:
+				near = q.distance_to(cell.get_center())
+				best = q
+	return best
 
 
 ## Where the raft's cells meet along one side: its edges, and halfway between each pair of column lines.
@@ -160,7 +187,8 @@ static func _grid(sx: float, sz: float, nx: int, nz: int, d: float) -> Array:
 ## The roles of the foundation members.
 const ROLES := ["footing", "pile_cap", "raft", "pile", "grade_beam", "retaining_wall"]
 
-## A piece that stands on what is under it even though it is fixed in the ground (bolted): a raft on piles. The
+## A piece that stands on what is under it even though it is fixed in the ground (bolted): a raft on its pile caps,
+## a pile cap under a raft on its piles. The
 ## structural checks take it as grounded only if it bears on the ground itself (anchored).
 static func carried(p: Structure.Piece) -> bool:
-	return p.role == "raft" and not p.anchored
+	return (p.role == "raft" or p.role == "pile_cap") and not p.anchored

@@ -47,7 +47,7 @@ const STEEL_FY := 500000.0
 const WALL_REBAR := 0.007
 
 ## Real piles: {piece, ult, tension (t), lift (t of the water's push on the raft shared to this pile), settle, over,
-## raft: the raft cells over it}.
+## raft: the pile cap (or raft cells) over it}.
 var piles: Array = []
 ## Street-level pile caps: {piece, on (the columns on it), kind, d, at (pile offsets, Vector2), top and toe (depths, m),
 ## ult, tension (t per pile), settle, lost, over (one entry per pile), gone, n0 (piles as designed; 0 until then)}.
@@ -125,7 +125,7 @@ func _find() -> void:
 					lift = Ground.WATER * hw * float(raft_area.get(k, 0.0)) / Ground.G / float(pile_count[k])
 				var rafts := PackedInt32Array()
 				for j in p.neighbours:
-					if pw.pieces[j].role == "raft":
+					if pw.pieces[j].role == "raft" or pw.pieces[j].role == "pile_cap":
 						rafts.append(j)
 				piles.append({"piece": i, "ult": cap.ult, "tension": cap.tension, "lift": lift, "settle": 0.0, "over": 0.0,
 					"raft": rafts, "top": top, "toe": bottom})

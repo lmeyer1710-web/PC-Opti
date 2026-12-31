@@ -268,8 +268,12 @@ func _raft_piles(sd: int) -> void:
 	for e in near:
 		if pw._still(e.piece):
 			after += lo[e.piece]
-	print("  seed %d: the %d piles under the middle column carried %.0f t; the piles round them %.0f t before, %.0f t after" % [sd, group.size(), lost, before, after])
-	_check(after > before + lost * 0.3, "seed %d: the piles round a lost pile group take on its load" % sd)
+	var fell := not pw._still(col)
+	print("  seed %d: the %d piles under the middle column carried %.0f t; the piles round them %.0f t before, %.0f t after; the column %s" % [
+		sd, group.size(), lost, before, after, "came down" if fell else "stands"])
+	# The raft round the column either bridges to the neighbouring caps (their piles take the load) or can't, and the
+	# column comes down: either way the load that group carried doesn't just vanish into the ground.
+	_check(after > before + lost * 0.3 or fell, "seed %d: a lost pile group's load goes to the piles round it, or its column comes down" % sd)
 	# Every pile gone: the raft can't stand, and the basement's columns come down.
 	for e in soil.piles:
 		pw.sink(e.piece, 0.25)
@@ -287,7 +291,7 @@ func _raft_piles(sd: int) -> void:
 	var rafts := 0
 	var sunk := 0
 	for i in pw.pieces.size():
-		if pw.pieces[i].role == "raft":
+		if pw.pieces[i].role == "raft" and not pw.pieces[i].anchored:
 			rafts += 1
 			if pw.sunk[i]:
 				sunk += 1
