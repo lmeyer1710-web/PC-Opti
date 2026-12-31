@@ -442,7 +442,49 @@ one's legs are cut; the diagrid stands with one foot gone; the petals' strips ha
 come down when the ring is cut; the bays are cantilevers and the front comes down with its columns; the tapered tower
 comes down with one side cut). `tests/check_kinds.gd` and `tests/check_rooms.gd` cover the towers with the other kinds.
 
-## 10. Live structures, and a building that turned to debris instead of toppling (Dec 29)
+## 10. Loads from outside the frame (Dec 29)
+
+What acts on a building from outside its own members, in `scripts/loads.gd` (`OuterLoads`). Research notes in
+the project files (`physics-research-loads.md`): progressive-collapse guidance and falling-debris studies, ground
+vibration criteria, geotechnical bearing capacity, the Eurocode fire curves, and what Red Faction, Teardown, Valheim
+and Far Cry 2 do. Each effect feeds the structural systems the way the rest of the game does (damage, impact load,
+a lost seat), so the classic check and the frame analysis both decide what falls.
+
+- **The blow of a landing mass** (`OuterLoads.blow`): a falling section adds `W * sqrt(1 + v^2 / (g d))` to what
+  it lands on, the dynamic amplification of a load dropped onto a spring, `d` being how far the struck floor and the
+  debris between give (timber floors far more than concrete slabs). From no height it is the weight again (the
+  suddenly applied load). `PieceWorld.IMPACT_SHARE` keeps the overall level where the old linear rule had it at
+  the speeds the topple and pancake checks see, so existing collapses play as before; what changed is the shape
+  (by energy, by material).
+- **Ground shock**: every hard landing (and heavy piece thudding down) and every charge sends a wave out through the
+  ground at 160 m/s. Its peak particle velocity falls off with scaled distance (`R / sqrt(E)`), as blasting
+  vibration is measured. Plaster and ceilings crack first, then glass (cracked panes break sooner), then weak and
+  already-cracked masonry; sound frames only very close. Light fittings and ceiling tiles shake down. Shaking
+  damage goes by the hardest shaking a piece has felt, not how often: buildings beside a long collapse crack, they
+  are not shaken down. The camera rumbles when the wave reaches it.
+- **Soil and footings**: every footing and pile cap is found with what stands on it, and designed with a safety
+  factor of 3 on its soil's bearing capacity for the weight it carries as built (at least 250 kPa; pile caps 3x).
+  The pressure under it is read from each structural check (impacts and rubble resting on floors are in it). Past
+  55% of capacity it settles, faster the harder it is pushed; shaking over 120 mm/s settles it a little more;
+  at the full capacity (or 12 cm settled) it punches in, and the column or wall on it loses its seat.
+- **Fire heat**: burning wood and fabric (from charges, and spreading) heat what is near them, the hot layer under
+  a ceiling more. Each material follows the gas round it at its own rate (thin steel in minutes, masonry and
+  concrete barely). Steel keeps its strength to 400 C and then follows the Eurocode 3 reduction (47% at 600 C, 23%
+  at 700 C), aluminium far sooner; timber chars at 0.8 mm a minute per face and loses strength with the section
+  left, burning through in the end; glass cracks and falls out; wood that reaches 300 C catches. A fire's minutes
+  pass 60 times faster than play. At most 120 pieces burn at once.
+
+Cost (cloud CPU, no GPU): over the 12 s hotel topple, 74 ms all told, 5 ms at most in one step; the shock's first
+step (finding what it reaches) about 3 ms for a 600 t landing. Pieces are found through grids of their own (a 2 m
+grid for heat, 8 m columns for shocks) with each piece in every cell it touches.
+
+Checks: `check_loads.gd` (the blow, the footings on three maps, overload and punching, a heavy landing's shock, a
+warehouse roof fire and steel beside a burning office), `check_loads_collapse.gd` (the hotel topple with everything
+running: shocks break windows, the hotel still goes over, untouched buildings keep their frame).
+
+Not done yet: wind (worth adding with a storm setting, for tall and leaning towers), rubble pushing sideways on the
+walls it is heaped against (needs a sideways load in the checks), the ground's surface cratering, burst water mains.
+## 11. Live structures, and a building that turned to debris instead of toppling (Dec 29)
 
 **What went wrong.** With the frame check, a building cut on one side that didn't fall at once often dropped as a heap
 a moment later and never toppled. The cause: once a cut (or the delayed overloads giving after it) left the rest free to

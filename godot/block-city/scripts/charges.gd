@@ -14,6 +14,7 @@ extends Node3D
 
 signal fired(at: Vector3, kind: String, group: int)
 signal changed
+signal labels_changed     # the badge, number or colour switches changed (see set_labels)
 
 const MAX_CHARGES := 160
 const GROUPS := 6
@@ -108,6 +109,13 @@ var _mats := {}
 var _lit_mats := {}
 var _disc: ImageTexture
 var _badge_mats := {}            # [group, lit] -> the badge material (unshaded, no fog, drawn over everything)
+
+## What the player sees on each charge (the View and Charges menus, and the charge panel, switch these): the floating
+## badge, the firing number on it, and the group colours (off: every badge, band and lamp is a plain grey).
+var show_badges := true
+var show_numbers := true
+var show_colors := true
+const PLAIN := Color(0.78, 0.79, 0.8)   # the badge, band and lamp colour with group colours off
 
 const BADGE_PIXELS := 0.0011     # the badge's size on screen (it keeps one size however far away the charge is)
 const BADGE_LIFT := 0.45         # how far above the charge the badge floats, in metres
@@ -473,10 +481,35 @@ func _lit_material(g: int) -> StandardMaterial3D:
 	return _lit_mats[g]
 
 
+## The band and lamp material a charge shows: its group's colour, or plain grey with group colours switched off.
+func _shown_material(g: int) -> StandardMaterial3D:
+	if show_colors:
+		return _group_material(g)
+	if not _mats.has(-1):
+		var mat := StandardMaterial3D.new()
+		mat.albedo_color = PLAIN.darkened(0.3)
+		mat.emission_enabled = true
+		mat.emission = PLAIN * 0.5
+		_mats[-1] = mat
+	return _mats[-1]
+
+
+## Switches what each charge shows (see show_badges): the badge over it, the number on the badge, the group colours.
+## Every charge already placed changes at once, and new ones follow.
+func set_labels(badges: bool, numbers: bool, colors: bool) -> void:
+	show_badges = badges
+	show_numbers = numbers
+	show_colors = colors
+	for c in list:
+		if c.marker:
+			_restyle(c)
+	labels_changed.emit()
+
+
 ## A charge's marker takes its group's colour again after it moves to another group.
 func _restyle(c: Charge) -> void:
-	c.marker.set_surface_override_material(BAND, _group_material(c.group))
-	c.marker.set_surface_override_material(LAMP, _group_material(c.group))
+	c.marker.set_surface_override_material(BAND, _shown_material(c.group))
+	c.marker.set_surface_override_material(LAMP, _shown_material(c.group))
 	if c.lit:
 		c.marker.material_override = _lit_material(c.group)
 	_style_badge(c)
@@ -486,7 +519,9 @@ func _restyle(c: Charge) -> void:
 func _style_badge(c: Charge) -> void:
 	if c.badge == null:
 		return
-	c.badge.material_override = _badge_material(c.group, c.lit)
+	c.badge.material_override = _badge_material(c.group if show_colors else -1, c.lit)
+	c.badge.visible = show_badges
+	c.tag.visible = show_numbers
 	# The marker grows when lit; the badge is its child, so undo that and size the badge here instead.
 	var grown := (c.badge.get_parent() as Node3D).scale.x
 	c.badge.scale = Vector3.ONE * (1.3 if c.lit else 1.0) / grown
@@ -515,7 +550,7 @@ func disc() -> ImageTexture:
 func _badge_material(g: int, lit: bool) -> StandardMaterial3D:
 	var key := g * 2 + int(lit)
 	if not _badge_mats.has(key):
-		var col: Color = GROUP_COLORS[g]
+		var col: Color = GROUP_COLORS[g] if g >= 0 else PLAIN
 		var mat := StandardMaterial3D.new()
 		mat.albedo_texture = disc()
 		mat.albedo_color = col.lightened(0.35) if lit else col
@@ -596,8 +631,8 @@ func _make_marker(c: Charge) -> MeshInstance3D:
 	m.set_surface_override_material(CASING, _casing_mat)
 	# The straps are in the kind's own colour, so kinds read apart in the world as well as groups.
 	m.set_surface_override_material(CLAMP, _kind_material(c.kind))
-	m.set_surface_override_material(BAND, _group_material(c.group))
-	m.set_surface_override_material(LAMP, _group_material(c.group))
+	m.set_surface_override_material(BAND, _shown_material(c.group))
+	m.set_surface_override_material(LAMP, _shown_material(c.group))
 	_make_badge(c, m)
 	return m
 
