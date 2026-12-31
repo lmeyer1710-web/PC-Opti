@@ -885,7 +885,7 @@ func _bench_step() -> void:
 	var t := (now - bench_t0) / 1e6
 	var awake := pieces.awake_count()
 	var game_t := (Engine.get_physics_frames() - bench_phys0) / 60.0
-	if awake == 0 and fragments.stats.awake == 0 and debris.stats.awake == 0 and bench_settled < 0 and pieces.blast_queue.is_empty() and game_t > 0.5:
+	if awake == 0 and fragments.stats.awake == 0 and debris.stats.awake == 0 and (pieces.live == null or pieces.live.stats.awake == 0) and bench_settled < 0 and pieces.blast_queue.is_empty() and game_t > 0.5:
 		bench_settled = game_t
 	bench_log.append([t, ms, Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS) * 1000.0, awake, fragments.stats.awake])
 	if bench_settled >= 0.0 or t > 40.0:
@@ -917,6 +917,8 @@ func _bench_report(t: float) -> void:
 	print("bench: interior parts %d (woken again %d), rubble woken when its support went %d" % [debris.stats.made, debris.stats.woken, pieces.stats.get("woken", 0)])
 	print("bench: outside loads %.1f ms all told, %.2f ms at most in one step; shocks %d, panes broken by shaking %d, footings settled %d and punched %d, burning %d" % [
 		loads.stats.ms, loads.stats.ms_peak, loads.stats.shocks, loads.stats.glass, loads.footings.filter(func(f): return f.settle > 0.0).size(), loads.stats.punched, loads.burning.size()])
+	if pieces.live != null:
+		print("bench: live structures: check %.2f ms at the last check, %.1f ms at most; blocks awake %d" % [pieces.live.stats.check_ms, pieces.live.stats.check_ms_peak, pieces.live.stats.awake])
 	print("bench: frames in ", ProjectSettings.globalize_path("user://bench.csv"))
 	_record_run({"peak_ms": worst[1], "peak_at_s": worst[0], "p95_ms": p95, "frames": bench_log.size(),
 		"over_20": over[20], "over_33": over[33], "over_50": over[50], "still_after_s": t,

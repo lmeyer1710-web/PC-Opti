@@ -91,9 +91,11 @@ var _torn_seen := 0
 var hinge_axis := {}               ## structure -> the line its hinges turn about (the first one's)
 var _step := 0
 var _last_t := 0.0
+var _hot := []     ## blocks awake at the last check: their contacts are gathered every step in between
 var stats := {"blocks": 0, "joints": 0, "contacts": 0, "awake": 0, "torn": 0, "yielded": 0, "crushed": 0,
 	"hinged": 0, "let_go": 0, "handed": 0, "landed": 0, "props": 0, "check_ms": 0.0, "check_ms_peak": 0.0}
 var debug := OS.get_environment("LIVE_DEBUG") != ""
+var land_debug := OS.get_environment("LAND_DEBUG") != ""
 
 
 ## Cuts every building into blocks and joins them (call once PieceWorld has its pieces, bodies and first check).
@@ -191,7 +193,7 @@ func _make_block(k: int, cell: Vector3i, members: PackedInt32Array) -> void:
 		PhysicsServer3D.body_set_space(pw.bodies[i], RID())
 	var blk := {"body": body, "members": members, "off": off, "com0": com, "level": cell.y, "cell": cell, "owner": k,
 		"mass": total, "moved": false, "gone": false, "joints": [], "v": Vector3.ZERO, "w": Vector3.ZERO,
-		"a": Vector3.ZERO, "seen": false}
+		"a": Vector3.ZERO, "seen": false, "acc": {}, "acc_t": 0.0, "hits": [], "props": []}
 	blocks.append(blk)
 	_reshape(b)
 	PhysicsServer3D.body_set_param(body, PhysicsServer3D.BODY_PARAM_FRICTION, 0.8)
@@ -679,6 +681,7 @@ func step(dt: float) -> void:
 	if pw.torn.size() != _torn_seen:
 		_adopt_torn()
 	if _step % CHECK_EVERY != 0:
+		_gather(_hot, dt)
 		return
 	var t0 := Time.get_ticks_usec()
 	var span := _last_t
@@ -709,6 +712,8 @@ func step(dt: float) -> void:
 				pw.support_dirty = true
 		awake.append(b)
 	stats.awake = awake.size()
+	_gather(awake, dt)
+	_hot = awake
 	if awake.is_empty():
 		return
 	var seen := {}
@@ -721,6 +726,56 @@ func step(dt: float) -> void:
 	var ms := (Time.get_ticks_usec() - t0) / 1000.0
 	stats.check_ms = ms
 	stats.check_ms_peak = maxf(stats.check_ms_peak, ms)
+
+
+## Gathers what presses on each of these blocks from outside in the last step: Jolt reports a contact's impulse for the
+## last step alone, so a blow landing on a step between checks would be missed (and a landing counted only every
+## other time). Each block keeps, per thing touching it (another block, or -1 for anything else), the sum of the
+## impulses and of their moments about the world's origin since the last check, and the pieces struck hard enough
+## to crush in any one step.
+func _gather(list: Array, dt: float) -> void:
+	for b in list:
+		var blk: Dictionary = blocks[b]
+		if blk.gone:
+			continue
+		var st := PhysicsServer3D.body_get_direct_state(blk.body)
+		if st == null or st.sleeping:
+			continue
+		var m: float = blk.mass
+		var acc: Dictionary = blk.acc
+		blk.acc_t += dt
+		var to_force: float = m / clampf(m, MASS_MIN, MASS_MAX) / maxf(dt, 1e-4)
+		for n in st.get_contact_count():
+			var other := st.get_contact_collider(n)
+			var key: int = rid_block.get(other, -1)
+			var imp := st.get_contact_impulse(n)
+			if imp == Vector3.ZERO:
+				continue
+			var at := st.get_contact_local_position(n)
+			if acc.has(key):
+				var e: Array = acc[key]
+				e[0] += imp
+				e[1] += at.cross(imp)
+			else:
+				acc[key] = [imp, at.cross(imp)]
+			if key >= 0 and blocks[key].owner == blk.owner:
+				continue
+			var fc: Vector3 = imp * to_force
+			if land_debug and fc.length() > 1.5 * m * G:
+				print("land: block %d (%.0f t, level %d) struck %.1f x its weight by %s at y %.1f, piece %d" % [b, m, blk.level, fc.length() / (m * G), "block %d" % key if key >= 0 else str(pw.rid_to_piece.get(other, -2)), at.y, piece_at(blk.body, at)])
+			# A blow far past what the block weighs crushes it where it lands (see LAND_CRUSH).
+			if fc.length() > LAND_CRUSH * m * G and blk.hits.size() < LAND_CRUSH_PER_CHECK:
+				var hit := piece_at(blk.body, at)
+				if hit >= 0 and not blk.hits.has(hit):
+					blk.hits.append(hit)
+			# A loose piece the structure bears down on (see PROP_CRUSH).
+			var j: int = pw.rid_to_piece.get(other, -1)
+			if j >= 0 and pw.alive[j] and (pw.moving[j] or pw.hardened[j]) and not pw.interior[j] and blk.props.size() < LAND_CRUSH_PER_CHECK:
+				var q: Structure.Piece = pw.pieces[j]
+				var e3: Vector3 = q.size
+				var face: float = minf(e3.x * e3.y, minf(e3.y * e3.z, e3.x * e3.z))
+				if fc.length() / G > StructureSolver.STRENGTH[q.mat].crush * face * PROP_CRUSH and not blk.props.has(j):
+					blk.props.append(j)
 
 
 ## The blocks joined (locked or hinged) to block b.
@@ -788,34 +843,29 @@ func _check_group(group: PackedInt32Array, span: float) -> void:
 			quiet = false
 		var f: Vector3 = (Vector3(0, -G, 0) - a) * m
 		var mo := t.origin.cross(f)
-		# Jolt's contact impulses are for the last step alone, on the body's own (clamped) mass.
-		var scale: float = m / clampf(m, MASS_MIN, MASS_MAX) * CHECK_EVERY / maxf(span, 1e-4)
-		for n in st.get_contact_count():
-			var other := st.get_contact_collider(n)
-			if rid_block.has(other) and idx.has(rid_block[other]):
+		# What pressed on it since the last check (gathered step by step, see _gather), as the mean force over that
+		# time: Jolt's impulses are on the body's own (clamped) mass.
+		var acc: Dictionary = blk.acc
+		var scale: float = m / clampf(m, MASS_MIN, MASS_MAX) / maxf(blk.acc_t, 1e-4)
+		for kk in acc:
+			if kk >= 0 and idx.has(kk):
 				continue
-			var fc := st.get_contact_impulse(n) * scale
+			var e: Array = acc[kk]
+			var fc: Vector3 = e[0] * scale
 			if fc.length() > QUIET_HIT * m:
 				quiet = false
 			f += fc
-			var at := st.get_contact_local_position(n)
-			mo += at.cross(fc)
-			# A blow far past what the block weighs crushes it where it lands: the corner of a storey striking the
-			# ground or the building it falls on breaks up there (and the rest settles further onto what is left),
-			# instead of the whole storey resting on one unbroken corner.
-			# Loose pieces under a structure that bears down on them (a column's upper length knocked out by a charge,
-			# still standing in its place) are crushed by it, not left to prop a storey up as a solid post.
-			var j: int = pw.rid_to_piece.get(other, -1)
-			if j >= 0 and pw.alive[j] and (pw.moving[j] or pw.hardened[j]) and not pw.interior[j] and props.size() < LAND_CRUSH_PER_CHECK:
-				var q: Structure.Piece = pw.pieces[j]
-				var e3: Vector3 = q.size
-				var face: float = minf(e3.x * e3.y, minf(e3.y * e3.z, e3.x * e3.z))
-				if fc.length() / G > StructureSolver.STRENGTH[q.mat].crush * face * PROP_CRUSH:
-					props.append(j)
-			if fc.length() > LAND_CRUSH * m * G and crushes.size() < LAND_CRUSH_PER_CHECK:
-				var hit := piece_at(blk.body, at)
-				if hit >= 0 and not crushes.has(hit):
-					crushes.append(hit)
+			mo += (e[1] as Vector3) * scale
+		acc.clear()
+		blk.acc_t = 0.0
+		for i in blk.hits:
+			if not crushes.has(i) and crushes.size() < LAND_CRUSH_PER_CHECK:
+				crushes.append(i)
+		for j in blk.props:
+			if not props.has(j) and props.size() < LAND_CRUSH_PER_CHECK:
+				props.append(j)
+		blk.hits.clear()
+		blk.props.clear()
 		force[k] = f / G       # tonnes-force from here on
 		cmo[k] = mo / G
 	# A structure at rest (nothing accelerating, nothing striking it) carries what it carried at the last check: it
@@ -1105,8 +1155,17 @@ func _bolt(els: PackedInt32Array, f: Vector3, mo: Vector3, basis: Basis, toward:
 			why = "shear"
 		elif el_state[e] == 0 and bend_use > 1.0:
 			why = "bend"
+		var fax := bend_axis
+		if why == "pull" and el_kind[e] == 2:
+			# A column's foot pulled up off its footing yields there and turns (its bars stretch, the concrete at the
+			# far edge bears): it does not pop out of the ground. The building pivots on its footings about the line
+			# the overturning turns it about, until the hinge bends past HINGE_BREAK and tears off.
+			why = "bend"
+			var hm := Vector3(rm.x, 0.0, rm.z)
+			if hm.length() > 1e-3:
+				fax = hm.normalized()
 		if why != "":
-			failed.append([e, why, bend_axis, o])
+			failed.append([e, why, fax, o])
 			if debug:
 				print("live: contact %d (%s %d-%d) %s: press %.0f/%.0f pull %.0f shear %.0f/%.0f bend use %.2f" % [e,
 					["rest", "side", "ground"][el_kind[e]], el_i[e], el_j[e], why, ax, el_c[e], el_t[e], sh.length(),

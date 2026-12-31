@@ -518,7 +518,11 @@ the contact impulses on it from other bodies), per storey cut and per hanging pa
 in proportion to its strength (a bolt group: a couple across the cut, shear and twist by distance). A contact pressed past
 its strength crushes and its bearing piece breaks; pulled or slid, it tears; asked to bend where the cut has no spread
 left to make a couple (one row of columns), it yields, and a pair of blocks whose contacts have all yielded becomes a
-hinge about the cut's axis through the cut's middle, tearing off past 26 degrees. A block held by nothing is handed to
+hinge about the cut's axis through the cut's middle, tearing off past 26 degrees. A column foot pulled up off its
+footing yields the same way and pivots there (its bars stretch, the far edge bears) rather than popping out of the
+ground, so a building cut but for its back row turns on that row's feet instead of lifting off them and sinking onto its
+own front. Contact impulses are gathered every physics step between checks (Jolt reports them for the last step alone),
+so a landing that falls on a step between checks still counts. A block held by nothing is handed to
 PieceWorld as a falling section. In a live building the frame check leaves anything it finds free to move to the physics
 (no failures from that solve, no torn joints), the check skips a whole structure once part of it has moved, and a piece
 up to 1.6 times its limit cracks (damage, which also softens it in the frame analysis) instead of letting go.
@@ -531,10 +535,14 @@ Results (classic block, frame check, cloud CPU, no GPU; `tests/check_live.gd`):
 | Hotel front-left half cut | crumbled (2,383 pieces freed in 1 s) | stands, slumped a little |
 | Hotel front and middle rows cut, back row 1.5 s later | (old topple model) | leans, then goes over as one structure (91% of blocks joined at 30 degrees) to 73 degrees, onto the warehouse |
 | Glass tower cut but for its back row | dropped 18 m into its ground storey | goes over as a unit (99% joined at 30 degrees), top 19 m sideways, breaks up where it lands |
+| Hotel, ten real charges on its front and middle columns (`check_topple_charges`, live) | (old topple model) | goes over onto the warehouse in 8 of 8 runs: past 45 degrees at about 4 s, 71 to 94 degrees, upper storeys 14 to 18 m south, 12 to 179 warehouse pieces knocked loose |
 
 Cost: the load check is GDScript, about 1.2 ms for an 80-block structure that moves (CPU-only figures on the cloud
 machine), run every other physics step and only for structures awake and not at rest (a resting one is looked at every
-tenth check); the blocks themselves are Jolt's. If it ever shows in a profile, the check is a good candidate for the
+tenth check); the blocks themselves are Jolt's. Whole hotel topple (`--bench --shot hotel --topple --frame`, 4 cloud
+cores): live 95th-percentile frame 23 ms with 1 frame over 33 ms, against 19 ms and 6 with the frame check and 35 ms and
+60 classic; the check peaks at 8 to 10 ms; the blast's first frame is the slowest in every mode (about 98 ms live, 90 frame,
+75 classic). If it ever shows in a profile, the check is a good candidate for the
 native extension: it is a few loops over flat arrays.
 
 Limits: a block's pieces move rigidly with it (a floor bends only at the block edges, not inside a 4 m bay); blasts on a

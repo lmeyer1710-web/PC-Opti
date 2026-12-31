@@ -2320,7 +2320,9 @@ func _step_clusters(dt: float) -> void:
 							stats.struck += 1
 					if c.last_speed * sqrt(heft) > Structure.MATERIALS[q.mat].safe_impact * IMPACT_K or blow > 1.0:
 						free_piece(j, st.linear_velocity * 0.3)
-					elif c.last_speed > 1.0:
+					elif c.last_speed > 1.0 and (live == null or live.block_of[j] < 0):
+						# (A live structure's own check takes the blow from the contact on its block, so it is not
+						# counted twice here.)
 						# A falling section landing on a floor loads it with far more than its weight at rest: if
 						# the floor can't take it, it goes too, and the collapse runs on down storey by storey.
 						# The blow by its energy against the give of what it lands on (OuterLoads.blow).
