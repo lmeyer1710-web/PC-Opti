@@ -33,7 +33,11 @@ func _process(_d: float) -> bool:
 		if a == "nopunch": sv.punch_on = false
 		if a == "nohang": sv.hang_on = false
 	var mask := pw._still_mask()
+	# Start clean: what the first check at build time found and tore is forgotten, so this shows the checks as set.
+	pw.torn.clear()
+	sv.torn = {}
 	for r in pw.ranges.size():
+		sv.torn = {}
 		sv.failures([r], mask.duplicate())
 		var worst := {}
 		for i in range(pw.ranges[r][0], pw.ranges[r][0] + pw.ranges[r][1]):

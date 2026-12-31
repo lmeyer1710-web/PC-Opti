@@ -62,9 +62,13 @@ const BRACING := ["deck", "beam", "girder", "joist", "transfer", "raft", "grade_
 const GRAIN_ACROSS := 0.35
 
 ## Punching shear: tonnes per square metre that the ring of slab round a column's head holds in shear, for a slab
-## reinforced as usual (Members.REBAR deck, 0.8 per cent): about 1 MPa for 30 MPa concrete (Eurocode 2's
-## 0.18 k (100 rho fck)^(1/3)), a thirtieth of what it holds pressed, in game units a thirtieth of concrete's crush.
-const PUNCH_STRESS := 60.0
+## reinforced as usual (Members.REBAR deck, 0.8 per cent). A real one holds about 1 MPa for 30 MPa concrete (Eurocode
+## 2's 0.18 k (100 rho fck)^(1/3)), a thirtieth of what it holds pressed, which in game units would be 60. The game's
+## floors carry no people, furniture load or screed of their own (the furniture's weight goes to the structure under
+## it, but nothing like the 2.5 to 5 kN/m2 a floor is designed for), so the ring is sized against their lighter
+## weight at half that: an untouched slab then works at about a third of it, as a real one does at its design load,
+## and a floor landing on it from above punches it.
+const PUNCH_STRESS := 30.0
 ## The ring is taken this share of the slab's depth out from the column's face (ACI 318: half the effective depth),
 ## and the effective depth is this share of the slab's thickness (to the bars, under their cover).
 const PUNCH_OUT := 0.5

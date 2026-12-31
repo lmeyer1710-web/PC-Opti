@@ -276,6 +276,13 @@ func _init(p: Array[Structure.Piece], r: Array, inside := PackedByteArray()) -> 
 		j_tension.append(Members.JOINTS[jn].tension)
 	_link_columns()
 	_find_punching(p)
+	_design_buckling()
+	# For comparing runs by hand: BC_MEMBER_OFF=buckle,punch,hang turns those checks off.
+	var off := OS.get_environment("BC_MEMBER_OFF")
+	if off != "":
+		buckle_on = not "buckle" in off
+		punch_on = not "punch" in off
+		hang_on = not "hang" in off
 
 
 ## The stacked pieces of each column or wall: the one standing squarely on each (of the same family and about as thick),
@@ -303,6 +310,22 @@ func _link_columns() -> void:
 				up[i] = j
 		if up[i] >= 0 and down[up[i]] < 0:
 			down[up[i]] = i
+
+
+## What each column keeps against buckling as built, with every floor that braces it in place. The strengths in STRENGTH
+## are what members carry in the buildings as they are designed (the designer sized each column for its own height
+## between floors, buckling and all): a column loses strength to buckling only as far as it has become more slender
+## than that, as the floors bracing it fall away. So an untouched building stands exactly as before.
+var design_chi := PackedFloat32Array()
+
+func _design_buckling() -> void:
+	var all := PackedByteArray()
+	all.resize(n)
+	all.fill(1)
+	for r in ranges:
+		buckling(r[0], r[0] + r[1], all, true)
+	design_chi = chi_of.duplicate()
+	chi_of.fill(1.0)
 
 
 ## Every concrete slab resting squarely on a column's head: what the ring of slab round the head holds before it
@@ -784,11 +807,15 @@ func _support_pass(first: int, count: int, mask: PackedByteArray) -> PackedInt32
 				sz[j] += part * cz
 			if u[2] < 2:
 				carried[j] += part
-			# A slab on a column's head: the ring of slab round the head shears through past what it holds.
+			# A slab on a column's head: the ring of slab round the head shears through past what it holds. Only the
+			# slab's own weight and what reaches it sideways through the slab passes through that ring; a column standing
+			# on the slab over the one below passes its load straight down through the slab's middle. A floor landing on
+			# it from above (impact) comes through the ring too: that is how a falling floor punches the next one.
 			if u[2] == 0 and punch_on and not punch_e.is_empty() and punch_e.has(u[3]):
 				var pcap: float = punch_e[u[3]] * _strength(i)
-				punch_r[i] = maxf(punch_r[i], part / maxf(pcap, 1e-6))
-				if part > pcap:
+				var through := part * minf((ls[i] + mass[i] + float(impact.get(i, 0.0))) / maxf(load[i], 1e-9), 1.0)
+				punch_r[i] = maxf(punch_r[i], through / maxf(pcap, 1e-6))
+				if through > pcap:
 					punched[i] = j
 					fail_at[i] = _joint_mid(i, j)
 					_break(i, j, jt[u[3]])
@@ -843,7 +870,9 @@ func _support_pass(first: int, count: int, mask: PackedByteArray) -> PackedInt32
 					m_root = maxf(m_root, moment * MOMENT_K)
 			# A floor hanging as a cable: its joints have hinged and the cable's pull carries the weight. The pull is about
 			# 2.5 times the weight passing through (HANG_PULL); bolts, welds and bars hold only so much of it.
-			if u[2] == 2 and any_hang and run[i]:
+			# Only where it lies in a span (weight from both sides meeting): a run reaching out to a free edge is a
+			# cantilever, and bends.
+			if u[2] == 2 and any_hang and run[i] and meets[i]:
 				var t3: int = jt[u[3]]
 				var tcap := j_tension[t3] if j_tension[t3] >= 0.0 else _hang_tension(i)
 				var cap3 := tcap * _face_area(j, i) * _strength(i) * _tie(i, j)
@@ -894,6 +923,12 @@ func _support_pass(first: int, count: int, mask: PackedByteArray) -> PackedInt32
 			if beyond[i]:
 				hanging[i] = 1
 			hang_sag[i] = clampf(HANG_SAG * 2.0 * best[i] * clampf(best[i] / maxf(sp, 0.5), 0.0, 1.5), 0.0, 0.8)
+		# What stands inside on a floor that hangs (partitions, furniture) can't stay up on it as it drapes: it slides
+		# and tips off.
+		if not hanging.is_empty():
+			for i in range(first, last):
+				if inner[i] and mask[i] and done[i] and host[i] >= 0 and hanging.has(host[i]) and not failed.has(i):
+					failed.append(i)
 	# 3. Crushing: everything standing on a piece against its own cross-section, and for a slender column or wall against
 	# what it keeps once buckling is allowed for (chi). Timber lying flat is pressed across its grain (crush_k).
 	for i in order:
@@ -916,7 +951,7 @@ func _support_pass(first: int, count: int, mask: PackedByteArray) -> PackedInt32
 ## and cut wherever a floor or beam still framing into its side braces it (within BRACE_REACH of a joint) or a floor
 ## rests on its head; the bows between those points are its unbraced lengths. Its foot is always held (by the ground or
 ## what it stands on). A column whose head nothing still braces or stands on bows as a flagpole from its last brace.
-func buckling(first: int, last: int, mask: PackedByteArray) -> void:
+func buckling(first: int, last: int, mask: PackedByteArray, as_built := false) -> void:
 	var chain := PackedInt32Array()
 	var marks := PackedFloat64Array()
 	for i in range(first, last):
@@ -977,6 +1012,8 @@ func buckling(first: int, last: int, mask: PackedByteArray) -> void:
 			var lb := MemberChecks.rel_slenderness(l, t, fam_s[ci])
 			eff_len[ci] = l
 			chi_of[ci] = MemberChecks.chi(lb, fam_s[ci])
+			if not as_built and design_chi.size() == n:
+				chi_of[ci] = minf(chi_of[ci] / maxf(design_chi[ci], 0.02), 1.0)
 			if lb > MemberChecks.LAMBDA_0:
 				ncr_of[ci] = MemberChecks.euler_load(crush_of[mat[ci]] * size[ci].x * size[ci].z * crush_k[ci], lb)
 
