@@ -121,6 +121,10 @@ func _init() -> void:
 		_check(not _far_end_fell(braced, r[0]) and not _brace_failed(braced, r[0]),
 			"%s: braced bay with its column cut stands (%d pieces fail)" % [how, (r[0] as PackedInt32Array).size()])
 		var sv: StructureSolver = r[1]
+		for i in (r[0] as PackedInt32Array):
+			var q := braced.pieces[i]
+			print("      fails: %s %s at (%.2f, %.2f) crush %.2f bend %.2f shear %.2f axial %.2f util %.2f" % [q.role, q.mat,
+				q.pos.x, q.pos.y, sv.crush_r[i], sv.bend_r[i], sv.shear_r[i], sv.axial_r[i], sv.util[i]])
 		var worked := 0.0
 		for i in braced.pieces.size():
 			if braced.pieces[i].truss:
