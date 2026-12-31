@@ -58,13 +58,15 @@ static func basement(b: Structure.Builder, W: float, D: float, bottom: float, ra
 	b.foundation = kind
 	var under := bottom - raft
 	var cells: Array[Structure.Piece] = []
-	var rx := maxi(1, roundi(W / 4.0))
-	var rz := maxi(1, roundi(D / 4.0))
+	# The raft in cells, one round each column: split halfway between the column lines, so each column stands at the
+	# middle of its own cell over its own pile group, and a cell bears on its piles evenly rather than off one corner.
+	var bx := _bounds(cxs, W)
+	var bz := _bounds(czs, D)
 	b.with_mat("concrete", func():
 		Members.member(b, "raft", func():
-			for i in rx:
-				for j in rz:
-					cells.append(b.box("block", -W / 2 + i * W / rx, under, -D / 2 + j * D / rz, W / rx, raft, D / rz, -1.0, true)))
+			for i in bx.size() - 1:
+				for j in bz.size() - 1:
+					cells.append(b.box("block", bx[i], under, bz[j], bx[i + 1] - bx[i], raft, bz[j + 1] - bz[j], -1.0, true)))
 		if kind != "piled_raft":
 			return
 		# The piles: down from the raft's underside to the site's toe (to rock where it is in reach). A deeper basement,
@@ -79,12 +81,11 @@ static func basement(b: Structure.Builder, W: float, D: float, bottom: float, ra
 						var px := clampf(float(x) + dx * GROUP_SPACING, -W / 2 + EDGE, W / 2 - EDGE)
 						var pz := clampf(float(z) + dz * GROUP_SPACING, -D / 2 + EDGE, D / 2 - EDGE)
 						_add_pile(at, Vector2(px, pz))
-		# Every cell of the raft has a pile under it: a stretch of raft between the column lines bears on its own pile
-		# rather than reaching out to its neighbours' (the check lets a slab reach out only so far).
-		for i in rx:
-			for j in rz:
-				var lo := Vector2(-W / 2 + i * W / rx, -D / 2 + j * D / rz)
-				var hi := lo + Vector2(W / rx, D / rz)
+		# Every cell of the raft has a pile under it (one at its middle where its column's group didn't fit).
+		for i in bx.size() - 1:
+			for j in bz.size() - 1:
+				var lo := Vector2(bx[i], bz[j])
+				var hi := Vector2(bx[i + 1], bz[j + 1])
 				var has := false
 				for q in at:
 					if q.x > lo.x + 0.05 and q.x < hi.x - 0.05 and q.y > lo.y + 0.05 and q.y < hi.y - 0.05:
@@ -100,6 +101,19 @@ static func basement(b: Structure.Builder, W: float, D: float, bottom: float, ra
 	if kind == "piled_raft":
 		for c in cells:
 			c.anchored = false
+
+
+## Where the raft's cells meet along one side: its edges, and halfway between each pair of column lines.
+static func _bounds(lines: Array, width: float) -> PackedFloat32Array:
+	var c: Array = lines.duplicate()
+	c.sort()
+	var out := PackedFloat32Array([-width / 2])
+	for k in range(1, c.size()):
+		var m := (float(c[k - 1]) + float(c[k])) / 2.0
+		if m > out[out.size() - 1] + 0.5 and m < width / 2 - 0.5:
+			out.append(m)
+	out.append(width / 2)
+	return out
 
 
 ## Adds a pile at q unless one already stands within a pile's spacing of it (the groups of neighbouring columns meet).

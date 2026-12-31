@@ -207,15 +207,16 @@ static func _zeros(n: int, v: Variant) -> Array:
 
 
 ## What OuterLoads asks of a street-level footing (its entry and the pressure under it as built, t/m2): the ultimate
-## bearing capacity of this site's ground under it (t/m2), never less than twice what it carried as built (the footing
-## was sized for its ground). A pile cap is this file's own (its piles give, not the soil under it): it never punches
-## there.
+## bearing capacity of this site's ground under it (t/m2), never less than three times what it carried as built (the
+## footing was sized for its ground with the usual factor of safety of three on bearing). So on rock a footing all but
+## never punches in, while on weaker ground it has only that design margin to take the load a lost column moves onto
+## it. A pile cap is this file's own (its piles give, not the soil under it): it never punches there.
 func capacity_for(f: Dictionary, built: float) -> float:
 	var p := pw.pieces[f.piece]
 	if p.role == "pile_cap":
 		return 1.0e9
 	var base := -(p.pos.y - p.size.y / 2)
-	return maxf(Ground.bearing_t(site, base, p.size.x, p.size.z), built * 2.0)
+	return maxf(Ground.bearing_t(site, base, p.size.x, p.size.z), maxf(built * OuterLoads.SOIL_FS, OuterLoads.SOIL_MIN))
 
 
 # --- Each step ----------------------------------------------------------------------------------------------------------
