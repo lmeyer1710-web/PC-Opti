@@ -41,15 +41,15 @@ jobs:
           tagName: ${{ github.ref_type == 'tag' && github.ref_name || 'v__VERSION__' }}
           releaseName: Lathe v__VERSION__ (preview)
           releaseBody: |
-            **Lathe v0.11.0 (preview)**
+            **Lathe v0.12.0 (preview)**
 
-            This preview makes Block City's buildings stand and fall more like real ones, and makes the city look more real up close.
+            This preview gives Block City new towers, a single menu for everything, and more of what pushes on a building from outside.
 
-            - **Real structure:** buildings now have the frame of their type: foundations and grade beams, floor beams, lintels over windows, and steel bars in their concrete. A Members overlay shows what each piece is. (no screen yet)
-            - **Frame analysis:** press F to check buildings as a real 3D frame (bending, sag and plastic hinges) instead of the usual check, with a Sag overlay to see it. The usual check stays the default. (no screen yet)
-            - **Breaking where it fails:** long concrete, stone, brick and timber pieces break only where they gave: concrete crumbles round its bars, timber splinters and brick cracks along its courses, with chips and grit in each material's colour. (no screen yet)
-            - **Toppling:** a hotel cut on one side now goes over onto its neighbour every time, and rubble whose support goes falls instead of resting in mid-air. (no screen yet)
-            - **Looks:** rounded, chipped edges and knocked corners; real depth in brick joints, concrete and asphalt up close, with fewer repeats; street markings, manhole covers, stains, grime and blast marks; windows that reflect the buildings across the street; dust that stays pale in shade. (no screen yet)
+            - **New towers:** seeded maps can now include one of five tower types: a round tower with petal balconies, a tower of shifting bays, twin diagrid towers, a tapered glass tower, and two leaning towers joined at the top. Each is built from real structural members and falls in its own way. (no screen yet)
+            - **Forces from outside:** falling floors strike what they land on, collapses send a shock through the ground, footings settle into the soil, and fire heat weakens what it reaches. (no screen yet)
+            - **One menu bar:** every option is in one menu, and panels can be popped out, moved and closed. (no screen yet)
+            - **Street and facade detail:** facades and roofs have more detail, the skyline is fuller and the streets have more props. (no screen yet)
+            - **Lit rooms:** lit shops and offices show through the windows again, while the glass still reflects the street. (no screen yet)
             - **Block City download:** BlockCity.exe is attached to this release next to the installers, with its SHA-256 and build provenance. Keep libblock_frame.windows.template_release.x86_64.dll in the same folder for the frame check (without it the game runs on its usual check), or take BlockCity-windows.zip, which has both.
 
             Block City is a test toy, not a benchmark, and its frame rate has only been measured on a cloud machine without a graphics card.
