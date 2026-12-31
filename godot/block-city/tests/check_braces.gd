@@ -35,14 +35,16 @@ func _bay(section: String, load: float) -> Structure:
 	var n := 4
 	var x0 := -0.15
 	var x1 := BAY + 0.15
-	Members.member(b, "girder", func():
+	var girder := func():
 		b.with_mat("steel", func():
 			for k in n:
-				b.box("beam", x0 + k * (x1 - x0) / n, H, -0.15, (x1 - x0) / n, 0.4, 0.3))), "bolted")
+				b.box("beam", x0 + k * (x1 - x0) / n, H, -0.15, (x1 - x0) / n, 0.4, 0.3))
+	Members.member(b, "girder", girder, "bolted")
 	for k in n:
-		Members.member(b, "deck", func():
+		var deck := func():
 			b.with_mat("concrete", func():
-				b.box("board", x0 + k * (x1 - x0) / n, H + 0.4, -0.5, (x1 - x0) / n, 0.2, 1.0, load / ((x1 - x0) / n * 0.2)))), "welded")
+				b.box("board", x0 + k * (x1 - x0) / n, H + 0.4, -0.5, (x1 - x0) / n, 0.2, 1.0, load / ((x1 - x0) / n * 0.2)))
+		Members.member(b, "deck", deck, "welded")
 	if section != "":
 		Members.x_brace(b, true, -0.06, 0.19, BAY - 0.19, 0.0, H, 0.09, 1.0, section)
 	return b.finish("bay")
@@ -113,27 +115,27 @@ func _init() -> void:
 		if frame and not FrameSolver.available():
 			print("frame analysis not built here: classic check only")
 			continue
-		var name := "frame analysis" if frame else "classic check"
+		var how := "frame analysis" if frame else "classic check"
 		var braced := _bay("SHS 200x200x12.5", 10.0)
 		var r: Array = _run(braced, frame)
 		_check(not _far_end_fell(braced, r[0]) and not _brace_failed(braced, r[0]),
-			"%s: braced bay with its column cut stands (%d pieces fail)" % [name, (r[0] as PackedInt32Array).size()])
+			"%s: braced bay with its column cut stands (%d pieces fail)" % [how, (r[0] as PackedInt32Array).size()])
 		var sv: StructureSolver = r[1]
 		var worked := 0.0
 		for i in braced.pieces.size():
 			if braced.pieces[i].truss:
 				worked = maxf(worked, sv.axial_r[i])
-		_check(worked > 0.02, "%s: the braces carry the cut end (pushed to %.0f%% of their buckling resistance)" % [name, worked * 100])
+		_check(worked > 0.02, "%s: the braces carry the cut end (pushed to %.0f%% of their buckling resistance)" % [how, worked * 100])
 		var bare := _bay("", 10.0)
 		r = _run(bare, frame)
-		_check(_far_end_fell(bare, r[0]), "%s: the same bay without braces loses the girder's far end" % name)
+		_check(_far_end_fell(bare, r[0]), "%s: the same bay without braces loses the girder's far end" % how)
 		var flats := _bay("FL 120x12", 10.0)
 		r = _run(flats, frame)
 		_check(_far_end_fell(flats, r[0]) or _brace_failed(flats, r[0]),
-			"%s: braces of flat bar, which buckle under almost nothing, don't hold it" % name)
+			"%s: braces of flat bar, which buckle under almost nothing, don't hold it" % how)
 		var heavy := _bay("SHS 200x200x12.5", 60.0)
 		r = _run(heavy, frame)
-		_check(_brace_failed(heavy, r[0]), "%s: 60 t on each length of floor buckles the brace" % name)
+		_check(_brace_failed(heavy, r[0]), "%s: 60 t on each length of floor buckles the brace" % how)
 	if fails > 0:
 		push_error("%d brace checks failed" % fails)
 		quit(1)
