@@ -73,6 +73,7 @@ var frame := 0
 var detonated_at := -1
 var schedule := {}           # frame -> file name
 var still := false           # --still: with --capture, only the frame before anything is set off
+var capture_at := PackedFloat32Array()   # --at 0.6,3,6: with --capture, the frames saved (seconds after the charges go off)
 var whole_breaks := false    # --whole-breaks: pieces break up whole, as before local breaks (for comparing renders and timings)
 var bench := false           # --bench: the whole block brought down at once, timed, no window needed
 var only_kind := ""          # --kind: a map of just one building of this kind (generator.gd), for renders and timings
@@ -83,6 +84,7 @@ var bench_phys0 := 0
 var bench_settled := -1.0
 var fire_capture := false    # --fire: with --capture, an office floor of the glass tower is set alight instead of charges
 var frame_arg := ""          # --frame / --classic-check: which structural check to use (see PieceWorld.check_kind)
+var live_arg := ""           # --live / --no-live: buildings as live structures in the physics (PieceWorld.live_mode)
 var overlay_arg := ""        # --overlay <mode>: with --capture, the pictures show that overlay (Overlays.MODES)
 const SETTINGS := "user://settings.cfg"
 
@@ -101,6 +103,9 @@ func _ready() -> void:
 			"--kind": capture_kind = args[i + 1]
 			"--short": short_capture = true
 			"--still": still = true
+			"--at":
+				for v in args[i + 1].split(","):
+					capture_at.append(float(v))
 			"--whole-breaks": whole_breaks = true
 			"--fire": fire_capture = true
 			"--overlay":
@@ -114,12 +119,19 @@ func _ready() -> void:
 					preset_arg = preset
 			"--frame": frame_arg = "frame"
 			"--classic-check": frame_arg = "classic"
+			"--live": live_arg = "on"
+			"--no-live": live_arg = "off"
 	# The structural check: the player's own choice (kept in user://settings.cfg), or what the command line says. The
 	# headless modes keep to the classic check unless asked, so their runs compare like for like.
 	if frame_arg != "":
 		PieceWorld.check_kind = frame_arg
 	elif capture_dir == "" and not bench and OS.get_environment("BLOCK_CITY_CHECK") == "":
 		PieceWorld.check_kind = _load_setting("structure", "check", PieceWorld.check_kind)
+	# Live structures: the same, the player's choice unless the command line or BLOCK_CITY_LIVE says.
+	if live_arg != "":
+		PieceWorld.live_mode = live_arg == "on"
+	elif capture_dir == "" and not bench and OS.get_environment("BLOCK_CITY_LIVE") == "":
+		PieceWorld.live_mode = _load_setting("structure", "live", PieceWorld.live_mode)
 	if only_kind != "" and seed == 0:
 		seed = 1
 	world = World.new()
@@ -180,6 +192,11 @@ func _ready() -> void:
 			schedule = {40: "before", 40 + 36: "blast-06s", 40 + 150: "collapse-25s"}
 			if Charges.mode_of(capture_kind) == "weaken":
 				schedule[40 + 420] = "late-7s"   # a weakener only gives way after a few seconds
+		if not still and not capture_at.is_empty():
+			# Chosen moments (a topple takes several seconds to reach what it falls on).
+			schedule = {40: "before"}
+			for sec in capture_at:
+				schedule[42 + int(round(sec * 60.0))] = "t%04.1fs" % sec
 	if capture_dir != "" or bench:
 		# No menus and no HUD without a player: the screenshots and timings stay as they were.
 		ui.visible = false
@@ -345,6 +362,9 @@ func do_action(id: String) -> void:
 			Engine.time_scale = clampf(float(id.trim_prefix("speed:")), 0.05, 1.0)
 			ui.hud.set_toggle("slow", Engine.time_scale < 1.0)
 			ui.hud.toast("Full speed" if Engine.time_scale >= 1.0 else "Speed: %d%%" % roundi(Engine.time_scale * 100.0))
+		_ when id.begins_with("live_mode:"):
+			if (id == "live_mode:live") != PieceWorld.live_mode:
+				do_action("live")
 		_ when id.begins_with("check_kind:"):
 			if id.trim_prefix("check_kind:") != PieceWorld.check_kind:
 				do_action("check")
@@ -362,6 +382,14 @@ func do_action(id: String) -> void:
 			_save_setting("structure", "check", now)
 			ui.hud.set_toggle("check", now == "frame")
 			ui.hud.toast("Structure: frame analysis" if now == "frame" else "Structure: classic check")
+		"live":
+			# Live structures: every building one physical structure in Jolt the whole time (LiveFrame), or standing
+			# still until the structural check lets go. The block is built again either way, as the choice is made.
+			PieceWorld.live_mode = not PieceWorld.live_mode
+			_save_setting("structure", "live", PieceWorld.live_mode)
+			ui.hud.set_toggle("live", PieceWorld.live_mode)
+			rebuild()
+			ui.hud.toast("Live structures on: buildings stand in the physics" if PieceWorld.live_mode else "Live structures off")
 		"slow":
 			# Slow motion, to watch a collapse come down: a quarter speed, or back to full.
 			Engine.time_scale = 1.0 if Engine.time_scale < 1.0 else 0.25
@@ -554,6 +582,7 @@ func _make_overlay() -> void:
 	ui.hud.set_preset(preset)
 	ui.hud.set_toggle("graphics", beyond)
 	ui.hud.set_toggle("check", pieces != null and pieces.check_in_use() == "frame")
+	ui.hud.set_toggle("live", PieceWorld.live_mode)
 	_show_seed()
 
 
@@ -734,6 +763,7 @@ func _unhandled_input(e: InputEvent) -> void:
 			KEY_F2: do_action("quality")
 			KEY_T: do_action("slow")
 			KEY_F: do_action("check")
+			KEY_P: do_action("live")
 			KEY_O: do_action("overlay_back" if e.shift_pressed else "overlay")
 
 
@@ -855,7 +885,7 @@ func _bench_step() -> void:
 	var t := (now - bench_t0) / 1e6
 	var awake := pieces.awake_count()
 	var game_t := (Engine.get_physics_frames() - bench_phys0) / 60.0
-	if awake == 0 and fragments.stats.awake == 0 and debris.stats.awake == 0 and bench_settled < 0 and pieces.blast_queue.is_empty() and game_t > 0.5:
+	if awake == 0 and fragments.stats.awake == 0 and debris.stats.awake == 0 and (pieces.live == null or pieces.live.stats.awake == 0) and bench_settled < 0 and pieces.blast_queue.is_empty() and game_t > 0.5:
 		bench_settled = game_t
 	bench_log.append([t, ms, Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS) * 1000.0, awake, fragments.stats.awake])
 	if bench_settled >= 0.0 or t > 40.0:
@@ -887,6 +917,8 @@ func _bench_report(t: float) -> void:
 	print("bench: interior parts %d (woken again %d), rubble woken when its support went %d" % [debris.stats.made, debris.stats.woken, pieces.stats.get("woken", 0)])
 	print("bench: outside loads %.1f ms all told, %.2f ms at most in one step; shocks %d, panes broken by shaking %d, footings settled %d and punched %d, burning %d" % [
 		loads.stats.ms, loads.stats.ms_peak, loads.stats.shocks, loads.stats.glass, loads.footings.filter(func(f): return f.settle > 0.0).size(), loads.stats.punched, loads.burning.size()])
+	if pieces.live != null:
+		print("bench: live structures: check %.2f ms at the last check, %.1f ms at most; blocks awake %d" % [pieces.live.stats.check_ms, pieces.live.stats.check_ms_peak, pieces.live.stats.awake])
 	print("bench: frames in ", ProjectSettings.globalize_path("user://bench.csv"))
 	_record_run({"peak_ms": worst[1], "peak_at_s": worst[0], "p95_ms": p95, "frames": bench_log.size(),
 		"over_20": over[20], "over_33": over[33], "over_50": over[50], "still_after_s": t,
@@ -915,6 +947,7 @@ func _record_run(results: Dictionary) -> void:
 		"godot": Engine.get_version_info().string,
 		"physics_hz": Engine.physics_ticks_per_second,
 		"check": pieces.check_in_use() if pieces else PieceWorld.check_kind,
+		"live": PieceWorld.live_mode,
 		"results": results,
 	}
 	var path := "user://runs/run-%s.json" % stamp
