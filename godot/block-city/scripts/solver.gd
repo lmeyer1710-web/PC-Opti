@@ -34,6 +34,10 @@ const TOPPLE_MIN_PIECES := 40
 ## Toppling parts found by the last run: {members, pivot (world point on the supports' edge, at their top), dir (the
 ## way it leans, x and z)}. Their members are among the failures; the falling code turns them as one mass.
 var topples: Array = []
+## Buildings that stand in the physics as live structures (LiveFrame), by their first piece: for them, going over as a
+## whole is the physics' to find, not this check's (no toppling, no tipping over), so only what fails in itself is
+## reported.
+var live_first := {}
 
 ## Every piece, copied into flat arrays when the block is built: reading objects from a worker thread is slow in
 ## GDScript, plain arrays are not.
@@ -731,6 +735,8 @@ func _support_pass(first: int, count: int, mask: PackedByteArray) -> PackedInt32
 ## pieces that stand on the ground. Groups made only of the insides are left alone. If the centre lies outside it by more than TIP_MARGIN the whole part topples:
 ## all of it fails at once, and the falling code breaks it into sections. One breadth-first walk, so O(n).
 func _tip_over(first: int, last: int, mask: PackedByteArray, done: PackedByteArray, failed: PackedInt32Array) -> void:
+	if live_first.has(first):
+		return
 	var seen := PackedByteArray()
 	seen.resize(last - first)
 	var group := PackedInt32Array()
@@ -788,6 +794,8 @@ func _tip_over(first: int, last: int, mask: PackedByteArray, done: PackedByteArr
 func _rigid_tip(first: int, last: int, mask: PackedByteArray) -> PackedByteArray:
 	var skip := PackedByteArray()
 	skip.resize(n)
+	if live_first.has(first):
+		return skip
 	var seen := PackedByteArray()
 	seen.resize(last - first)
 	var group := PackedInt32Array()
