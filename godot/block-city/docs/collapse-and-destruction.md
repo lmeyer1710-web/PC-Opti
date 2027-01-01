@@ -548,3 +548,33 @@ native extension: it is a few loops over flat arrays.
 Limits: a block's pieces move rigidly with it (a floor bends only at the block edges, not inside a 4 m bay); blasts on a
 building that has already moved find its pieces where they are, but the frame check no longer looks at it; knocks on a
 block are taken by the member nearest the contact.
+
+## 12. What happens inside members and joints (Dec 29 to Jan 1)
+
+From what engineering collapse software checks and the game didn't (research in the project files,
+physics-research-members.md). The shared figures are in scripts/member_checks.gd. Both checks use them.
+
+- **Buckling:** each pass follows every column, stud, pile and wall up through its stacked pieces and cuts it wherever
+  a floor or beam still frames into its side. The free length between those points gives its slenderness, the share
+  of its crushing strength it keeps (Eurocode 3's chi, a curve per material) and its Euler load. The strengths are as
+  designed, so it loses strength only as far as it is now more slender than built, and untouched buildings stand as
+  before. A buckled column kinks halfway up its piece. Test: cut the girders of two floors in a steel frame, and the
+  column, now free three storeys high, buckles under a load it carried braced.
+- **P-delta (frame check):** a slender piece's lean times the push on it adds to its bending, amplified by
+  1 / (1 - P / Ncr). Past Ncr it has buckled.
+- **Punching shear:** a concrete slab on a column's head lets go of the column once what passes through the ring round
+  the head (its own weight, what reaches it through the slab, and a floor landing on it) passes what that ring holds
+  (Eurocode 2: depth, column size, bars). A column standing on the slab above passes straight through. Test: drop a
+  floor on a flat slab, and the slab punches and pancakes onto the next one.
+- **Floors hanging as a cable (classic check):** a floor with bars or steel running through it can reach past its span
+  between two held parts, draping up to 0.8 m. Its joints then carry the cable's pull, about 2.5 times the weight through
+  them, and tear past what the bolts, welds or bars hold. Plain concrete, timber and cantilevers can't hang, and
+  partitions and furniture slide off a hanging floor. Test: take out a middle column under a tied concrete floor.
+- **Damage building up (pieces.gd):** after the first look, a member working past 80% of its strength takes damage for
+  each new worst excursion, and a little for each new blow on its building. Brittle materials lose the most, steel the
+  least. Test: hit a straining column with debris or a second charge.
+- **Timber across its grain:** wood lying flat keeps 35% of its crushing strength on its top and bottom faces.
+- Switches for comparing: BC_MEMBER_OFF=buckle,punch,hang. tools/member_probe.gd lists what the checks find in a seed.
+- For the live structures: StructureSolver.chi_of, ncr_of, punch_pair and crush_k can feed breakable-joint limits.
+- Cost (cloud CPU, no GPU): the buckling walk is one pass over each building's columns per check, a few milliseconds on
+  the hotel. Punching, hanging and fatigue are bookkeeping on work the check already does.
