@@ -90,7 +90,8 @@ func _physics_process(dt: float) -> bool:
 		rig.history.size(), pw.stats.toppled, rad_to_deg(max_lean), lean_at, max_south])
 	print("warehouse: %d pieces freed, %d damaged, of %d; %.1f s wall clock for %.0f s" % [freed, hurt, wr[1], (Time.get_ticks_msec() - t0) / 1000.0, RUN_FOR])
 	var ok := true
-	if pw.stats.toppled < 1:
+	# A live structure (LiveFrame) goes over by the physics as the one structure it is, not as a toppling mass.
+	if pw.stats.toppled < 1 and pw.live == null:
 		push_error("the charged hotel did not go over as one mass")
 		ok = false
 	if max_lean < deg_to_rad(45.0) or max_south < 4.0:

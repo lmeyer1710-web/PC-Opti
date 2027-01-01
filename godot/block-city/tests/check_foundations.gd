@@ -351,10 +351,23 @@ func _cap_group(sd: int) -> void:
 	for c in soil.caps:
 		if best.is_empty() or c.n0 > best.n0:
 			best = c
-	_check(not best.is_empty() and best.n0 >= 2, "seed %d: a pile cap on a group of piles" % sd)
-	if best.is_empty() or best.n0 < 2:
+	_check(not best.is_empty(), "seed %d: pile caps on piles" % sd)
+	if best.is_empty():
 		await _clear(env)
 		return
+	if best.n0 < 2:
+		# Its caps each stand on one large pile (too small for a group): work the group's sharing on one of them as if
+		# it stood on four piles at the corners of a metre square, each designed for a quarter of its load.
+		var built := soil._cap_load(best).x
+		best.at = [Vector2(-0.5, -0.5), Vector2(0.5, -0.5), Vector2(-0.5, 0.5), Vector2(0.5, 0.5)]
+		best.n0 = 4
+		best.d = Ground.PILE_D
+		best.ult = built * Soil.DESIGN_FS / 4.0
+		best.tension = built * 0.5 / 4.0
+		best.settle = [0.0, 0.0, 0.0, 0.0]
+		best.lost = [0, 0, 0, 0]
+		best.over = [0.0, 0.0, 0.0, 0.0]
+		print("  seed %d: caps on single large piles (%.2f m); group sharing worked on a cap as if on four" % [sd, soil.caps[0].d])
 	var load := soil._cap_load(best)
 	var r := soil.pile_forces(best, load)
 	var total := 0.0

@@ -181,6 +181,13 @@ func _design() -> void:
 		var n: int = lay.at.size()
 		var d: float = lay.d
 		var per := Ground.pile_t(site, d, c.top, c.toe)
+		# A cap too small for a group stands on one large bored pile, as wide as it needs to be (up to what the cap
+		# takes) to carry its column.
+		if n == 1 and c.kind != "caissons":
+			var widest := clampf(minf(p.size.x, p.size.z) - 0.3, Ground.PILE_D, 1.2)
+			while per.ult < built * DESIGN_FS and d < widest - 0.01:
+				d = minf(d + 0.15, widest)
+				per = Ground.pile_t(site, d, c.top, c.toe)
 		if per.ult * n < built * DESIGN_FS:
 			# Too few fit: down to rock, where the site has it in reach.
 			var rock := Ground.rock_depth(site)
