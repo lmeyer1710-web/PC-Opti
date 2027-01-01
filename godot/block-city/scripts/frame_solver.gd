@@ -200,18 +200,22 @@ func _make_links(p: Array[Structure.Piece]) -> void:
 				lo = i
 			if pos[i].y > pos[hi].y:
 				hi = i
-		var ga := _gusset(lo)
-		var gb := _gusset(hi)
-		if ga < 0 or gb < 0 or ga == gb:
-			continue
 		var q: Structure.Piece = p[lo]
+		var tip_a := pos[lo] - q.axis * q.bar.x * 0.5
+		var tip_b := pos[hi] + p[hi].axis * p[hi].bar.x * 0.5
+		var ga := _gusset(lo, tip_a)
+		var gb := _gusset(hi, tip_b)
+		# -1: nothing to bolt to (the brace hangs loose at that end and carries nothing); GROUND: its base plate on the
+		# foundation.
+		if ga == -1 or gb == -1 or ga == gb:
+			continue
 		var length := q.bar.x * list.size()
 		var props := Members.section_props(q.section)
 		var e := float(MaterialLib.LIB[q.mat].real.E) * Members.T_PER_GPA * LINK_STIFF_K
-		la.append(ga)
-		lb.append(gb)
-		pa.append(pos[lo] - q.axis * q.bar.x * 0.5)
-		pb.append(pos[hi] + p[hi].axis * p[hi].bar.x * 0.5)
+		la.append(ga if ga >= 0 else -1)
+		lb.append(gb if gb >= 0 else -1)
+		pa.append(tip_a)
+		pb.append(tip_b)
 		ea.append(e * props.x / maxf(length, 0.1))
 		ct.append(q.ax_tens * RESERVE)
 		cc.append(q.ax_comp * RESERVE)
@@ -221,8 +225,17 @@ func _make_links(p: Array[Structure.Piece]) -> void:
 	link_state.resize(link_pieces.size())
 
 
-## The piece a brace's end step is bolted to: the modelled piece (not another brace) it shares the largest face with.
-func _gusset(i: int) -> int:
+## A brace end bolted to its base plate on the foundation (no piece: the ground itself).
+const GROUND := -2
+## How far from a brace's end its gusset plate may reach to the column, beam or slab it is bolted to: the plate
+## bridges the clear gap a brace is built with (about 4 cm) and the thickness of the plate itself.
+const GUSSET_REACH := 0.2
+
+
+## What a brace's end step (i) is bolted to: the modelled piece (not another brace) it shares the largest face with;
+## failing that the nearest modelled piece within GUSSET_REACH of its end point (tip), the gusset plate bridging the
+## gap; failing that, for an end at the foot of the building, the foundation (GROUND). -1 when there is nothing.
+func _gusset(i: int, tip: Vector3) -> int:
 	var best := -1
 	var best_a := 0.0
 	for e in range(nb_start[i], nb_start[i + 1]):
@@ -233,7 +246,25 @@ func _gusset(i: int) -> int:
 		if a > best_a:
 			best_a = a
 			best = j
-	return best
+	if best >= 0:
+		return best
+	var best_d := GUSSET_REACH
+	for r in ranges.size():
+		var f0: int = ranges[r][0]
+		if i < f0 or i >= f0 + int(ranges[r][1]):
+			continue
+		for j in range(f0, f0 + int(ranges[r][1])):
+			if not modelled[j] or truss[j]:
+				continue
+			var d := ((tip - pos[j]).abs() - size[j] / 2).max(Vector3.ZERO).length()
+			if d < best_d:
+				best_d = d
+				best = j
+	if best >= 0:
+		return best
+	if grounded[i] and tip.y < GUSSET_REACH:
+		return GROUND
+	return -1
 
 
 func failures(which: Array, mask: PackedByteArray) -> PackedInt32Array:
@@ -402,8 +433,9 @@ func _support_pass(first: int, count: int, mask: PackedByteArray) -> PackedInt32
 				else:
 					util[i] = maxf(util[i], u_k)
 	var br: PackedInt32Array = native.get_broken()
-	for k in range(0, br.size(), 3):
-		_break(br[k], br[k + 1], br[k + 2])
+	var loose := PackedInt32Array()
+	var strained := PackedInt32Array()
+	var ratios := PackedFloat32Array()
 	for i in range(first, last):
 		if not active[i]:
 			continue
@@ -423,10 +455,26 @@ func _support_pass(first: int, count: int, mask: PackedByteArray) -> PackedInt32
 		if dp[i].length() > LOOSE:
 			if debug_frame: print("loose ", i, " ", dp[i])
 			util[i] = maxf(util[i], r)
-			if not failed.has(i):
-				failed.append(i)
+			loose.append(i)
 			continue
-		_strain(i, r, failed)
+		strained.append(i)
+		ratios.append(r)
+	var whole := false
+	var nopath := failed.size()
+	if not loose.is_empty():
+		whole = _loose_parts(first, last, loose, dp, active, failed)
+	if debug_frame and (nopath > 20 or loose.size() > 20):
+		print("frame pass [%d]: active %d, no way down %d, loose %d (moves as a whole: %s), failed now %d, strained %d" % [first, active.count(1), nopath, loose.size(), whole, failed.size(), strained.size()])
+	# A live building free to move as a whole: the analysis of a structure that isn't held says nothing true of the
+	# stresses in it (a part that turns freely is not strained by turning), so none of them fails it. The physics moves
+	# it, and the check looks again once it has come to rest.
+	if not whole:
+		for k in strained.size():
+			_strain(strained[k], ratios[k], failed)
+		# Connections the analysis tore. (Not from a structure free to move: a mechanism's joints pull apart by
+		# metres in the analysis, and tearing them all would leave a live tower with no way down at all.)
+		for k in range(0, br.size(), 3):
+			_break(br[k], br[k + 1], br[k + 2])
 	# What the frame doesn't model keeps the load figure of what it hangs on, for the overlays.
 	for i in range(first, last):
 		if mask[i] and done[i] and not active[i]:
@@ -436,3 +484,140 @@ func _support_pass(first: int, count: int, mask: PackedByteArray) -> PackedInt32
 			if h >= 0:
 				disp[i] = disp[h]
 	return failed
+
+
+## What a mechanism looks like in the frame: a part of the building that is free to move as a whole (a storey cut on one
+## side leaves the rest rocking on its remaining columns' edges) comes out of the analysis moving metres, or thousands
+## of metres, as one body: the analysis is linear, and nothing holds it. Every piece of it reads as loose. Failing them
+## one by one dropped the whole hotel as a heap of storey sections in the second after its half front cut, with nothing
+## left to turn it over: it never toppled. A part that moves together is one mass: when it is big and tall enough and
+## its movement is a turn about a line (a rigid turn fits it), it goes over as one mass about that line, exactly as
+## StructureSolver's toppling does (topples). A part that drops straight, or a few loose pieces, still fail one by one.
+const MECH_TURN := 0.8       ## a part counts as turning when its turn times its height is at least this much of its slide
+const MECH_FIT := 0.35       ## and a rigid turn explains its movement to within this much (root mean square, scaled)
+
+func _loose_parts(first: int, last: int, loose: PackedInt32Array, dp: PackedVector3Array, active: PackedByteArray,
+		failed: PackedInt32Array) -> bool:
+	var whole := false
+	var is_loose := {}
+	for i in loose:
+		is_loose[i] = true
+	# A live building (LiveFrame) moves by the physics: what the analysis finds free to move, it leaves to the physics,
+	# all of it (the pieces round the foot of a part that turns barely move, and failed one by one they would cut the
+	# part off from the ground: the whole tower would drop).
+	if live_first.has(first):
+		if debug_tip: print("frame: live building moves (%d pieces free to), left to the physics" % loose.size())
+		return loose.size() >= TOPPLE_MIN_PIECES
+	var seen := {}
+	for s0 in loose:
+		if seen.has(s0):
+			continue
+		var part := PackedInt32Array([s0])
+		seen[s0] = true
+		var k := 0
+		while k < part.size():
+			var i := part[k]
+			k += 1
+			for e in range(nb_start[i], nb_start[i + 1]):
+				var j := nb[e]
+				if seen.has(j) or not is_loose.has(j):
+					continue
+				if not torn.is_empty() and torn.has(mini(i, j) * 1000003 + maxi(i, j)):
+					continue
+				seen[j] = true
+				part.append(j)
+		var t := {}
+		if part.size() >= TOPPLE_MIN_PIECES:
+			# In a live building a part free to move as a whole is the physics' to move (LiveFrame): not a failure.
+			if live_first.has(first):
+				if debug_tip: print("frame: live building moves as a whole (%d pieces), left to the physics" % part.size())
+				whole = true
+				continue
+			t = _mechanism_topple(part, dp, active, first, last)
+		if t.is_empty():
+			for i in part:
+				if not failed.has(i):
+					failed.append(i)
+			continue
+		topples.append(t)
+		for i in t.members:
+			if not failed.has(i):
+				failed.append(i)
+	return whole
+
+
+## Fits one rigid movement (a slide t at the part's centre of mass and a turn w) to the movement the analysis found for
+## every piece of a loose part, and when the part turns, returns it as a topple ({members, pivot, dir}); else {}.
+func _mechanism_topple(part: PackedInt32Array, dp: PackedVector3Array, active: PackedByteArray, first: int,
+		last: int) -> Dictionary:
+	var scale := 0.0
+	var m := 0.0
+	var c := Vector3.ZERO
+	var y0 := INF
+	var y1 := -INF
+	var structural := 0
+	for i in part:
+		scale = maxf(scale, dp[i].length())
+		m += mass[i]
+		c += pos[i] * mass[i]
+		y0 = minf(y0, pos[i].y - size[i].y / 2)
+		y1 = maxf(y1, pos[i].y + size[i].y / 2)
+		if not inner[i]:
+			structural += 1
+	if debug_frame or debug_tip:
+		print("loose part: %d pieces (%d structural), %.1f m tall, moves up to %.3f m" % [part.size(), structural, y1 - y0, scale])
+	if m <= 0.0 or scale <= 0.0 or structural < TOPPLE_MIN_PIECES or y1 - y0 < TOPPLE_HEIGHT * 0.5:
+		return {}
+	c /= m
+	var tr := Vector3.ZERO
+	for i in part:
+		tr += dp[i] / scale * mass[i]
+	tr /= m
+	# The turn: the part's inertia (about its centre) against the moment of its pieces' movement about it.
+	var a := Basis(Vector3.ZERO, Vector3.ZERO, Vector3.ZERO)
+	var b := Vector3.ZERO
+	for i in part:
+		var d := pos[i] - c
+		var w := mass[i]
+		var dd := d.dot(d)
+		a.x += Vector3(dd - d.x * d.x, -d.x * d.y, -d.x * d.z) * w
+		a.y += Vector3(-d.y * d.x, dd - d.y * d.y, -d.y * d.z) * w
+		a.z += Vector3(-d.z * d.x, -d.z * d.y, dd - d.z * d.z) * w
+		b += d.cross(dp[i] / scale - tr) * w
+	if absf(a.determinant()) < 1e-9:
+		return {}
+	var wv: Vector3 = a.inverse() * b
+	var err := 0.0
+	var norm := 0.0
+	for i in part:
+		var u := dp[i] / scale
+		err += (u - tr - wv.cross(pos[i] - c)).length_squared() * mass[i]
+		norm += u.length_squared() * mass[i]
+	var fit := sqrt(err / maxf(norm, 1e-12))
+	var h := y1 - y0
+	if debug_frame or debug_tip:
+		print("mechanism: %d pieces, %.1f m tall, slide %s turn %s (turn x height %.2f), fit %.2f" % [part.size(), h, tr, wv, wv.length() * h, fit])
+	if wv.length() * h < MECH_TURN * tr.length() or fit > MECH_FIT or absf(wv.y) > 0.6 * wv.length():
+		return {}
+	# The line it turns about, the point of it nearest the centre of mass; the pivot is where that line passes under the
+	# part, at the foot of the part, toward the way it goes.
+	var q := c + wv.cross(tr) / wv.length_squared()
+	var dir := Vector2(tr.x, tr.z)
+	if dir.length() < 1e-6:
+		return {}
+	dir = dir.normalized()
+	var pivot := Vector3(q.x, clampf(q.y, y0 - 0.5, y0 + 1.0), q.z)
+	# Nothing it holds that the frame leaves out stays behind: the rooms' insides, the glass and what hangs on it go too.
+	var in_part := {}
+	for i in part:
+		in_part[i] = true
+	var members := PackedInt32Array()
+	for i in range(first, last):
+		if in_part.has(i):
+			if not grounded[i]:
+				members.append(i)
+		elif not active[i] and lump_to[i] >= 0 and in_part.has(lump_to[i]):
+			members.append(i)
+	if debug_frame or debug_tip:
+		print("  goes over as one mass: %d pieces, pivot %s, toward %s" % [members.size(), pivot, dir])
+	return {"members": members, "pivot": pivot, "dir": dir}

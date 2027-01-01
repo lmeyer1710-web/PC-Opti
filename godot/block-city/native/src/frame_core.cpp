@@ -486,22 +486,34 @@ bool FrameCore::solve_pieces(const std::vector<uint8_t> &active, const std::vect
 		// whole), and its force acts along that line, so it is a true two-force member between the gussets.
 		for (size_t k = 0; k < links.size(); k++) {
 			const Link &L = links[k];
-			if (!in(L.a) || !in(L.b) || (k < link_on.size() && !link_on[k]))
+			// An end with no piece (a < 0 or b < 0) is bolted to the foundation: the spring runs to the ground there.
+			bool ga = L.a < 0, gb = L.b < 0;
+			if ((ga && gb) || (!ga && !in(L.a)) || (!gb && !in(L.b)) || (k < link_on.size() && !link_on[k]))
 				continue;
 			V3 d = L.pb - L.pa;
 			double len = d.len();
 			if (len < 1e-6)
 				continue;
 			V3 n = d * (1.0 / len);
+			if (ga)
+				n = n * -1.0;   // from the node (at the head) towards the ground end, as ground springs run
 			V3 ref = std::abs(n.y) < 0.9 ? V3(0, 1, 0) : V3(1, 0, 0);
 			V3 t1 = n.cross(ref);
 			t1 = t1 * (1.0 / std::max(t1.len(), 1e-9));
 			V3 t2 = n.cross(t1);
 			Spring sp;
-			sp.a = node_near(L.a, L.pa);
-			sp.b = node_near(L.b, L.pb);
-			if (sp.a == sp.b)
-				continue;
+			if (ga) {
+				sp.a = node_near(L.b, L.pb);
+				sp.b = -1;
+			} else if (gb) {
+				sp.a = node_near(L.a, L.pa);
+				sp.b = -1;
+			} else {
+				sp.a = node_near(L.a, L.pa);
+				sp.b = node_near(L.b, L.pb);
+				if (sp.a == sp.b)
+					continue;
+			}
 			sp.at = (L.pa + L.pb) * 0.5;
 			sp.n = n;
 			sp.t1 = t1;

@@ -237,6 +237,35 @@ int main() {
 		FrameCore c;
 		frame(100, 10, -20, c);
 		check("braces: pulled past what it holds, a strut tears", c.link_state[0] == 2 && c.link_state[1] == 2 ? 1 : 0, 1, 0);
+		// The same A-frame with its feet bolted straight to the foundation (no piece at the foot: a = -1).
+		FrameCore g;
+		g.set_materials({steel});
+		g.set_joint_types({JointType()});
+		std::vector<Piece> gp(1);
+		gp[0].pos = V3(4, 3, 0);
+		gp[0].size = V3(0.5, 0.5, 0.5);
+		g.set_pieces(gp);
+		g.set_contacts({});
+		std::vector<Link> gl(2);
+		gl[0].a = -1;
+		gl[0].b = 0;
+		gl[0].pa = V3(0, 0.5, 0);
+		gl[0].pb = V3(4, 3, 0);
+		gl[1].a = 0;
+		gl[1].b = -1;
+		gl[1].pa = V3(4, 3, 0);
+		gl[1].pb = V3(8, 0.5, 0);
+		for (auto &x : gl) {
+			x.ea_l = 2.0e5;
+			x.cap_c = 100;
+			x.cap_t = 100;
+		}
+		g.set_links(gl);
+		bool gok = g.solve_pieces({1}, {20}, {}, {});
+		check("braces to the foundation: solve succeeded", gok ? 1 : 0, 1, 0);
+		check("braces to the foundation: each strut pushed P / (2 sin a)", -g.link_util[0] * 100, 20 / (2 * sina), 0.02);
+		check("braces to the foundation: the other end's strut too", -g.link_util[1] * 100, 20 / (2 * sina), 0.02);
+		check("braces to the foundation: block held", std::abs(g.result[0].dy) < 0.01 ? 1 : 0, 1, 0);
 	}
 
 	// 5. Speed: a grid of 2000 pieces (a 20 x 10 x 10 block of boxes on the ground, each touching its neighbours).

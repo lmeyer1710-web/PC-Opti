@@ -86,7 +86,8 @@ func _physics_process(dt: float) -> bool:
 		pw.stats.toppled, rad_to_deg(lean_at_cut), rad_to_deg(max_lean), max_south, reach, Buildings.SITES.warehouse.y - 4.5])
 	print("warehouse: %d pieces freed, %d damaged, of %d (struck %d times); %.1f s wall clock for %.0f s" % [freed, hurt, wr[1], pw.stats.struck, (Time.get_ticks_msec() - t0) / 1000.0, RUN_FOR])
 	var ok := true
-	if pw.stats.toppled < 1 or lean_at_cut < deg_to_rad(0.5):
+	# A live structure (LiveFrame) goes over by the physics as the one structure it is, not as a toppling mass.
+	if (pw.stats.toppled < 1 and pw.live == null) or lean_at_cut < deg_to_rad(0.5):
 		push_error("the hotel did not start to go over as one mass after the first cut")
 		ok = false
 	if max_lean < deg_to_rad(45.0) or max_south < 4.0:
