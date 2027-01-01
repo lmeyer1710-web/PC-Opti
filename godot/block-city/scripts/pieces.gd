@@ -2567,36 +2567,61 @@ func _topple_sections(c: Dictionary) -> void:
 	var secs: Array = []
 	for s in kept:
 		secs.append({"s": s, "m": 0.0, "u": 0.0, "h": 0.0, "uu": 0.0, "hh": 0.0, "uh": 0.0, "cap": 0.0})
+	var ns := secs.size()
+	# Every piece counts toward the whole mass and toward each joint at or below its underside (the joints are sorted
+	# from the bottom, so those are the first k). Added once into joint k-1's bucket and summed down from the top
+	# afterwards: the same sums as adding it to every one of those joints, without going over every joint for every
+	# piece (a whole tower toppling is 2,700 pieces over 40 storeys, and that was 40 ms of one frame).
+	var bucket: Array = []
+	for k in ns:
+		bucket.append(PackedFloat64Array([0.0, 0.0, 0.0, 0.0, 0.0, 0.0]))
+	var w := PackedFloat64Array([0.0, 0.0, 0.0, 0.0, 0.0, 0.0])
+	# Which joints each standing piece may stand on (its underside from s - 0.06 to s + 0.16), for the strengths below.
+	var on: Array = []
+	for k in ns:
+		on.append([])
 	for n in c.members.size():
 		var i: int = c.members[n]
+		var p := pieces[i]
 		var r: Vector3 = c.offsets[n].origin - pl
 		var u := r.dot(out)
 		var h := r.y
-		var mm := pieces[i].mass
-		var bottom := h - pieces[i].size.y / 2
-		var all: Array = [whole]
-		for sec in secs:
-			if bottom >= sec.s - 0.16:
-				all.append(sec)
-		for a in all:
-			a.m += mm; a.u += mm * u; a.h += mm * h; a.uu += mm * u * u; a.hh += mm * h * h; a.uh += mm * u * h
+		var mm := p.mass
+		var bottom := h - p.size.y / 2
+		var sums := PackedFloat64Array([mm, mm * u, mm * h, mm * u * u, mm * h * h, mm * u * h])
+		for q in 6:
+			w[q] += sums[q]
+		var k := kept.bsearch(bottom + 0.16, false)    # joints 0..k-1 have s <= bottom + 0.16
+		if k > 0:
+			var b: PackedFloat64Array = bucket[k - 1]
+			for q in 6:
+				b[q] += sums[q]
+			bucket[k - 1] = b
+		if not interior[i] and not _flat(p):
+			# Joints with s in [bottom - 0.16, bottom + 0.06]: the piece's underside is within -0.06..+0.16 of them.
+			for j in range(kept.bsearch(bottom - 0.16, true), mini(kept.bsearch(bottom + 0.06, false), ns)):
+				(on[j] as Array).append([n, u])
+	var run := PackedFloat64Array([0.0, 0.0, 0.0, 0.0, 0.0, 0.0])
+	for k in range(ns - 1, -1, -1):
+		var b: PackedFloat64Array = bucket[k]
+		for q in 6:
+			run[q] += b[q]
+		var sec: Dictionary = secs[k]
+		sec.m = run[0]; sec.u = run[1]; sec.h = run[2]; sec.uu = run[3]; sec.hh = run[4]; sec.uh = run[5]
+	whole.m = w[0]; whole.u = w[1]; whole.h = w[2]; whole.uu = w[3]; whole.hh = w[4]; whole.uh = w[5]
 	# Each joint's strength: the walls and columns standing on it.
-	for sec in secs:
+	for k in ns:
+		var sec: Dictionary = secs[k]
 		var area := 0.0
 		var au := 0.0
 		var joint: Array = []
-		for n in c.members.size():
-			var i: int = c.members[n]
+		for e in on[k]:
+			var i: int = c.members[e[0]]
 			var p := pieces[i]
-			if interior[i] or _flat(p):
-				continue
-			var r: Vector3 = c.offsets[n].origin - pl
-			if r.y - p.size.y / 2 < sec.s - 0.06 or r.y - p.size.y / 2 > sec.s + 0.16:
-				continue
-			var a: float = p.size.x * p.size.z
-			joint.append([r.dot(out), a * solver.shear_of[solver.mat[i]]])
-			area += a * solver.shear_of[solver.mat[i]]
-			au += a * solver.shear_of[solver.mat[i]] * r.dot(out)
+			var a: float = p.size.x * p.size.z * solver.shear_of[solver.mat[i]]
+			joint.append([e[1], a])
+			area += a
+			au += a * e[1]
 		if joint.is_empty():
 			sec.cap = -1.0
 			continue
