@@ -22,6 +22,7 @@ const KEYS := {
 	"msaa": ["graphics", "preset", [["preset", "Preset"], ["off", "Off"], ["2x", "2×"], ["4x", "4×"], ["8x", "8×"]]],
 	"screen_aa": ["graphics", "preset", [["preset", "Preset"], ["off", "Off"], ["fxaa", "FXAA"], ["smaa", "SMAA"]]],
 	"taa": ["graphics", "preset", [["preset", "Preset"], ["on", "On"], ["off", "Off"]]],
+	"fsr2_aa": ["graphics", "off", [["off", "Off"], ["on", "On"]]],
 	"shadows": ["graphics", "preset", [["preset", "Preset"], ["2048", "Low (2048)"], ["4096", "Medium (4096)"], ["8192", "High (8192)"]]],
 	"ssao": ["graphics", "preset", [["preset", "Preset"], ["on", "On"], ["off", "Off"]]],
 	"ssil": ["graphics", "preset", [["preset", "Preset"], ["on", "On"], ["off", "Off"]]],
@@ -134,6 +135,14 @@ func apply(main: Node) -> void:
 	vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR if scale >= 0.999 else {
 		"bilinear": Viewport.SCALING_3D_MODE_BILINEAR, "fsr": Viewport.SCALING_3D_MODE_FSR,
 		"fsr2": Viewport.SCALING_3D_MODE_FSR2}.get(get_value("upscaler"), Viewport.SCALING_3D_MODE_FSR2)
+	if get_value("fsr2_aa") == "on":
+		# FSR 2 anti-aliasing: FSR 2 runs even at full resolution (and whatever the upscaler row says), building each
+		# picture from several frames, which smooths edges and stops fine detail (cracks, the stones in the road,
+		# window frames) shimmering as the camera moves. It does its own temporal anti-aliasing, so multisampling and
+		# Godot's own TAA under it would only cost time: both are turned off while it is on.
+		vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR2
+		vp.msaa_3d = Viewport.MSAA_DISABLED
+		vp.use_taa = false
 	Engine.max_fps = int(get_value("max_fps"))
 	if DisplayServer.get_name() != "headless":
 		DisplayServer.window_set_vsync_mode({"on": DisplayServer.VSYNC_ENABLED, "off": DisplayServer.VSYNC_DISABLED,

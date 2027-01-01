@@ -18,6 +18,7 @@ const ROWS := [
 	["msaa", "Multisample AA", "Smooths the edges of everything; the costliest kind"],
 	["screen_aa", "Screen AA", "A cheap pass over the finished picture that softens jagged edges"],
 	["taa", "Temporal AA", "Smooths edges and shimmer over several frames; can smear fast debris"],
+	["fsr2_aa", "FSR 2 anti-aliasing", "AMD FSR 2 at full resolution: the cleanest edges and the least shimmer on fine detail; takes over from multisample and temporal AA while on"],
 	["shadows", "Sun shadow detail", "How sharp the sun's shadows are"],
 	["Light", ""],
 	["ssao", "Ambient occlusion", "Darkens corners and creases where light can't reach"],
