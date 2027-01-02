@@ -1077,7 +1077,8 @@ func _spawn(key: String, shapes: Array, xform: Transform3D, custom: Vector3, hef
 	var shade := rng.randf_range(0.8, 1.0)
 	# Broken surfaces: cracked and spalled (the piece shader draws damage from the colour's alpha).
 	mm.set_instance_color(slot, Color(shade, shade, shade, 1.0 - damage))
-	mm.set_instance_custom_data(slot, Color(custom.x, custom.y, custom.z, 0.0))
+	# -1 in w marks a loose chunk, so the shader draws its cut faces as the material's broken inside (break_style).
+	mm.set_instance_custom_data(slot, Color(custom.x, custom.y, custom.z, -1.0))
 	var f := {"body": b, "key": key, "slot": slot, "scale": s, "stretch": stretch, "hitting": hits, "mass": heft, "calm": 0.0, "still": false, "age": 0.0, "drawn": false, "custom": custom}
 	if not hits:
 		PhysicsServer3D.body_set_max_contacts_reported(b, 0)

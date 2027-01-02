@@ -163,6 +163,24 @@ func load_surfaces() -> void:
 	mats.plaster.set_shader_parameter("corner_chance", 0.1)
 	mats.plaster.set_shader_parameter("corner_size", 0.02)
 	mats.plaster.set_shader_parameter("chip_tint", Vector3(0.85, 0.8, 0.74))
+	# Broken faces (see piece.gdshader's break_style): what each material looks like inside where a chunk broke off or
+	# a member broke, and how much paler or warmer that fresh inside is than the weathered face.
+	for k in ["concrete", "precast"]:
+		mats[k].set_shader_parameter("break_style", 1)
+		mats[k].set_shader_parameter("break_tint", Vector3(1.14, 1.12, 1.08))
+	for k in ["stone", "sandstone", "granite"]:
+		mats[k].set_shader_parameter("break_style", 2)
+		mats[k].set_shader_parameter("break_tint", Vector3(1.15, 1.12, 1.07))
+	mats.sandstone.set_shader_parameter("break_contrast", 0.6)
+	mats.granite.set_shader_parameter("break_contrast", 1.8)
+	for k in ["brick", "brick_buff", "brick_dark", "roof_tile"]:
+		mats[k].set_shader_parameter("break_style", 3)
+		mats[k].set_shader_parameter("break_tint", Vector3(1.12, 1.0, 0.9))
+	mats.wood.set_shader_parameter("break_style", 4)
+	# Timber splits along its grain: long checks rather than a web of cracks.
+	mats.wood.set_shader_parameter("crack_along", 5.0)
+	mats.wood.set_shader_parameter("break_tint", Vector3(1.45, 1.32, 1.05))
+	mats.plaster.set_shader_parameter("break_style", 5)
 	mats.steel.set_shader_parameter("edge_metal", 0.5)
 	mats.aluminium.set_shader_parameter("edge_metal", 0.3)
 	# The materials seen close up carry the fine detail layer.
@@ -177,7 +195,7 @@ func load_surfaces() -> void:
 	# Timber: the painted grain runs along each post and beam, not round it (see piece.gdshader's grain_long).
 	mats.wood.set_shader_parameter("grain_long", true)
 	# A power pole: one weathered log, drawn on its square physics box with edges rounded so far that it reads round.
-	mats.pole = surface_material("pole", {"grain_long": true, "bevel_width": 0.14, "grime_strength": 0.5, "macro_strength": 0.05})
+	mats.pole = surface_material("pole", {"grain_long": true, "bevel_width": 0.14, "grime_strength": 0.5, "macro_strength": 0.05, "crack_along": 5.0})
 	mats.leaves = surface_material("leaves", {"tint": Color8(0xd8, 0xdc, 0xc0)})
 	# The street trees (trees.gd): bark on the wood, leaf shapes cut out of the clumps' cards.
 	var bk := ShaderMaterial.new()

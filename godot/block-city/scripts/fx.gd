@@ -25,7 +25,8 @@ var slivers: GPUParticles3D
 ## of material, each coloured by its process material, with a spread of shades from its initial colour ramp.
 ## chips and grit above are the concrete family's; _chips_for and _grit_for pick by material.
 const TINTS := {
-	"concrete": Color(0.6, 0.58, 0.55), "brick": Color(0.47, 0.25, 0.18), "stone": Color(0.66, 0.6, 0.5),
+	# Broken concrete and stone are mid greys and buffs, not near white: these sit with the walls' painted textures.
+	"concrete": Color(0.5, 0.48, 0.45), "brick": Color(0.47, 0.25, 0.18), "stone": Color(0.58, 0.53, 0.44),
 	"wood": Color(0.6, 0.46, 0.31), "steel": Color(0.42, 0.42, 0.43), "plaster": Color(0.84, 0.83, 0.79),
 }
 var chips_by := {}
@@ -401,9 +402,9 @@ func _chip_mesh() -> Mesh:
 		for i in order:
 			st.set_normal(n)
 			st.add_vertex(v[i])
-	var m := StandardMaterial3D.new()
-	m.vertex_color_use_as_albedo = true
-	m.roughness = 0.95
+	# Broken up with sand grains and dark specks (shaders/chip.gdshader) so a chip reads as broken stone, not plastic.
+	var m := ShaderMaterial.new()
+	m.shader = load("res://shaders/chip.gdshader")
 	st.set_material(m)
 	return st.commit()
 
@@ -487,10 +488,10 @@ func _sliver_mesh() -> Mesh:
 		for q in [a, c, b]:
 			st.set_normal(n)
 			st.add_vertex(q)
-	var m := StandardMaterial3D.new()
-	m.vertex_color_use_as_albedo = true
-	m.roughness = 0.9
-	m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	# Fresh wood torn along its fibres (shaders/chip.gdshader): grain along the sliver, no aggregate specks. Both sides
+	# drawn, as before (the sliver is thin enough to be seen edge on).
+	var m := ShaderMaterial.new()
+	m.shader = load("res://shaders/chip_sliver.gdshader")
 	st.set_material(m)
 	return st.commit()
 
