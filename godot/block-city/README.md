@@ -69,6 +69,11 @@ sooner or later, or taken away (Delete). The group buttons move a whole group so
 Preview runs a marker along the axis and lights each charge in turn, in the order they will go off, without setting
 anything off; Fire sets the plan going. The charge panel and the sequence edit the same plan.
 
+K lifts the street off (View > Ground cutaway): the ground's layers, its water table, the footings, pile caps, piles and
+basements. Every map stands on its own ground, from shallow bedrock to soft clay, and its foundations are built for it:
+footings where the ground is strong, piles where it is not, and under a basement a raft on rock or on piles that really
+carry the building and can give way (docs/foundations.md).
+
 ## Timing the whole block
 
 `godot --headless --path godot/block-city -- --bench` sets a charge at the foot of every bearing piece on the ground

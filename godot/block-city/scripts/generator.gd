@@ -52,6 +52,7 @@ static func classic(detail: int) -> Dictionary:
 		"pits": [],
 		"focus": {"name": "hotel", "at": S.hotel, "size": Vector3(14.4, 27.0, 10.0)},
 		"buildings": [],
+		"ground": Ground.CLASSIC,
 	}
 
 
@@ -63,6 +64,9 @@ static func classic(detail: int) -> Dictionary:
 static func map(seed: int, detail: int, only: Array = [], variants := true) -> Dictionary:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = seed
+	# The ground under the map, from a generator of its own: the foundations are built for it (Foundations).
+	var ground := Ground.pick(seed)
+	Foundations.site = ground
 	var count := rng.randi_range(1, 3)
 	if not only.is_empty():
 		count = mini(only.size(), LOTS.size())
@@ -104,6 +108,7 @@ static func map(seed: int, detail: int, only: Array = [], variants := true) -> D
 				kind = _weighted(tower, TOWER_KINDS)
 				use = tower
 		var made := build(kind, LOTS[lot], LOT_SIZE[lot], detail, 20000 + n * 10000, use, "building %d" % (n + 1))
+		Foundations.adapt(made.structure, int(made.get("storeys", 3)), int(made.get("basement", 0)), TOWER_KINDS.has(kind))
 		out.append(made.structure)
 		made.at = LOTS[lot]
 		info.append(made)
@@ -134,8 +139,10 @@ static func map(seed: int, detail: int, only: Array = [], variants := true) -> D
 	for m in info:
 		if m.size.y > tallest.size.y:
 			tallest = m
+	Foundations.site = Ground.CLASSIC
 	return {
 		"seed": seed,
+		"ground": ground,
 		"structures": out,
 		"power": {"poles": poles, "spans": spans, "drops": drops, "transformer": 0},
 		"lots": paved,
@@ -143,7 +150,7 @@ static func map(seed: int, detail: int, only: Array = [], variants := true) -> D
 		"focus": {"name": tallest.structure.name, "at": tallest.at, "size": tallest.size},
 		"buildings": info.map(func(m): return {"name": m.structure.name, "label": m.structure.label, "kind": m.kind, "storeys": m.storeys, "size": m.size, "basement": m.basement,
 			"frame": Members.describe(m.structure) if m.structure.system != "" else m.get("frame", "steel frame" if m.kind == "office" else "concrete frame"),
-			"system": m.structure.system, "redundancy": m.structure.redundancy}),
+			"system": m.structure.system, "redundancy": m.structure.redundancy, "foundation": m.structure.foundation}),
 	}
 
 
@@ -238,13 +245,13 @@ static func basement_levels(storeys: int, rng: RandomNumberGenerator) -> int:
 
 
 ## A basement under a building: dug out as a pit the size of its footprint, `levels` storeys deep. A raft of
-## concrete on piles under every column, retaining walls round the sides holding the earth back (fixed: the ground
-## holds them), inner columns on the grid, beams under each floor out to the walls, and the floors themselves, the
-## top one at street level. The building above stands on that floor; when it comes down hard enough, the floor gives
+## concrete bearing on the ground or carried on piles, as the site calls for (Foundations.basement), retaining walls
+## round the sides holding the earth back (fixed: the ground holds them; Soil weighs the earth's push on them), inner
+## columns on the grid, beams under each floor out to the walls, and the floors themselves, the top one at street level. The building above stands on that floor; when it comes down hard enough, the floor gives
 ## way and the rubble drops into the pit. Columns stand at cxs by czs (centre lines), CW square; only the inner ones go
 ## down into the basement (the walls take the edges). beam_depth: how deep the beams under each basement floor are
 ## (deeper under a heavy concrete frame, whose edge columns put part of their load on the beams' ends).
-static func basement(b: Structure.Builder, W: float, D: float, levels: int, cxs: Array, czs: Array, above: float, T: float, n: int, beam_depth := 0.9) -> void:
+static func basement(b: Structure.Builder, W: float, D: float, levels: int, cxs: Array, czs: Array, above: float, T: float, n: int, beam_depth := 0.9, storeys := 8) -> void:
 	const WALL := 0.4
 	# Below ground the columns (and the floor cells over them) are stouter than above: they carry the whole building.
 	var CW := maxf(above, 0.9)
@@ -252,18 +259,8 @@ static func basement(b: Structure.Builder, W: float, D: float, levels: int, cxs:
 	b.ground = bottom - RAFT
 	var inner_x: Array = cxs.slice(1, cxs.size() - 1)
 	var inner_z: Array = czs.slice(1, czs.size() - 1)
-	b.with_mat("concrete", func():
-		# Piles under every column line crossing, and the raft on them.
-		b.foundation = "raft"
-		for x in cxs:
-			for z in czs:
-				Members.member(b, "pile", func(): b.box("post", x - 0.3, bottom - RAFT - 5.0, z - 0.3, 0.6, 5.0, 0.6, -1.0, true))
-		var rx := maxi(1, roundi(W / 4.0))
-		var rz := maxi(1, roundi(D / 4.0))
-		Members.member(b, "raft", func():
-			for i in rx:
-				for j in rz:
-					b.box("block", -W / 2 + i * W / rx, bottom - RAFT, -D / 2 + j * D / rz, W / rx, RAFT, D / rz, -1.0, true)))
+	# The raft, on the ground or on piles as the site calls for (Foundations.basement).
+	Foundations.basement(b, W, D, bottom, RAFT, cxs, czs, levels, storeys)
 	for k in levels:
 		var floor_y := -(k + 1) * LEVEL
 		var slab_top := -k * LEVEL
@@ -360,7 +357,7 @@ static func masonry(at: Vector2, lot: Vector2, detail: int, id_base: int, rng: R
 	var inner_z: Array = zs.slice(1, nz)
 	var levels := basement_levels(N + 1, rng)
 	if levels > 0:
-		basement(b, W, D, levels, xs.map(func(x): return col_at.call(x, CW) + CW / 2), zs.map(func(z): return col_at_z.call(z, CW) + CW / 2), CW, T, n)
+		basement(b, W, D, levels, xs.map(func(x): return col_at.call(x, CW) + CW / 2), zs.map(func(z): return col_at_z.call(z, CW) + CW / 2), CW, T, n, 0.9, N + 1)
 	var balcony_at := func(i: int) -> bool:
 		match balconies:
 			"all": return true
@@ -744,7 +741,7 @@ static func office(at: Vector2, lot: Vector2, detail: int, id_base: int, rng: Ra
 	var czs: Array = zs.map(func(z): return col_at_z.call(z, CW) + CW / 2)
 	var levels := basement_levels(N + 1, rng)
 	if levels > 0:
-		basement(b, W, D, levels, cxs, czs, CW, T, n)
+		basement(b, W, D, levels, cxs, czs, CW, T, n, 0.9, N + 1)
 	var storey := func(s: int) -> float: return 0.0 if s == 0 else G + T + (s - 1) * (H + T)
 	var height := func(s: int) -> float: return G if s == 0 else H
 	for s in N + 1:

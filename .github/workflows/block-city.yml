@@ -81,6 +81,8 @@ jobs:
         run: ~/godot/godot --headless --path godot/block-city --script res://tests/check_seeds.gd
       - name: Check a basement's floor gives way into the pit
         run: ~/godot/godot --headless --path godot/block-city --script res://tests/check_basement.gd
+      - name: Check the foundations suit their ground, basement piles carry the load and give way, and basement walls hold back the earth
+        run: ~/godot/godot --headless --path godot/block-city --script res://tests/check_foundations.gd
       - name: Check a building's rubble lands in a heap on its footprint
         run: ~/godot/godot --headless --path godot/block-city --script res://tests/check_rubble.gd
       - name: Check charges pop with a flash and grey dust, not fire

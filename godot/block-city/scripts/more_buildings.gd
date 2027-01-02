@@ -1087,7 +1087,7 @@ static func shaped(at: Vector2, lot: Vector2, detail: int, id_base: int, rng: Ra
 	var levels := Generator.basement_levels(N + 1, rng)
 	if levels > 0:
 		# Deeper beams under a heavy frame: a concrete one, or a tall one (the edge columns' cells rest partly on them).
-		Generator.basement(b, W, D, levels, cx, cz, CW, T, n, 0.9 if steel and N < 9 else 1.15)
+		Generator.basement(b, W, D, levels, cx, cz, CW, T, n, 0.9 if steel and N < 9 else 1.15, N + 1)
 	var storey := func(s: int) -> float: return 0.0 if s == 0 else G + T + (s - 1) * (H + T)
 	var height := func(s: int) -> float: return G if s == 0 else H
 	for s in N + 1:

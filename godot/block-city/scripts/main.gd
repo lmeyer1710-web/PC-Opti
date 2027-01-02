@@ -42,6 +42,9 @@ var fragments: Fragments
 var debris: InteriorDebris
 var overlays: Overlays          # stress, load, load paths and the rest drawn over the block (scripts/overlays.gd)
 var loads: OuterLoads           # ground shock, soil under the footings, fire heat (scripts/loads.gd)
+var soil: Soil                  # the ground's layers under the block: piles, pile groups, basement walls (scripts/soil.gd)
+var cutaway := false            # K: the street lifted off to show the ground and the foundations
+var cutaway_arg := false        # --cutaway: with --capture, the pictures show the ground cutaway
 var cables: Cables
 var wiring: Wiring
 var cam: Camera3D
@@ -113,6 +116,7 @@ func _ready() -> void:
 					capture_at.append(float(v))
 			"--whole-breaks": whole_breaks = true
 			"--fire": fire_capture = true
+			"--cutaway": cutaway_arg = true
 			"--overlay":
 				# Two branches each added this option for captures (set on frame 2, and at start-up); a match takes
 				# only its first arm, so one arm sets both.
@@ -166,6 +170,11 @@ func _ready() -> void:
 	add_child(loads)
 	loads.fx = fx
 	loads.rumble.connect(func(at, v): _rumble(at, v))
+	soil = Soil.new()
+	add_child(soil)
+	soil.fx = fx
+	# The pile caps are Soil's own (their piles give, not the soil under them); footings keep OuterLoads' design rule.
+	loads.capacity_from = soil.capacity_for
 	build()
 	cam = Camera3D.new()
 	cam.fov = 55
@@ -179,6 +188,8 @@ func _ready() -> void:
 	place_camera(shot)
 	if overlay_arg != "":
 		overlays.set_mode(overlay_arg)
+	if cutaway_arg:
+		set_cutaway(true)
 	if capture_dir != "":
 		DirAccess.make_dir_recursive_absolute(capture_dir)
 		Engine.max_fps = 0
@@ -234,9 +245,13 @@ func build() -> void:
 	pieces.build(world, map.structures)
 	if overlays:
 		overlays.set_world(pieces)
+	if soil:
+		soil.set_world(pieces, str(map.get("ground", Ground.CLASSIC)))
 	if loads:
 		loads.set_world(pieces)
 	world.pave(map.lots, map.pits)
+	if cutaway and world.pavement:
+		world.pavement.visible = false
 	world.place_probes(map.structures, map.focus.at)
 	world.dig(map.pits)
 	world.furnish(map.structures, map.pits, map.power.get("poles", Buildings.POLES))
@@ -387,6 +402,10 @@ func do_action(id: String) -> void:
 			_save_setting("structure", "check", now)
 			ui.hud.set_toggle("check", now == "frame")
 			ui.hud.toast("Structure: frame analysis" if now == "frame" else "Structure: classic check")
+		"cutaway":
+			set_cutaway(not cutaway)
+			if ui:
+				ui.hud.toast(("Ground cutaway: " + Ground.label(soil.site)) if cutaway else "Ground cutaway off")
 		"live":
 			# Live structures: every building one physical structure in Jolt the whole time (LiveFrame), or standing
 			# still until the structural check lets go. The block is built again either way, as the choice is made.
@@ -400,6 +419,18 @@ func do_action(id: String) -> void:
 			Engine.time_scale = 1.0 if Engine.time_scale < 1.0 else 0.25
 			ui.hud.set_toggle("slow", Engine.time_scale < 1.0)
 			ui.hud.toast("Slow motion on, a quarter speed" if Engine.time_scale < 1.0 else "Slow motion off")
+
+
+## The ground cutaway: the street's surface and paving lifted off, and the site's layers, its water table and the pile
+## groups under the pile caps drawn (Soil), so the footings, piles and basements under the block show.
+func set_cutaway(on: bool) -> void:
+	cutaway = on
+	if world.ground_mesh:
+		world.ground_mesh.visible = not on
+	if world.pavement:
+		world.pavement.visible = not on
+	if soil:
+		soil.set_cutaway(on)
 
 
 func _load_setting(section: String, key: String, default: Variant) -> Variant:
@@ -547,6 +578,10 @@ func place_camera(which: String) -> void:
 		var G: Vector2 = Buildings.SITES.glass
 		at = Vector3(G.x - 14, 20.0, G.y + 44)
 		look = Vector3(G.x, 13.0, G.y)
+	elif which == "foundations":
+		# Under the street beside the hotel, looking along its footings (with the ground cutaway).
+		at = Vector3(H.x + 12, -3.0, H.y + 16)
+		look = Vector3(H.x, -1.0, H.y)
 	elif which == "orbit":
 		var yw := atan2(14.0, 30.0)
 		at = Vector3(H.x + sin(yw) * cos(0.3) * 48, 8 + sin(0.3) * 48, H.y + cos(yw) * cos(0.3) * 48)
@@ -584,6 +619,8 @@ func _make_overlay() -> void:
 	ui.rebuild.connect(rebuild)
 	ui.quit_game.connect(func(): get_tree().quit())
 	ui.action_requested.connect(do_action)
+	ui.add_menu_row("View", {"text": "Ground cutaway", "id": "cutaway", "key": "K",
+		"tip": "Lifts the street off: the ground's layers, the water table, footings, piles and basements"})
 	ui.hud.set_preset(preset)
 	ui.hud.set_toggle("graphics", beyond)
 	ui.hud.set_toggle("check", pieces != null and pieces.check_in_use() == "frame")
@@ -619,6 +656,11 @@ func _place_on_map(which: String) -> void:
 		look = Vector3(c.x, 3.5, c.y)
 	elif which == "orbit":
 		at.y += sz.y * 0.4
+	elif which == "foundations":
+		# Below the street, looking at the building's foundations (and basement) from the side (with the cutaway).
+		var p := c + dir * (maxf(sz.x, sz.z) / 2 + 14)
+		at = Vector3(p.x, -6.0, p.y)
+		look = Vector3(c.x, -7.0, c.y)
 	cam.position = at
 	cam.look_at(look)
 	yaw = cam.rotation.y
@@ -770,6 +812,7 @@ func _unhandled_input(e: InputEvent) -> void:
 			KEY_F: do_action("check")
 			KEY_P: do_action("live")
 			KEY_O: do_action("overlay_back" if e.shift_pressed else "overlay")
+			KEY_K: do_action("cutaway")
 
 
 var reflections_stale := false   # something has come down since the reflections were last drawn

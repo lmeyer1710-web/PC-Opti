@@ -641,6 +641,7 @@ func make_ground() -> void:
 	gm.set_shader_parameter("puddle_noise", nt)
 	g.material_override = gm
 	add_child(g)
+	ground_mesh = g
 	var body := StaticBody3D.new()
 	var cs := CollisionShape3D.new()
 	cs.shape = WorldBoundaryShape3D.new()
@@ -652,6 +653,7 @@ func make_ground() -> void:
 
 var ground_body: StaticBody3D
 var ground_mat: ShaderMaterial
+var ground_mesh: MeshInstance3D     # the street's surface (main.gd hides it for the ground cutaway)
 const MAX_PITS := 4
 
 ## Digs the map's basement pits (Rect2s, x and z) out of the street: the ground has holes there, drawn and solid, so
