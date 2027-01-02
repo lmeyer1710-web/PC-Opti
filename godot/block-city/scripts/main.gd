@@ -83,7 +83,11 @@ var bench_t0 := 0
 var bench_phys0 := 0
 var bench_settled := -1.0
 var fire_capture := false    # --fire: with --capture, an office floor of the glass tower is set alight instead of charges
+var bench_parts: Array = []  # per frame: Perf.take(), milliseconds per system
+var bench_bodies: Array = [] # per frame: bodies Jolt is moving
 var frame_arg := ""          # --frame / --classic-check: which structural check to use (see PieceWorld.check_kind)
+var gpu_log := 0             # --gpu-log <frames>: with --capture, draw every frame and log what drawing each one cost
+var gpu_rows: Array = []
 var live_arg := ""           # --live / --no-live: buildings as live structures in the physics (PieceWorld.live_mode)
 var overlay_arg := ""        # --overlay <mode>: with --capture, the pictures show that overlay (Overlays.MODES)
 const SETTINGS := "user://settings.cfg"
@@ -102,6 +106,7 @@ func _ready() -> void:
 			"--bench": bench = true
 			"--kind": capture_kind = args[i + 1]
 			"--short": short_capture = true
+			"--gpu-log": gpu_log = int(args[i + 1])
 			"--still": still = true
 			"--at":
 				for v in args[i + 1].split(","):
@@ -188,7 +193,7 @@ func _ready() -> void:
 		elif fire_capture:
 			# A fire runs six times faster than in play here, so 8 s of pictures are 48 minutes of fire.
 			schedule = {40: "before", 40 + 120: "fire-12min", 40 + 300: "fire-30min", 40 + 480: "fire-48min"}
-		elif short_capture:
+		elif short_capture or gpu_log > 0:
 			schedule = {40: "before", 40 + 36: "blast-06s", 40 + 150: "collapse-25s"}
 			if Charges.mode_of(capture_kind) == "weaken":
 				schedule[40 + 420] = "late-7s"   # a weakener only gives way after a few seconds
@@ -838,10 +843,50 @@ func _capture_step() -> void:
 			if frame <= f and frame >= f - (24 if f == 40 else 4):
 				draw = true
 		RenderingServer.render_loop_enabled = draw
+	if gpu_log > 0:
+		# Every frame from a little before the blast to the end of the log is drawn, so the timings are of real frames.
+		RenderingServer.render_loop_enabled = frame >= 24 and frame <= 42 + gpu_log or schedule.has(frame) or frame < 14
+	if gpu_log > 0:
+		_gpu_step()
 	if schedule.has(frame):
 		_save(schedule[frame])
-	if frame > schedule.keys().max() + 2:
+	if frame > schedule.keys().max() + 2 and (gpu_log == 0 or frame > 42 + gpu_log):
+		if gpu_log > 0:
+			_gpu_report()
 		get_tree().quit()
+
+
+## Drawing cost, frame by frame, for --capture --gpu-log: the time the graphics card (or, without one, Mesa's software
+## driver) spent on the frame, the time the CPU spent setting it up, the draw calls, and how much dust and light was out.
+## Without a graphics card the "gpu" figures are a software renderer's and only good for comparing two runs.
+func _gpu_step() -> void:
+	var vp := get_viewport().get_viewport_rid()
+	if frame == 2:
+		RenderingServer.viewport_set_measure_render_time(vp, true)
+	if frame < 30:
+		return
+	gpu_rows.append([frame - 42, RenderingServer.viewport_get_measured_render_time_gpu(vp),
+		RenderingServer.viewport_get_measured_render_time_cpu(vp) + RenderingServer.get_frame_setup_time_cpu(),
+		int(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME)),
+		int(Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME)),
+		fx.clouds.size() + fx.pockets.size(), fx.flashes.size(), Perf.take().get("fx.draw", 0.0)])
+
+
+func _gpu_report() -> void:
+	var f := FileAccess.open(capture_dir + "/gpu.csv", FileAccess.WRITE)
+	f.store_line("frame,gpu_ms,cpu_ms,draws,prims,fog_volumes,flashes,fx_ms")
+	var after: Array = []
+	for r in gpu_rows:
+		f.store_line("%d,%.2f,%.2f,%d,%d,%d,%d,%.2f" % r)
+		if r[0] > 0:
+			after.append(r[1])
+	after.sort()
+	if not after.is_empty():
+		var tot := 0.0
+		for v in after:
+			tot += v
+		print("gpu-log: after the blast, gpu ms mean %.1f, 95th percentile %.1f, worst %.1f over %d frames" % [
+			tot / after.size(), after[int(after.size() * 0.95)], after.back(), after.size()])
 
 
 ## The whole-block test: a charge at the foot of every bearing piece on the ground in every building, all set off in
@@ -865,6 +910,8 @@ func _bench_step() -> void:
 					bench_charges.append([Vector3(p.pos.x, p.pos.y, p.pos.z + p.size.z / 2 + 0.3), null])
 					n += 1
 		print("bench: ", n, " charges, ", pieces.pieces.size(), " pieces, ", OS.get_processor_count(), " cores")
+		add_child(PerfClock.make(true))
+		add_child(PerfClock.make(false))
 	if frame == 22:
 		bench_t0 = now
 		bench_last = now
@@ -877,8 +924,10 @@ func _bench_step() -> void:
 		fx.charges(bench_charges.map(func(c): return c[0]))
 		bench_charges.clear()
 		detonated_at = frame
+		Perf.reset()
 		return
 	if frame < 23:
+		Perf.take()
 		return
 	var ms := (now - bench_last) / 1000.0
 	bench_last = now
@@ -888,6 +937,8 @@ func _bench_step() -> void:
 	if awake == 0 and fragments.stats.awake == 0 and debris.stats.awake == 0 and (pieces.live == null or pieces.live.stats.awake == 0) and bench_settled < 0 and pieces.blast_queue.is_empty() and game_t > 0.5:
 		bench_settled = game_t
 	bench_log.append([t, ms, Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS) * 1000.0, awake, fragments.stats.awake])
+	bench_parts.append(Perf.take())
+	bench_bodies.append(int(Performance.get_monitor(Performance.PHYSICS_3D_ACTIVE_OBJECTS)))
 	if bench_settled >= 0.0 or t > 40.0:
 		_bench_report(bench_settled if bench_settled >= 0.0 else game_t)
 		get_tree().quit()
@@ -917,6 +968,7 @@ func _bench_report(t: float) -> void:
 	print("bench: interior parts %d (woken again %d), rubble woken when its support went %d" % [debris.stats.made, debris.stats.woken, pieces.stats.get("woken", 0)])
 	print("bench: outside loads %.1f ms all told, %.2f ms at most in one step; shocks %d, panes broken by shaking %d, footings settled %d and punched %d, burning %d" % [
 		loads.stats.ms, loads.stats.ms_peak, loads.stats.shocks, loads.stats.glass, loads.footings.filter(func(f): return f.settle > 0.0).size(), loads.stats.punched, loads.burning.size()])
+	_bench_breakdown(worst)
 	if pieces.live != null:
 		print("bench: live structures: check %.2f ms at the last check, %.1f ms at most; blocks awake %d" % [pieces.live.stats.check_ms, pieces.live.stats.check_ms_peak, pieces.live.stats.awake])
 	print("bench: frames in ", ProjectSettings.globalize_path("user://bench.csv"))
@@ -924,6 +976,54 @@ func _bench_report(t: float) -> void:
 		"over_20": over[20], "over_33": over[33], "over_50": over[50], "still_after_s": t,
 		"freed": pieces.stats.freed, "destroyed": pieces.stats.destroyed, "chunks": fragments.stats.spawned,
 		"debris_hits": fragments.stats.hits, "local_breaks": fragments.local_stats.breaks, "whole_breaks": whole_breaks})
+
+
+## Where the time went: each system's share of the whole collapse, its own worst frame, and what it took in the worst
+## frame of all; what no script accounts for is the engine (Jolt's step, moving bodies' results back, the scene tree).
+func _bench_breakdown(worst: Array) -> void:
+	var keys := {}
+	for d in bench_parts:
+		for k in d:
+			keys[k] = true
+	var names := keys.keys()
+	names.sort()
+	var at := 0
+	for n in bench_log.size():
+		if bench_log[n][0] == worst[0]:
+			at = n
+	var all_ms := 0.0
+	for e in bench_log:
+		all_ms += e[1]
+	var lines: Array = []
+	var scripted := 0.0
+	var scripted_worst := 0.0
+	for k in names:
+		# Sub-steps of pieces.phys are shown, but not counted twice.
+		var sub: bool = k.begins_with("pieces.") and not (k in ["pieces.phys", "pieces.draw"])
+		var sum := 0.0
+		var top := 0.0
+		for d in bench_parts:
+			sum += d.get(k, 0.0)
+			top = maxf(top, d.get(k, 0.0))
+		var in_worst: float = bench_parts[at].get(k, 0.0)
+		if not sub:
+			scripted += sum
+			scripted_worst += in_worst
+		lines.append("  %-18s %6.1f%% of all frame time, own worst %6.1f ms, in the worst frame %6.1f ms%s" % [k, 100.0 * sum / all_ms, top, in_worst, "  (part of pieces.phys)" if sub else ""])
+	var bodies_peak := 0
+	for b in bench_bodies:
+		bodies_peak = maxi(bodies_peak, b)
+	print("bench: where the time went (%d frames, %.0f ms all told, Jolt moving at most %d bodies at once):" % [bench_log.size(), all_ms, bodies_peak])
+	for l in lines:
+		print(l)
+	print("  %-18s %6.1f%% of all frame time, in the worst frame %6.1f ms  (drawing, waiting for the next frame, the rest)" % ["other", 100.0 * (all_ms - scripted) / all_ms, worst[1] - scripted_worst])
+	var f := FileAccess.open("user://bench_parts.csv", FileAccess.WRITE)
+	f.store_line("t,frame_ms,bodies," + ",".join(names))
+	for n in bench_log.size():
+		var row := ["%.3f" % bench_log[n][0], "%.2f" % bench_log[n][1], str(bench_bodies[n])]
+		for k in names:
+			row.append("%.2f" % bench_parts[n].get(k, 0.0))
+		f.store_line(",".join(row))
 
 
 ## Every bench run leaves a record of what it ran on and with, so two runs are only ever compared like for like

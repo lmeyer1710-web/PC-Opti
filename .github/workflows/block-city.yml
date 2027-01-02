@@ -143,6 +143,8 @@ jobs:
         run: ~/godot/godot --headless --path godot/block-city --script res://tests/check_loads_collapse.gd
       - name: Check the frame solver loads, matches beam theory in the game, and every building stands under it
         run: ~/godot/godot --headless --path godot/block-city --script res://tests/check_frame.gd
+      - name: Check a big demolition never lands in one long frame (blast work per frame, chunk cap, cheap dust)
+        run: ~/godot/godot --headless --path godot/block-city --script res://tests/check_perf.gd
       - name: Check the block stands and falls when cut, and the hotel topples onto the warehouse, under the frame solver
         env:
           BLOCK_CITY_CHECK: frame

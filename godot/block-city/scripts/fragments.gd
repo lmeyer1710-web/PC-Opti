@@ -1234,6 +1234,12 @@ func _retire(f: Dictionary, on_live := true) -> void:
 
 
 func _physics_process(dt: float) -> void:
+	var t0 := Time.get_ticks_usec()
+	_frame_phys(dt)
+	Perf.add("chunks.phys", Time.get_ticks_usec() - t0)
+
+
+func _frame_phys(dt: float) -> void:
 	if Engine.get_physics_frames() % HELD_EVERY == 0:
 		_check_held()
 	if not local_queue.is_empty():
@@ -1307,6 +1313,12 @@ func _physics_process(dt: float) -> void:
 var _step := -1
 
 func _process(_dt: float) -> void:
+	var t0 := Time.get_ticks_usec()
+	_frame_draw(_dt)
+	Perf.add("chunks.draw", Time.get_ticks_usec() - t0)
+
+
+func _frame_draw(_dt: float) -> void:
 	# Drawn between their last two physics places, as the pieces are (smooth at any refresh rate).
 	var step := Engine.get_physics_frames()
 	var refresh := step != _step

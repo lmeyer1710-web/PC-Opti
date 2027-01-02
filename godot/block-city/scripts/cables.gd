@@ -378,6 +378,12 @@ func _end_at(e: End) -> Variant:
 
 
 func _process(dt: float) -> void:
+	var t0 := Time.get_ticks_usec()
+	_frame_draw(dt)
+	Perf.add("cables.draw", Time.get_ticks_usec() - t0)
+
+
+func _frame_draw(dt: float) -> void:
 	if pw == null or not is_instance_valid(pw):
 		return
 	clock += dt
