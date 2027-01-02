@@ -41,15 +41,12 @@ jobs:
           tagName: ${{ github.ref_type == 'tag' && github.ref_name || 'v__VERSION__' }}
           releaseName: Lathe v__VERSION__ (preview)
           releaseBody: |
-            **Lathe v0.11.0 (preview)**
+            **Lathe v0.13.0 (preview)**
 
-            This preview makes Block City's buildings stand and fall more like real ones, and makes the city look more real up close.
+            This preview adds live structures to Block City: buildings that stay physical the whole time, so a damaged one leans and goes over as one piece.
 
-            - **Real structure:** buildings now have the frame of their type: foundations and grade beams, floor beams, lintels over windows, and steel bars in their concrete. A Members overlay shows what each piece is. (no screen yet)
-            - **Frame analysis:** press F to check buildings as a real 3D frame (bending, sag and plastic hinges) instead of the usual check, with a Sag overlay to see it. The usual check stays the default. (no screen yet)
-            - **Breaking where it fails:** long concrete, stone, brick and timber pieces break only where they gave: concrete crumbles round its bars, timber splinters and brick cracks along its courses, with chips and grit in each material's colour. (no screen yet)
-            - **Toppling:** a hotel cut on one side now goes over onto its neighbour every time, and rubble whose support goes falls instead of resting in mid-air. (no screen yet)
-            - **Looks:** rounded, chipped edges and knocked corners; real depth in brick joints, concrete and asphalt up close, with fewer repeats; street markings, manhole covers, stains, grime and blast marks; windows that reflect the buildings across the street; dust that stays pale in shade. (no screen yet)
+            - **Live structures:** press P, or use the Simulation menu, to turn them on (off by default). Every building is then held together by joints that crush, tear or bend as it moves, so a building cut on one side leans and topples onto its neighbour as a whole instead of crumbling where it stands. (no screen yet)
+            - **Frame check fix:** with the frame check on, a building that doesn't fall at once no longer collapses into a heap a moment later; a loose part goes over as one mass. (no screen yet)
             - **Block City download:** BlockCity.exe is attached to this release next to the installers, with its SHA-256 and build provenance. Keep libblock_frame.windows.template_release.x86_64.dll in the same folder for the frame check (without it the game runs on its usual check), or take BlockCity-windows.zip, which has both.
 
             Block City is a test toy, not a benchmark, and its frame rate has only been measured on a cloud machine without a graphics card.

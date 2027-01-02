@@ -205,16 +205,20 @@ func fit() -> void:
 	grip.position = s - Vector2(GRIP, GRIP)
 	grip.visible = resizable and not collapsed
 	grip.queue_redraw()
+	if visible and placed:
+		clamp_to_screen()
 
 
-## Keeps at least the title bar on the screen, below the menu bar.
+## Keeps the whole panel on the screen, below the menu bar, where it fits; a panel bigger than the screen keeps its
+## title bar on it. A panel that grows (the toolbar wrapping onto a second row, a fold opened out) moves up or across
+## to stay on screen rather than spilling off the bottom.
 func clamp_to_screen() -> void:
 	if not is_inside_tree():
 		return
 	var room := get_viewport_rect().size
 	var top: float = UiDesk.TOP if desk == null else desk.top_margin()
-	position.x = clampf(position.x, -size.x + 80.0, room.x - 80.0)
-	position.y = clampf(position.y, top, maxf(top, room.y - TITLE_H))
+	position.x = clampf(position.x, 0.0, maxf(0.0, room.x - size.x))
+	position.y = clampf(position.y, top, maxf(top, room.y - size.y))
 
 
 func _bar_input(e: InputEvent) -> void:

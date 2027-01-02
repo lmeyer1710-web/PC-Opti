@@ -49,6 +49,12 @@ func _ready() -> void:
 
 
 func _process(dt: float) -> void:
+	var t0 := Time.get_ticks_usec()
+	_frame_draw(dt)
+	Perf.add("decals.draw", Time.get_ticks_usec() - t0)
+
+
+func _frame_draw(dt: float) -> void:
 	for e in damage:
 		if e[1] >= 0.25:
 			continue

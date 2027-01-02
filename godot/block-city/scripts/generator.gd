@@ -20,6 +20,11 @@ const NEW_KINDS := {"terrace": 3.0, "house": 2.0, "factory": 2.5, "car_park": 2.
 ## the last one, drawn from a generator of its own, so the buildings before it on the map are as they always were.
 const TOWER_SHARE := 0.25
 const TOWER_KINDS := {"petal": 1.0, "bays": 1.0, "diagrid": 1.0, "tapered": 1.0, "leaning": 1.0}
+## How often a seeded map's last building is one of the large variations instead (variants.gd: slabs, podium towers,
+## courtyard blocks, braced towers, flats, shops with flats, timber towers, mills). Only the last one, drawn from a
+## generator of its own (as the towers are, which still take the last lot when they roll), so the buildings before it
+## are as they always were.
+const VARIANT_SHARE := 0.5
 
 ## Lots round the square: the centre of each, and the largest footprint it takes.
 const LOTS := [Vector2(-20, -15), Vector2(6, -22), Vector2(26, -1), Vector2(-26, 14)]
@@ -47,6 +52,7 @@ static func classic(detail: int) -> Dictionary:
 		"pits": [],
 		"focus": {"name": "hotel", "at": S.hotel, "size": Vector3(14.4, 27.0, 10.0)},
 		"buildings": [],
+		"ground": Ground.CLASSIC,
 	}
 
 
@@ -54,9 +60,13 @@ static func classic(detail: int) -> Dictionary:
 ## the camera and the scripted demolition look at first (the tallest).
 ## only: build just these kinds, one building each, in that order (for tools and checks: --kind in main.gd), in place
 ## of the seed's own choice of kinds and count.
-static func map(seed: int, detail: int, only: Array = []) -> Dictionary:
+## variants: false leaves the large variations out (tests whose seed names a building from before they were added).
+static func map(seed: int, detail: int, only: Array = [], variants := true) -> Dictionary:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = seed
+	# The ground under the map, from a generator of its own: the foundations are built for it (Foundations).
+	var ground := Ground.pick(seed)
+	Foundations.site = ground
 	var count := rng.randi_range(1, 3)
 	if not only.is_empty():
 		count = mini(only.size(), LOTS.size())
@@ -83,6 +93,12 @@ static func map(seed: int, detail: int, only: Array = []) -> Dictionary:
 		else:
 			kind = "office" if rng.randf() < 0.4 else "masonry"
 		var use := rng
+		if only.is_empty() and variants and n == count - 1:
+			var vr := RandomNumberGenerator.new()
+			vr.seed = hash([seed, "variants", lot])
+			if vr.randf() < VARIANT_SHARE:
+				kind = _weighted(vr, Variants.KINDS)
+				use = vr
 		if only.is_empty() and n == count - 1:
 			var roll := RandomNumberGenerator.new()
 			roll.seed = hash([seed, "towers"])
@@ -92,6 +108,7 @@ static func map(seed: int, detail: int, only: Array = []) -> Dictionary:
 				kind = _weighted(tower, TOWER_KINDS)
 				use = tower
 		var made := build(kind, LOTS[lot], LOT_SIZE[lot], detail, 20000 + n * 10000, use, "building %d" % (n + 1))
+		Foundations.adapt(made.structure, int(made.get("storeys", 3)), int(made.get("basement", 0)), TOWER_KINDS.has(kind))
 		out.append(made.structure)
 		made.at = LOTS[lot]
 		info.append(made)
@@ -122,8 +139,10 @@ static func map(seed: int, detail: int, only: Array = []) -> Dictionary:
 	for m in info:
 		if m.size.y > tallest.size.y:
 			tallest = m
+	Foundations.site = Ground.CLASSIC
 	return {
 		"seed": seed,
+		"ground": ground,
 		"structures": out,
 		"power": {"poles": poles, "spans": spans, "drops": drops, "transformer": 0},
 		"lots": paved,
@@ -131,7 +150,7 @@ static func map(seed: int, detail: int, only: Array = []) -> Dictionary:
 		"focus": {"name": tallest.structure.name, "at": tallest.at, "size": tallest.size},
 		"buildings": info.map(func(m): return {"name": m.structure.name, "label": m.structure.label, "kind": m.kind, "storeys": m.storeys, "size": m.size, "basement": m.basement,
 			"frame": Members.describe(m.structure) if m.structure.system != "" else m.get("frame", "steel frame" if m.kind == "office" else "concrete frame"),
-			"system": m.structure.system, "redundancy": m.structure.redundancy}),
+			"system": m.structure.system, "redundancy": m.structure.redundancy, "foundation": m.structure.foundation}),
 	}
 
 
@@ -189,6 +208,8 @@ static func build(kind: String, at: Vector2, lot: Vector2, detail: int, id_base:
 			return Towers.tapered(at, lot, detail, id_base, rng, name)
 		"leaning":
 			return Towers.leaning(at, lot, detail, id_base, rng, name)
+	if Variants.KINDS.has(kind):
+		return Variants.build(kind, at, lot, detail, id_base, rng, name)
 	return masonry(at, lot, detail, id_base, rng, name)
 
 
@@ -224,13 +245,13 @@ static func basement_levels(storeys: int, rng: RandomNumberGenerator) -> int:
 
 
 ## A basement under a building: dug out as a pit the size of its footprint, `levels` storeys deep. A raft of
-## concrete on piles under every column, retaining walls round the sides holding the earth back (fixed: the ground
-## holds them), inner columns on the grid, beams under each floor out to the walls, and the floors themselves, the
-## top one at street level. The building above stands on that floor; when it comes down hard enough, the floor gives
+## concrete bearing on the ground or carried on piles, as the site calls for (Foundations.basement), retaining walls
+## round the sides holding the earth back (fixed: the ground holds them; Soil weighs the earth's push on them), inner
+## columns on the grid, beams under each floor out to the walls, and the floors themselves, the top one at street level. The building above stands on that floor; when it comes down hard enough, the floor gives
 ## way and the rubble drops into the pit. Columns stand at cxs by czs (centre lines), CW square; only the inner ones go
 ## down into the basement (the walls take the edges). beam_depth: how deep the beams under each basement floor are
 ## (deeper under a heavy concrete frame, whose edge columns put part of their load on the beams' ends).
-static func basement(b: Structure.Builder, W: float, D: float, levels: int, cxs: Array, czs: Array, above: float, T: float, n: int, beam_depth := 0.9) -> void:
+static func basement(b: Structure.Builder, W: float, D: float, levels: int, cxs: Array, czs: Array, above: float, T: float, n: int, beam_depth := 0.9, storeys := 8) -> void:
 	const WALL := 0.4
 	# Below ground the columns (and the floor cells over them) are stouter than above: they carry the whole building.
 	var CW := maxf(above, 0.9)
@@ -238,18 +259,8 @@ static func basement(b: Structure.Builder, W: float, D: float, levels: int, cxs:
 	b.ground = bottom - RAFT
 	var inner_x: Array = cxs.slice(1, cxs.size() - 1)
 	var inner_z: Array = czs.slice(1, czs.size() - 1)
-	b.with_mat("concrete", func():
-		# Piles under every column line crossing, and the raft on them.
-		b.foundation = "raft"
-		for x in cxs:
-			for z in czs:
-				Members.member(b, "pile", func(): b.box("post", x - 0.3, bottom - RAFT - 5.0, z - 0.3, 0.6, 5.0, 0.6, -1.0, true))
-		var rx := maxi(1, roundi(W / 4.0))
-		var rz := maxi(1, roundi(D / 4.0))
-		Members.member(b, "raft", func():
-			for i in rx:
-				for j in rz:
-					b.box("block", -W / 2 + i * W / rx, bottom - RAFT, -D / 2 + j * D / rz, W / rx, RAFT, D / rz, -1.0, true)))
+	# The raft, on the ground or on piles as the site calls for (Foundations.basement).
+	Foundations.basement(b, W, D, bottom, RAFT, cxs, czs, levels, storeys)
 	for k in levels:
 		var floor_y := -(k + 1) * LEVEL
 		var slab_top := -k * LEVEL
@@ -315,6 +326,15 @@ static func masonry(at: Vector2, lot: Vector2, detail: int, id_base: int, rng: R
 	const CW := 0.8
 	const PIER := 0.9
 	var walls: String = _pick(rng, ["brick", "brick", "brick_buff", "brick_dark", "stone", "sandstone", "concrete", "precast"])
+	# The further materials of the registry (MaterialLib), drawn from a generator of their own so the seed's other
+	# choices stay as they were: pale sand-lime brick in place of some red, glazed brick in place of some engineering
+	# brick, and marble or terracotta dressing now and then.
+	var mrng := Members.own_rng(rng, "masonry materials")
+	var m_roll := mrng.randf()
+	if walls == "brick" and m_roll < 0.3:
+		walls = "calcium_silicate"
+	elif walls == "brick_dark" and m_roll < 0.35:
+		walls = "glazed_tile"
 	# How it stands above the shops: brick or stone piers are load-bearing masonry; cast or precast ones are the
 	# columns of a concrete frame. Either way the walls under and over each window only fill the bay (infill).
 	var pier_role := "column" if walls in ["concrete", "precast"] else "bearing_wall"
@@ -324,6 +344,11 @@ static func masonry(at: Vector2, lot: Vector2, detail: int, id_base: int, rng: R
 	# or another for the sills, bases, parapet and coping, and sometimes a granite ground floor.
 	var band_mat: String = _pick(rng, ["concrete", "precast"])
 	var dress: String = _pick(rng, ["stone", "sandstone", "granite"])
+	var d_roll := mrng.randf()
+	if d_roll < 0.15:
+		dress = "marble"
+	elif d_roll < 0.3:
+		dress = "terracotta"
 	var ground_mat: String = "granite" if rng.randf() < 0.25 else walls
 	var frame_paint: int = _pick(rng, FRAMES)
 	var shops := rng.randf() < 0.7
@@ -346,7 +371,7 @@ static func masonry(at: Vector2, lot: Vector2, detail: int, id_base: int, rng: R
 	var inner_z: Array = zs.slice(1, nz)
 	var levels := basement_levels(N + 1, rng)
 	if levels > 0:
-		basement(b, W, D, levels, xs.map(func(x): return col_at.call(x, CW) + CW / 2), zs.map(func(z): return col_at_z.call(z, CW) + CW / 2), CW, T, n)
+		basement(b, W, D, levels, xs.map(func(x): return col_at.call(x, CW) + CW / 2), zs.map(func(z): return col_at_z.call(z, CW) + CW / 2), CW, T, n, 0.9, N + 1)
 	var balcony_at := func(i: int) -> bool:
 		match balconies:
 			"all": return true
@@ -552,7 +577,8 @@ static func masonry(at: Vector2, lot: Vector2, detail: int, id_base: int, rng: R
 	Interiors.fit_out(b, {"kind": "apartments" if balconies != "none" or not shops else "shops", "W": W, "D": D, "wall": WALL,
 		"xs": xs, "zs": zs, "col": 0.6, "floors": floors, "beam": 0.4, "core": Rect2(), "front": "+z"})
 	Buildings.fixtures(b, "panel")
-	var WALL_NAMES := {"brick": "Red brick", "brick_buff": "Yellow brick", "brick_dark": "Dark brick", "stone": "Limestone", "sandstone": "Sandstone", "concrete": "Rendered", "precast": "Precast"}
+	var WALL_NAMES := {"brick": "Red brick", "brick_buff": "Yellow brick", "brick_dark": "Dark brick", "stone": "Limestone", "sandstone": "Sandstone", "concrete": "Rendered", "precast": "Precast",
+		"calcium_silicate": "Sand-lime brick", "glazed_tile": "Glazed brick"}
 	var label: String = WALL_NAMES[walls] + (" apartments" if balconies != "none" else (" shops and flats" if shops else " building"))
 	return {"structure": b.finish(name, label), "size": Vector3(W, roof + 0.9, D), "drop_y": G + T + 1.6,
 		"kind": "masonry", "storeys": N + 1, "basement": levels}
@@ -709,6 +735,11 @@ static func office(at: Vector2, lot: Vector2, detail: int, id_base: int, rng: Ra
 	# Bands, fins and canopy in painted steel or bare aluminium; the roof upstand cast or precast.
 	var clad: String = _pick(rng, ["steel", "aluminium"])
 	var upstand: String = _pick(rng, ["concrete", "precast"])
+	# The registry's further materials, from their own generator: stainless bands and fins on some, and the columns of
+	# a taller office in higher-strength S355 steel.
+	var orng := Members.own_rng(rng, "office materials")
+	if clad == "aluminium" and orng.randf() < 0.35:
+		clad = "stainless"
 	var fins := rng.randf() < 0.5
 	var panes := rng.randi_range(2, 3)
 	# How it keeps square, drawn from its own generator so the seed's other choices stay as they were: a moment frame
@@ -730,7 +761,7 @@ static func office(at: Vector2, lot: Vector2, detail: int, id_base: int, rng: Ra
 	var czs: Array = zs.map(func(z): return col_at_z.call(z, CW) + CW / 2)
 	var levels := basement_levels(N + 1, rng)
 	if levels > 0:
-		basement(b, W, D, levels, cxs, czs, CW, T, n)
+		basement(b, W, D, levels, cxs, czs, CW, T, n, 0.9, N + 1)
 	var storey := func(s: int) -> float: return 0.0 if s == 0 else G + T + (s - 1) * (H + T)
 	var height := func(s: int) -> float: return G if s == 0 else H
 	for s in N + 1:
@@ -738,9 +769,10 @@ static func office(at: Vector2, lot: Vector2, detail: int, id_base: int, rng: Ra
 		var h: float = height.call(s)
 		var top := y0 + h
 		b.with_mat("steel", func():
-			for x in xs:
-				for z in zs:
-					Buildings.column(b, col_at.call(x, CW), y0, col_at_z.call(z, CW), CW, h, CW, 3 if s == 0 else 1)
+			b.with_mat("steel_s355" if N >= 7 else "steel", func():
+				for x in xs:
+					for z in zs:
+						Buildings.column(b, col_at.call(x, CW), y0, col_at_z.call(z, CW), CW, h, CW, 3 if s == 0 else 1))
 			# The frame under the floor above. Girders along x on every grid line, welded to the columns (with no
 			# core or bracing, the welded frame is what keeps it square); beams along z on the column lines, bolted
 			# to the columns; and a lighter beam across the middle of each bay framing into the girders either side
@@ -764,7 +796,8 @@ static func office(at: Vector2, lot: Vector2, detail: int, id_base: int, rng: Ra
 				_curtain(b, false, cxs[i] - 0.05, czs[j] + CW / 2, czs[j + 1] - CW / 2, y0, gh, panes)
 		_slab_grid(b, W, D, top, T, cxs, czs, CW, n)
 		if braced:
-			_office_braces(b, system, cxs, czs, CW, y0, top - BD)
+			# Heavier braces low in a tall office, where they hold the most storeys above them.
+			_office_braces(b, system, cxs, czs, CW, y0, top - BD, N - s >= 6)
 	var roof: float = storey.call(N + 1)
 	# A low concrete upstand round the roof, and the plant on it.
 	b.with_mat(upstand, func():
@@ -823,7 +856,8 @@ static func office(at: Vector2, lot: Vector2, detail: int, id_base: int, rng: Ra
 ## floor (y0) up under the beam or girder over that bay (y1). X braces cross the whole bay; chevrons rise from its
 ## bottom corners to meet under the middle of the girder. The +x and -z faces brace their first bay, the -x and +z
 ## faces their last, so the four sit round the building like a pinwheel and resist a push from any side.
-static func _office_braces(b: Structure.Builder, system: String, cxs: Array, czs: Array, CW: float, y0: float, y1: float) -> void:
+## heavy: the heavier sections (Members.BRACE_SECTIONS), for the storeys low in a tall office.
+static func _office_braces(b: Structure.Builder, system: String, cxs: Array, czs: Array, CW: float, y0: float, y1: float, heavy := false) -> void:
 	const IN := 0.12      # from the column line to the first diagonal's centre, inside the glass and its mullions
 	const SEC := 0.09
 	var nx := cxs.size() - 1
@@ -842,9 +876,9 @@ static func _office_braces(b: Structure.Builder, system: String, cxs: Array, czs
 		var u0: float = bay[3] + CW / 2 + 0.04
 		var u1: float = bay[4] - CW / 2 - 0.04
 		if system == "steel_braced_x":
-			Members.x_brace(b, along, plane, u0, u1, y0, y1, SEC, side)
+			Members.x_brace(b, along, plane, u0, u1, y0, y1, SEC, side, "RHS 250x150x12.5" if heavy else "RHS 200x100x10")
 		else:
-			Members.chevron(b, along, plane, u0, u1, y0, y1, SEC)
+			Members.chevron(b, along, plane, u0, u1, y0, y1, SEC, "SHS 200x200x12.5" if heavy else "SHS 150x150x10")
 
 
 ## A floor slab cut so that a cell lies exactly over each column: the column above stands squarely on it and it stands

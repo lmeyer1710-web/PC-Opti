@@ -258,6 +258,8 @@ void FrameCore::reset_state() {
 	inner_hinge.clear();
 	inner_crack.clear();
 	hinges_formed = 0;
+	link_state.assign(links.size(), 0);
+	link_util.assign(links.size(), 0.0f);
 }
 
 bool FrameCore::unilateral(const Contact &c) const {
@@ -304,6 +306,8 @@ bool FrameCore::solve_pieces(const std::vector<uint8_t> &active, const std::vect
 	broken.clear();
 	contact_util.assign(cons.size(), -1.0f);
 	contact_force.assign(cons.size(), FaceForce());
+	link_util.assign(links.size(), 0.0f);
+	link_state.resize(links.size(), 0);
 	last_rounds = 0;
 	last_dofs = 0;
 
@@ -353,7 +357,7 @@ bool FrameCore::solve_pieces(const std::vector<uint8_t> &active, const std::vect
 	};
 
 	// What each spring is, so its forces can be read back.
-	enum Kind { CONTACT, INNER, GROUND };
+	enum Kind { CONTACT, INNER, GROUND, LINK };
 	struct Tag {
 		Kind kind;
 		int index;    // contact index, or piece for INNER and GROUND
@@ -477,6 +481,52 @@ bool FrameCore::solve_pieces(const std::vector<uint8_t> &active, const std::vect
 			m.springs.push_back(sp);
 			tags.push_back({CONTACT, int(k), 0, c.w1, c.w2});
 		}
+		// Truss members (braces): one axial spring each, along the line between the gusset points on the pieces at its
+		// two ends. Only its axial stiffness counts (a pin at each end: the rest is a whisper that keeps the system
+		// whole), and its force acts along that line, so it is a true two-force member between the gussets.
+		for (size_t k = 0; k < links.size(); k++) {
+			const Link &L = links[k];
+			// An end with no piece (a < 0 or b < 0) is bolted to the foundation: the spring runs to the ground there.
+			bool ga = L.a < 0, gb = L.b < 0;
+			if ((ga && gb) || (!ga && !in(L.a)) || (!gb && !in(L.b)) || (k < link_on.size() && !link_on[k]))
+				continue;
+			V3 d = L.pb - L.pa;
+			double len = d.len();
+			if (len < 1e-6)
+				continue;
+			V3 n = d * (1.0 / len);
+			if (ga)
+				n = n * -1.0;   // from the node (at the head) towards the ground end, as ground springs run
+			V3 ref = std::abs(n.y) < 0.9 ? V3(0, 1, 0) : V3(1, 0, 0);
+			V3 t1 = n.cross(ref);
+			t1 = t1 * (1.0 / std::max(t1.len(), 1e-9));
+			V3 t2 = n.cross(t1);
+			Spring sp;
+			if (ga) {
+				sp.a = node_near(L.b, L.pb);
+				sp.b = -1;
+			} else if (gb) {
+				sp.a = node_near(L.a, L.pa);
+				sp.b = -1;
+			} else {
+				sp.a = node_near(L.a, L.pa);
+				sp.b = node_near(L.b, L.pb);
+				if (sp.a == sp.b)
+					continue;
+			}
+			sp.at = (L.pa + L.pb) * 0.5;
+			sp.n = n;
+			sp.t1 = t1;
+			sp.t2 = t2;
+			// A torn one keeps a whisper of stiffness rather than leaving the system, so the pattern of the equations
+			// stays the same from round to round (the factorisation is reused).
+			double kn = L.ea_l * (link_state[k] == 2 ? 1e-7 : (link_state[k] == 1 ? buckled_stiffness : 1.0));
+			sp.k.kn = kn;
+			sp.k.kt1 = sp.k.kt2 = kn * 1e-6;
+			sp.k.rn = sp.k.r1 = sp.k.r2 = kn * 1e-6;
+			m.springs.push_back(sp);
+			tags.push_back({LINK, int(k), 0, 0.0, 0.0});
+		}
 		// Pieces on the ground: their bottom face pressed on (or bolted to) the ground.
 		for (size_t i = 0; i < np; i++) {
 			if (first[i] < 0 || !pieces[i].grounded)
@@ -597,6 +647,27 @@ bool FrameCore::solve_pieces(const std::vector<uint8_t> &active, const std::vect
 					result[size_t(i)].hinge = 1;
 				if (inner_crack.count(hk))
 					result[size_t(i)].cracked = 1;
+				continue;
+			}
+			if (tg.kind == LINK) {
+				// Pulled past what it holds it yields and tears at its bolts: gone for good. Pushed past its buckling
+				// resistance it bows out and keeps only a little stiffness.
+				size_t k = size_t(tg.index);
+				const Link &L = links[k];
+				double N = f.N;
+				if (link_state[k] == 2) {
+					link_util[k] = 0.0f;
+					continue;
+				}
+				double u = N >= 0 ? N / std::max(L.cap_t, 1e-6) : -N / std::max(L.cap_c, 1e-6);
+				link_util[k] = float(N >= 0 ? u : -u);
+				if (N > L.cap_t && link_state[k] != 2) {
+					link_state[k] = 2;
+					changed = true;
+				} else if (-N > L.cap_c && link_state[k] == 0) {
+					link_state[k] = 1;
+					changed = true;
+				}
 				continue;
 			}
 			if (tg.kind == GROUND) {

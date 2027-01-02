@@ -5,58 +5,16 @@ extends RefCounted
 
 ## What each material weighs and how it behaves. span: how far (m) it can reach out sideways from something holding it up.
 ## density in tonnes per cubic metre. reach: how far a blast carries through it. safe_impact: a knock (m/s) it takes unhurt.
-const MATERIALS := {
-	"wood": {"span": 10.0, "density": 0.6, "reach": 1.0, "safe_impact": 3.0},
-	"stone": {"span": 1.5, "density": 2.4, "reach": 1.0, "safe_impact": 3.0},
-	"brick": {"span": 1.5, "density": 1.9, "reach": 1.15, "safe_impact": 2.2},
-	"concrete": {"span": 5.0, "density": 2.4, "reach": 0.9, "safe_impact": 3.5},
-	"glass": {"span": 0.0, "density": 2.5, "reach": 2.6, "safe_impact": 1.2},
-	"steel": {"span": 6.0, "density": 4.5, "reach": 0.8, "safe_impact": 8.0},
-	# The seeds' further materials (generator.gd), each with its own strength, weight and texture, and each breaking
-	# the way its family does (see FAMILY).
-	# Yellow stock brick: softer and a little lighter than red brick.
-	"brick_buff": {"span": 1.5, "density": 1.8, "reach": 1.2, "safe_impact": 2.0},
-	# Engineering brick: dense, hard-fired, stronger and heavier.
-	"brick_dark": {"span": 1.5, "density": 2.2, "reach": 1.0, "safe_impact": 3.0},
-	# Sandstone: soft for a stone, weathers and breaks readily.
-	"sandstone": {"span": 1.5, "density": 2.3, "reach": 1.15, "safe_impact": 2.6},
-	# Granite: very hard and heavy.
-	"granite": {"span": 1.8, "density": 2.7, "reach": 0.8, "safe_impact": 4.5},
-	# Precast concrete panels: as cast concrete, made denser and stronger in the factory.
-	"precast": {"span": 5.0, "density": 2.45, "reach": 0.85, "safe_impact": 3.8},
-	# Aluminium cladding: light metal, bends rather than breaks.
-	"aluminium": {"span": 4.0, "density": 2.7, "reach": 0.9, "safe_impact": 5.0},
-	# A light fixture: a thin metal housing and a plastic diffuser, light and easily knocked apart.
-	"fixture": {"span": 0.0, "density": 0.9, "reach": 1.2, "safe_impact": 1.0},
-	# Plaster on studs, the partitions between rooms (interior_walls.gd): gypsum board screwed to light studs, 12 cm
-	# thick. Light, weak and brittle: a blast carries through it easily and a knock breaks it, but its studs
-	# let a panel reach out a little way from the next one when the floor under it goes.
-	"plaster": {"span": 3.0, "density": 0.3, "reach": 1.6, "safe_impact": 1.4},
-	# Suspended ceiling tiles: pressed mineral fibre, a few kilos a square metre, the weakest thing in a building. A
-	# blast carries far through it and the lightest knock brings it down; it breaks into dust, not chunks.
-	"ceiling_tile": {"span": 0.6, "density": 0.3, "reach": 1.8, "safe_impact": 0.8},
-	# Fabric over foam (mattresses, sofas, seat pads): very light, reaches out hardly at all, and torn apart by a
-	# light knock into a puff of fibres rather than chunks.
-	"fabric": {"span": 0.3, "density": 0.15, "reach": 1.3, "safe_impact": 1.5},
-	# The further building types' own materials (more_buildings.gd).
-	# Clay roof tiles: fired clay, brittle, breaking like brick into sharp shards. A roof's stepped courses are drawn
-	# solid but stand for tiles on battens and rafters with the roof space under them, so the builder gives those a
-	# much lower density of their own (more_buildings.gd ROOF_DENSITY).
-	"roof_tile": {"span": 1.2, "density": 1.9, "reach": 1.25, "safe_impact": 1.8},
-	# Asphalt shingles: felt soaked in bitumen with grit on top, nailed over boards. Light, tears rather than breaks,
-	# reaches out a little on the boarding under it, and burns.
-	"shingle": {"span": 2.0, "density": 1.1, "reach": 1.1, "safe_impact": 3.0},
-	# Corrugated galvanised steel sheet: thin, light for its size (it is drawn as a 5 cm sheet, the profile's depth,
-	# so its density is the steel's spread over that), stiff along its ribs, bending and tearing rather than breaking.
-	"corrugated": {"span": 3.0, "density": 0.25, "reach": 0.9, "safe_impact": 6.0},
-}
+## The figures for every material, old and new, are kept in one registry (MaterialLib, scripts/materials.gd, written
+## from real engineering data by tools/gen_materials.py); each entry carries these four along with its strength,
+## stiffness, fire data and look.
+const MATERIALS := MaterialLib.LIB
 
 ## How each material breaks, burns, sparks and throws dust: as its family does (yellow and engineering brick break as
 ## brick, sandstone and granite as stone, precast as concrete, aluminium and corrugated sheet as steel, clay tiles as
 ## brick and asphalt shingles as wood: they burn). Plaster is a family of its own: it
 ## breaks into flat, pale lumps and white dust, and neither burns nor sparks.
-const FAMILY := {"brick_buff": "brick", "brick_dark": "brick", "sandstone": "stone", "granite": "stone", "precast": "concrete", "aluminium": "steel",
-	"roof_tile": "brick", "shingle": "wood", "corrugated": "steel"}
+const FAMILY := MaterialLib.FAMILY
 
 static func family(m: String) -> String:
 	return FAMILY.get(m, m)
@@ -100,6 +58,33 @@ class Piece:
 	## less for a building put up with only simple connections. Scales what its connections hold and how far its floors
 	## and beams can reach out to bridge a gap (StructureSolver).
 	var tie := 1.0
+	## A member drawn along a slope (a brace): the unit direction of its axis, or zero for an ordinary box. Its physics
+	## and the solvers' joints still use the box (pos, size: one step of the stair the member is built of), but it is
+	## drawn, and collides once it falls, as a bar of section bar.y (across, in its plane) by bar.z (out of its plane)
+	## and bar.x long, centred on pos along axis (see look()).
+	var axis := Vector3.ZERO
+	var bar := Vector3.ZERO
+	## A truss member (Members.brace): carries its load along its axis, a straight line between the gusset plates at
+	## its two ends, not by reaching out piece to piece. ax_comp and ax_tens: what the whole member holds pushed
+	## (buckling, EN 1993-1-1 6.3.1) and pulled (yield, or tearing at the bolt holes), in tonnes along its axis;
+	## section: its real cross-section, for the overlays and the tests (Members.BRACE_SECTIONS).
+	var truss := false
+	var ax_comp := 0.0
+	var ax_tens := 0.0
+	var section := ""
+
+	## How the piece is drawn: the unit cube scaled to its box, or turned and scaled to its bar.
+	func look() -> Basis:
+		if axis == Vector3.ZERO:
+			return Basis.from_scale(size)
+		var r := bar_frame()
+		return Basis(r.x * bar.x, r.y * bar.y, r.z * bar.z)
+
+	## The bar's own frame: x along its axis, y across it in its plane, z out of its plane.
+	func bar_frame() -> Basis:
+		var n2 := Vector3(0, 0, 1) if absf(axis.z) < 1e-4 else Vector3(1, 0, 0)
+		var n1 := n2.cross(axis).normalized()
+		return Basis(axis, n1, n2)
 
 
 var name: String
