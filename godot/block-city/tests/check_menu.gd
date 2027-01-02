@@ -187,7 +187,14 @@ func _run() -> void:
 	_check(is_equal_approx(sw.snapped_position(Vector2(beside + 6, 205)).x, beside) and is_equal_approx(sw.snapped_position(Vector2(beside + 6, 205)).y, 200), "next to another panel it snaps beside it, lined up with its top")
 	sw.position = Vector2(-5000, -5000)
 	sw.clamp_to_screen()
-	_check(sw.position.y >= UiDesk.TOP and sw.position.x > -sw.size.x, "a panel dragged off the screen is pulled back")
+	_check(sw.position.y >= UiDesk.TOP and sw.position.x >= 0.0, "a panel dragged off the screen is pulled back")
+	var tb := desk.window("toolbar")
+	tb.position.y = room.y - tb.size.y
+	ui.hud.hints.custom_minimum_size.y = tb.size.y + 60.0
+	tb.fit()
+	_check(tb.position.y + tb.size.y <= room.y + 0.5, "a panel that grows at the bottom of the screen moves up to stay on it")
+	ui.hud.hints.custom_minimum_size.y = 0.0
+	tb.fit()
 	var need := sw.frame.get_combined_minimum_size()
 	sw.resize_to(Vector2(10, 10))
 	_check(sw.size.x >= need.x - 0.5 and sw.size.y >= need.y - 0.5, "a panel can't be made smaller than its contents")
