@@ -457,10 +457,15 @@ static func _parapets(b: Structure.Builder, pm: String, s: int, S: int, masks: A
 					var outward: float = float(e[0] + e[1])
 					var t := 0.25
 					var plane := line + CW / 2 - t if outward > 0 else line - CW / 2
-					if along_x:
-						b.box("block", a, deck, plane, z - a, 0.95, t)
-					else:
-						b.box("block", plane, deck, a, t, 0.95, z - a))
+					# In lengths of at most 1.6 m (coping-stone lengths), each sitting on the slab under it, so a
+					# long run is not one stiff beam bending where the slab under it sags.
+					var k := maxi(1, ceili((z - a) / 1.6))
+					for q in k:
+						var u := a + q * (z - a) / k
+						if along_x:
+							b.box("block", u, deck, plane, (z - a) / k, 0.95, t)
+						else:
+							b.box("block", plane, deck, u, t, 0.95, (z - a) / k))
 
 
 ## Masks for S storeys: the same base plan on every storey, with each later rule taking bays away from that storey up.
