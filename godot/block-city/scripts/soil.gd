@@ -19,8 +19,8 @@ extends Node3D
 ##   concrete wall takes, spanning between the floors that prop it (or standing up from the floor below when the one
 ##   above has gone). A wall worked past 60% cracks; past what it takes it caves in, into the pit.
 ##
-## The footings under street-level buildings settle and punch in under OuterLoads (loads.gd), with the bearing
-## capacity of this site's ground (capacity_for, which main.gd hands to OuterLoads.capacity_from).
+## The footings under street-level buildings settle and punch in under OuterLoads (loads.gd), sized for this site's
+## ground; its pile caps are left to this file (capacity_for, which main.gd hands to OuterLoads.capacity_from).
 
 signal gave(at: Vector3, what: String)
 
@@ -213,17 +213,17 @@ static func _zeros(n: int, v: Variant) -> Array:
 	return a
 
 
-## What OuterLoads asks of a street-level footing (its entry and the pressure under it as built, t/m2): the ultimate
-## bearing capacity of this site's ground under it (t/m2), never less than three times what it carried as built (the
-## footing was sized for its ground with the usual factor of safety of three on bearing). So on rock a footing all but
-## never punches in, while on weaker ground it has only that design margin to take the load a lost column moves onto
-## it. A pile cap is this file's own (its piles give, not the soil under it): it never punches there.
-func capacity_for(f: Dictionary, built: float) -> float:
+## What OuterLoads asks of a street-level footing (its entry and the pressure under it as built, t/m2). A footing is
+## sized for the ground it stands on: its area is chosen so that the ground's ultimate bearing capacity is three times
+## the pressure the building puts on it, whatever the ground (stronger ground just gets a smaller footing). So its
+## capacity is OuterLoads' own design rule (three times the pressure as built), and this returns a negative number to
+## keep it; where the ground is too weak for footings at all the building stands on piles instead (Ground.choose). A
+## pile cap is this file's own (its piles give, not the soil under it): it never punches in there.
+func capacity_for(f: Dictionary, _built: float) -> float:
 	var p := pw.pieces[f.piece]
 	if p.role == "pile_cap":
 		return 1.0e9
-	var base := -(p.pos.y - p.size.y / 2)
-	return maxf(Ground.bearing_t(site, base, p.size.x, p.size.z), maxf(built * OuterLoads.SOIL_FS, OuterLoads.SOIL_MIN))
+	return -1.0
 
 
 # --- Each step ----------------------------------------------------------------------------------------------------------

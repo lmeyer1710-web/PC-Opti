@@ -168,7 +168,7 @@ func _ready() -> void:
 	soil = Soil.new()
 	add_child(soil)
 	soil.fx = fx
-	# The footings' bearing comes from the map's ground (Soil); its pile caps are Soil's own.
+	# The pile caps are Soil's own (their piles give, not the soil under them); footings keep OuterLoads' design rule.
 	loads.capacity_from = soil.capacity_for
 	build()
 	cam = Camera3D.new()

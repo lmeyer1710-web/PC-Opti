@@ -45,7 +45,8 @@ and side friction; at-rest earth pressure (Jaky's K0 in sand, about 0.55 to 0.65
   groups are designed at build time from the load on each cap (factor of safety 2.5 on the ground). A pile pushed or
   pulled past what it holds goes; the cap tilts onto the rest; when they can't hold it, or the load's centre falls
   outside them, the cap goes and its columns lose their seat.
-- **Footings** settle and punch in under `OuterLoads` (loads.gd), with this site's bearing capacity.
+- **Footings** settle and punch in under `OuterLoads` (loads.gd). Each is sized for its ground (a factor of safety of
+  three on bearing), so stronger ground only means a smaller footing; ground too weak for footings gets piles.
 - **Basement walls** feel the earth and the water. Each spans between the floors that prop it; with the floor above
   gone it stands up from the one below. Past 60% of its bending strength it cracks; at 100% it caves into the pit. In
   soft clay a two-level basement's walls go once their floors do; on rock they stand.
