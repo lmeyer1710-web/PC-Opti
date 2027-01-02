@@ -81,7 +81,7 @@ func _start(c: Dictionary) -> void:
 	if c.map == "classic":
 		pw.build(top.get_child(0), Buildings.layout(1))
 	else:
-		pw.build(top.get_child(0), Generator.map(SEED, 1).structures)
+		pw.build(top.get_child(0), Generator.map(SEED, 1, [], false).structures)
 	var r := _range(c.building)
 	# The floors: undersides of the broad flat pieces that hold something up, at least six at one height.
 	var at := {}

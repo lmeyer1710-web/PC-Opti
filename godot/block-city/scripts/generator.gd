@@ -20,6 +20,11 @@ const NEW_KINDS := {"terrace": 3.0, "house": 2.0, "factory": 2.5, "car_park": 2.
 ## the last one, drawn from a generator of its own, so the buildings before it on the map are as they always were.
 const TOWER_SHARE := 0.25
 const TOWER_KINDS := {"petal": 1.0, "bays": 1.0, "diagrid": 1.0, "tapered": 1.0, "leaning": 1.0}
+## How often a seeded map's last building is one of the large variations instead (variants.gd: slabs, podium towers,
+## courtyard blocks, braced towers, flats, shops with flats, timber towers, mills). Only the last one, drawn from a
+## generator of its own (as the towers are, which still take the last lot when they roll), so the buildings before it
+## are as they always were.
+const VARIANT_SHARE := 0.5
 
 ## Lots round the square: the centre of each, and the largest footprint it takes.
 const LOTS := [Vector2(-20, -15), Vector2(6, -22), Vector2(26, -1), Vector2(-26, 14)]
@@ -54,7 +59,8 @@ static func classic(detail: int) -> Dictionary:
 ## the camera and the scripted demolition look at first (the tallest).
 ## only: build just these kinds, one building each, in that order (for tools and checks: --kind in main.gd), in place
 ## of the seed's own choice of kinds and count.
-static func map(seed: int, detail: int, only: Array = []) -> Dictionary:
+## variants: false leaves the large variations out (tests whose seed names a building from before they were added).
+static func map(seed: int, detail: int, only: Array = [], variants := true) -> Dictionary:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = seed
 	var count := rng.randi_range(1, 3)
@@ -83,6 +89,12 @@ static func map(seed: int, detail: int, only: Array = []) -> Dictionary:
 		else:
 			kind = "office" if rng.randf() < 0.4 else "masonry"
 		var use := rng
+		if only.is_empty() and variants and n == count - 1:
+			var vr := RandomNumberGenerator.new()
+			vr.seed = hash([seed, "variants", lot])
+			if vr.randf() < VARIANT_SHARE:
+				kind = _weighted(vr, Variants.KINDS)
+				use = vr
 		if only.is_empty() and n == count - 1:
 			var roll := RandomNumberGenerator.new()
 			roll.seed = hash([seed, "towers"])
@@ -189,6 +201,8 @@ static func build(kind: String, at: Vector2, lot: Vector2, detail: int, id_base:
 			return Towers.tapered(at, lot, detail, id_base, rng, name)
 		"leaning":
 			return Towers.leaning(at, lot, detail, id_base, rng, name)
+	if Variants.KINDS.has(kind):
+		return Variants.build(kind, at, lot, detail, id_base, rng, name)
 	return masonry(at, lot, detail, id_base, rng, name)
 
 

@@ -125,6 +125,10 @@ jobs:
         run: ~/godot/godot --headless --path godot/block-city --script res://tests/check_topple_charges.gd
       - name: Check every further building kind stands on every lot and comes down when cut
         run: ~/godot/godot --headless --path godot/block-city --script res://tests/check_kinds.gd -- --ci
+      - name: Check the large building variations stand on every lot under the frame solver too
+        env:
+          BLOCK_CITY_CHECK: frame
+        run: ~/godot/godot --headless --path godot/block-city --script res://tests/check_kinds.gd -- --quick --ci --only slab_block,podium_tower,courtyard,braced_tower,flats_block,mixed_use,timber_tower,mill
       - name: Check each tower comes down its own way (the leaning towers through their bridge, the diagrid round a lost foot)
         run: ~/godot/godot --headless --path godot/block-city --script res://tests/check_towers.gd
       - name: Check the decals mark the street and the walls within their cap, blasts leave cracks and soot, and a rebuild clears them

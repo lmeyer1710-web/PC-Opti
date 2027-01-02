@@ -25,7 +25,7 @@ func _init() -> void:
 func _process(_d: float) -> bool:
 	f += 1
 	if f == 2:
-		map = Generator.map(SEED, 1)
+		map = Generator.map(SEED, 1, [], false)
 		if map.pits.is_empty():
 			push_error("seed %d has no basement" % SEED)
 			quit(1)

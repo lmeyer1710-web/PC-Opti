@@ -1371,7 +1371,8 @@ static func _shaped(c: Ctx) -> void:
 			if meet.intersects(S.grow(0.5)) or (wc.has_area() and meet.intersects(wc.grow(0.5))):
 				meet = Rect2()
 		var meeting := {}
-		if meet.has_area():
+		# Too small a room to meet in (a narrow bay of a large variation, variants.gd) stays open plan.
+		if meet.has_area() and meet.get_area() >= 7.8:
 			meeting = _room(c, s, "meeting", [meet])
 			taken.append(meet)
 		var rest: Array = []
