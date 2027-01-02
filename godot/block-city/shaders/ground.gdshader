@@ -123,7 +123,8 @@ void fragment() {
 	float r = rs.g;
 	ROUGHNESS = mix(mix(r * (1.0 - damp * 0.3), r * 0.55, rim), 0.03, wet);
 	NORMAL_MAP = mix(nm, vec3(0.5, 0.5, 1.0), wet * 0.95);
-	NORMAL_MAP_DEPTH = 1.2;
+	// The stones stand only a millimetre or two proud of the binder: enough to catch the low sun, not a field of bumps.
+	NORMAL_MAP_DEPTH = 0.9;
 	AO = mix(rs.b, 1.0, wet);
 	SPECULAR = mix(0.5, 0.65, max(wet, rim * 0.5));
 }

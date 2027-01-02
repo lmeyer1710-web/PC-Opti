@@ -187,7 +187,14 @@ func _run() -> void:
 	_check(is_equal_approx(sw.snapped_position(Vector2(beside + 6, 205)).x, beside) and is_equal_approx(sw.snapped_position(Vector2(beside + 6, 205)).y, 200), "next to another panel it snaps beside it, lined up with its top")
 	sw.position = Vector2(-5000, -5000)
 	sw.clamp_to_screen()
-	_check(sw.position.y >= UiDesk.TOP and sw.position.x > -sw.size.x, "a panel dragged off the screen is pulled back")
+	_check(sw.position.y >= UiDesk.TOP and sw.position.x >= 0.0, "a panel dragged off the screen is pulled back")
+	var tb := desk.window("toolbar")
+	tb.position.y = room.y - tb.size.y
+	ui.hud.hints.custom_minimum_size.y = tb.size.y + 60.0
+	tb.fit()
+	_check(tb.position.y + tb.size.y <= room.y + 0.5, "a panel that grows at the bottom of the screen moves up to stay on it")
+	ui.hud.hints.custom_minimum_size.y = 0.0
+	tb.fit()
 	var need := sw.frame.get_combined_minimum_size()
 	sw.resize_to(Vector2(10, 10))
 	_check(sw.size.x >= need.x - 0.5 and sw.size.y >= need.y - 0.5, "a panel can't be made smaller than its contents")
@@ -295,6 +302,15 @@ func _run() -> void:
 	ui.settings.apply(fake)
 	_check(vp.msaa_3d == Quality.PRESETS.medium.msaa and fake.world.env.ssr_enabled == Quality.PRESETS.medium.ssr and fake.fx.budget == Quality.PRESETS.medium.particles, "and the preset's own values take over")
 	_check(ui.settings_panel.pickers.msaa.get_item_metadata(ui.settings_panel.pickers.msaa.selected) == "preset", "the panel shows them back on Preset")
+	ui.settings.reset()
+	# FSR 2 anti-aliasing: FSR 2 at full resolution, with multisampling and TAA off under it; off again, back as it was.
+	ui.settings_panel.pick("msaa", "4x")
+	ui.settings_panel.pick("fsr2_aa", "on")
+	ui.settings.apply(fake)
+	_check(vp.scaling_3d_mode == Viewport.SCALING_3D_MODE_FSR2 and is_equal_approx(vp.scaling_3d_scale, 1.0) and vp.msaa_3d == Viewport.MSAA_DISABLED and not vp.use_taa, "FSR 2 anti-aliasing runs FSR 2 at full resolution and turns multisampling and TAA off")
+	ui.settings_panel.pick("fsr2_aa", "off")
+	ui.settings.apply(fake)
+	_check(vp.scaling_3d_mode == Viewport.SCALING_3D_MODE_BILINEAR and vp.msaa_3d == Viewport.MSAA_4X, "and off, full resolution is drawn plainly with the multisampling picked")
 	ui.settings.reset()
 	vp.scaling_3d_scale = 1.0
 	ui.settings_panel.pick("show_fps", false)

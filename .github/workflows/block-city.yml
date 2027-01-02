@@ -79,8 +79,14 @@ jobs:
         run: ~/godot/godot --headless --path godot/block-city --script res://tests/check_wiring.gd
       - name: Check maps made from seeds stand and repeat
         run: ~/godot/godot --headless --path godot/block-city --script res://tests/check_seeds.gd
+      - name: Check every material has real figures and fire data, is drawn, breaks into debris and stands in both checks
+        run: ~/godot/godot --headless --path godot/block-city --script res://tests/check_materials.gd
+      - name: Check braces are real steel members that carry a cut column's load along their axis and buckle past their resistance
+        run: ~/godot/godot --headless --path godot/block-city --script res://tests/check_braces.gd
       - name: Check a basement's floor gives way into the pit
         run: ~/godot/godot --headless --path godot/block-city --script res://tests/check_basement.gd
+      - name: Check the foundations suit their ground, basement piles carry the load and give way, and basement walls hold back the earth
+        run: ~/godot/godot --headless --path godot/block-city --script res://tests/check_foundations.gd
       - name: Check a building's rubble lands in a heap on its footprint
         run: ~/godot/godot --headless --path godot/block-city --script res://tests/check_rubble.gd
       - name: Check charges pop with a flash and grey dust, not fire
@@ -125,6 +131,10 @@ jobs:
         run: ~/godot/godot --headless --path godot/block-city --script res://tests/check_topple_charges.gd
       - name: Check every further building kind stands on every lot and comes down when cut
         run: ~/godot/godot --headless --path godot/block-city --script res://tests/check_kinds.gd -- --ci
+      - name: Check the large building variations stand on every lot under the frame solver too
+        env:
+          BLOCK_CITY_CHECK: frame
+        run: ~/godot/godot --headless --path godot/block-city --script res://tests/check_kinds.gd -- --quick --ci --only slab_block,podium_tower,courtyard,braced_tower,flats_block,mixed_use,timber_tower,mill
       - name: Check each tower comes down its own way (the leaning towers through their bridge, the diagrid round a lost foot)
         run: ~/godot/godot --headless --path godot/block-city --script res://tests/check_towers.gd
       - name: Check the decals mark the street and the walls within their cap, blasts leave cracks and soot, and a rebuild clears them
@@ -143,12 +153,21 @@ jobs:
         run: ~/godot/godot --headless --path godot/block-city --script res://tests/check_active.gd
       - name: Check the frame solver loads, matches beam theory in the game, and every building stands under it
         run: ~/godot/godot --headless --path godot/block-city --script res://tests/check_frame.gd
+      - name: Check a big demolition never lands in one long frame (blast work per frame, chunk cap, cheap dust)
+        run: ~/godot/godot --headless --path godot/block-city --script res://tests/check_perf.gd
       - name: Check the block stands and falls when cut, and the hotel topples onto the warehouse, under the frame solver
         env:
           BLOCK_CITY_CHECK: frame
         run: |
           ~/godot/godot --headless --path godot/block-city --script res://tests/check_structure.gd
           ~/godot/godot --headless --path godot/block-city --script res://tests/check_topple_charges.gd
+      - name: Check live structures stand when cut at a corner and go over as one structure when cut on one side, and the frame check no longer crumbles a building free to move
+        run: ~/godot/godot --headless --path godot/block-city --script res://tests/check_live.gd
+      - name: Check real charges on the hotel's front and middle columns topple it onto the warehouse as a live structure
+        env:
+          BLOCK_CITY_CHECK: frame
+          BLOCK_CITY_LIVE: "1"
+        run: ~/godot/godot --headless --path godot/block-city --script res://tests/check_topple_charges.gd
       - name: Export for Windows
         run: |
           mkdir -p godot/block-city/build

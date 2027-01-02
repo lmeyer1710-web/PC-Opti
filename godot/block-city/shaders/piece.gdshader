@@ -54,6 +54,24 @@ uniform float soot_strength = 1.0;
 // A slight warm or cool cast per piece (a few per cent), so panels and blocks from different batches don't match
 // exactly. Works on outdoor surfaces only (those with grime).
 uniform float piece_tone = 0.03;
+// Broken faces. Where a chunk was cut out of a piece, and on the rough broken end of a stub, the surface is not the
+// piece's painted face but what the material looks like inside, broken: break_style picks which.
+// 1 concrete: grey cement paste full of gravel (the stones it broke round stand proud, others left their sockets, a
+//   few were split through and show a smoother face), sand grains and air pores.
+// 2 stone: a fresh, granular face, paler than the weathered outside, with fine crystals that glint.
+// 3 brick: the fired clay of the body, a little lighter and more even than the face, with sand and grog specks and
+//   the odd void and lamination.
+// 4 timber: pale fresh wood torn into fibres along the grain.
+// 5 plaster: chalky off-white gypsum, dull and pitted.
+// The broken faces are the chunk's cut faces (those not square to its box) and the whole of a broken end. Spalled
+// patches on a damaged piece show the same inside. 0 leaves broken faces as the painted surface. break_tint is the
+// fresh inside's colour as a multiplier on the material's own (as chip_tint is for chipped edges).
+uniform int break_style = 0;
+uniform vec3 break_tint = vec3(1.0);
+// How strongly the inside's grains stand out (granite's crystals more than sandstone's even grain).
+uniform float break_contrast = 1.0;
+// A loose chunk of a broken piece (Fragments._spawn marks it with -1 in INSTANCE_CUSTOM.w): its cut faces are broken.
+varying float frag;
 
 // grain_long: the texture's u runs along the length of each side face (timber, whose painted grain runs along u), so
 // a post's grain runs up it instead of round it. gswap is 1 on a side face that was turned that way.
@@ -91,6 +109,8 @@ void vertex() {
 		burn = fract(b);
 		custom.w = 0.6;
 	}
+	frag = step(custom.w, -0.5);
+	custom.w = max(custom.w, 0.0);
 	float packed = floor(custom.w * 0.5);
 	hot_t = packed >= 1.0 ? (packed - 1.0) / 31.0 : -1.0;
 	custom.w -= packed * 2.0;
@@ -117,6 +137,9 @@ void vertex() {
 // Damage (1 minus the instance colour's alpha): 0 untouched, 1 about to give. Cracks open from a little damage up,
 // wider and darker as it rises; past about 0.6 the surface spalls in patches. Only worked out on damaged pieces.
 uniform float crack_cell = 0.55;   // metres between crack lines
+// Cracks stretched along the texture's u by this much (timber splits along its grain, which runs along u: long
+// checks, not a web). 1 for materials that crack every way alike.
+uniform float crack_along = 1.0;
 // Brick cracks the way brick does: along the mortar, in steps, following a diagonal through the courses, instead of
 // across the bricks. brick_size is one brick and its joint as painted (a 1 m tile of 4 by 16).
 uniform bool mortar_cracks = false;
@@ -135,9 +158,10 @@ float vnoise(vec2 p) {
 	return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
 }
 
-// Distance to the nearest edge of a Voronoi pattern (cracks run along the edges), and the cell, for picking which
-// cracks have opened yet.
-vec3 crack_edge(vec2 x) {
+// Distance to the nearest edge of a Voronoi pattern (cracks run along the edges), a number for the edge (for picking
+// which cracks have opened yet), and the direction across the edge towards it (in the pattern's own units), for
+// tipping the surface down into the crack either side of it.
+vec4 crack_edge(vec2 x) {
 	vec2 n = floor(x);
 	vec2 f = fract(x);
 	vec2 mg = vec2(0.0);
@@ -153,17 +177,19 @@ vec3 crack_edge(vec2 x) {
 	}
 	md = 8.0;
 	vec2 other = vec2(0.0);
+	vec2 dir = vec2(0.0);
 	for (int j = -2; j <= 2; j++) {
 		for (int i = -2; i <= 2; i++) {
 			vec2 g = mg + vec2(float(i), float(j));
 			vec2 r = g + hash2(n + g) - f;
 			if (dot(mr - r, mr - r) > 0.00001) {
-				float e = dot(0.5 * (mr + r), normalize(r - mr));
-				if (e < md) { md = e; other = n + g; }
+				vec2 across = normalize(r - mr);
+				float e = dot(0.5 * (mr + r), across);
+				if (e < md) { md = e; other = n + g; dir = across; }
 			}
 		}
 	}
-	return vec3(md, hash2(n + mg + other).x, 0.0);
+	return vec4(md, hash2(n + mg + other).x, dir);
 }
 
 // How far into the mortar joint round a cracked brick this point is (0 on the joint's centre line, large inside a
@@ -227,6 +253,146 @@ vec4 edge_chip(float d, float s, float eh, float amount, float size, float px) {
 
 float fbm3(vec2 p) {
 	return vnoise(p) * 0.5 + vnoise(p * 2.03 + 1.7) * 0.3 + vnoise(p * 4.01 + 3.1) * 0.2;
+}
+
+vec3 hash33(vec3 p) {
+	p = fract(p * vec3(0.1031, 0.1030, 0.0973));
+	p += dot(p, p.yxz + 33.33);
+	return fract((p.xxy + p.yxx) * p.zyx);
+}
+
+float vnoise3(vec3 p) {
+	vec3 i = floor(p);
+	vec3 f = fract(p);
+	f = f * f * (3.0 - 2.0 * f);
+	float a = hash33(i).x, b = hash33(i + vec3(1, 0, 0)).x, c = hash33(i + vec3(0, 1, 0)).x, d = hash33(i + vec3(1, 1, 0)).x;
+	float e = hash33(i + vec3(0, 0, 1)).x, g = hash33(i + vec3(1, 0, 1)).x, h = hash33(i + vec3(0, 1, 1)).x, k = hash33(i + vec3(1, 1, 1)).x;
+	return mix(mix(mix(a, b, f.x), mix(c, d, f.x), f.y), mix(mix(e, g, f.x), mix(h, k, f.x), f.y), f.z);
+}
+
+// The nearest of a scatter of points (one in each unit cell): the offset from it to x, and three numbers for it.
+vec3 near_point(vec3 x, out vec3 rel) {
+	vec3 n = floor(x);
+	vec3 f = fract(x);
+	float md = 8.0;
+	vec3 id = vec3(0.0);
+	rel = vec3(0.0);
+	for (int k = -1; k <= 1; k++) {
+		for (int j = -1; j <= 1; j++) {
+			for (int i = -1; i <= 1; i++) {
+				vec3 g = vec3(float(i), float(j), float(k));
+				vec3 o = hash33(n + g);
+				vec3 r = g + o * 0.8 + 0.1 - f;
+				float d = dot(r, r);
+				if (d < md) { md = d; rel = -r; id = n + g; }
+			}
+		}
+	}
+	return hash33(id + 19.7);
+}
+
+// The inside of the material, broken, at p (metres, where the point stood as built). base: the fresh painted colour.
+// Returns the colour; rough and occl are set, and bump is a slope in the same frame as p (along the surface it tips
+// the shading normal, so a stone stands proud or a socket sinks in).
+vec3 break_surface(vec3 p, vec3 base, vec3 n_rest, float lum_scale, float is_frag, out float rough, out float occl, out vec3 bump) {
+	rough = 0.95;
+	occl = 1.0;
+	bump = vec3(0.0);
+	float lum = dot(base, vec3(0.3, 0.55, 0.15));
+	if (break_style == 1) {
+		// Concrete. The paste: the material's own grey, paler where freshly broken, with sand in it.
+		vec3 paste = mix(vec3(lum), base, 0.35) * break_tint;
+		float sand = vnoise3(p * 420.0) * 0.6 + vnoise3(p * 170.0 + 3.1) * 0.4;
+		paste *= 0.9 + (sand - 0.5) * 0.28 * break_contrast;
+		vec3 col = paste;
+		// Gravel: about two stones in three of a 2.2 cm scatter, 6 to 16 mm across.
+		vec3 rel;
+		vec3 h = near_point(p * 45.0, rel);
+		float d = length(rel);
+		float r = 0.24 + 0.2 * h.x;
+		float stone = h.y < 0.68 ? 1.0 - smoothstep(r - 0.05, r + 0.015, d) : 0.0;
+		if (stone > 0.0) {
+			// Each stone its own colour: grey, blue-grey, buff, brown; flecked within.
+			vec3 tone = h.z < 0.35 ? vec3(0.46, 0.46, 0.47) : (h.z < 0.6 ? vec3(0.38, 0.4, 0.43) : (h.z < 0.85 ? vec3(0.58, 0.53, 0.45) : vec3(0.42, 0.34, 0.28)));
+			tone *= (0.8 + 0.4 * fract(h.x * 37.1)) * lum_scale;
+			tone *= 0.92 + 0.16 * vnoise3(p * 600.0 + h * 50.0);
+			vec3 dir = rel / max(d, 1e-4);
+			if (h.x > 0.82) {
+				// Split clean through: a flatter, smoother face of the stone.
+				col = mix(col, tone * 1.1, stone);
+				rough = mix(rough, 0.55, stone);
+			} else if (h.x < 0.16) {
+				// Pulled out of the paste when it broke, leaving its socket: a dark hollow under its rim.
+				col = mix(col, paste * 0.5, stone);
+				occl = mix(occl, 0.45 + 0.4 * d / r, stone);
+				bump = -dir * 0.9 * stone;
+			} else {
+				// Standing proud: the paste broke round it.
+				col = mix(col, tone, stone);
+				rough = mix(rough, 0.75, stone);
+				bump = dir * 0.75 * stone;
+				// A dark line where stone meets paste.
+				occl *= 1.0 - 0.35 * smoothstep(r - 0.06, r, d) * stone;
+			}
+		}
+		// Air pores, a millimetre or two: small dark pits.
+		float pore = smoothstep(0.74, 0.8, vnoise3(p * 230.0 + 7.7));
+		col *= 1.0 - pore * 0.55;
+		occl *= 1.0 - pore * 0.4;
+		return col;
+	} else if (break_style == 2) {
+		// Stone: a fresh granular face, paler than the weathered outside, with crystals.
+		vec3 col = base * break_tint;
+		float g = vnoise3(p * 380.0) * 0.6 + vnoise3(p * 150.0 + 2.3) * 0.4;
+		col *= 1.0 + (g - 0.5) * 0.35 * break_contrast;
+		vec3 rel;
+		vec3 h = near_point(p * 160.0, rel);
+		float xtal = smoothstep(0.38, 0.3, length(rel)) * step(0.55, h.x);
+		col = mix(col, col * mix(0.55, 1.45, h.y), xtal * 0.6 * break_contrast);
+		rough = mix(0.85, 0.35, xtal * step(0.7, h.y));
+		bump = normalize(vec3(g - 0.5, h.z - 0.5, h.x - 0.5)) * 0.25;
+		return col;
+	} else if (break_style == 3) {
+		// Brick: the fired body, more even than the face, specked with sand and grog, the odd void.
+		vec3 col = base * break_tint;
+		float s1 = vnoise3(p * 520.0);
+		float s2 = vnoise3(p * 210.0 + 4.4);
+		col *= 0.94 + (s2 - 0.5) * 0.18;
+		col = mix(col, col * 1.35 + 0.03, smoothstep(0.78, 0.84, s1) * 0.7);   // pale grog
+		col = mix(col, col * 0.55, smoothstep(0.8, 0.86, vnoise3(p * 340.0 + 9.0)) * 0.6);   // dark grains
+		float voids = smoothstep(0.8, 0.86, vnoise3(p * vec3(60.0, 160.0, 160.0) + 1.3));   // laminations from the press
+		col *= 1.0 - voids * 0.45;
+		occl = 1.0 - voids * 0.5;
+		rough = 0.92;
+		bump = normalize(vec3(s1 - 0.5, s2 - 0.5, 0.2)) * 0.3;
+		return col;
+	} else if (break_style == 4) {
+		// Timber: pale fresh wood, torn into fibres along the grain (a chunk's long side is z; a broken end's grain
+		// runs along the member, out of the end, the way its facets mostly face).
+		vec3 an = abs(n_rest);
+		vec3 grain = is_frag > 0.5 ? vec3(0.0, 0.0, 1.0) : (an.x > an.y && an.x > an.z ? vec3(1.0, 0.0, 0.0) : (an.y > an.z ? vec3(0.0, 1.0, 0.0) : vec3(0.0, 0.0, 1.0)));
+		vec3 sq = mix(vec3(1.0), vec3(0.04), grain);
+		vec3 q = p * sq * 280.0;
+		float f0 = vnoise3(q);
+		float f1 = vnoise3(q * 2.3 + 5.0);
+		float fib = f0 * 0.65 + f1 * 0.35;
+		vec3 col = base * break_tint * (0.86 + 0.3 * fib);
+		// Torn fibres stand up as ridges across the grain; darker in the gaps between them.
+		vec3 across = normalize(cross(grain, n_rest + vec3(1e-3)));
+		bump = across * (f1 - 0.5) * 1.4;
+		occl = 0.75 + 0.25 * fib;
+		rough = 0.9;
+		return col;
+	} else if (break_style == 5) {
+		// Plaster: chalky gypsum, off-white whatever the paint on its face, pitted.
+		vec3 col = vec3(0.8, 0.78, 0.74) * break_tint * (0.94 + 0.1 * vnoise3(p * 300.0));
+		float pit = smoothstep(0.76, 0.82, vnoise3(p * 260.0 + 2.0));
+		col *= 1.0 - pit * 0.3;
+		occl = 1.0 - pit * 0.35;
+		rough = 1.0;
+		return col;
+	}
+	return base;
 }
 
 void fragment() {
@@ -429,25 +595,98 @@ void fragment() {
 		AO *= 1.0 - chip * (0.12 + chip_shade * 0.4);
 		NORMAL_MAP_DEPTH = normal_strength * (1.0 + chip * 0.8);
 	}
+	// Broken faces (see break_style): a loose chunk's cut faces (not square to its box) and the whole of a broken end
+	// (brick's ends are whole bricks, so only their slanted faces), plus spalled patches on a damaged piece.
+	float brk = 0.0;
+	vec3 fresh_in = alb * tint.rgb * COLOR.rgb * building;
+	float brk_rough = 1.0;
+	float brk_occl = 1.0;
+	vec3 brk_bump = vec3(0.0);
+	vec3 brk_col = vec3(0.0);
+	float spall = 0.0;
+	vec2 cp = uv * metres / crack_cell;
+	cp.x /= crack_along;
 	if (dmg > 0.02) {
-		vec2 cp = uv * metres / crack_cell;
-		// A little wobble so the cracks don't run dead straight.
+		spall = smoothstep(0.58, 0.64, vnoise(cp * 1.7 + 3.0)) * smoothstep(0.55, 0.95, dmg);
+	}
+	if (break_style > 0) {
+		vec3 an = abs(normalize(rest_n));
+		float square = max(an.x, max(an.y, an.z));
+		float obl = 1.0 - smoothstep(0.93, 0.985, square);
+		brk = frag > 0.5 ? obl : (loose > 0.5 ? (break_style == 3 ? obl : 1.0) : 0.0);
+		// Spalls show the inside of concrete, stone and plaster (brick and timber crack instead).
+		if (break_style != 3 && break_style != 4) {
+			brk = max(brk, spall);
+		}
+		if (brk > 0.0) {
+			float lum_scale = clamp(dot(fresh_in, vec3(0.3, 0.55, 0.15)) / 0.45, 0.6, 1.5);
+			brk_col = break_surface(rest_pos, fresh_in, rest_n, lum_scale, frag, brk_rough, brk_occl, brk_bump);
+			// The slope, from the piece's own frame to the view's, laid along the surface.
+			vec3 bv = mat3(VIEW_MATRIX) * (mat3(MODEL_MATRIX) * brk_bump);
+			bv -= NORMAL * dot(bv, NORMAL);
+			NORMAL = normalize(NORMAL + bv * brk);
+			ALBEDO = mix(ALBEDO, brk_col, brk);
+			ROUGHNESS = mix(ROUGHNESS, brk_rough, brk);
+			AO = mix(AO, rs.b * brk_occl, brk);
+			// The painted face's bumps don't belong on a broken face; a spall is a hollow, darker at its rim.
+			NORMAL_MAP = mix(NORMAL_MAP, vec3(0.5, 0.5, 1.0), brk * 0.75);
+			AO *= 1.0 - spall * 0.2;
+		}
+	}
+	if (dmg > 0.02) {
+		// Cracks. A crack is a fine dark line that wanders and varies in width (wide where it opened first, tapering to a
+		// hair at its tips), with finer hairline cracks branching off the main ones as damage rises, and a lip either
+		// side where the surface is crushed paler and tips down into it, so it catches the light as a groove, not a
+		// line drawn on.
+		// A little wobble so the cracks don't run dead straight, and a finer one for a jagged line.
 		cp += vec2(vnoise(cp * 3.1), vnoise(cp * 3.1 + 7.3)) * 0.18;
-		float width = mix(0.006, 0.05, dmg);
-		float crack;
+		cp += (vec2(vnoise(cp * 11.0 + 1.3), vnoise(cp * 11.0 + 4.9)) - 0.5) * 0.04;
+		float crack = 0.0;
+		float lip = 0.0;
+		vec2 cdir = vec2(0.0);
 		if (mortar_cracks) {
 			crack = mortar_crack(uv * metres, dmg, mix(0.006, 0.016, dmg));
+			lip = mortar_crack(uv * metres, dmg, mix(0.012, 0.03, dmg)) * 0.6;
 		} else {
-			vec3 ce = crack_edge(cp);
-			float open = step(ce.y, dmg * 1.3);
-			crack = (1.0 - smoothstep(width * 0.4, width, ce.x)) * open;
+			vec4 ce = crack_edge(cp);
+			float open_by = dmg * 1.3 - ce.y;
+			float grown = clamp(open_by / 0.35, 0.0, 1.0);
+			// The crack's width (in crack cells): varies along it, and a crack that has only just opened is a hair.
+			float along = vnoise(cp * 2.7 + 11.0);
+			float w = mix(0.0025, 0.013, dmg) * (0.35 + 1.1 * along) * (0.25 + 0.75 * grown) * step(0.0, open_by);
+			float px = max(fwidth(ce.x), 1e-5);
+			// Narrower than a pixel, a crack thins out rather than flickering.
+			crack = (1.0 - smoothstep(w * 0.5, w + px, ce.x)) * clamp(w / px, 0.0, 1.0);
+			lip = (1.0 - smoothstep(w, w * 4.0 + px, ce.x)) * step(0.0, open_by);
+			cdir = ce.zw;
+			if (dmg > 0.15) {
+				// Hairline cracks off the main ones, in a finer pattern, thickest near the main cracks.
+				vec4 cf = crack_edge(cp * 2.6 + 5.1);
+				float wf = mix(0.002, 0.012, dmg) * (0.3 + vnoise(cp * 6.1)) * step(cf.y, (dmg - 0.15) * 1.1);
+				float pf = max(fwidth(cf.x), 1e-5);
+				float near_main = 1.0 - smoothstep(0.0, 0.3, ce.x);
+				crack = max(crack, (1.0 - smoothstep(wf * 0.5, wf + pf, cf.x)) * clamp(wf / pf, 0.0, 1.0) * mix(0.3, 0.9, near_main));
+			}
 		}
-		float spall = smoothstep(0.58, 0.64, vnoise(cp * 1.7 + 3.0)) * smoothstep(0.55, 0.95, dmg);
-		ALBEDO = mix(ALBEDO, ALBEDO * 0.55 + vec3(0.035), spall);
-		ALBEDO *= 1.0 - crack * 0.8;
-		ROUGHNESS = mix(ROUGHNESS, 1.0, max(crack, spall * 0.6));
-		AO *= 1.0 - crack * 0.85 - spall * 0.25;
-		NORMAL_MAP_DEPTH *= 1.0 + spall * 1.5;
+		// Fewer cracks drawn across a broken face; the inside is rough enough already.
+		crack *= 1.0 - brk * 0.7;
+		lip *= 1.0 - brk * 0.7;
+		if (break_style != 1 && break_style != 2 && break_style != 5) {
+			// Without an inside to show, a spall is a darker, rougher hollow.
+			ALBEDO = mix(ALBEDO, ALBEDO * 0.62 + vec3(0.02), spall);
+			AO *= 1.0 - spall * 0.25;
+			NORMAL_MAP_DEPTH *= 1.0 + spall * 1.5;
+		}
+		ALBEDO = mix(ALBEDO, ALBEDO * 1.07 + vec3(0.012), lip * 0.45 * (1.0 - crack));
+		ALBEDO = mix(ALBEDO, ALBEDO * 0.2, crack * 0.95);
+		ROUGHNESS = mix(ROUGHNESS, 1.0, max(crack, lip * 0.35));
+		AO *= 1.0 - crack * 0.85 - lip * 0.1;
+		if (cdir != vec2(0.0)) {
+			// Tip the surface down into the crack either side of it.
+			vec3 toward = TANGENT * cdir.x + BINORMAL * (cdir.y * vsign);
+			NORMAL = normalize(NORMAL + toward * lip * (1.0 - crack) * 0.4);
+		}
+		ROUGHNESS = mix(ROUGHNESS, 1.0, spall * 0.6);
 	}
 	if (burn > 0.0) {
 		// Charred timber: black, dull, crazed into the blocky "alligator" cracks of char, the crazing deepest where it

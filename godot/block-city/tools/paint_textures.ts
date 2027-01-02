@@ -13,6 +13,7 @@ import { writeFileSync, mkdirSync } from "node:fs"
 import { deflateSync } from "node:zlib"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
+import { added, ADDED_HEIGHT } from "./paint_added.ts"
 
 // ------------------------------------------------------------------ noise that tiles
 
@@ -220,13 +221,15 @@ const concrete = (): Painter => {
     const below = (v + 0.5) % 1
     const rain = smooth(0.45, 0.92, streak(u, v)) * smooth(0.0, 0.9, below) * 0.24
     const tx = (u * 6) % 1, ty = (v * 3 + 0.15) % 1
-    const tieD = Math.hypot(tx - 0.5, (ty - 0.5) * 0.4), tie = tieD < 0.045
+    // A tie hole is round: a cell is twice as tall as it is wide, so its height counts double (it was once the other way
+    // round, which stretched every hole into a tall dark slot).
+    const tieD = Math.hypot(tx - 0.5, (ty - 0.5) * 2), tie = tieD < 0.04
     const cr = Math.abs(crackN(u, v) - 0.5) < 0.004 && blotch(u * 3, v * 3) > 0.48
     const pit = pits(u, v) > 0.75 || fine(u * 4, v * 4) > 0.9
     k = k + seam - rain - (tie ? 0.32 : 0) - (cr ? 0.35 : 0) - (pit ? 0.16 : 0)
     const c: Rgb = [k * 1.03, k, k * 0.94]
     // Tie holes are cones (the plastic cone left in the wall when the form came off), pits are shallow dishes.
-    const tieDepth = smooth(0.05, 0.015, tieD) * 0.55, pitDepth = Math.max(smooth(0.73, 0.82, pits(u, v)), smooth(0.89, 0.95, fine(u * 4, v * 4))) * 0.3
+    const tieDepth = smooth(0.045, 0.012, tieD) * 0.55, pitDepth = Math.max(smooth(0.73, 0.82, pits(u, v)), smooth(0.89, 0.95, fine(u * 4, v * 4))) * 0.3
     return { c, h: 0.65 + (grain(u, v) - 0.5) * 0.25 + seam - tieDepth - (cr ? 0.45 : 0) - pitDepth, r: 0.84 + (grain(u * 3, v * 3) - 0.5) * 0.16 - rain * 0.5 + (pit ? 0.1 : 0) }
   }
 }
@@ -469,19 +472,72 @@ const glass = (): Painter => {
   }
 }
 
-/** Old asphalt: aggregate in a dark binder, pale worn patches, black tar seams, oil stains, cracks. */
+/** A tiling scatter of stones, one to each of cells by cells cells, each its own size (minR to maxR of a cell), shape
+ *  (a little long, turned any way) and place. At (u, v): how far into the nearest stone (1 at its middle, 0 on its rim,
+ *  below 0 outside) and a number for that stone. */
+function stones(cells: number, seed: number, minR: number, maxR: number) {
+  const r = rng(seed), n = cells * cells
+  const px = new Float32Array(n), py = new Float32Array(n), rad = new Float32Array(n), id = new Float32Array(n)
+  const ca = new Float32Array(n), sa = new Float32Array(n), el = new Float32Array(n)
+  for (let i = 0; i < n; i++) {
+    px[i] = 0.05 + 0.9 * r(); py[i] = 0.05 + 0.9 * r(); rad[i] = minR + (maxR - minR) * r(); id[i] = r()
+    const a = r() * Math.PI; ca[i] = Math.cos(a); sa[i] = Math.sin(a); el[i] = 0.65 + 0.35 * r()
+  }
+  const wrap = (k: number) => ((k % cells) + cells) % cells
+  return (u: number, v: number) => {
+    const x = u * cells, y = v * cells, x0 = Math.floor(x), y0 = Math.floor(y)
+    let best = -9, bid = 0
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+      const cx = x0 + dx, cy = y0 + dy, k = wrap(cy) * cells + wrap(cx)
+      const ox = x - (cx + px[k]), oy = y - (cy + py[k])
+      const a = ox * ca[k] + oy * sa[k], b = (-ox * sa[k] + oy * ca[k]) / el[k]
+      // A flat-sided, angular outline rather than a disc: the larger of a round and a squarer measure.
+      const d = Math.max(Math.hypot(a, b), (Math.abs(a) + Math.abs(b)) * 0.78) / rad[k]
+      const t = 1 - d
+      if (t > best) { best = t; bid = id[k] }
+    }
+    return { t: best, id: bid }
+  }
+}
+
+/** Old asphalt: discrete stones of crushed aggregate, 1 to 2 cm and 3 to 6 mm, set in a dark binder that traffic has
+ *  worn off their tops in patches (pale grey where worn, near black where fresh). The surface is near flat: the stones
+ *  stand a millimetre or two proud, their tops worn flat. Black tar seams, oil stains and the odd crack. */
 const asphalt = (): Painter => {
-  const agg = fbm(160, 1, 71), wear = fbm(4, 4, 72), crack = fbm(5, 5, 73), oil = fbm(3, 3, 74), chips = fbm(420, 1, 75)
+  const big = stones(256, 76, 0.26, 0.56), small = stones(640, 77, 0.24, 0.5)
+  const wear = fbm(4, 4, 72), crack = fbm(5, 5, 73), oil = fbm(3, 3, 74), binder = fbm(512, 2, 78), rag = fbm(1024, 1, 79), patch = fbm(24, 3, 80)
   return (u, v) => {
-    let k = 0.2 + (wear(u, v) - 0.5) * 0.12
-    const stone = agg(u, v)
-    if (stone > 0.7) k += (stone - 0.7) * 0.9
-    k -= smooth(0.6, 0.85, oil(u, v)) * 0.08
-    const cr = Math.abs(crack(u, v) - 0.5) < 0.005
-    if (cr) k = 0.07
-    // The coarse stones stand proud of the worn binder, rounded on top; fine chips fill between them.
-    const h = 0.38 + smooth(0.5, 0.85, stone) * 0.42 + smooth(0.55, 0.8, chips(u, v)) * 0.12 - (cr ? 0.35 : 0)
-    return { c: [k * 1.02, k, k * 0.97], h, r: 0.9 - smooth(0.6, 0.85, oil(u, v)) * 0.3 }
+    const w = wear(u, v), bn = binder(u, v), rg = (rag(u, v) - 0.5) * 0.3
+    // How much binder has worn off the stones: in broad patches, and a little everywhere.
+    const worn = smooth(0.3, 0.75, w * 0.7 + patch(u, v) * 0.3)
+    let k = 0.125 + (bn - 0.5) * 0.035 + worn * 0.04
+    let h = 0.42 + (bn - 0.5) * 0.03
+    let r = 0.92
+    const b = big(u, v), s = small(u, v)
+    const tb = b.t + rg * 0.6, ts = s.t + rg
+    if (tb > 0) {
+      const top = smooth(0, 0.3, tb)
+      // Grey to blue-grey to buff crushed stone, each stone its own shade, under a film of binder where not worn.
+      const tone = 0.21 + 0.24 * b.id + (b.id > 0.85 ? 0.08 : 0)
+      const film = mix(0.75, 0.15, worn)
+      k = mix(k, mix(tone, k * 1.15, film), top)
+      h = mix(h, 0.46 + 0.06 * Math.min(1, tb * 2.2), top)
+      r = mix(r, mix(0.62, 0.85, film), top)
+    } else if (ts > 0) {
+      const top = smooth(0, 0.3, ts)
+      const tone = 0.19 + 0.2 * s.id
+      const film = mix(0.6, 0.2, worn)
+      k = mix(k, mix(tone, k * 1.1, film), top)
+      h = mix(h, 0.44 + 0.03 * Math.min(1, ts * 2), top)
+      r = mix(r, 0.75, top)
+    }
+    const o = smooth(0.6, 0.85, oil(u, v))
+    k *= 1 - o * 0.35
+    r -= o * 0.25
+    // Cracks only in the older, more worn patches, sealed with tar: near black but not drawn on, and narrow.
+    const cr = Math.abs(crack(u, v) - 0.5) < 0.003 && worn > 0.45
+    if (cr) { k = Math.min(k, 0.065); h -= 0.15 }
+    return { c: [k * 1.02, k, k * 0.97], h, r }
   }
 }
 
@@ -704,6 +760,8 @@ const RECIPES: Record<SurfaceName, { size: number; metres: number; bump: number;
   roof_tile: { size: 2048, metres: 2, bump: 3, make: roofTile },
   shingle: { size: 2048, metres: 2.33, bump: 2.2, make: shingle },
   corrugated: { size: 2048, metres: 1.82, bump: 4, make: corrugated },
+  // The materials added to the registry on Dec 29 (tools/paint_added.ts).
+  ...added({ fbm, fbm2, rng, smooth, mix, mixRgb, scale }),
 }
 
 
@@ -734,7 +792,7 @@ function png(rgba: Uint8ClampedArray, size: number, alpha = false): Buffer {
 
 /** The surfaces whose relief is deep enough for the shaders' parallax: mortar joints, block joints, tie holes and pits,
  *  stones in the asphalt, joints between slabs, the laps of tiles and shingles, the corrugations. */
-const HEIGHT = new Set(["brick", "brick_buff", "brick_dark", "sandstone", "stone", "concrete", "precast", "asphalt", "pavers", "roof_tile", "shingle", "corrugated"])
+const HEIGHT = new Set(["brick", "brick_buff", "brick_dark", "sandstone", "stone", "concrete", "precast", "asphalt", "pavers", "roof_tile", "shingle", "corrugated", ...ADDED_HEIGHT])
 
 /** The height field alone, in the red channel of an RGB file (green and blue left black). */
 function heights(p: Painted): Uint8ClampedArray {
@@ -746,7 +804,9 @@ function heights(p: Painted): Uint8ClampedArray {
 const out = join(dirname(fileURLToPath(import.meta.url)), "..", "textures")
 mkdirSync(out, { recursive: true })
 const metres: Record<string, number> = {}
+const only = process.env.ONLY ? new Set(process.env.ONLY.split(",")) : null
 for (const [name, r] of Object.entries(RECIPES)) {
+  if (only && !only.has(name)) continue
   albedoRange = name === "glass" ? [0, 1] : [0.04, 0.85]
   const p = paint(r.size, r.make(r.size))
   writeFileSync(join(out, `${name}_albedo.png`), png(p.color, r.size))
@@ -757,4 +817,4 @@ for (const [name, r] of Object.entries(RECIPES)) {
   metres[name] = r.metres
   console.log("painted", name, r.size)
 }
-writeFileSync(join(out, "surfaces.json"), JSON.stringify(metres, null, 2) + "\n")
+if (!only) writeFileSync(join(out, "surfaces.json"), JSON.stringify(metres, null, 2) + "\n")

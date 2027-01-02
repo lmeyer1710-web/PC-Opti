@@ -163,6 +163,24 @@ func load_surfaces() -> void:
 	mats.plaster.set_shader_parameter("corner_chance", 0.1)
 	mats.plaster.set_shader_parameter("corner_size", 0.02)
 	mats.plaster.set_shader_parameter("chip_tint", Vector3(0.85, 0.8, 0.74))
+	# Broken faces (see piece.gdshader's break_style): what each material looks like inside where a chunk broke off or
+	# a member broke, and how much paler or warmer that fresh inside is than the weathered face.
+	for k in ["concrete", "precast"]:
+		mats[k].set_shader_parameter("break_style", 1)
+		mats[k].set_shader_parameter("break_tint", Vector3(1.14, 1.12, 1.08))
+	for k in ["stone", "sandstone", "granite"]:
+		mats[k].set_shader_parameter("break_style", 2)
+		mats[k].set_shader_parameter("break_tint", Vector3(1.15, 1.12, 1.07))
+	mats.sandstone.set_shader_parameter("break_contrast", 0.6)
+	mats.granite.set_shader_parameter("break_contrast", 1.8)
+	for k in ["brick", "brick_buff", "brick_dark", "roof_tile"]:
+		mats[k].set_shader_parameter("break_style", 3)
+		mats[k].set_shader_parameter("break_tint", Vector3(1.12, 1.0, 0.9))
+	mats.wood.set_shader_parameter("break_style", 4)
+	# Timber splits along its grain: long checks rather than a web of cracks.
+	mats.wood.set_shader_parameter("crack_along", 5.0)
+	mats.wood.set_shader_parameter("break_tint", Vector3(1.45, 1.32, 1.05))
+	mats.plaster.set_shader_parameter("break_style", 5)
 	mats.steel.set_shader_parameter("edge_metal", 0.5)
 	mats.aluminium.set_shader_parameter("edge_metal", 0.3)
 	# The materials seen close up carry the fine detail layer.
@@ -177,7 +195,7 @@ func load_surfaces() -> void:
 	# Timber: the painted grain runs along each post and beam, not round it (see piece.gdshader's grain_long).
 	mats.wood.set_shader_parameter("grain_long", true)
 	# A power pole: one weathered log, drawn on its square physics box with edges rounded so far that it reads round.
-	mats.pole = surface_material("pole", {"grain_long": true, "bevel_width": 0.14, "grime_strength": 0.5, "macro_strength": 0.05})
+	mats.pole = surface_material("pole", {"grain_long": true, "bevel_width": 0.14, "grime_strength": 0.5, "macro_strength": 0.05, "crack_along": 5.0})
 	mats.leaves = surface_material("leaves", {"tint": Color8(0xd8, 0xdc, 0xc0)})
 	# The street trees (trees.gd): bark on the wood, leaf shapes cut out of the clumps' cards.
 	var bk := ShaderMaterial.new()
@@ -202,6 +220,37 @@ func load_surfaces() -> void:
 	var f := ShaderMaterial.new()
 	f.shader = load("res://shaders/fixture.gdshader")
 	mats.fixture = f
+	_added_materials()
+
+
+## The materials added to the registry later (MaterialLib.ADDED): each starts from its base material's shader settings
+## (an old material's: weathering, chips, bevels, parallax), takes its own painted surface where it has one, and its
+## tint and settings from the registry. shuffle_x and shuffle_y in its look set shuffle_cells for its own surface.
+func _added_materials() -> void:
+	for n in MaterialLib.ADDED:
+		var e: Dictionary = MaterialLib.LIB[n]
+		var base: String = e.base
+		if mats.has(n) or not mats.has(base):
+			continue
+		var m: ShaderMaterial = (mats[base] as ShaderMaterial).duplicate()
+		var surf: String = e.surface
+		if surf != base and surfaces.has(surf):
+			apply_surface(m, surf)
+			m.set_shader_parameter("shuffle_cells", Vector2.ZERO)
+			if surfaces[surf].has("height"):
+				m.set_shader_parameter("height_tex", surfaces[surf].height)
+			else:
+				m.set_shader_parameter("parallax_depth", 0.0)
+			if m.get_shader_parameter("detail_grit"):
+				m.set_shader_parameter("detail_scale", surfaces[surf].metres / surfaces.grit.metres)
+		m.set_shader_parameter("tint", e.tint)
+		var look: Dictionary = e.look
+		for k in look:
+			if k == "shuffle_x":
+				m.set_shader_parameter("shuffle_cells", Vector2(look.shuffle_x, look.get("shuffle_y", 1.0)))
+			elif k != "shuffle_y":
+				m.set_shader_parameter(k, look[k])
+		mats[n] = m
 
 
 func apply_surface(m: ShaderMaterial, name: String) -> void:
@@ -577,6 +626,12 @@ func set_quality(name: String) -> void:
 
 
 func _process(dt: float) -> void:
+	var t0 := Time.get_ticks_usec()
+	_frame_draw(dt)
+	Perf.add("world.draw", Time.get_ticks_usec() - t0)
+
+
+func _frame_draw(dt: float) -> void:
 	_settle_probes()
 	if dust_haze <= 0.0005:
 		return
@@ -620,6 +675,7 @@ func make_ground() -> void:
 	gm.set_shader_parameter("puddle_noise", nt)
 	g.material_override = gm
 	add_child(g)
+	ground_mesh = g
 	var body := StaticBody3D.new()
 	var cs := CollisionShape3D.new()
 	cs.shape = WorldBoundaryShape3D.new()
@@ -631,6 +687,7 @@ func make_ground() -> void:
 
 var ground_body: StaticBody3D
 var ground_mat: ShaderMaterial
+var ground_mesh: MeshInstance3D     # the street's surface (main.gd hides it for the ground cutaway)
 const MAX_PITS := 4
 
 ## Digs the map's basement pits (Rect2s, x and z) out of the street: the ground has holes there, drawn and solid, so

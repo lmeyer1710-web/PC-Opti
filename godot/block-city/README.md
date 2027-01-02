@@ -26,10 +26,23 @@ towers, a tapered glass tower, or two leaning towers joined by a bridge (`script
 Hold right mouse to capture the pointer and fly with WASD (Q/E down and up, Shift faster); releasing it returns the
 pointer. A left click puts a charge where you click (Ctrl+click takes one away), B fires, T switches slow motion (a
 quarter speed) on and off, R builds the block again, N makes a new random map, M goes back to the classic block, G
-switches the extra graphics on and off, F2 cycles the quality preset and F1 hides the key hints. Esc pauses the game
+switches the extra graphics on and off, F switches the structural check between the frame analysis and the classic one,
+P switches live structures on and off (the block is built again), F2 cycles the quality preset and F1 hides the key
+hints. Esc pauses the game
 (charges, physics and dust all stop) and opens the pause menu: resume, rebuild this map, change map, go to the main
 menu or quit. The HUD shows the map in use top left, the charges in each group top right, and a short note at the
 bottom when something happens. Keys typed into a text field stay in the field.
+
+Live structures (P, kept in your settings; `--live` on the command line): every building stands in the physics as one
+structure the whole time, instead of standing still until the structural check lets pieces go. It is cut into blocks a
+storey high and about 4 m across, each one rigid body of its pieces, held to the blocks beside, above and below it and
+to the ground by locked joints, so it sleeps and costs nothing until something happens to it. Then it moves as what it
+is: it leans, rocks on what is left under it, and goes over as a whole. The joints' loads are worked out every other
+physics step from the structure's own weight and motion and what strikes it, storey by storey, against the columns,
+beams and walls that cross each storey (each as strong as its material and connection): a contact pressed too hard
+crushes, one pulled or slid too hard tears, and the last row of columns along a cut, with nothing left to make a couple
+with, bends into a hinge, so the building turns about it. A block held by nothing any more falls as a section and breaks
+up where it lands. A piece a little past its limit cracks (and sheds its load) before it lets go. `scripts/live_frame.gd`.
 
 O steps through the overlays (Shift+O steps back), which show what the structural check sees, over the block as it
 stands and as it comes down: Stress (how hard each piece works, green to red at 100% of its capacity: the worst of
@@ -55,6 +68,11 @@ lane to move it there. Picked charges (Shift+click picks several) glow in the wo
 sooner or later, or taken away (Delete). The group buttons move a whole group sooner or later in the firing order.
 Preview runs a marker along the axis and lights each charge in turn, in the order they will go off, without setting
 anything off; Fire sets the plan going. The charge panel and the sequence edit the same plan.
+
+K lifts the street off (View > Ground cutaway): the ground's layers, its water table, the footings, pile caps, piles and
+basements. Every map stands on its own ground, from shallow bedrock to soft clay, and its foundations are built for it:
+footings where the ground is strong, piles where it is not, and under a basement a raft on rock or on piles that really
+carry the building and can give way (docs/foundations.md).
 
 ## Timing the whole block
 

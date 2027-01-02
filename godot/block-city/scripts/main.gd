@@ -43,6 +43,9 @@ var debris: InteriorDebris
 var overlays: Overlays          # stress, load, load paths and the rest drawn over the block (scripts/overlays.gd)
 var loads: OuterLoads           # ground shock, soil under the footings, what heat does to strength (scripts/loads.gd)
 var fire: Fire                  # what burns, how fire spreads and burns out, its heat, flames and fireballs (scripts/fire.gd)
+var soil: Soil                  # the ground's layers under the block: piles, pile groups, basement walls (scripts/soil.gd)
+var cutaway := false            # K: the street lifted off to show the ground and the foundations
+var cutaway_arg := false        # --cutaway: with --capture, the pictures show the ground cutaway
 var cables: Cables
 var wiring: Wiring
 var cam: Camera3D
@@ -75,6 +78,7 @@ var frame := 0
 var detonated_at := -1
 var schedule := {}           # frame -> file name
 var still := false           # --still: with --capture, only the frame before anything is set off
+var capture_at := PackedFloat32Array()   # --at 0.6,3,6: with --capture, the frames saved (seconds after the charges go off)
 var whole_breaks := false    # --whole-breaks: pieces break up whole, as before local breaks (for comparing renders and timings)
 var bench := false           # --bench: the whole block brought down at once, timed, no window needed
 var only_kind := ""          # --kind: a map of just one building of this kind (generator.gd), for renders and timings
@@ -84,7 +88,12 @@ var bench_t0 := 0
 var bench_phys0 := 0
 var bench_settled := -1.0
 var fire_capture := false    # --fire: with --capture, an office floor of the glass tower is set alight instead of charges
+var bench_parts: Array = []  # per frame: Perf.take(), milliseconds per system
+var bench_bodies: Array = [] # per frame: bodies Jolt is moving
 var frame_arg := ""          # --frame / --classic-check: which structural check to use (see PieceWorld.check_kind)
+var gpu_log := 0             # --gpu-log <frames>: with --capture, draw every frame and log what drawing each one cost
+var gpu_rows: Array = []
+var live_arg := ""           # --live / --no-live: buildings as live structures in the physics (PieceWorld.live_mode)
 var overlay_arg := ""        # --overlay <mode>: with --capture, the pictures show that overlay (Overlays.MODES)
 const SETTINGS := "user://settings.cfg"
 
@@ -106,9 +115,14 @@ func _ready() -> void:
 				# The same collapse at the moments the dust, debris and fire tell most (only the saved frames drawn).
 				short_capture = true
 				fx_capture = true
+			"--gpu-log": gpu_log = int(args[i + 1])
 			"--still": still = true
+			"--at":
+				for v in args[i + 1].split(","):
+					capture_at.append(float(v))
 			"--whole-breaks": whole_breaks = true
 			"--fire": fire_capture = true
+			"--cutaway": cutaway_arg = true
 			"--overlay":
 				# Two branches each added this option for captures (set on frame 2, and at start-up); a match takes
 				# only its first arm, so one arm sets both.
@@ -120,12 +134,19 @@ func _ready() -> void:
 					preset_arg = preset
 			"--frame": frame_arg = "frame"
 			"--classic-check": frame_arg = "classic"
+			"--live": live_arg = "on"
+			"--no-live": live_arg = "off"
 	# The structural check: the player's own choice (kept in user://settings.cfg), or what the command line says. The
 	# headless modes keep to the classic check unless asked, so their runs compare like for like.
 	if frame_arg != "":
 		PieceWorld.check_kind = frame_arg
 	elif capture_dir == "" and not bench and OS.get_environment("BLOCK_CITY_CHECK") == "":
 		PieceWorld.check_kind = _load_setting("structure", "check", PieceWorld.check_kind)
+	# Live structures: the same, the player's choice unless the command line or BLOCK_CITY_LIVE says.
+	if live_arg != "":
+		PieceWorld.live_mode = live_arg == "on"
+	elif capture_dir == "" and not bench and OS.get_environment("BLOCK_CITY_LIVE") == "":
+		PieceWorld.live_mode = _load_setting("structure", "live", PieceWorld.live_mode)
 	if only_kind != "" and seed == 0:
 		seed = 1
 	world = World.new()
@@ -164,6 +185,11 @@ func _ready() -> void:
 	loads.heat_from = fire.heat_map
 	loads.char_from = fire.char_map
 	loads.rumble.connect(func(at, v): _rumble(at, v))
+	soil = Soil.new()
+	add_child(soil)
+	soil.fx = fx
+	# The pile caps are Soil's own (their piles give, not the soil under them); footings keep OuterLoads' design rule.
+	loads.capacity_from = soil.capacity_for
 	build()
 	cam = Camera3D.new()
 	cam.fov = 55
@@ -177,6 +203,8 @@ func _ready() -> void:
 	place_camera(shot)
 	if overlay_arg != "":
 		overlays.set_mode(overlay_arg)
+	if cutaway_arg:
+		set_cutaway(true)
 	if capture_dir != "":
 		DirAccess.make_dir_recursive_absolute(capture_dir)
 		Engine.max_fps = 0
@@ -193,10 +221,15 @@ func _ready() -> void:
 			schedule = {40: "before", 40 + 120: "fire-12min", 40 + 300: "fire-30min", 40 + 480: "fire-48min"}
 		elif fx_capture:
 			schedule = {40: "before", 40 + 15: "blast-025s", 40 + 36: "blast-06s", 40 + 90: "collapse-15s", 40 + 180: "collapse-3s", 40 + 480: "collapse-8s", 40 + 960: "settled-16s"}
-		elif short_capture:
+		elif short_capture or gpu_log > 0:
 			schedule = {40: "before", 40 + 36: "blast-06s", 40 + 150: "collapse-25s"}
 			if Charges.mode_of(capture_kind) == "weaken":
 				schedule[40 + 420] = "late-7s"   # a weakener only gives way after a few seconds
+		if not still and not capture_at.is_empty():
+			# Chosen moments (a topple takes several seconds to reach what it falls on).
+			schedule = {40: "before"}
+			for sec in capture_at:
+				schedule[42 + int(round(sec * 60.0))] = "t%04.1fs" % sec
 	if capture_dir != "" or bench:
 		# No menus and no HUD without a player: the screenshots and timings stay as they were.
 		ui.visible = false
@@ -229,12 +262,16 @@ func build() -> void:
 	pieces.build(world, map.structures)
 	if overlays:
 		overlays.set_world(pieces)
+	if soil:
+		soil.set_world(pieces, str(map.get("ground", Ground.CLASSIC)))
 	if loads:
 		loads.set_world(pieces)
 	if fire:
 		fire.set_world(pieces)
 		pieces.ignited.connect(func(i): fire.ignite(i, 0.2))
 	world.pave(map.lots, map.pits)
+	if cutaway and world.pavement:
+		world.pavement.visible = false
 	world.place_probes(map.structures, map.focus.at)
 	world.dig(map.pits)
 	world.furnish(map.structures, map.pits, map.power.get("poles", Buildings.POLES))
@@ -361,6 +398,9 @@ func do_action(id: String) -> void:
 			Engine.time_scale = clampf(float(id.trim_prefix("speed:")), 0.05, 1.0)
 			ui.hud.set_toggle("slow", Engine.time_scale < 1.0)
 			ui.hud.toast("Full speed" if Engine.time_scale >= 1.0 else "Speed: %d%%" % roundi(Engine.time_scale * 100.0))
+		_ when id.begins_with("live_mode:"):
+			if (id == "live_mode:live") != PieceWorld.live_mode:
+				do_action("live")
 		_ when id.begins_with("check_kind:"):
 			if id.trim_prefix("check_kind:") != PieceWorld.check_kind:
 				do_action("check")
@@ -378,11 +418,35 @@ func do_action(id: String) -> void:
 			_save_setting("structure", "check", now)
 			ui.hud.set_toggle("check", now == "frame")
 			ui.hud.toast("Structure: frame analysis" if now == "frame" else "Structure: classic check")
+		"cutaway":
+			set_cutaway(not cutaway)
+			if ui:
+				ui.hud.toast(("Ground cutaway: " + Ground.label(soil.site)) if cutaway else "Ground cutaway off")
+		"live":
+			# Live structures: every building one physical structure in Jolt the whole time (LiveFrame), or standing
+			# still until the structural check lets go. The block is built again either way, as the choice is made.
+			PieceWorld.live_mode = not PieceWorld.live_mode
+			_save_setting("structure", "live", PieceWorld.live_mode)
+			ui.hud.set_toggle("live", PieceWorld.live_mode)
+			rebuild()
+			ui.hud.toast("Live structures on: buildings stand in the physics" if PieceWorld.live_mode else "Live structures off")
 		"slow":
 			# Slow motion, to watch a collapse come down: a quarter speed, or back to full.
 			Engine.time_scale = 1.0 if Engine.time_scale < 1.0 else 0.25
 			ui.hud.set_toggle("slow", Engine.time_scale < 1.0)
 			ui.hud.toast("Slow motion on, a quarter speed" if Engine.time_scale < 1.0 else "Slow motion off")
+
+
+## The ground cutaway: the street's surface and paving lifted off, and the site's layers, its water table and the pile
+## groups under the pile caps drawn (Soil), so the footings, piles and basements under the block show.
+func set_cutaway(on: bool) -> void:
+	cutaway = on
+	if world.ground_mesh:
+		world.ground_mesh.visible = not on
+	if world.pavement:
+		world.pavement.visible = not on
+	if soil:
+		soil.set_cutaway(on)
 
 
 func _load_setting(section: String, key: String, default: Variant) -> Variant:
@@ -531,6 +595,10 @@ func place_camera(which: String) -> void:
 		var G: Vector2 = Buildings.SITES.glass
 		at = Vector3(G.x - 14, 20.0, G.y + 44)
 		look = Vector3(G.x, 13.0, G.y)
+	elif which == "foundations":
+		# Under the street beside the hotel, looking along its footings (with the ground cutaway).
+		at = Vector3(H.x + 12, -3.0, H.y + 16)
+		look = Vector3(H.x, -1.0, H.y)
 	elif which == "orbit":
 		var yw := atan2(14.0, 30.0)
 		at = Vector3(H.x + sin(yw) * cos(0.3) * 48, 8 + sin(0.3) * 48, H.y + cos(yw) * cos(0.3) * 48)
@@ -568,9 +636,12 @@ func _make_overlay() -> void:
 	ui.rebuild.connect(rebuild)
 	ui.quit_game.connect(func(): get_tree().quit())
 	ui.action_requested.connect(do_action)
+	ui.add_menu_row("View", {"text": "Ground cutaway", "id": "cutaway", "key": "K",
+		"tip": "Lifts the street off: the ground's layers, the water table, footings, piles and basements"})
 	ui.hud.set_preset(preset)
 	ui.hud.set_toggle("graphics", beyond)
 	ui.hud.set_toggle("check", pieces != null and pieces.check_in_use() == "frame")
+	ui.hud.set_toggle("live", PieceWorld.live_mode)
 	_show_seed()
 
 
@@ -602,6 +673,11 @@ func _place_on_map(which: String) -> void:
 		look = Vector3(c.x, 3.5, c.y)
 	elif which == "orbit":
 		at.y += sz.y * 0.4
+	elif which == "foundations":
+		# Below the street, looking at the building's foundations (and basement) from the side (with the cutaway).
+		var p := c + dir * (maxf(sz.x, sz.z) / 2 + 14)
+		at = Vector3(p.x, -6.0, p.y)
+		look = Vector3(c.x, -7.0, c.y)
 	cam.position = at
 	cam.look_at(look)
 	yaw = cam.rotation.y
@@ -754,7 +830,9 @@ func _unhandled_input(e: InputEvent) -> void:
 			KEY_F2: do_action("quality")
 			KEY_T: do_action("slow")
 			KEY_F: do_action("check")
+			KEY_P: do_action("live")
 			KEY_O: do_action("overlay_back" if e.shift_pressed else "overlay")
+			KEY_K: do_action("cutaway")
 
 
 var reflections_stale := false   # something has come down since the reflections were last drawn
@@ -828,10 +906,50 @@ func _capture_step() -> void:
 			if frame <= f and frame >= f - (24 if f == 40 else 4):
 				draw = true
 		RenderingServer.render_loop_enabled = draw
+	if gpu_log > 0:
+		# Every frame from a little before the blast to the end of the log is drawn, so the timings are of real frames.
+		RenderingServer.render_loop_enabled = frame >= 24 and frame <= 42 + gpu_log or schedule.has(frame) or frame < 14
+	if gpu_log > 0:
+		_gpu_step()
 	if schedule.has(frame):
 		_save(schedule[frame])
-	if frame > schedule.keys().max() + 2:
+	if frame > schedule.keys().max() + 2 and (gpu_log == 0 or frame > 42 + gpu_log):
+		if gpu_log > 0:
+			_gpu_report()
 		get_tree().quit()
+
+
+## Drawing cost, frame by frame, for --capture --gpu-log: the time the graphics card (or, without one, Mesa's software
+## driver) spent on the frame, the time the CPU spent setting it up, the draw calls, and how much dust and light was out.
+## Without a graphics card the "gpu" figures are a software renderer's and only good for comparing two runs.
+func _gpu_step() -> void:
+	var vp := get_viewport().get_viewport_rid()
+	if frame == 2:
+		RenderingServer.viewport_set_measure_render_time(vp, true)
+	if frame < 30:
+		return
+	gpu_rows.append([frame - 42, RenderingServer.viewport_get_measured_render_time_gpu(vp),
+		RenderingServer.viewport_get_measured_render_time_cpu(vp) + RenderingServer.get_frame_setup_time_cpu(),
+		int(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME)),
+		int(Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME)),
+		fx.clouds.size() + fx.pockets.size(), fx.flashes.size(), Perf.take().get("fx.draw", 0.0)])
+
+
+func _gpu_report() -> void:
+	var f := FileAccess.open(capture_dir + "/gpu.csv", FileAccess.WRITE)
+	f.store_line("frame,gpu_ms,cpu_ms,draws,prims,fog_volumes,flashes,fx_ms")
+	var after: Array = []
+	for r in gpu_rows:
+		f.store_line("%d,%.2f,%.2f,%d,%d,%d,%d,%.2f" % r)
+		if r[0] > 0:
+			after.append(r[1])
+	after.sort()
+	if not after.is_empty():
+		var tot := 0.0
+		for v in after:
+			tot += v
+		print("gpu-log: after the blast, gpu ms mean %.1f, 95th percentile %.1f, worst %.1f over %d frames" % [
+			tot / after.size(), after[int(after.size() * 0.95)], after.back(), after.size()])
 
 
 ## The whole-block test: a charge at the foot of every bearing piece on the ground in every building, all set off in
@@ -855,6 +973,8 @@ func _bench_step() -> void:
 					bench_charges.append([Vector3(p.pos.x, p.pos.y, p.pos.z + p.size.z / 2 + 0.3), null])
 					n += 1
 		print("bench: ", n, " charges, ", pieces.pieces.size(), " pieces, ", OS.get_processor_count(), " cores")
+		add_child(PerfClock.make(true))
+		add_child(PerfClock.make(false))
 	if frame == 22:
 		bench_t0 = now
 		bench_last = now
@@ -868,17 +988,21 @@ func _bench_step() -> void:
 		fire.charges(bench_charges.map(func(c): return [c[0], 1.0]))
 		bench_charges.clear()
 		detonated_at = frame
+		Perf.reset()
 		return
 	if frame < 23:
+		Perf.take()
 		return
 	var ms := (now - bench_last) / 1000.0
 	bench_last = now
 	var t := (now - bench_t0) / 1e6
 	var awake := pieces.awake_count()
 	var game_t := (Engine.get_physics_frames() - bench_phys0) / 60.0
-	if awake == 0 and fragments.stats.awake == 0 and debris.stats.awake == 0 and bench_settled < 0 and pieces.blast_queue.is_empty() and game_t > 0.5:
+	if awake == 0 and fragments.stats.awake == 0 and debris.stats.awake == 0 and (pieces.live == null or pieces.live.stats.awake == 0) and bench_settled < 0 and pieces.blast_queue.is_empty() and game_t > 0.5:
 		bench_settled = game_t
 	bench_log.append([t, ms, Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS) * 1000.0, awake, fragments.stats.awake])
+	bench_parts.append(Perf.take())
+	bench_bodies.append(int(Performance.get_monitor(Performance.PHYSICS_3D_ACTIVE_OBJECTS)))
 	if bench_settled >= 0.0 or t > 40.0:
 		_bench_report(bench_settled if bench_settled >= 0.0 else game_t)
 		get_tree().quit()
@@ -910,11 +1034,62 @@ func _bench_report(t: float) -> void:
 		loads.stats.ms, loads.stats.ms_peak, loads.stats.shocks, loads.stats.glass, loads.footings.filter(func(f): return f.settle > 0.0).size(), loads.stats.punched, fire.burning.size()])
 	print("bench: fire %.1f ms all told, %.2f ms at most in one step; %d fireball(s), %d caught, %d burnt through, most alight at once %d; solid debris thrown %d" % [
 		fire.stats.ms, fire.stats.ms_peak, fire.stats.fireballs, fire.stats.ignited, fire.stats.burnt_out, fire.stats.peak_burning, fx.debris_thrown])
+	_bench_breakdown(worst)
+	if pieces.live != null:
+		print("bench: live structures: check %.2f ms at the last check, %.1f ms at most; blocks awake %d" % [pieces.live.stats.check_ms, pieces.live.stats.check_ms_peak, pieces.live.stats.awake])
 	print("bench: frames in ", ProjectSettings.globalize_path("user://bench.csv"))
 	_record_run({"peak_ms": worst[1], "peak_at_s": worst[0], "p95_ms": p95, "frames": bench_log.size(),
 		"over_20": over[20], "over_33": over[33], "over_50": over[50], "still_after_s": t,
 		"freed": pieces.stats.freed, "destroyed": pieces.stats.destroyed, "chunks": fragments.stats.spawned,
 		"debris_hits": fragments.stats.hits, "local_breaks": fragments.local_stats.breaks, "whole_breaks": whole_breaks})
+
+
+## Where the time went: each system's share of the whole collapse, its own worst frame, and what it took in the worst
+## frame of all; what no script accounts for is the engine (Jolt's step, moving bodies' results back, the scene tree).
+func _bench_breakdown(worst: Array) -> void:
+	var keys := {}
+	for d in bench_parts:
+		for k in d:
+			keys[k] = true
+	var names := keys.keys()
+	names.sort()
+	var at := 0
+	for n in bench_log.size():
+		if bench_log[n][0] == worst[0]:
+			at = n
+	var all_ms := 0.0
+	for e in bench_log:
+		all_ms += e[1]
+	var lines: Array = []
+	var scripted := 0.0
+	var scripted_worst := 0.0
+	for k in names:
+		# Sub-steps of pieces.phys are shown, but not counted twice.
+		var sub: bool = k.begins_with("pieces.") and not (k in ["pieces.phys", "pieces.draw"])
+		var sum := 0.0
+		var top := 0.0
+		for d in bench_parts:
+			sum += d.get(k, 0.0)
+			top = maxf(top, d.get(k, 0.0))
+		var in_worst: float = bench_parts[at].get(k, 0.0)
+		if not sub:
+			scripted += sum
+			scripted_worst += in_worst
+		lines.append("  %-18s %6.1f%% of all frame time, own worst %6.1f ms, in the worst frame %6.1f ms%s" % [k, 100.0 * sum / all_ms, top, in_worst, "  (part of pieces.phys)" if sub else ""])
+	var bodies_peak := 0
+	for b in bench_bodies:
+		bodies_peak = maxi(bodies_peak, b)
+	print("bench: where the time went (%d frames, %.0f ms all told, Jolt moving at most %d bodies at once):" % [bench_log.size(), all_ms, bodies_peak])
+	for l in lines:
+		print(l)
+	print("  %-18s %6.1f%% of all frame time, in the worst frame %6.1f ms  (drawing, waiting for the next frame, the rest)" % ["other", 100.0 * (all_ms - scripted) / all_ms, worst[1] - scripted_worst])
+	var f := FileAccess.open("user://bench_parts.csv", FileAccess.WRITE)
+	f.store_line("t,frame_ms,bodies," + ",".join(names))
+	for n in bench_log.size():
+		var row := ["%.3f" % bench_log[n][0], "%.2f" % bench_log[n][1], str(bench_bodies[n])]
+		for k in names:
+			row.append("%.2f" % bench_parts[n].get(k, 0.0))
+		f.store_line(",".join(row))
 
 
 ## Every bench run leaves a record of what it ran on and with, so two runs are only ever compared like for like
@@ -938,6 +1113,7 @@ func _record_run(results: Dictionary) -> void:
 		"godot": Engine.get_version_info().string,
 		"physics_hz": Engine.physics_ticks_per_second,
 		"check": pieces.check_in_use() if pieces else PieceWorld.check_kind,
+		"live": PieceWorld.live_mode,
 		"results": results,
 	}
 	var path := "user://runs/run-%s.json" % stamp

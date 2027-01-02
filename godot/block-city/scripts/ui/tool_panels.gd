@@ -64,6 +64,7 @@ class SimPanel extends VBoxContainer:
 	signal action(id: String)
 	var speed_row: HBoxContainer
 	var check_row: HBoxContainer
+	var live_row: HBoxContainer
 	var stats_label: Label
 	var stats: Callable           # -> {"moving": int, "pieces": int} from the game, when there is one
 	var _t := 0.0
@@ -84,6 +85,12 @@ class SimPanel extends VBoxContainer:
 		if not FrameSolver.available():
 			(check_row.get_child(1) as Button).disabled = true
 			(check_row.get_child(1) as Button).tooltip_text = "The frame analysis isn't in this build"
+		add_child(UiTheme.label("Buildings  P", "HeaderLabel"))
+		live_row = ToolPanels.choice_row([["still", "Stand still", "Buildings stand still until the structural check lets pieces go"],
+			["live", "Live structures", "Every building stands in the physics as one structure, held together by joints that break"]],
+			func(v): action.emit("live_mode:" + v))
+		add_child(live_row)
+		add_child(UiTheme.label("Switching builds the map again.", "DimLabel"))
 		add_child(HSeparator.new())
 		add_child(UiTheme.label("Map", "HeaderLabel"))
 		var h := HBoxContainer.new()
@@ -106,6 +113,7 @@ class SimPanel extends VBoxContainer:
 				best = v
 		ToolPanels.set_choice(speed_row, best)
 		ToolPanels.set_choice(check_row, PieceWorld.check_kind)
+		ToolPanels.set_choice(live_row, "live" if PieceWorld.live_mode else "still")
 		var s: Dictionary = stats.call() if stats.is_valid() else {}
 		stats_label.text = "Pieces moving: %d of %d\nSimulation speed: %d%%" % [s.get("moving", 0), s.get("pieces", 0), roundi(ts * 100.0)]
 

@@ -8,9 +8,11 @@ extends SceneTree
 ## was moving (frame times come from main.gd's --bench, with --kind). Exits with an error code if anything fails.
 ##
 ##   godot --headless --path godot/block-city --script res://tests/check_kinds.gd [-- --quick] [-- --ci] [-- --kind terrace]
+##   [-- --only slab_block,mill]
 ## --ci checks two seeds instead of six (CI's time), and still cuts one of each kind.
 
-const KINDS := ["terrace", "house", "factory", "car_park", "shaped", "stepped", "petal", "bays", "diagrid", "tapered", "leaning"]
+const KINDS := ["terrace", "house", "factory", "car_park", "shaped", "stepped", "petal", "bays", "diagrid", "tapered", "leaning",
+	"slab_block", "podium_tower", "courtyard", "braced_tower", "flats_block", "mixed_use", "timber_tower", "mill"]
 const SEEDS := [1, 2, 3, 5, 8, 13]
 const RUN_FOR := 30.0
 
@@ -40,12 +42,17 @@ func _init() -> void:
 	var k := args.find("--kind")
 	if k >= 0 and k + 1 < args.size():
 		only = args[k + 1]
+	# --only a,b,c: just those kinds (CI checks the large variations under the frame solver this way).
+	var several: Array = []
+	var o := args.find("--only")
+	if o >= 0 and o + 1 < args.size():
+		several = Array(args[o + 1].split(","))
 	holder = Node3D.new()
 	get_root().add_child(holder)
 	world = World.new()
 	holder.add_child(world)
 	for kind in KINDS:
-		if only != "" and kind != only:
+		if (only != "" and kind != only) or (not several.is_empty() and not kind in several):
 			continue
 		for seed in seeds:
 			for lot in Generator.LOTS.size():

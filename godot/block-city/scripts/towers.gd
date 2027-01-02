@@ -643,6 +643,7 @@ static func ring(b: Structure.Builder, x0: float, x1: float, z0: float, z1: floa
 ## hang on. One member, fixed to the nodes at its ends by gussets.
 static func diagonal(b: Structure.Builder, along_x: bool, plane: float, u0: float, y0: float, u1: float, y1: float, sec := DIAG_SEC) -> void:
 	var steps := maxi(3, roundi((y1 - y0) / DIAG_STEP))
+	var first := b.pieces.size()
 	Members.member(b, "brace", func(): b.with_mat("steel", func():
 		var du := (u1 - u0) / steps
 		var dy := (y1 - y0) / steps
@@ -655,6 +656,14 @@ static func diagonal(b: Structure.Builder, along_x: bool, plane: float, u0: floa
 				b.box("beam", u - lap / 2, y, plane - sec / 2, w, dy, sec)
 			else:
 				b.box("beam", plane - sec / 2, y, u - lap / 2, sec, dy, w), true), "gusset")
+	# Drawn (and colliding, once it falls) as one straight tube of the band's section along the diagonal, not a stair
+	# of plates. It still carries weight as its stair of boxes does: the diagrid is the tower's main structure, and
+	# its checks (tests/check_towers.gd) are tuned to that.
+	var d := Vector3(u1 - u0, y1 - y0, 0.0) if along_x else Vector3(0.0, y1 - y0, u1 - u0)
+	for k in range(first, b.pieces.size()):
+		b.pieces[k].axis = d.normalized()
+		b.pieces[k].bar = Vector3(d.length() / steps, sec * 0.8, sec)
+		b.pieces[k].section = "CHS 323.9x16"
 
 
 ## A diagrid on one face: a cast steel node at each crossing and diagonals between them, the lattice of diamonds that

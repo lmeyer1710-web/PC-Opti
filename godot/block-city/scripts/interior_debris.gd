@@ -332,6 +332,12 @@ func _run_audit() -> void:
 
 
 func _physics_process(dt: float) -> void:
+	var t0 := Time.get_ticks_usec()
+	_frame_phys(dt)
+	Perf.add("debris.phys", Time.get_ticks_usec() - t0)
+
+
+func _frame_phys(dt: float) -> void:
 	if not _audit.is_empty():
 		_run_audit()
 	var keep: Array = []
@@ -374,6 +380,12 @@ func _physics_process(dt: float) -> void:
 
 
 func _process(_dt: float) -> void:
+	var t0 := Time.get_ticks_usec()
+	_frame_draw(_dt)
+	Perf.add("debris.draw", Time.get_ticks_usec() - t0)
+
+
+func _frame_draw(_dt: float) -> void:
 	# Drawn between their last two physics places, as the pieces and the chunks are.
 	var frac := Engine.get_physics_interpolation_fraction()
 	for f in awake:

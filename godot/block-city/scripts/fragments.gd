@@ -346,6 +346,9 @@ func _shape(k: int, s: float, stretch := Vector3.ONE) -> RID:
 func smash(pos: Vector3, size: Vector3, mat: String, vel: Vector3, debris := 1.0, gave: Variant = null) -> void:
 	if gave == null and pw and is_instance_valid(pw):
 		gave = pw.smash_at
+	# The materials added later borrow the broken pieces of the old material nearest them (MaterialLib.debris), so
+	# the pools here stay as they were.
+	mat = MaterialLib.debris(mat)
 	var fam := Structure.family(mat)
 	if debris < 0.3 or not (mat in MATS or fam in ["steel", "glass"]):
 		return
@@ -1077,7 +1080,8 @@ func _spawn(key: String, shapes: Array, xform: Transform3D, custom: Vector3, hef
 	var shade := rng.randf_range(0.8, 1.0)
 	# Broken surfaces: cracked and spalled (the piece shader draws damage from the colour's alpha).
 	mm.set_instance_color(slot, Color(shade, shade, shade, 1.0 - damage))
-	mm.set_instance_custom_data(slot, Color(custom.x, custom.y, custom.z, 0.0))
+	# -1 in w marks a loose chunk, so the shader draws its cut faces as the material's broken inside (break_style).
+	mm.set_instance_custom_data(slot, Color(custom.x, custom.y, custom.z, -1.0))
 	var f := {"body": b, "key": key, "slot": slot, "scale": s, "stretch": stretch, "hitting": hits, "mass": heft, "calm": 0.0, "still": false, "age": 0.0, "drawn": false, "custom": custom}
 	if not hits:
 		PhysicsServer3D.body_set_max_contacts_reported(b, 0)
@@ -1233,6 +1237,12 @@ func _retire(f: Dictionary, on_live := true) -> void:
 
 
 func _physics_process(dt: float) -> void:
+	var t0 := Time.get_ticks_usec()
+	_frame_phys(dt)
+	Perf.add("chunks.phys", Time.get_ticks_usec() - t0)
+
+
+func _frame_phys(dt: float) -> void:
 	if Engine.get_physics_frames() % HELD_EVERY == 0:
 		_check_held()
 	if not local_queue.is_empty():
@@ -1306,6 +1316,12 @@ func _physics_process(dt: float) -> void:
 var _step := -1
 
 func _process(_dt: float) -> void:
+	var t0 := Time.get_ticks_usec()
+	_frame_draw(_dt)
+	Perf.add("chunks.draw", Time.get_ticks_usec() - t0)
+
+
+func _frame_draw(_dt: float) -> void:
 	# Drawn between their last two physics places, as the pieces are (smooth at any refresh rate).
 	var step := Engine.get_physics_frames()
 	var refresh := step != _step
