@@ -635,11 +635,14 @@ func _frame_draw(dt: float) -> void:
 	_settle_probes()
 	if dust_haze <= 0.0005:
 		return
-	dust_haze *= exp(-dt / 45.0)
-	env.fog_density = (HAZE_FOG_BEYOND if beyond else HAZE_FOG) * (1.0 + 0.9 * dust_haze)
-	env.volumetric_fog_density = volume_density * (1.0 + 1.2 * dust_haze)
+	# Only a faint thickening of the whole sky's haze, gone in well under a minute: the dust a collapse throws up is
+	# drawn where it is (Fx's puffs, banks and clouds), not as a fog laid over the whole city. (It was 45 s and up to
+	# twice the haze, which read as the whole map going foggy after any blast.)
+	dust_haze *= exp(-dt / 18.0)
+	env.fog_density = (HAZE_FOG_BEYOND if beyond else HAZE_FOG) * (1.0 + 0.35 * dust_haze)
+	env.volumetric_fog_density = volume_density * (1.0 + 0.4 * dust_haze)
 	# Dust in the air takes the edge off the sun.
-	sun.light_energy = SUN_ENERGY * (1.0 - 0.12 * dust_haze)
+	sun.light_energy = SUN_ENERGY * (1.0 - 0.05 * dust_haze)
 
 
 # ------------------------------------------------------------------ the ground and what stands round the block

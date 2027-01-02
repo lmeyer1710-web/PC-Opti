@@ -1,7 +1,7 @@
 extends SceneTree
 ## Checks what two charges going off look like: each one gives a quick pop of light and grey dust puffs at its base,
-## with no flame, and the flash lights it makes are gone again within half a second. The fire particles stay for
-## wood that catches alight later, so the charges must not use them. Exits with an error code if not.
+## and the flash lights it makes are gone again within half a second. (Their fireballs are Fire's, checked in
+## check_fire.gd.) Exits with an error code if not.
 
 const SPOTS: Array[Vector3] = [Vector3(0, 0.5, 0), Vector3(3, 0.5, 0)]
 
@@ -10,7 +10,6 @@ var holder: Node3D
 var world: World
 var fx: Fx
 var lights: Array = []
-var fire_before := 0
 var dust_before := 0
 var dust_at_once := 0
 var fired_at := 0.0
@@ -39,7 +38,6 @@ func _fail(why: String) -> void:
 func _process(_d: float) -> bool:
 	f += 1
 	if f == 2:
-		fire_before = _count(fx.fire)
 		dust_before = (_count(fx.dust) + _count(fx.roll))
 		fx.charges(SPOTS)
 		fired_at = fx.clock
@@ -47,7 +45,7 @@ func _process(_d: float) -> bool:
 		for e in fx.flashes:
 			lights.append(e[0])
 		var pops := _count(fx.pop)
-		print("at once: %d flash lights, %d pop dots, %d dust puffs, %d fire particles" % [lights.size(), pops, dust_at_once, _count(fx.fire) - fire_before])
+		print("at once: %d flash lights, %d pop dots, %d dust puffs" % [lights.size(), pops, dust_at_once])
 		if lights.is_empty():
 			_fail("the charges made no flash of light")
 		for l in lights:
@@ -61,14 +59,11 @@ func _process(_d: float) -> bool:
 	if f < 3 or fx.clock - fired_at < 0.55:
 		return false
 	var dust_later := (_count(fx.dust) + _count(fx.roll)) - dust_before - dust_at_once
-	var fire_used := _count(fx.fire) - fire_before
 	var left := 0
 	for l in lights:
 		if is_instance_valid(l) and (l as Node).is_inside_tree():
 			left += 1
-	print("after %.2f s: %d more dust puffs rolled out, %d fire particles, %d flash lights left, %d still listed" % [fx.clock - fired_at, dust_later, fire_used, left, fx.flashes.size()])
-	if fire_used > 0:
-		_fail("the charges threw fire particles")
+	print("after %.2f s: %d more dust puffs rolled out, %d flash lights left, %d still listed" % [fx.clock - fired_at, dust_later, left, fx.flashes.size()])
 	if dust_later <= 0:
 		_fail("no slower grey puffs followed the pop")
 	if left > 0 or not fx.flashes.is_empty():
