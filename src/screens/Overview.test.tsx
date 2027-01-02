@@ -60,10 +60,14 @@ describe("Home", () => {
   })
 
   it("lists the last changes with a link to all of them", async () => {
+    // The sample changes are from December 2026, shown without a year only while that is the current year.
+    vi.useFakeTimers({ toFake: ["Date"] })
+    vi.setSystemTime(new Date("2026-12-31T12:00:00Z"))
     render(<Overview />)
     expect(await screen.findByText("Recent changes")).toBeTruthy()
     expect(screen.getAllByText("18 Dec, 02:10").length).toBe(3)
     expect(screen.getByText("All changes and restore points")).toBeTruthy()
+    vi.useRealTimers()
   })
   it("shows alerts, labelled as samples in the browser, and dismisses one", async () => {
     render(<Overview />)
