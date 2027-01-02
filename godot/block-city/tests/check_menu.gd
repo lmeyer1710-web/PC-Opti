@@ -303,6 +303,15 @@ func _run() -> void:
 	_check(vp.msaa_3d == Quality.PRESETS.medium.msaa and fake.world.env.ssr_enabled == Quality.PRESETS.medium.ssr and fake.fx.budget == Quality.PRESETS.medium.particles, "and the preset's own values take over")
 	_check(ui.settings_panel.pickers.msaa.get_item_metadata(ui.settings_panel.pickers.msaa.selected) == "preset", "the panel shows them back on Preset")
 	ui.settings.reset()
+	# FSR 2 anti-aliasing: FSR 2 at full resolution, with multisampling and TAA off under it; off again, back as it was.
+	ui.settings_panel.pick("msaa", "4x")
+	ui.settings_panel.pick("fsr2_aa", "on")
+	ui.settings.apply(fake)
+	_check(vp.scaling_3d_mode == Viewport.SCALING_3D_MODE_FSR2 and is_equal_approx(vp.scaling_3d_scale, 1.0) and vp.msaa_3d == Viewport.MSAA_DISABLED and not vp.use_taa, "FSR 2 anti-aliasing runs FSR 2 at full resolution and turns multisampling and TAA off")
+	ui.settings_panel.pick("fsr2_aa", "off")
+	ui.settings.apply(fake)
+	_check(vp.scaling_3d_mode == Viewport.SCALING_3D_MODE_BILINEAR and vp.msaa_3d == Viewport.MSAA_4X, "and off, full resolution is drawn plainly with the multisampling picked")
+	ui.settings.reset()
 	vp.scaling_3d_scale = 1.0
 	ui.settings_panel.pick("show_fps", false)
 	ui._on_action("show_fps")
