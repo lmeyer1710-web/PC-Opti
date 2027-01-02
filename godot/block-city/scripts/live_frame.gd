@@ -215,7 +215,7 @@ func _reshape(b: int) -> void:
 	for i in blk.members:
 		m += pw.pieces[i].mass
 		if _solid(i):
-			PhysicsServer3D.body_add_shape(body, pw._shape_for(pw.pieces[i].size), Transform3D(Basis(), blk.off[i]))
+			pw._add_shape(body, i, Transform3D(Basis(), blk.off[i]))
 	blk.mass = m
 	PhysicsServer3D.body_set_param(body, PhysicsServer3D.BODY_PARAM_MASS, clampf(m, MASS_MIN, MASS_MAX))
 
@@ -1252,7 +1252,7 @@ func draw() -> void:
 		for i in blk.members:
 			var pt: Transform3D = t * Transform3D(Basis(), blk.off[i])
 			var mm: MultiMesh = pw.slot_mm[i]
-			mm.set_instance_transform(pw.slot_i[i], Transform3D(pt.basis.scaled_local(pw.pieces[i].size), pt.origin))
+			mm.set_instance_transform(pw.slot_i[i], Transform3D(pt.basis * pw.pieces[i].look(), pt.origin))
 
 
 ## For tests: the blocks of a structure that are still held (not handed over), and how many of its joints are locked,

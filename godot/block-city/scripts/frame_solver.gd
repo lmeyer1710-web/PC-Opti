@@ -18,27 +18,8 @@ extends StructureSolver
 ## also below the metal's own); concrete is cracked a little in service, as the design codes take it. G is the shear
 ## stiffness. tension: what the material holds pulling apart where nothing else says (concrete and precast through
 ## their bars). ductile: yields and stays bent. cracks: cracks and softens before it breaks.
-const STIFF := {
-	"concrete": {"E": 1.8e6, "G": 7.5e5, "tension": 260.0, "cracks": 1},
-	"steel": {"E": 1.0e7, "G": 3.9e6, "tension": 6000.0, "ductile": 1},
-	"wood": {"E": 1.0e6, "G": 6.5e4, "tension": 360.0},
-	"brick": {"E": 4.0e5, "G": 1.6e5, "tension": 20.0, "cracks": 1},
-	"stone": {"E": 1.2e6, "G": 5.0e5, "tension": 22.0, "cracks": 1},
-	"glass": {"E": 7.0e6, "G": 2.9e6, "tension": 5.0},
-	"fixture": {"E": 1.0e5, "G": 4.0e4, "tension": 5.0},
-	"brick_buff": {"E": 3.5e5, "G": 1.4e5, "tension": 17.0, "cracks": 1},
-	"brick_dark": {"E": 6.0e5, "G": 2.4e5, "tension": 30.0, "cracks": 1},
-	"sandstone": {"E": 8.0e5, "G": 3.2e5, "tension": 18.0, "cracks": 1},
-	"granite": {"E": 2.5e6, "G": 1.0e6, "tension": 45.0, "cracks": 1},
-	"precast": {"E": 2.2e6, "G": 9.0e5, "tension": 300.0, "cracks": 1},
-	"aluminium": {"E": 3.5e6, "G": 1.3e6, "tension": 2500.0, "ductile": 1},
-	"plaster": {"E": 1.5e5, "G": 6.0e4, "tension": 10.0},
-	"ceiling_tile": {"E": 2.0e4, "G": 8.0e3, "tension": 1.0},
-	"fabric": {"E": 1.0e3, "G": 4.0e2, "tension": 4.0},
-	"roof_tile": {"E": 4.0e5, "G": 1.6e5, "tension": 15.0},
-	"shingle": {"E": 4.0e5, "G": 1.6e5, "tension": 40.0},
-	"corrugated": {"E": 5.0e6, "G": 1.9e6, "tension": 900.0, "ductile": 1},
-}
+## (The figures for every material are in MaterialLib.LIB, scripts/materials.gd: E, G, tension, ductile, cracks.)
+const STIFF := MaterialLib.LIB
 ## How much of a member's full bending stiffness each connection passes on: a weld or a cast joint all of it, a
 ## bolted shear tab a part, a beam on its seat almost none (it turns freely: a pin).
 const JOINT_ROT := {"contact": 1.0, "continuous": 1.0, "cast": 1.0, "welded": 1.0, "bolted": 0.35, "bearing": 0.02,
@@ -98,7 +79,8 @@ func _init(p: Array[Structure.Piece], r: Array, inside := PackedByteArray()) -> 
 	lump_to.resize(n)
 	lump_to.fill(-1)
 	for i in n:
-		modelled[i] = 1 if holds[i] and not inner[i] and not hangs[i] else 0
+		# The braces are in the model as one truss link each (below), not as their stair of boxes.
+		modelled[i] = 1 if holds[i] and not inner[i] and not hangs[i] and not truss[i] else 0
 	for i in n:
 		if modelled[i]:
 			continue
@@ -170,9 +152,119 @@ func _init(p: Array[Structure.Piece], r: Array, inside := PackedByteArray()) -> 
 			d.tension = MORTAR_BOND
 		joints.append(d)
 	native.set_joint_types(joints)
+	_make_links(p)
 	# Damage goes in as the strength StructureSolver gives it (_strength: reinforced concrete holds until its bars
 	# yield, plain concrete and masonry lose theirs faster), so both checks weaken a damaged piece alike.
 	native.set_param("damage_weakens", 1.0)
+
+
+## The braces as truss links (one per brace member): the pieces of each, and for the overlays the last force in each
+## over what it holds (signed: > 0 pulled) and its state (0 whole, 1 buckled, 2 torn).
+var link_pieces: Array = []
+var link_util := PackedFloat32Array()
+var link_state := PackedByteArray()
+## A solid box of the game's steel stands for a real member about this much stiffer along its axis (a 0.3 m box of
+## E 1e7 t/m2 against a real HE 300 B column of E 210 GPa); a brace's real EA is scaled by the same, so it takes its
+## proper share of the load beside the game's columns and beams.
+const LINK_STIFF_K := 2.8
+
+
+## One truss link per brace: an axial spring from the gusset point at its foot, on the piece its lowest step stands
+## on, to the one at its head, on the piece its highest step meets, with the brace's real axial stiffness and what it
+## holds pushed (buckling) and pulled (yield or tearing), from Members.brace_capacity.
+func _make_links(p: Array[Structure.Piece]) -> void:
+	if not native.has_method("set_links"):
+		return
+	var groups := {}
+	for r in ranges.size():
+		var f0: int = ranges[r][0]
+		for i in range(f0, f0 + int(ranges[r][1])):
+			if truss[i]:
+				var key := Vector2i(r, memb[i])
+				if not groups.has(key):
+					groups[key] = PackedInt32Array()
+				groups[key].append(i)
+	var la := PackedInt32Array()
+	var lb := PackedInt32Array()
+	var pa := PackedVector3Array()
+	var pb := PackedVector3Array()
+	var ea := PackedFloat64Array()
+	var ct := PackedFloat64Array()
+	var cc := PackedFloat64Array()
+	for key in groups:
+		var list: PackedInt32Array = groups[key]
+		var lo := list[0]
+		var hi := list[0]
+		for i in list:
+			if pos[i].y < pos[lo].y:
+				lo = i
+			if pos[i].y > pos[hi].y:
+				hi = i
+		var q: Structure.Piece = p[lo]
+		var tip_a := pos[lo] - q.axis * q.bar.x * 0.5
+		var tip_b := pos[hi] + p[hi].axis * p[hi].bar.x * 0.5
+		var ga := _gusset(lo, tip_a)
+		var gb := _gusset(hi, tip_b)
+		# -1: nothing to bolt to (the brace hangs loose at that end and carries nothing); GROUND: its base plate on the
+		# foundation.
+		if ga == -1 or gb == -1 or ga == gb:
+			continue
+		var length := q.bar.x * list.size()
+		var props := Members.section_props(q.section)
+		var e := float(MaterialLib.LIB[q.mat].real.E) * Members.T_PER_GPA * LINK_STIFF_K
+		la.append(ga if ga >= 0 else -1)
+		lb.append(gb if gb >= 0 else -1)
+		pa.append(tip_a)
+		pb.append(tip_b)
+		ea.append(e * props.x / maxf(length, 0.1))
+		ct.append(q.ax_tens * RESERVE)
+		cc.append(q.ax_comp * RESERVE)
+		link_pieces.append(list)
+	native.set_links(la, lb, pa, pb, ea, ct, cc)
+	link_util.resize(link_pieces.size())
+	link_state.resize(link_pieces.size())
+
+
+## A brace end bolted to its base plate on the foundation (no piece: the ground itself).
+const GROUND := -2
+## How far from a brace's end its gusset plate may reach to the column, beam or slab it is bolted to: the plate
+## bridges the clear gap a brace is built with (about 4 cm) and the thickness of the plate itself.
+const GUSSET_REACH := 0.2
+
+
+## What a brace's end step (i) is bolted to: the modelled piece (not another brace) it shares the largest face with;
+## failing that the nearest modelled piece within GUSSET_REACH of its end point (tip), the gusset plate bridging the
+## gap; failing that, for an end at the foot of the building, the foundation (GROUND). -1 when there is nothing.
+func _gusset(i: int, tip: Vector3) -> int:
+	var best := -1
+	var best_a := 0.0
+	for e in range(nb_start[i], nb_start[i + 1]):
+		var j := nb[e]
+		if not modelled[j] or truss[j]:
+			continue
+		var a := _face_area(i, j)
+		if a > best_a:
+			best_a = a
+			best = j
+	if best >= 0:
+		return best
+	var best_d := GUSSET_REACH
+	for r in ranges.size():
+		var f0: int = ranges[r][0]
+		if i < f0 or i >= f0 + int(ranges[r][1]):
+			continue
+		for j in range(f0, f0 + int(ranges[r][1])):
+			if not modelled[j] or truss[j]:
+				continue
+			var d := ((tip - pos[j]).abs() - size[j] / 2).max(Vector3.ZERO).length()
+			if d < best_d:
+				best_d = d
+				best = j
+	if best >= 0:
+		return best
+	if grounded[i] and tip.y < GUSSET_REACH:
+		return GROUND
+	return -1
 
 
 func failures(which: Array, mask: PackedByteArray) -> PackedInt32Array:
@@ -286,6 +378,19 @@ func _support_pass(first: int, count: int, mask: PackedByteArray) -> PackedInt32
 		for i in range(first, last):
 			if active[i] and damage.size() > i and damage[i] > 0.0:
 				lost[i] = 1.0 - _strength(i)
+	# A brace carries load only while every piece of it still stands where it was built and none of its joints is torn.
+	var on := PackedByteArray()
+	if not link_pieces.is_empty():
+		on.resize(link_pieces.size())
+		for k in link_pieces.size():
+			var whole := true
+			var list: PackedInt32Array = link_pieces[k]
+			for i in list:
+				if not mask[i] or not done[i]:
+					whole = false
+					break
+			on[k] = 1 if whole else 0
+		native.set_link_active(on)
 	var ok: bool = native.solve(active, loads, lost, keys, rank)
 	frame_ms += native.get_last_ms()
 	frame_dofs = maxi(frame_dofs, native.get_last_dofs())
@@ -304,6 +409,29 @@ func _support_pass(first: int, count: int, mask: PackedByteArray) -> PackedInt32
 	var sg: PackedFloat32Array = native.get_sag()
 	var fa: PackedVector3Array = native.get_fail_at()
 	var fl: PackedByteArray = native.get_flags()
+	# The braces: how hard each was pushed or pulled; a buckled or torn one gives (its pieces come down), as a bent or
+	# snapped brace would no longer hold the bay.
+	if not link_pieces.is_empty():
+		link_util = native.get_link_util()
+		link_state = native.get_link_state()
+		for k in link_pieces.size():
+			if not on[k]:
+				continue
+			var u_k := absf(link_util[k])
+			var list: PackedInt32Array = link_pieces[k]
+			for i in list:
+				if i < first or i >= last:
+					break
+				axial_r[i] = maxf(axial_r[i], u_k)
+				if link_util[k] > 0.0:
+					if u_k > 1.0:
+						tension_r[i] = maxf(tension_r.get(i, 0.0), u_k)
+				else:
+					crush_r[i] = maxf(crush_r[i], u_k)
+				if link_state[k] != 0:
+					_strain(i, maxf(u_k, 1.01), failed)
+				else:
+					util[i] = maxf(util[i], u_k)
 	var br: PackedInt32Array = native.get_broken()
 	var loose := PackedInt32Array()
 	var strained := PackedInt32Array()

@@ -19,7 +19,7 @@ extends RefCounted
 const LAP := 0.15             ## how far each roof course laps over the one below it (m)
 ## Tonnes per cubic metre of a stepped roof course, by covering: the covering, battens and rafters over the roof space
 ## (clay tiles about 0.12 t a square metre of roof, shingles about 0.07, over courses about 0.3 m deep).
-const ROOF_DENSITY := {"roof_tile": 0.4, "shingle": 0.25}
+const ROOF_DENSITY := {"roof_tile": 0.4, "shingle": 0.25, "slate": 0.38}
 const LINTEL := 0.15          ## depth of a lintel over an opening
 const HOUSE_PAINT := [0xe9e4d6, 0xb9c7c4, 0x8fa3b0, 0xd8c79a, 0x9aa88a, 0xc7a38a, 0x6f7f8c]
 const DOOR_PAINT := [0x2f4f3e, 0x7a2b2b, 0x1f3a5f, 0x2b2b2b, 0x6b4a33, 0x3f6f6a]
@@ -307,6 +307,14 @@ static func terrace(at: Vector2, lot: Vector2, detail: int, id_base: int, rng: R
 	var walls: String = Generator._pick(rng, ["brick", "brick", "brick_buff", "brick_dark"])
 	var roof_paint: int = Generator._pick(rng, [-1, -1, 0x7a4a3a, 0x5a5550])
 	var dress: String = Generator._pick(rng, ["stone", "sandstone"])
+	# Slate roofs on some rows in place of clay tiles, and sand-lime brick in place of some red (from a generator of
+	# their own, so the seed's other choices stay as they were).
+	var trng := Members.own_rng(rng, "terrace materials")
+	var roof_m := "slate" if trng.randf() < 0.35 else "roof_tile"
+	if walls == "brick" and trng.randf() < 0.25:
+		walls = "calcium_silicate"
+	if roof_m == "slate":
+		roof_paint = -1
 	var wx: Array = []
 	for i in nh + 1:
 		wx.append(-W / 2 + PW / 2 if i == 0 else (W / 2 - PW / 2 if i == nh else -W / 2 + i * hw))
@@ -360,7 +368,7 @@ static func terrace(at: Vector2, lot: Vector2, detail: int, id_base: int, rng: R
 	var rise := snappedf(rng.randf_range(2.4, 3.1), 0.1)
 	var step := 0.0
 	for h in nh:
-		step = roof_x(b, "roof_tile", houses[h].x0, houses[h].x1, D / 2, E, rise, k, 0.0, roof_paint)
+		step = roof_x(b, roof_m, houses[h].x0, houses[h].x1, D / 2, E, rise, k, 0.0, roof_paint)
 	for i in nh + 1:
 		gable_x(b, walls, float(wx[i]) - PW / 2, PW, D / 2, E, step, k)
 	var ridge := E + (k + 1) * step
@@ -411,7 +419,7 @@ static func terrace(at: Vector2, lot: Vector2, detail: int, id_base: int, rng: R
 	Interiors.fit_out(b, {"kind": "houses", "W": W, "D": D, "wall": FW, "xs": wx, "zs": [], "col": 0.0, "floors": floors,
 		"beam": 0.0, "core": Rect2(), "front": "+z", "houses": houses, "stair_mat": "wood", "stair_density": HOUSE_STAIR_DENSITY})
 	Buildings.fixtures(b, "pendant", 2.8, 0.45, 40 * nh)
-	var NAMES := {"brick": "Red brick", "brick_buff": "Yellow brick", "brick_dark": "Dark brick"}
+	var NAMES := {"brick": "Red brick", "brick_buff": "Yellow brick", "brick_dark": "Dark brick", "calcium_silicate": "Sand-lime brick"}
 	return {"structure": b.finish(name, "%s terrace of %d houses" % [NAMES[walls], nh]), "size": Vector3(W, ridge + 1.5, D),
 		"drop_y": P + 1.6, "kind": "terrace", "storeys": N, "basement": 0, "frame": "brick party walls, timber floors"}
 
@@ -596,6 +604,9 @@ static func factory(at: Vector2, lot: Vector2, detail: int, id_base: int, rng: R
 		fx.append(-W / 2 + bay / 2 + i * bay)
 	var zc := D / 2 - CL - C / 2   # the frame columns' centre lines front and back
 	var clad: int = Generator._pick(rng, [-1, -1, 0x4f6b7a, 0x7a3b30, 0x5d6b4f, 0xb8b8b0])
+	# Clad in single-skin corrugated sheet, or (from a generator of its own, so the seed's other choices stay as they
+	# were) in insulated sandwich panels: lighter for their size, a factory-painted skin over a foam core that burns.
+	var sheet := "sandwich_panel" if Members.own_rng(rng, "factory materials").randf() < 0.4 else "corrugated"
 	var paint := func(p: Structure.Piece) -> void:
 		if clad >= 0:
 			p.paint = clad
@@ -640,7 +651,7 @@ static func factory(at: Vector2, lot: Vector2, detail: int, id_base: int, rng: R
 			var p0: float = x0 + (CL if i == 0 else 0.0)
 			var p1: float = x0 + bay - (CL if i == nb - 1 else 0.0)
 			b.with_mat("steel", func(): Members.member(b, "beam", func(): b.box("beam", p0, y, zm - 0.06, p1 - p0, PD, 0.12), "bolted"), true)
-			b.with_mat("corrugated", func():
+			b.with_mat(sheet, func():
 				var e0 := -D / 2 - 0.2 if z0 < -(D / 2 - CL) + 0.01 else z0
 				var e1 := D / 2 + 0.2 if z1 > D / 2 - CL - 0.01 else z1
 				# Roof sheeting: screwed down to the purlins, it holds up nothing of the frame.
@@ -652,7 +663,7 @@ static func factory(at: Vector2, lot: Vector2, detail: int, id_base: int, rng: R
 				var zr := D / 2 - CL - (j + 1) * s_w
 				b.box("board", x0, y_lo, zr, bay, y_hi - y_lo, 0.06)
 				b.box("board", x0, y_lo, -zr - 0.06, bay, y_hi - y_lo, 0.06))
-		b.with_mat("corrugated", func():
+		b.with_mat(sheet, func():
 			for zo in [D / 2 - CL, -D / 2]:
 				Members.member(b, "sheathing", func(): paint.call(b.box("board", x0, Eh, zo, bay, RD + PD, CL))))
 	# The long walls: between each pair of supports (corner post, frame columns, corner post) a dwarf wall and
@@ -675,19 +686,19 @@ static func factory(at: Vector2, lot: Vector2, detail: int, id_base: int, rng: R
 					var sh := b.box("board", a, 0, zo, e - a, shut_h, CL)
 					sh.trim = true
 					sh.paint = 0x9aa0a4)
-				_clad(b, true, zo, a, e, shut_h + 0.3, Eh, clad, false)
+				_clad(b, true, zo, a, e, shut_h + 0.3, Eh, clad, false, sheet)
 				continue
 			Members.member(b, "infill", func(): b.with_mat("precast", func(): b.box("block", a, 0, (D / 2 - 0.3) if front else -D / 2, e - a, DW, 0.3), true), "mortar")
-			_clad(b, true, zo, a, e, DW, Eh, clad, not front)
+			_clad(b, true, zo, a, e, DW, Eh, clad, not front, sheet)
 		for sp in sup:
 			Members.member(b, "infill", func(): b.with_mat("precast", func(): b.box("block", sp[0], 0, zo, float(sp[1]) - float(sp[0]), DW, CL), true), "mortar")
-			b.with_mat("corrugated", func(): Members.member(b, "sheathing", func(): paint.call(b.box("board", sp[0], DW, zo, float(sp[1]) - float(sp[0]), Eh - DW, CL))), true)
+			b.with_mat(sheet, func(): Members.member(b, "sheathing", func(): paint.call(b.box("board", sp[0], DW, zo, float(sp[1]) - float(sp[0]), Eh - DW, CL))), true)
 	# The gable ends: a dwarf wall and cladding the full depth, outside the posts, and above the eaves sheet stepping
 	# up with the roof's flats.
 	for xe in [-W / 2, W / 2 - CL]:
 		Members.member(b, "infill", func(): b.with_mat("precast", func(): b.box("block", xe, 0, -D / 2, CL, DW, D), true), "mortar")
-		_clad(b, false, xe, -D / 2, D / 2, DW, Eh, clad, true)
-		b.with_mat("corrugated", func():
+		_clad(b, false, xe, -D / 2, D / 2, DW, Eh, clad, true, sheet)
+		b.with_mat(sheet, func():
 			Members.member(b, "sheathing", func():
 				for tp in tops:
 					paint.call(b.box("board", xe, Eh, tp[0], CL, float(tp[2]) + PD - Eh, float(tp[1]) - float(tp[0])))), true)
@@ -725,21 +736,22 @@ static func factory(at: Vector2, lot: Vector2, detail: int, id_base: int, rng: R
 
 ## Corrugated cladding on one face from y0 to y1 between u0 and u1 (along x when along_x, else along z), at `plane`,
 ## fixed to the columns either side; with a band of glass a metre high above the first sheet when `glazed`.
-static func _clad(b: Structure.Builder, along_x: bool, plane: float, u0: float, u1: float, y0: float, y1: float, paint: int, glazed: bool) -> void:
+## sheet: the cladding's material ("corrugated", or "sandwich_panel": insulated panels).
+static func _clad(b: Structure.Builder, along_x: bool, plane: float, u0: float, u1: float, y0: float, y1: float, paint: int, glazed: bool, sheet := "corrugated") -> void:
 	const CL := 0.08
 	var rows: Array = []
 	var y := y0
 	if glazed and y1 - y0 > 3.2:
-		rows.append([y, y + 1.4, "corrugated"])
+		rows.append([y, y + 1.4, sheet])
 		rows.append([y + 1.4, y + 2.4, "glass"])
 		y += 2.4
 	var nr := maxi(1, ceili((y1 - y) / 2.4 - 0.01))
 	for r in nr:
-		rows.append([y + r * (y1 - y) / nr, y + (r + 1) * (y1 - y) / nr, "corrugated"])
+		rows.append([y + r * (y1 - y) / nr, y + (r + 1) * (y1 - y) / nr, sheet])
 	var len := u1 - u0
 	var cols := maxi(1, ceili(len / 2.6))
 	for r in rows:
-		b.with_mat(r[2], func(): Members.member(b, "sheathing" if r[2] == "corrugated" else "", func():
+		b.with_mat(r[2], func(): Members.member(b, "sheathing" if r[2] == sheet else "", func():
 			for c in cols:
 				var a := u0 + c * len / cols
 				var p: Structure.Piece
@@ -747,7 +759,7 @@ static func _clad(b: Structure.Builder, along_x: bool, plane: float, u0: float, 
 					p = b.box("board", a, r[0], plane, len / cols, float(r[1]) - float(r[0]), CL)
 				else:
 					p = b.box("board", plane, r[0], a, CL, float(r[1]) - float(r[0]), len / cols)
-				if r[2] == "corrugated" and paint >= 0:
+				if r[2] == sheet and paint >= 0:
 					p.paint = paint), true)
 
 

@@ -220,6 +220,37 @@ func load_surfaces() -> void:
 	var f := ShaderMaterial.new()
 	f.shader = load("res://shaders/fixture.gdshader")
 	mats.fixture = f
+	_added_materials()
+
+
+## The materials added to the registry later (MaterialLib.ADDED): each starts from its base material's shader settings
+## (an old material's: weathering, chips, bevels, parallax), takes its own painted surface where it has one, and its
+## tint and settings from the registry. shuffle_x and shuffle_y in its look set shuffle_cells for its own surface.
+func _added_materials() -> void:
+	for n in MaterialLib.ADDED:
+		var e: Dictionary = MaterialLib.LIB[n]
+		var base: String = e.base
+		if mats.has(n) or not mats.has(base):
+			continue
+		var m: ShaderMaterial = (mats[base] as ShaderMaterial).duplicate()
+		var surf: String = e.surface
+		if surf != base and surfaces.has(surf):
+			apply_surface(m, surf)
+			m.set_shader_parameter("shuffle_cells", Vector2.ZERO)
+			if surfaces[surf].has("height"):
+				m.set_shader_parameter("height_tex", surfaces[surf].height)
+			else:
+				m.set_shader_parameter("parallax_depth", 0.0)
+			if m.get_shader_parameter("detail_grit"):
+				m.set_shader_parameter("detail_scale", surfaces[surf].metres / surfaces.grit.metres)
+		m.set_shader_parameter("tint", e.tint)
+		var look: Dictionary = e.look
+		for k in look:
+			if k == "shuffle_x":
+				m.set_shader_parameter("shuffle_cells", Vector2(look.shuffle_x, look.get("shuffle_y", 1.0)))
+			elif k != "shuffle_y":
+				m.set_shader_parameter(k, look[k])
+		mats[n] = m
 
 
 func apply_surface(m: ShaderMaterial, name: String) -> void:

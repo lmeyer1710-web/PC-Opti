@@ -158,6 +158,15 @@ struct Broken {
 	int a, b, type;
 };
 
+// A truss member (a brace) between two pieces: one straight axial spring from a point on piece a to a point on piece
+// b (its gusset plates), pressed or pulled along that line only. ea_l: its axial stiffness EA / L (tonnes-force per
+// metre); cap_t and cap_c: what it holds pulled (yield or tearing at its bolts) and pushed (buckling), tonnes.
+struct Link {
+	int a = -1, b = -1;
+	V3 pa, pb;
+	double ea_l = 0, cap_t = 0, cap_c = 0;
+};
+
 class FrameCore {
 public:
 	// Pieces cut into a chain when their long side is at least this many times their thickness, and this long.
@@ -186,6 +195,17 @@ public:
 		}
 	}
 	void set_materials(const std::vector<Material> &m) { mats = m; }
+	// The braces, as truss members between pieces (empty: none). A buckled one keeps buckled_stiffness of its axial
+	// stiffness (it has bowed out and carries little more); a torn one carries nothing. Kept from call to call until
+	// reset_state, like hinges.
+	void set_links(const std::vector<Link> &l) {
+		links = l;
+		link_state.assign(l.size(), 0);
+		link_util.assign(l.size(), 0.0f);
+	}
+	double buckled_stiffness = 0.05;
+	// Which links take part in the next solves (empty: all): a brace whose own pieces have fallen carries nothing.
+	void set_link_active(const std::vector<uint8_t> &on) { link_on = on; }
 	void set_joint_types(const std::vector<JointType> &j) { jtypes = j; }
 	void reset_state();
 
@@ -204,6 +224,10 @@ public:
 	std::vector<Broken> broken;         // connections that let go
 	std::vector<float> contact_util;    // per contact, the worse side's use (for overlays), -1 when not solved
 	std::vector<FaceForce> contact_force;
+	// Per link: its force over what it holds, signed (> 0 pulled, < 0 pushed), and its state (0 whole, 1 buckled,
+	// 2 torn).
+	std::vector<float> link_util;
+	std::vector<uint8_t> link_state;
 	double last_ms = 0;
 	int last_dofs = 0;
 	int last_rounds = 0;
@@ -216,6 +240,8 @@ private:
 	std::vector<Contact> cons;
 	std::vector<Material> mats;
 	std::vector<JointType> jtypes;
+	std::vector<Link> links;
+	std::vector<uint8_t> link_on;
 	std::unordered_map<int64_t, int> con_of;
 	// Lasting damage: plastic hinges (rotation already taken) and cracks, per contact and per internal face.
 	std::vector<double> hinge_rot;      // per contact; < 0: no hinge

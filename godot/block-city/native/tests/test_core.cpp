@@ -180,6 +180,94 @@ int main() {
 		check("game pieces: heavy cantilever overloaded", fc.result[2].util > 1 ? 1 : 0, 1, 0);
 	}
 
+	// 4b. Braces as truss links: two struts from feet on the ground meet at a loaded block they hold up between them
+	// (an A-frame, statically determinate). Each carries P / (2 sin a) pushed; with less buckling resistance than that
+	// it buckles; pulled the other way past what it holds, it tears.
+	{
+		Material steel;
+		steel.E = 1e7;
+		steel.G = 3.9e6;
+		steel.crush = 6000;
+		steel.bend = 90000;
+		steel.shear = 3600;
+		steel.tension = 6000;
+		auto frame = [&](double cap_c, double cap_t, double P, FrameCore &fc) {
+			fc.set_materials({steel});
+			fc.set_joint_types({JointType()});
+			std::vector<Piece> p(3);
+			p[0].pos = V3(0, 0.25, 0);
+			p[0].size = V3(0.5, 0.5, 0.5);
+			p[0].grounded = p[0].tied = true;
+			p[1].pos = V3(8, 0.25, 0);
+			p[1].size = V3(0.5, 0.5, 0.5);
+			p[1].grounded = p[1].tied = true;
+			p[2].pos = V3(4, 3, 0);
+			p[2].size = V3(0.5, 0.5, 0.5);
+			fc.set_pieces(p);
+			fc.set_contacts({});
+			std::vector<Link> l(2);
+			l[0].a = 0;
+			l[0].b = 2;
+			l[0].pa = V3(0, 0.5, 0);
+			l[0].pb = V3(4, 3, 0);
+			l[1].a = 1;
+			l[1].b = 2;
+			l[1].pa = V3(8, 0.5, 0);
+			l[1].pb = V3(4, 3, 0);
+			for (auto &x : l) {
+				x.ea_l = 2.0e5;
+				x.cap_c = cap_c;
+				x.cap_t = cap_t;
+			}
+			fc.set_links(l);
+			std::vector<uint8_t> act(3, 1);
+			std::vector<double> load = {0, 0, P};
+			return fc.solve_pieces(act, load, {}, {});
+		};
+		double sina = 2.5 / std::sqrt(4.0 * 4.0 + 2.5 * 2.5);
+		FrameCore a;
+		bool ok = frame(100, 100, 20, a);
+		check("braces: solve succeeded", ok ? 1 : 0, 1, 0);
+		check("braces: each strut pushed P / (2 sin a)", -a.link_util[0] * 100, 20 / (2 * sina), 0.02);
+		check("braces: block held (moves under 1 cm)", std::abs(a.result[2].dy) < 0.01 ? 1 : 0, 1, 0);
+		check("braces: struts whole", a.link_state[0] == 0 && a.link_state[1] == 0 ? 1 : 0, 1, 0);
+		FrameCore b;
+		frame(10, 100, 20, b);
+		check("braces: a strut with too little buckling resistance buckles", b.link_state[0] == 1 && b.link_state[1] == 1 ? 1 : 0, 1, 0);
+		FrameCore c;
+		frame(100, 10, -20, c);
+		check("braces: pulled past what it holds, a strut tears", c.link_state[0] == 2 && c.link_state[1] == 2 ? 1 : 0, 1, 0);
+		// The same A-frame with its feet bolted straight to the foundation (no piece at the foot: a = -1).
+		FrameCore g;
+		g.set_materials({steel});
+		g.set_joint_types({JointType()});
+		std::vector<Piece> gp(1);
+		gp[0].pos = V3(4, 3, 0);
+		gp[0].size = V3(0.5, 0.5, 0.5);
+		g.set_pieces(gp);
+		g.set_contacts({});
+		std::vector<Link> gl(2);
+		gl[0].a = -1;
+		gl[0].b = 0;
+		gl[0].pa = V3(0, 0.5, 0);
+		gl[0].pb = V3(4, 3, 0);
+		gl[1].a = 0;
+		gl[1].b = -1;
+		gl[1].pa = V3(4, 3, 0);
+		gl[1].pb = V3(8, 0.5, 0);
+		for (auto &x : gl) {
+			x.ea_l = 2.0e5;
+			x.cap_c = 100;
+			x.cap_t = 100;
+		}
+		g.set_links(gl);
+		bool gok = g.solve_pieces({1}, {20}, {}, {});
+		check("braces to the foundation: solve succeeded", gok ? 1 : 0, 1, 0);
+		check("braces to the foundation: each strut pushed P / (2 sin a)", -g.link_util[0] * 100, 20 / (2 * sina), 0.02);
+		check("braces to the foundation: the other end's strut too", -g.link_util[1] * 100, 20 / (2 * sina), 0.02);
+		check("braces to the foundation: block held", std::abs(g.result[0].dy) < 0.01 ? 1 : 0, 1, 0);
+	}
+
 	// 5. Speed: a grid of 2000 pieces (a 20 x 10 x 10 block of boxes on the ground, each touching its neighbours).
 	{
 		FrameCore fc;

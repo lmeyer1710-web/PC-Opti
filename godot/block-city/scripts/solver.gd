@@ -41,7 +41,8 @@ var live_first := {}
 
 ## Every piece, copied into flat arrays when the block is built: reading objects from a worker thread is slow in
 ## GDScript, plain arrays are not.
-const MAT_NAMES := ["concrete", "steel", "wood", "brick", "stone", "glass", "fixture", "brick_buff", "brick_dark", "sandstone", "granite", "precast", "aluminium", "plaster", "ceiling_tile", "fabric", "roof_tile", "shingle", "corrugated"]
+## The solvers' material indices: MaterialLib.NAMES, the first 19 in their old order (GLASS is 5).
+const MAT_NAMES := MaterialLib.NAMES
 const GLASS := 5
 var n := 0
 var pos := PackedVector3Array()
@@ -87,6 +88,16 @@ var fail_at := {}
 ## How far past what its connection holds in pull the root of an overhang was pulled in the last run (piece -> ratio,
 ## only those that tore off), for the tests and the debug view.
 var tension_r := {}
+## Truss members (Structure.Piece.truss: the braces): 1 per piece, its member's number, the vertical share of its
+## axis (sin of its slope) and what the member holds pushed along its axis (tonnes, its buckling resistance).
+## Within one brace the weight goes along the member, piece to piece, without reaching out further at each step, and
+## what arrives at it is checked against its buckling resistance, not its boxes' crushing strength.
+var truss := PackedByteArray()
+var memb := PackedInt32Array()
+var ax_sin := PackedFloat64Array()
+var ax_comp := PackedFloat64Array()
+## For the overlays and the tests: how hard each brace was pushed in the last run against its buckling resistance.
+var axial_r := PackedFloat32Array()
 var span_of := PackedFloat64Array()
 ## Per piece: how much further (or less far) than its material's span it reaches out, from how well its building is
 ## tied together (Structure.Piece.tie): only the members that span (decks, beams, girders, joists, lintels, rafters).
@@ -141,32 +152,9 @@ var _shown_lock := Mutex.new()
 ## per square metre of joint face that a piece hanging off a neighbour sideways can pass through that joint before it
 ## shears off: a tenth or so of concrete's crushing strength (its bars help here too), only a few per cent of brick's
 ## and stone's, whose mortar is what gives.
-const STRENGTH := {
-	"concrete": {"crush": 1800.0, "bend": 1500.0, "shear": 220.0},
-	"steel": {"crush": 6000.0, "bend": 90000.0, "shear": 3600.0},
-	"wood": {"crush": 450.0, "bend": 3200.0, "shear": 120.0},
-	"brick": {"crush": 950.0, "bend": 160.0, "shear": 40.0},
-	"stone": {"crush": 750.0, "bend": 320.0, "shear": 45.0},
-	"glass": {"crush": 60.0, "bend": 5.0, "shear": 10.0},
-	"fixture": {"crush": 40.0, "bend": 4.0, "shear": 5.0},
-	"brick_buff": {"crush": 800.0, "bend": 140.0, "shear": 34.0},
-	"brick_dark": {"crush": 1500.0, "bend": 220.0, "shear": 60.0},
-	"sandstone": {"crush": 600.0, "bend": 260.0, "shear": 36.0},
-	"granite": {"crush": 1600.0, "bend": 480.0, "shear": 90.0},
-	"precast": {"crush": 2100.0, "bend": 1800.0, "shear": 260.0},
-	"aluminium": {"crush": 2500.0, "bend": 30000.0, "shear": 1500.0},
-	# Partitions carry nothing but themselves and the wall over a door, so they need little strength, and they have
-	# little.
-	"plaster": {"crush": 120.0, "bend": 60.0, "shear": 12.0},
-	"ceiling_tile": {"crush": 8.0, "bend": 1.5, "shear": 1.0},
-	"fabric": {"crush": 30.0, "bend": 3.0, "shear": 4.0},
-	# Roof coverings carry only themselves and the course above, but the stepped courses hang off the gable walls at
-	# their ends: clay is brittle in bending, shingle on its boards less so; corrugated sheet is thin steel, strong
-	# for its weight and stiff along the ribs.
-	"roof_tile": {"crush": 400.0, "bend": 120.0, "shear": 30.0},
-	"shingle": {"crush": 200.0, "bend": 400.0, "shear": 40.0},
-	"corrugated": {"crush": 900.0, "bend": 6000.0, "shear": 400.0},
-}
+## Every material's figures are in MaterialLib.LIB (scripts/materials.gd), which also holds the real values they
+## stand for.
+const STRENGTH := MaterialLib.LIB
 
 
 ## inside: which pieces are the insides (PieceWorld.interior); left out, they are told by PieceWorld.is_interior.
@@ -176,6 +164,7 @@ func _init(p: Array[Structure.Piece], r: Array, inside := PackedByteArray()) -> 
 	pos.resize(n); size.resize(n); mass.resize(n); mat.resize(n); bearing.resize(n); grounded.resize(n); holds.resize(n); hangs.resize(n); inner.resize(n)
 	infill.resize(n); frame.resize(n); fixed.resize(n)
 	reach_k.resize(n); tie.resize(n); rebar.resize(n); bend_k.resize(n)
+	truss.resize(n); memb.resize(n); ax_sin.resize(n); ax_comp.resize(n); axial_r.resize(n)
 	nb_start.resize(n + 1)
 	for i in n:
 		var q := p[i]
@@ -191,6 +180,10 @@ func _init(p: Array[Structure.Piece], r: Array, inside := PackedByteArray()) -> 
 		fixed[i] = 1 if q.bolted else 0
 		hangs[i] = 1 if q.hangs else 0
 		inner[i] = inside[i] if inside.size() == n else (1 if PieceWorld.is_interior(q) else 0)
+		truss[i] = 1 if q.truss else 0
+		memb[i] = q.member
+		ax_sin[i] = maxf(absf(q.axis.y), 0.2) if q.truss else 1.0
+		ax_comp[i] = q.ax_comp
 		infill[i] = 1 if q.role == "infill" else 0
 		frame[i] = 1 if q.role in Members.FRAME else 0
 		tie[i] = q.tie
@@ -329,7 +322,7 @@ func failures(which: Array, mask: PackedByteArray) -> PackedInt32Array:
 	for k in which:
 		for i in range(ranges[k][0], ranges[k][0] + ranges[k][1]):
 			util[i] = 0.0
-			load_of[i] = 0.0; crush_r[i] = 0.0; bend_r[i] = 0.0; shear_r[i] = 0.0; holder[i] = -1
+			load_of[i] = 0.0; crush_r[i] = 0.0; bend_r[i] = 0.0; shear_r[i] = 0.0; holder[i] = -1; axial_r[i] = 0.0
 	for pass_n in 8:
 		var failed := PackedInt32Array()
 		_over_now.clear()
@@ -451,6 +444,11 @@ func _support_pass(first: int, count: int, mask: PackedByteArray) -> PackedInt32
 			# well-held floor is fine, but weight can't zig-zag sideways for free, wall to lintel to wall to lintel.
 			var top_of := _on_top(i, j)
 			var c2 := maxf(cost - STACK_RELIEF, 0.0) if top_of else cost + Vector2(ap.x - bp.x, ap.z - bp.z).length()
+			# Along a brace the weight runs down the member's own axis, a straight strut: no further reach at each step.
+			var along := truss[i] == 1 and truss[j] == 1 and memb[i] == memb[j]
+			if along:
+				top_of = true
+				c2 = cost
 			if not top_of:
 				var sp := span_of[mat[j]] * reach_k[j]
 				if bearing[j]:
@@ -564,7 +562,7 @@ func _support_pass(first: int, count: int, mask: PackedByteArray) -> PackedInt32
 			var f := _face_area(j, i)
 			var w := 0.0
 			var kind := 0
-			if resting and _on_top(j, i):
+			if resting and (_on_top(j, i) or (truss[i] == 1 and truss[j] == 1 and memb[i] == memb[j])):
 				w = f
 			elif resting:
 				w = f * 0.5; kind = 1
@@ -728,6 +726,15 @@ func _support_pass(first: int, count: int, mask: PackedByteArray) -> PackedInt32
 	# 3. Crushing: everything standing on a piece against its own cross-section.
 	for i in order:
 		if mat[i] == GLASS or inner[i] or carried[i] <= 0.0:
+			continue
+		if truss[i] and ax_comp[i] > 0.0:
+			# A brace: the weight arriving at it, along its axis (over the sine of its slope), against what the whole
+			# member holds before it buckles.
+			var ax := carried[i] / ax_sin[i] / (ax_comp[i] * _strength(i))
+			axial_r[i] = maxf(axial_r[i], ax)
+			crush_r[i] = maxf(crush_r[i], ax)
+			_strain(i, ax, failed)
+			if ax > 1.0 and debug_support: print("brace buckles: load ", carried[i], " along axis ", carried[i] / ax_sin[i], " cap ", ax_comp[i], " at ", pos[i])
 			continue
 		var crush := crush_of[mat[i]] * size[i].x * size[i].z * _strength(i)
 		crush_r[i] = maxf(crush_r[i], carried[i] / crush)
