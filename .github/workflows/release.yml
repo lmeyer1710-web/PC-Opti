@@ -41,15 +41,12 @@ jobs:
           tagName: ${{ github.ref_type == 'tag' && github.ref_name || 'v__VERSION__' }}
           releaseName: Lathe v__VERSION__ (preview)
           releaseBody: |
-            **Lathe v0.12.0 (preview)**
+            **Lathe v0.13.0 (preview)**
 
-            This preview gives Block City new towers, a single menu for everything, and more of what pushes on a building from outside.
+            This preview adds live structures to Block City: buildings that stay physical the whole time, so a damaged one leans and goes over as one piece.
 
-            - **New towers:** seeded maps can now include one of five tower types: a round tower with petal balconies, a tower of shifting bays, twin diagrid towers, a tapered glass tower, and two leaning towers joined at the top. Each is built from real structural members and falls in its own way. (no screen yet)
-            - **Forces from outside:** falling floors strike what they land on, collapses send a shock through the ground, footings settle into the soil, and fire heat weakens what it reaches. (no screen yet)
-            - **One menu bar:** every option is in one menu, and panels can be popped out, moved and closed. (no screen yet)
-            - **Street and facade detail:** facades and roofs have more detail, the skyline is fuller and the streets have more props. (no screen yet)
-            - **Lit rooms:** lit shops and offices show through the windows again, while the glass still reflects the street. (no screen yet)
+            - **Live structures:** press P, or use the Simulation menu, to turn them on (off by default). Every building is then held together by joints that crush, tear or bend as it moves, so a building cut on one side leans and topples onto its neighbour as a whole instead of crumbling where it stands. (no screen yet)
+            - **Frame check fix:** with the frame check on, a building that doesn't fall at once no longer collapses into a heap a moment later; a loose part goes over as one mass. (no screen yet)
             - **Block City download:** BlockCity.exe is attached to this release next to the installers, with its SHA-256 and build provenance. Keep libblock_frame.windows.template_release.x86_64.dll in the same folder for the frame check (without it the game runs on its usual check), or take BlockCity-windows.zip, which has both.
 
             Block City is a test toy, not a benchmark, and its frame rate has only been measured on a cloud machine without a graphics card.
