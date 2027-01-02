@@ -636,8 +636,8 @@ func _set_hot(i: int, local: Vector3) -> void:
 const BLASTS_PER_STEP := 24
 var blast_queue: Array = []
 
-func queue_blast(at: Vector3, power := 1.0, kind := "standard") -> void:
-	blast_queue.append([at, power, kind])
+func queue_blast(at: Vector3, power := 1.0, kind := "standard", payload := {}) -> void:
+	blast_queue.append([at, power, kind, payload])
 
 
 var _blast_frame := -1
@@ -653,16 +653,25 @@ func _run_blasts() -> void:
 	var n := mini(blast_queue.size(), BLASTS_PER_STEP)
 	for k in n:
 		var b: Array = blast_queue[k]
-		blast(b[0], b[1], b[2])
+		blast(b[0], b[1], b[2], b[3] if b.size() > 3 else {})
 	blast_queue = blast_queue.slice(n)
 
 
-func blast(at: Vector3, power := 1.0, kind := "standard") -> void:
+## payload: the charge's payload settings (see Charges.PAYLOAD_DEFAULT). Its size comes in as power (main.gd passes
+## Charges.power_of(payload)); its shape spreads the reach round the charge, and its mix moves the line between the
+## zone it breaks and the zone it throws. An empty payload, or the default one, blasts exactly as before payloads.
+func blast(at: Vector3, power := 1.0, kind := "standard", payload := {}) -> void:
 	var info: Dictionary = Charges.KINDS.get(kind, Charges.KINDS.standard)
-	var throw: float = info.throw
 	var mode := Charges.mode_of(kind)
+	var pl: Dictionary = Charges.clean_payload(payload)
+	var mix: Vector3 = Charges.mix_factors(pl)
+	var shaped: bool = str(pl.shape) != "round"
+	var shape: Dictionary = Charges.SHAPES[str(pl.shape)]
+	var throw: float = info.throw * mix.y
+	var core: float = mix.x * float(shape.core)
+	var lift: float = shape.lift
 	if mode == "weaken":
-		_start_weaken(at, power, kind)
+		_start_weaken(at, power, kind, pl)
 		return
 	_blast_from = at
 	if mode != "crack":
@@ -678,9 +687,12 @@ func blast(at: Vector3, power := 1.0, kind := "standard") -> void:
 	# (Sorted as whole numbers, distance in millimetres above the piece's index: far quicker than sorting pairs.)
 	var keys := PackedInt64Array()
 	var limit := {}             # how far the blast does anything to each material
+	# A shaped payload reaches further one way than another: look as far as its longest reach, then trim each piece by
+	# its direction below.
+	var most: float = Charges.shape_most(pl) * maxf(1.0, mix.x)
 	var lim_no := PackedFloat32Array()   # the same by material number (_mat_no)
 	for m in Structure.MATERIALS:
-		var mr: float = Structure.MATERIALS[m].reach * power * Charges.reach_for(kind, m)
+		var mr: float = Structure.MATERIALS[m].reach * power * Charges.reach_for(kind, m) * most
 		limit[m] = 11.0 * mr / Structure.MATERIALS.glass.reach if m == "glass" else 4.0 * mr
 		lim_no.append(limit[m])
 	var radii := PackedFloat32Array([0.0, 0.0, 0.0])
@@ -704,7 +716,7 @@ func blast(at: Vector3, power := 1.0, kind := "standard") -> void:
 	keys.sort()
 	# A ram throws one way: away from the charge, through the solid piece nearest it (the one it sits against).
 	var ram := Vector3.ZERO
-	if mode == "ram":
+	if mode == "ram" or shaped:
 		for key in keys:
 			var i0: int = key & 0xFFFFF
 			if pieces[i0].mat != "glass":
@@ -712,6 +724,8 @@ func blast(at: Vector3, power := 1.0, kind := "standard") -> void:
 				break
 		ram.y = 0.0
 		ram = ram.normalized() if ram.length() > 0.01 else Vector3(0, 0, -1)
+	# Which way a shaped payload faces: into the solid piece it sits against (as a ram), flat.
+	var facing := ram if shaped else Vector3.ZERO
 	var space_state := get_world_3d().direct_space_state if is_inside_tree() else null
 	var rays := 0
 	for key in keys:
@@ -723,12 +737,14 @@ func blast(at: Vector3, power := 1.0, kind := "standard") -> void:
 		var p := pieces[i]
 		var reach: float = Structure.MATERIALS[p.mat].reach * power * Charges.reach_for(kind, p.mat)
 		var dir := (c - at).normalized()
+		if shaped:
+			reach *= Charges.shape_reach(pl, dir, facing)
 		if d > 0.35 * reach and d < 4.0 * reach and p.mat != "glass" and rays < SHELTER_RAYS_EACH:
 			rays += 1
 			if _sheltered(space_state, at, i, c):
 				reach *= SHELTER
 		if mode == "crack":
-			_crack_piece(i, d, reach, dir)
+			_crack_piece(i, d, reach, dir, mix.z)
 			continue
 		var hit := dir                # which way what it breaks flies
 		var shove := (dir + Vector3(0, 0.35, 0)).normalized()
@@ -744,10 +760,18 @@ func blast(at: Vector3, power := 1.0, kind := "standard") -> void:
 			# Drawn in towards the charge and a little down, so a collapse folds in on itself and the pile stays tight.
 			hit = -dir
 			shove = (-dir + Vector3(0, -0.15, 0)).normalized()
-		if d < 0.55 * reach:
-			destroy(i, hit * 16.0 * (1.0 - d / (0.55 * reach) * 0.5) * (0.5 if mode == "pull" else 1.0))
-		elif d < 2.4 * reach:
-			var k := 1.0 - d / (2.4 * reach)
+		if lift > 0.0 and mode != "pull":
+			# A heave sends what it frees up and over rather than out.
+			hit = (hit + Vector3(0, lift, 0)).normalized()
+			shove = (shove + Vector3(0, lift * 1.4, 0)).normalized()
+		# The mix moves the line between breaking and throwing: shatter breaks further out and throws less, shove the
+		# other way (and throws a little further out too, so a shove payload loosens a wider ring).
+		var broken_out := 0.55 * reach * core
+		var thrown_out := 2.4 * reach * (1.0 + 0.15 * maxf(mix.y - 1.0, 0.0))
+		if d < broken_out:
+			destroy(i, hit * 16.0 * (1.0 - d / broken_out * 0.5) * (0.5 if mode == "pull" else 1.0) * sqrt(mix.y))
+		elif d < thrown_out:
+			var k := 1.0 - d / thrown_out
 			var push := shove * (3.0 + 11.0 * k) * throw / sqrt(maxf(p.mass, 0.3))
 			if push.y > 0.0 and _held_down(i):
 				# A piece with the building still standing on it (a column's upper length under its floor beam) can't be
@@ -757,7 +781,7 @@ func blast(at: Vector3, power := 1.0, kind := "standard") -> void:
 			if mode == "pull":
 				# Never thrown further in than the charge itself.
 				push = push.limit_length(d * 4.0 + 1.0)
-			_hurt(i, 0.5 + 0.5 * k)
+			_hurt(i, minf((0.5 + 0.5 * k) * mix.z, 1.0))
 			if Structure.family(p.mat) == "wood" and rng.randf() < 0.35 * k + 0.1:
 				ignited.emit(i)
 			free_piece(i, push, Vector3(rng.randf_range(-1, 1), rng.randf_range(-1, 1), rng.randf_range(-1, 1)) * 4.0 * k)
@@ -767,9 +791,9 @@ func blast(at: Vector3, power := 1.0, kind := "standard") -> void:
 			# Further out, glass cracks instead of bursting (and a cracked pane bursts more easily next time).
 			var g := 7.0 * reach / Structure.MATERIALS.glass.reach
 			_hurt(i, 0.7 * (1.0 - (d - g) / (4.0 * reach / Structure.MATERIALS.glass.reach)))
-		elif d < 4.0 * reach and p.mat != "glass":
+		elif d < 4.0 * reach and p.mat != "glass" and d >= thrown_out:
 			# Further out the blast doesn't move a piece but cracks it, and it keeps only part of its strength.
-			_hurt(i, 0.55 * (1.0 - (d - 2.4 * reach) / (1.6 * reach)))
+			_hurt(i, minf(0.55 * mix.z * (1.0 - (d - thrown_out) / maxf(4.0 * reach - thrown_out, 0.1)), 1.0))
 	_blast_from = null
 	# The structural check runs on the next physics step, once for all the charges set off together.
 	support_dirty = true
@@ -792,7 +816,7 @@ func _held_down(i: int) -> bool:
 ## where they meet (TEAR_AT), so a crack field right on a joint can still part it.
 const CRACK_MOST := 0.7
 
-func _crack_piece(i: int, d: float, reach: float, dir: Vector3) -> void:
+func _crack_piece(i: int, d: float, reach: float, dir: Vector3, harder := 1.0) -> void:
 	var p := pieces[i]
 	if p.mat == "glass":
 		var g := 7.0 * reach / Structure.MATERIALS.glass.reach
@@ -802,7 +826,7 @@ func _crack_piece(i: int, d: float, reach: float, dir: Vector3) -> void:
 			_hurt(i, 0.8 * (1.0 - d / (g * 1.5)))
 		return
 	if d < 4.0 * reach:
-		_hurt(i, CRACK_MOST * (1.0 - d / (4.0 * reach)))
+		_hurt(i, minf(CRACK_MOST * harder, 0.95) * (1.0 - d / (4.0 * reach)))
 
 
 ## Weakeners at work: each eats away at the pieces right by it for Charges.WEAKEN_TIME seconds, a little at a time
@@ -812,10 +836,11 @@ const WEAKEN_TICK := 0.25
 const WEAKEN_REACH := 0.9          # metres from the charge, times the material's reach and the kind's power
 var weakening: Array = []          # {at, left, tick, pieces: PackedInt32Array, rate: PackedFloat32Array}
 
-func _start_weaken(at: Vector3, power: float, kind: String) -> void:
+## A weakener's payload size (power) widens what it eats into; its shape and mix don't apply (it has no blast to shape).
+func _start_weaken(at: Vector3, power: float, kind: String, _pl := Charges.PAYLOAD_DEFAULT) -> void:
 	var ids := PackedInt32Array()
 	var rate := PackedFloat32Array()
-	for i in _near(at, 3.0):
+	for i in _near(at, 3.0 * maxf(power, 1.0)):
 		if not alive[i] or pieces[i].mat == "glass":
 			continue
 		var p := pieces[i]

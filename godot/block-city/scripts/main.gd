@@ -26,6 +26,8 @@ extends Node3D
 ## [--frame | --classic-check] [--overlay <mode>]
 ## [--kind <charge kind>] [--short]. --kind makes the scripted demolition's charges that kind; --short saves three frames
 ## (before, 0.6 s and 2.5 s after firing; a weakener also 7 s) instead of six, for a quick look at one kind.
+## [--payload size=7,shape=cut,mix=-0.5,pulses=2] gives the scripted demolition's charges that payload (any parts left
+## out keep the default; see Charges.PAYLOAD_DEFAULT), to compare payloads on the same cut.
 ## On a slow or software renderer add --fixed-fps 60 before the "--": each picture's name is then the true time after the
 ## blast (blast-06s = 0.6 s), and the dust ages at the same rate as the physics. Without it each slow frame moves the
 ## particles on by seconds while the physics moves at most two steps, so the dust in the pictures is too old and thin.
@@ -67,6 +69,7 @@ const LOOK_PITCH_LIMIT := 1.3
 var capture_dir := ""
 var shot := "hotel"
 var capture_kind := ""          # --kind: the charge kind the scripted demolitions use in a capture
+var capture_payload := {}       # --payload: the payload the scripted demolitions' charges get in a capture
 var short_capture := false      # --short: three frames instead of six
 var capture_overlay := ""       # --overlay <mode>: draw that overlay (Overlays.MODES) in a capture, e.g. members
 var seed := 0                # 0: the classic block; any other: a map made from it (Generator)
@@ -109,6 +112,7 @@ func _ready() -> void:
 			"--bench": bench = true
 			"--kind": capture_kind = args[i + 1]
 			"--short": short_capture = true
+			"--payload": capture_payload = Charges.parse_payload(args[i + 1])
 			"--gpu-log": gpu_log = int(args[i + 1])
 			"--still": still = true
 			"--at":
@@ -761,25 +765,33 @@ func _set_off(due: Array) -> void:
 	reflections_stale = true
 	# A weakener makes no blast at all (it works quietly for a few seconds, see pieces.gd), and a crack field only a
 	# small one: neither throws fragments, and a weakener gives no flash or pop.
+	# Each charge's payload: its size scales the blast's reach, the shake, the fragments thrown and the flash; its shape
+	# and mix are worked out in pieces.gd's blast().
 	var loud: Array = []
+	var sizes := PackedFloat32Array()
 	for c in due:
 		var mode := Charges.mode_of(c.kind)
+		var power := Charges.power_of(c.payload)
 		if mode != "weaken":
-			_shake(c.at, 25.0 if mode == "crack" else 60.0 * (0.6 if c.echo else 1.0))
+			_shake(c.at, (25.0 if mode == "crack" else 60.0 * (0.6 if c.echo else 1.0)) * sqrt(power))
 			loud.append(c.at)
+			sizes.append(power * (0.6 if mode == "crack" else 1.0))
 	for c in due:
 		var mode := Charges.mode_of(c.kind)
-		pieces.queue_blast(c.at, 1.0, c.kind)
+		var power := Charges.power_of(c.payload)
+		pieces.queue_blast(c.at, power, c.kind, c.payload)
 		if mode != "weaken":
-			loads.charge(c.at, 0.4 if mode == "crack" else (0.6 if c.echo else 1.0))
-		decals.blast(c.at, mode, clampi(Decals.MAX_DAMAGE / due.size(), 2, Decals.PER_BLAST))
+			loads.charge(c.at, (0.4 if mode == "crack" else (0.6 if c.echo else 1.0)) * power)
+		decals.blast(c.at, mode, clampi(roundi(Decals.MAX_DAMAGE / due.size() * sqrt(power)), 2, Decals.PER_BLAST))
 		if mode != "weaken" and mode != "crack":
-			fragments.blast(c.at, Charges.reach_for(c.kind, "concrete"))
-			debris.blast(c.at, Charges.reach_for(c.kind, "concrete"))
+			# Shatter throws more, smaller bits; shove fewer (Charges.mix_factors: x is the breaking zone).
+			var bits := Charges.reach_for(c.kind, "concrete") * power * Charges.mix_factors(c.payload).x
+			fragments.blast(c.at, bits)
+			debris.blast(c.at, bits)
 		elif mode == "weaken":
 			fx.crack(c.at, "concrete")
 	if not loud.is_empty():
-		fx.charges(loud)
+		fx.charges(loud, sizes)
 	detonated_at = frame
 	untouched = false
 
@@ -863,6 +875,8 @@ func _capture_step() -> void:
 		overlays.set_mode(capture_overlay)
 	if frame == 30 and not still and Charges.KINDS.has(capture_kind):
 		rig.kind = capture_kind
+	if frame == 30 and not still and not capture_payload.is_empty():
+		rig.payload = Charges.clean_payload(capture_payload)
 	if still and shot == "placed" and frame == 4:
 		_place_by_click([Vector2(0.38, 0.72), Vector2(0.55, 0.55), Vector2(0.7, 0.8)])
 	if frame == 30 and not still and not fire_capture:

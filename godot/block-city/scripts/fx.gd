@@ -955,7 +955,7 @@ const MAX_SCORCH := 24
 var scorches: Array = []        # [Decal, age, full size]
 var _scorch_tex: Texture2D
 
-func scorch_mark(at: Vector3, count: int) -> void:
+func scorch_mark(at: Vector3, count: float) -> void:
 	while scorches.size() >= MAX_SCORCH:
 		var old: Array = scorches.pop_front()
 		old[0].queue_free()
@@ -985,7 +985,7 @@ func scorch_mark(at: Vector3, count: int) -> void:
 	d.albedo_mix = 0.0
 	d.size = Vector3(0.5, tall, 0.5)
 	add_child(d)
-	scorches.append([d, 0.0, (3.8 + 0.4 * sqrt(float(count))) * rng.randf_range(0.85, 1.15)])
+	scorches.append([d, 0.0, (3.8 + 0.4 * sqrt(count)) * rng.randf_range(0.85, 1.15)])
 
 
 func _step_scorch(dt: float) -> void:
@@ -1115,32 +1115,39 @@ func _chunk_dust() -> void:
 ## Charges going off together: each one gives a sharp white-yellow pop and throws a ring of dust and grey puffs out
 ## round the foot of what it stands against, and every group of charges close together gets one brief flash of light
 ## on the street and one billowing cloud. No flame: a charge is over in a blink, and what stays is the dust.
-func charges(list: Array) -> void:
+## sizes: how big each charge's payload is (Charges.power_of, 1 for a standard one; leave empty for all standard).
+## A bigger payload throws a wider ring, a brighter flash and a bigger cloud, as if it were that many more charges.
+func charges(list: Array, sizes := PackedFloat32Array()) -> void:
 	quiet_until = clock + 1.2
-	var groups: Array = []   # [centre, count]
+	var groups: Array = []   # [sum of positions, count, weight]
 	var marks := 0
-	for at in list:
-		_pop(at)
-		hit_hydrants(at, 5.0)
+	var total := 0.0
+	for n in list.size():
+		var at: Vector3 = list[n]
+		var w: float = sizes[n] if n < sizes.size() else 1.0
+		total += w
+		_pop(at, w)
+		hit_hydrants(at, 5.0 * sqrt(w))
 		if marks < MAX_SCORCH:
-			scorch_mark(at, 1)
+			scorch_mark(at, w)
 			marks += 1
 		var joined := false
 		for g in groups:
 			if (g[0] / g[1]).distance_to(at) < GROUP_RADIUS:
 				g[0] += at
 				g[1] += 1
+				g[2] += w
 				joined = true
 				break
 		if not joined:
-			groups.append([at, 1])
-	groups.sort_custom(func(a, b): return a[1] > b[1])
-	world.dust_haze = minf(world.dust_haze + 0.01 * list.size(), 1.0)
+			groups.append([at, 1, w])
+	groups.sort_custom(func(a, b): return a[2] > b[2])
+	world.dust_haze = minf(world.dust_haze + 0.01 * total, 1.0)
 	for k in groups.size():
 		var centre: Vector3 = groups[k][0] / groups[k][1]
-		_flash(centre, groups[k][1], k < SHADOWED_FLASHES)
+		_flash(centre, groups[k][2], k < SHADOWED_FLASHES)
 		if volumes:
-			_cloud(centre, groups[k][1])
+			_cloud(centre, groups[k][2])
 
 
 ## A single charge going off.
@@ -1148,15 +1155,15 @@ func charge(at: Vector3) -> void:
 	charges([at])
 
 
-func _flash(at: Vector3, count: int, shadow: bool) -> void:
+func _flash(at: Vector3, count: float, shadow: bool) -> void:
 	while flashes.size() >= MAX_FLASHES:
 		var old: Array = flashes.pop_front()
 		old[0].queue_free()
 	var l := OmniLight3D.new()
 	# White with a touch of yellow, and very bright for its moment: it lights the street for a blink, not a glow.
 	l.light_color = Color(1.0, 0.93, 0.78)
-	l.light_energy = 22.0 * sqrt(float(count))
-	l.omni_range = 24.0 + 4.0 * sqrt(float(count - 1))
+	l.light_energy = 22.0 * sqrt(count)
+	l.omni_range = 24.0 + 4.0 * sqrt(maxf(count - 1.0, 0.0))
 	l.omni_attenuation = 1.4
 	l.shadow_enabled = shadow
 	l.omni_shadow_mode = OmniLight3D.SHADOW_DUAL_PARABOLOID
@@ -1178,18 +1185,20 @@ const PUFF_DELAY := 0.12
 const MAX_LATE := 96
 var late_puffs: Array = []       # [where, seconds until it rolls out]
 
-func _pop(at: Vector3) -> void:
+## size: the payload's size (1 standard): the ring skims further out and the puffs burst harder for a bigger one.
+func _pop(at: Vector3, size := 1.0) -> void:
+	var far := sqrt(size)
 	for k in POP_DOTS:
 		var v := Vector3(rng.randf_range(-1, 1), rng.randf_range(-0.2, 0.8), rng.randf_range(-1, 1)) * rng.randf_range(0.5, 2.0)
 		_emit(pop, at + _jitter(Vector3(0.4, 0.3, 0.4)), v, Color.WHITE)
 	for k in RING_PUFFS:
 		var a := float(k) / RING_PUFFS * TAU + rng.randf() * 0.2
-		_emit(roll, at + Vector3(0, 0.4, 0), Vector3(cos(a), rng.randf_range(0.05, 0.4), sin(a)) * rng.randf_range(2.5, 11), Color(0.76, 0.73, 0.68))
+		_emit(roll, at + Vector3(0, 0.4, 0), Vector3(cos(a), rng.randf_range(0.05, 0.4), sin(a)) * rng.randf_range(2.5, 11) * far, Color(0.76, 0.73, 0.68))
 	var foot := Vector3(at.x, maxf(at.y - 0.3, 0.3), at.z)
 	for k in LOW_PUFFS:
 		var a := rng.randf() * TAU
 		_emit(roll, foot + Vector3(cos(a), 0.0, sin(a)) * rng.randf_range(0.2, 0.7),
-			Vector3(cos(a), rng.randf_range(0.1, 0.45), sin(a)) * rng.randf_range(1.8, 4.0), _grey(0.68, 0.8))
+			Vector3(cos(a), rng.randf_range(0.1, 0.45), sin(a)) * rng.randf_range(1.8, 4.0) * far, _grey(0.68, 0.8))
 	if late_puffs.size() < MAX_LATE:
 		late_puffs.append([foot, PUFF_DELAY])
 
@@ -1216,7 +1225,7 @@ func _step_late_puffs(dt: float) -> void:
 ## Dust drifts on a light breeze along the street.
 const WIND := Vector3(0.45, 0.0, 0.2)
 
-func _cloud(at: Vector3, count := 1, push := Vector3.ZERO, flat := 1.0) -> void:
+func _cloud(at: Vector3, count := 1.0, push := Vector3.ZERO, flat := 1.0) -> void:
 	while clouds.size() >= MAX_CLOUDS:
 		var old: Array = clouds.pop_front()
 		old[0].queue_free()
@@ -1233,7 +1242,7 @@ func _cloud(at: Vector3, count := 1, push := Vector3.ZERO, flat := 1.0) -> void:
 	fv.material = fm
 	add_child(fv)
 	# A bigger group throws up a bigger cloud.
-	var grow := rng.randf_range(10.0, 14.0) * (1.0 + 0.35 * log(float(count)))
+	var grow := rng.randf_range(10.0, 14.0) * (1.0 + 0.35 * log(maxf(count, 0.4)))
 	if flat < 1.0:
 		fm.height_falloff = 0.3      # thick at the ground, thin above: it hugs the street
 		fm.albedo = Color(0.66, 0.61, 0.54)

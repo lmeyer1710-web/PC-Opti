@@ -7,6 +7,7 @@ extends PanelContainer
 
 signal open_sequence
 signal open_inventory
+signal open_payload
 
 var rig: Charges
 var kind_pick: OptionButton
@@ -21,6 +22,8 @@ var clear_all_button: Button
 var sequence_button: Button
 var inventory_button: Button
 var group_hint: ButtonGroup
+var payload_line: Label
+var payload_button: Button
 
 
 func setup(r: Charges) -> void:
@@ -67,6 +70,16 @@ func setup(r: Charges) -> void:
 	box.add_child(kind_pick)
 	kind_about = UiTheme.label("", "DimLabel")
 	box.add_child(kind_about)
+
+	# What each new charge carries (size, shape, mix, pulses): a line here, set in the Payload panel.
+	var pay_row := HBoxContainer.new()
+	box.add_child(pay_row)
+	payload_line = UiTheme.label("", "DimLabel")
+	payload_line.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	pay_row.add_child(payload_line)
+	payload_button = UiTheme.button("Payload  P", func(): open_payload.emit(), "SmallButton")
+	payload_button.tooltip_text = "Set the size, shape, mix and pulses of new charges"
+	pay_row.add_child(payload_button)
 
 	# The groups: pick the one clicks go into, and set each one's delay and spacing.
 	box.add_child(HSeparator.new())
@@ -165,6 +178,7 @@ func _refresh() -> void:
 		if kind_pick.get_item_metadata(i) == rig.kind and kind_pick.selected != i:
 			kind_pick.select(i)
 	kind_about.text = str(Charges.KINDS.get(rig.kind, {}).get("about", ""))
+	payload_line.text = "Payload: " + Charges.describe_payload(rig.kind, rig.payload)
 	if rig.counting():
 		summary.text = "Firing… %.1f s" % rig.clock
 	elif rig.count() == 0:

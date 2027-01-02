@@ -81,6 +81,44 @@ const KINDS := {
 ## A repeater's follow-up pops: how many after the first, and the seconds between them.
 const ECHOES := 2
 const ECHO_GAP := 0.35
+
+## A charge's payload: the settings you choose for each charge on top of its kind. They are game settings in game
+## units only, not a model of any real device. The kind says what a charge is for; the payload says how much of it
+## there is and how it spends itself. Realism comes from how the building answers (load paths, cracked pieces carrying
+## less, storeys hinging and tearing), not from the charge.
+##   size    1 to 10, 5 is the standard. Each step up reaches about 15% further and hits that much harder (power of
+##           SIZE_STEP per step), so 1 is a little over half a standard charge and 10 about twice one.
+##   shape   how the reach is spread round the charge (see SHAPES): all round, a narrow cut straight into what it
+##           sits on, a flat wide band, or an upward heave.
+##   mix     -1 to 1: how it splits its work between breaking and shoving. -1 (shatter) breaks more right by it, cracks
+##           what is further out harder and throws little; 1 (shove) breaks less and throws much more, further.
+##   pulses  1 to MAX_PULSES: how many times it goes off at its spot, ECHO_GAP apart. 0 means its kind's own number
+##           (three for a repeater, one for the rest).
+## The default payload (size 5, round, mix 0, kind's pulses) leaves every charge exactly as it was before payloads.
+const SIZE_STANDARD := 5
+const SIZE_MIN := 1
+const SIZE_MAX := 10
+const SIZE_STEP := 1.15
+const MAX_PULSES := 4
+## Each shape: label, about (a line for the panel), and how it spreads the charge's reach (pieces.gd blast() reads
+## these through shape_reach()):
+##   ahead   reach multiplier straight into what the charge sits on (along its facing)
+##   side    reach multiplier at right angles to that
+##   behind  reach multiplier back the way it was placed from
+##   up, down  extra multiplier for pieces above or below (flat band: thin; heave: favours above)
+##   lift    how much of what it throws goes upward (0 = the kind's own throw)
+##   core    how far its breaking zone reaches, as a share of the usual (a cut breaks in a tight core, a band wide)
+const SHAPES := {
+	"round": {"label": "Round", "about": "Spreads evenly all round, as the kind does by itself.",
+		"ahead": 1.0, "side": 1.0, "behind": 1.0, "up": 1.0, "down": 1.0, "lift": 0.0, "core": 1.0},
+	"cut": {"label": "Cut", "about": "A narrow line straight into what it sits on: goes deep through one column or wall, hardly touches its neighbours.",
+		"ahead": 1.9, "side": 0.5, "behind": 0.3, "up": 0.7, "down": 0.7, "lift": 0.0, "core": 1.15},
+	"band": {"label": "Band", "about": "A flat, wide sheet: takes out a strip of a storey sideways, leaves the floors above and below.",
+		"ahead": 1.0, "side": 1.6, "behind": 0.8, "up": 0.4, "down": 0.4, "lift": 0.0, "core": 0.9},
+	"heave": {"label": "Heave", "about": "Lifts upward: throws what it frees up and over, reaches further above it than below.",
+		"ahead": 1.0, "side": 1.0, "behind": 0.9, "up": 1.5, "down": 0.55, "lift": 0.9, "core": 0.85},
+}
+const PAYLOAD_DEFAULT := {"size": SIZE_STANDARD, "shape": "round", "mix": 0.0, "pulses": 0}
 ## How long a weakener eats away at what it sits on (pieces.gd reads this).
 const WEAKEN_TIME := 6.0
 
@@ -93,7 +131,8 @@ class Charge:
 	var tag: Label3D             # the number on the badge
 	var number := 0              # its place in the whole firing order, from 1 (see renumber)
 	var lit := false             # brightened in the world (picked or being previewed in the sequence view)
-	var echo := false            # a repeater's follow-up pop: no marker, and left out of history and fired_list
+	var echo := false            # a follow-up pulse: no marker, and left out of history and fired_list
+	var payload := PAYLOAD_DEFAULT.duplicate()   # see PAYLOAD_DEFAULT: size, shape, mix, pulses
 
 var list: Array[Charge] = []
 ## Per group: seconds after firing before its first charge, and seconds between its charges.
@@ -101,6 +140,7 @@ var delay := PackedFloat32Array([0.0, 0.5, 1.0, 1.5, 2.0, 2.5])
 var stagger := PackedFloat32Array([0.0, 0.0, 0.0, 0.0, 0.0, 0.0])
 var group := 0                   # the group new charges go in
 var kind := "standard"           # the kind new charges are
+var payload := PAYLOAD_DEFAULT.duplicate()   # the payload new charges get (see PAYLOAD_DEFAULT)
 var clock := -1.0                # seconds since firing, or -1 when nothing is counting down
 var queue: Array = []            # [time, Charge], soonest first
 var history: Array = []           # [time, group, kind] of every charge set off since the last firing (for tests)
@@ -165,6 +205,7 @@ func add(at: Vector3) -> Charge:
 	c.at = at
 	c.kind = kind
 	c.group = group
+	c.payload = payload.duplicate()
 	c.marker = _make_marker(c)
 	add_child(c.marker)
 	list.append(c)
@@ -204,6 +245,156 @@ func select_kind(k: String) -> void:
 	if KINDS.has(k) and k != kind:
 		kind = k
 		changed.emit()
+
+
+## Sets one part of the payload new charges get (size, shape, mix or pulses), kept inside its range. With charges
+## given, it sets theirs too (the sequence view's picked charges), before they are fired.
+func set_payload(key: String, value, cs: Array = []) -> void:
+	if not PAYLOAD_DEFAULT.has(key) or (key == "shape" and not SHAPES.has(str(value))):
+		return
+	var v = clean_payload({key: value})[key]
+	var moved := false
+	if payload[key] != v:
+		payload[key] = v
+		moved = true
+	if clock < 0.0:
+		for c in cs:
+			if list.has(c) and c.payload[key] != v:
+				c.payload[key] = v
+				_resize_marker(c)
+				moved = true
+	if moved:
+		changed.emit()
+
+
+## Gives these charges (before they are fired) the payload new charges get: every part of it.
+func apply_payload(cs: Array) -> void:
+	if clock >= 0.0:
+		return
+	var moved := false
+	for c in cs:
+		if list.has(c) and c.payload != payload:
+			c.payload = payload.duplicate()
+			_resize_marker(c)
+			moved = true
+	if moved:
+		changed.emit()
+
+
+## Puts the payload new charges get back to the default.
+func reset_payload() -> void:
+	if payload != PAYLOAD_DEFAULT:
+		payload = PAYLOAD_DEFAULT.duplicate()
+		changed.emit()
+
+
+## A payload with every part present and inside its range (missing parts take the default).
+static func clean_payload(p: Dictionary) -> Dictionary:
+	var out := PAYLOAD_DEFAULT.duplicate()
+	if p.has("size"):
+		out.size = clampi(int(p.size), SIZE_MIN, SIZE_MAX)
+	if p.has("shape") and SHAPES.has(str(p.shape)):
+		out.shape = str(p.shape)
+	if p.has("mix"):
+		out.mix = clampf(float(p.mix), -1.0, 1.0)
+	if p.has("pulses"):
+		out.pulses = clampi(int(p.pulses), 0, MAX_PULSES)
+	return out
+
+
+## How much harder and further a payload's size makes a charge reach: 1 for the standard size.
+static func power_of(p: Dictionary) -> float:
+	return pow(SIZE_STEP, int(p.get("size", SIZE_STANDARD)) - SIZE_STANDARD)
+
+
+## How many times a charge goes off at its spot: its payload's pulses, or its kind's own number (three for a
+## repeater, one for the rest). A weakener works once, however many are set.
+static func pulses_of(k: String, p: Dictionary) -> int:
+	if mode_of(k) == "weaken":
+		return 1
+	var n := int(p.get("pulses", 0))
+	if n <= 0:
+		return ECHOES + 1 if mode_of(k) == "repeat" else 1
+	return mini(n, MAX_PULSES)
+
+
+## How the payload splits its work between breaking and shoving: [core, throw, crack], multipliers on how far the
+## breaking zone reaches, how hard what it frees is thrown, and how hard what is further out is cracked.
+## mix -1 (shatter): core 1.35, throw 0.45, crack 1.4. mix 1 (shove): core 0.65, throw 1.8, crack 0.7.
+static func mix_factors(p: Dictionary) -> Vector3:
+	var m := clampf(float(p.get("mix", 0.0)), -1.0, 1.0)
+	if m < 0.0:
+		return Vector3(1.0 - 0.35 * m, 1.0 + 0.55 * m, 1.0 - 0.4 * m)
+	return Vector3(1.0 - 0.35 * m, 1.0 + 0.8 * m, 1.0 - 0.3 * m)
+
+
+## How far a payload's shape lets the charge reach a piece in direction dir (from the charge, unit length), given
+## the way the charge faces (into what it sits on, flat, unit length; zero when it sits on nothing): a multiplier on
+## the usual reach, 1 for a round shape. Between the straight-ahead, side and behind values it blends smoothly, then
+## the up or down factor scales it by how steeply the piece sits above or below.
+static func shape_reach(p: Dictionary, dir: Vector3, facing: Vector3) -> float:
+	var s: Dictionary = SHAPES.get(str(p.get("shape", "round")), SHAPES.round)
+	if str(p.get("shape", "round")) == "round":
+		return 1.0
+	var r: float = s.side
+	if facing.length_squared() > 0.5:
+		var flat := Vector3(dir.x, 0.0, dir.z)
+		var a := flat.normalized().dot(facing) if flat.length_squared() > 1e-6 else 0.0
+		# A cut narrows hard: full reach only within about 25 degrees of straight ahead.
+		var sharp := 4.0 if str(p.get("shape")) == "cut" else 1.0
+		if a >= 0.0:
+			r = lerpf(s.side, s.ahead, pow(a, sharp))
+		else:
+			r = lerpf(s.side, s.behind, -a)
+	var v := absf(dir.y)
+	return r * lerpf(1.0, float(s.up if dir.y > 0.0 else s.down), v * v)
+
+
+## The furthest a payload's shape stretches the reach in any direction (for how far a blast has to look).
+static func shape_most(p: Dictionary) -> float:
+	var s: Dictionary = SHAPES.get(str(p.get("shape", "round")), SHAPES.round)
+	return maxf(maxf(s.ahead, s.side), s.behind) * maxf(1.0, maxf(s.up, s.down))
+
+
+## A payload in a few words, for tooltips, the sequence view and the HUD: "size 7, cut, shove 50%, 2 pulses".
+static func describe_payload(k: String, p: Dictionary) -> String:
+	var parts: Array[String] = ["size %d" % int(p.get("size", SIZE_STANDARD))]
+	var sh := str(p.get("shape", "round"))
+	if sh != "round":
+		parts.append(str(SHAPES[sh].label).to_lower())
+	var m := float(p.get("mix", 0.0))
+	if absf(m) > 0.01:
+		parts.append(("shove %d%%" if m > 0.0 else "shatter %d%%") % roundi(absf(m) * 100.0))
+	var n := pulses_of(k, p)
+	if n > 1:
+		parts.append("%d pulses" % n)
+	return ", ".join(parts)
+
+
+## A payload written as "size=7,shape=cut,mix=-0.5,pulses=2" (for the command line); parts left out keep the default.
+static func parse_payload(text: String) -> Dictionary:
+	var p := {}
+	for part in text.split(",", false):
+		var kv := part.split("=")
+		if kv.size() == 2:
+			var key := kv[0].strip_edges()
+			p[key] = kv[1].strip_edges() if key == "shape" else kv[1].to_float()
+	return clean_payload(p)
+
+
+## The name of a size step: Tiny, Small, Standard, Large, Heavy or Huge.
+static func size_name(n: int) -> String:
+	if n <= 2:
+		return "Tiny"
+	if n <= 4:
+		return "Small"
+	if n == SIZE_STANDARD:
+		return "Standard"
+	if n <= 7:
+		return "Large"
+	if n <= 9:
+		return "Heavy"
+	return "Huge"
 
 
 func select_group(g: int) -> void:
@@ -327,7 +518,7 @@ func highlight(cs: Array) -> void:
 			continue
 		c.lit = on
 		c.marker.material_override = _lit_material(c.group) if on else null
-		c.marker.scale = Vector3.ONE * (1.6 if on else 1.0)
+		c.marker.scale = Vector3.ONE * marker_scale(c) * (1.6 if on else 1.0)
 		_style_badge(c)
 
 
@@ -405,9 +596,8 @@ func step(dt: float) -> Array:
 		c.marker = null
 		history.append([clock, c.group, c.kind])
 		fired_list.append(c)
-		if mode_of(c.kind) == "repeat":
-			for k in ECHOES:
-				_add_echo(c, e[0] + ECHO_GAP * (k + 1))
+		for k in pulses_of(c.kind, c.payload) - 1:
+			_add_echo(c, e[0] + ECHO_GAP * (k + 1))
 	if queue.is_empty():
 		clock = -1.0
 		changed.emit()
@@ -418,12 +608,14 @@ func counting() -> bool:
 	return clock >= 0.0
 
 
-## A repeater's follow-up pop, put into the queue in time order (after anything due at the same moment).
+## A follow-up pulse (a repeater's, or any charge whose payload has more than one), put into the queue in time order
+## (after anything due at the same moment).
 func _add_echo(c: Charge, t: float) -> void:
 	var e := Charge.new()
 	e.at = c.at
 	e.kind = c.kind
 	e.group = c.group
+	e.payload = c.payload.duplicate()
 	e.echo = true
 	var i := 0
 	while i < queue.size() and queue[i][0] <= t:
@@ -595,6 +787,18 @@ func _make_badge(c: Charge, m: MeshInstance3D) -> void:
 	_style_badge(c)
 
 
+## How big a charge's marker is drawn: a bigger payload sits on the building as a bigger casing (0.8 for size 1,
+## 1 for the standard, about 1.35 for size 10), so the size of each charge can be read from across the street.
+static func marker_scale(c: Charge) -> float:
+	return pow(power_of(c.payload), 0.45)
+
+
+func _resize_marker(c: Charge) -> void:
+	if c.marker:
+		c.marker.scale = Vector3.ONE * marker_scale(c) * (1.6 if c.lit else 1.0)
+		_style_badge(c)
+
+
 ## The material that shows a charge's group on its marker (the band round it and its lamp).
 func band_material(c: Charge) -> Material:
 	return c.marker.get_surface_override_material(BAND)
@@ -619,6 +823,7 @@ func _make_marker(c: Charge) -> MeshInstance3D:
 	var m := MeshInstance3D.new()
 	m.mesh = _marker_mesh(c.kind)
 	m.position = c.at
+	m.scale = Vector3.ONE * marker_scale(c)
 	m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	if _casing_mat == null:
 		_casing_mat = StandardMaterial3D.new()

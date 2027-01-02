@@ -57,6 +57,17 @@ the order you placed them), so a building can come down in stages. The kinds are
 and best against steel and concrete; Breaker, best against brick and stone walls; and Shove, which reaches wider and
 throws more than it breaks.
 
+The Payload panel (P, the Charges menu, or the button in Charge setup) sets what each new charge carries on top of its
+kind; the Charges menu also has a few sizes and every shape one click away. Size is a dial from 1 to 10 (5
+is a standard charge; each step reaches about 15% further and hits that much harder, and the marker grows with it).
+Shape spreads the reach: Round, as the kind does by itself; Cut, a narrow line straight into what it sits on that goes
+deep through one column and hardly touches its neighbours; Band, a flat wide strip along a storey; Heave, which throws
+what it frees up and over. Mix runs from Shatter (breaks more right by it and cracks harder further out, throws little)
+to Shove (breaks less, throws much harder). Pulses sets how many times it goes off at its spot. These are game settings
+only: what comes down is the building's own answer to the members it lost. Placed charges keep the payload they were
+placed with; with charges picked in the sequence, Give to picked hands them the current one. Captures take
+`--payload size=8,shape=cut,mix=-1,pulses=2`.
+
 I opens the inventory (or its button at the top right of the screen, or in the charge panel): everything you can place, with a symbol,
 what it does and its numbers next to a standard charge (how far it reaches, how hard it throws, the materials it does
 best and worst on). Pick one and clicks place it; the top right of the screen shows what a click places and in which group.

@@ -5,14 +5,14 @@ extends Control
 ## Along the top, the menu bar (GameMenuBar): Game, Map, Charges, Simulation, View, Graphics, Windows and Help hold
 ## every option the game has, each with its shortcut, so everything is one click into a menu away and no key is
 ## needed. Below it, the pop-out panels (UiWindow, kept by UiDesk): the map, the charges, the toolbar, the charge
-## setup, the inventory, the sequence, the overlays, settings, simulation, camera, performance and controls. Each can
+## setup, the payload, the inventory, the sequence, the overlays, settings, simulation, camera, performance and controls. Each can
 ## be dragged by its title bar, snapped to an edge or beside another, folded, resized and closed, and the game
 ## remembers where they were left. Over the game: the HUD's toast. Over everything: the main menu, the map picker and
 ## the pause menu, which decide what is showing and tell main.gd what the player picked through the signals below.
 ##
 ## It keeps running while the game is paused (the pause menu and the picker opened from it need to), so it also takes
 ## the UI's own keys itself: Esc closes an open menu, then whatever panel or menu is on top, else opens the pause menu;
-## Tab shows and hides the charge setup, I the inventory, L the sequence, F1 the menu bar and panels, F3 to F7 the
+## Tab shows and hides the charge setup, P the payload, I the inventory, L the sequence, F1 the menu bar and panels, F3 to F7 the
 ## settings, simulation, camera, performance and controls panels; Delete takes away the charges picked in the
 ## sequence. A key pressed while typing in a text field goes to the field, never to the game.
 ##
@@ -40,6 +40,7 @@ const WINDOWS := [
 	["charges", "Charges", "", "top_right", true],
 	["toolbar", "Toolbar", "", "bottom", true],
 	["charge_setup", "Charge setup", "Tab", "right", false],
+	["payload", "Payload", "P", "right", false],
 	["inventory", "Inventory", "I", "left", false],
 	["sequence", "Demolition sequence", "L", "bottom_wide", false],
 	["overlays", "Overlay", "O", "left", false],
@@ -49,7 +50,7 @@ const WINDOWS := [
 	["performance", "Performance", "F6", "right", false],
 	["controls", "Controls", "F7", "center", false],
 ]
-const WINDOW_KEYS := {KEY_TAB: "charge_setup", KEY_I: "inventory", KEY_L: "sequence", KEY_F3: "settings",
+const WINDOW_KEYS := {KEY_TAB: "charge_setup", KEY_P: "payload", KEY_I: "inventory", KEY_L: "sequence", KEY_F3: "settings",
 	KEY_F4: "simulation", KEY_F5: "camera", KEY_F6: "performance", KEY_F7: "controls"}
 const FIXED := ["map", "charges", "toolbar"]   # panels that fit their contents (no resize grip), left open by Esc
 
@@ -66,6 +67,7 @@ const KEYS := [
 	["", "Charges"],
 	["B", "Fire"],
 	["Tab", "Charge setup panel"],
+	["P", "Payload panel: size, shape, mix and pulses of new charges"],
 	["I", "Inventory"],
 	["L", "Demolition sequence"],
 	["Delete", "Take away the charges picked in the sequence"],
@@ -93,6 +95,7 @@ const SPEEDS := [["1.0", "Full speed"], ["0.5", "Half speed"], ["0.25", "Quarter
 
 var hud: Hud
 var panel: ChargePanel
+var payload: PayloadEditor           # the Payload panel's contents (size, shape, mix, pulses of new charges)
 var inventory: Inventory
 var sequence: SequenceView
 var menu: MainMenu
@@ -147,6 +150,10 @@ func setup(r: Charges, detail: int) -> void:
 	sequence.process_mode = Node.PROCESS_MODE_PAUSABLE
 	add_child(sequence)
 	sequence.setup(r)
+	payload = PayloadEditor.new()
+	payload.process_mode = Node.PROCESS_MODE_PAUSABLE
+	add_child(payload)
+	payload.setup(r)
 	hud = Hud.new()
 	add_child(hud)
 	hud.setup(r)
@@ -169,7 +176,7 @@ func setup(r: Charges, detail: int) -> void:
 	add_child(desk)
 	var fresh := not desk.load_layout()
 	var content := {"map": hud.map_card, "charges": hud.charge_card, "toolbar": hud.hints, "charge_setup": panel,
-		"inventory": inventory, "sequence": sequence, "overlays": hud.legend, "settings": settings_panel,
+		"payload": payload, "inventory": inventory, "sequence": sequence, "overlays": hud.legend, "settings": settings_panel,
 		"simulation": sim_panel, "camera": camera_panel, "performance": perf_panel, "controls": controls_panel}
 	for w in WINDOWS:
 		var win := desk.add_window(w[0], w[1], content[w[0]], w[2], w[3], not FIXED.has(w[0]))
@@ -181,6 +188,13 @@ func setup(r: Charges, detail: int) -> void:
 		sequence.selected.clear()
 		sequence.refresh())
 	desk.window("inventory").opened.connect(func(): inventory.refresh())
+	# The payload panel's "Give to picked" acts on the charges picked in the sequence while it is open.
+	payload.picked = func(): return sequence.selected if is_open("sequence") else []
+	sequence.picked_changed.connect(payload.refresh)
+	desk.window("sequence").opened.connect(payload.refresh)
+	desk.window("sequence").closed.connect(payload.refresh)
+	desk.window("payload").opened.connect(payload.refresh)
+	panel.open_payload.connect(func(): desk.set_open("payload", true))
 	move_child(hud, get_child_count() - 1)
 
 	menubar = GameMenuBar.new()
@@ -337,6 +351,12 @@ func _on_action(id: String) -> void:
 	if id.begins_with("kind:"):
 		rig.select_kind(id.trim_prefix("kind:"))
 		return
+	if id.begins_with("payload_size:"):
+		rig.set_payload("size", int(id.trim_prefix("payload_size:")))
+		return
+	if id.begins_with("payload_shape:"):
+		rig.set_payload("shape", id.trim_prefix("payload_shape:"))
+		return
 	match id:
 		"inventory": toggle_inventory()
 		"panel": toggle_panel()
@@ -405,6 +425,14 @@ func menu_rows(m: String) -> Array:
 			for k in Charges.KINDS:
 				rows.append({"text": Placeables.short_name(k), "id": "kind:" + k, "radio": true, "check": rig.kind == k,
 					"tip": str(Charges.KINDS[k].get("about", ""))})
+			# The payload, one click away: a few sizes and every shape (the Payload panel has the dial, the mix and pulses).
+			rows.append({"section": "Payload   (%s)" % Charges.describe_payload(rig.kind, rig.payload)})
+			for n in [2, 4, 5, 7, 9, 10]:
+				rows.append({"text": "Size %d, %s" % [n, Charges.size_name(n).to_lower()], "id": "payload_size:%d" % n,
+					"radio": true, "check": int(rig.payload.size) == n})
+			for k in Charges.SHAPES:
+				rows.append({"text": "%s shape" % Charges.SHAPES[k].label, "id": "payload_shape:" + k, "radio": true,
+					"check": rig.payload.shape == k, "tip": str(Charges.SHAPES[k].about)})
 			rows.append_array([
 				{"section": "On each charge"},
 				{"text": "Badge", "id": "labels_badges", "check": rig.show_badges, "tip": "The round badge floating over each charge"},
@@ -413,6 +441,7 @@ func menu_rows(m: String) -> Array:
 				{"text": "Group colours", "id": "labels_colors", "check": rig.show_colors, "tip": "Off: every charge is plain grey"},
 				{"section": "Panels"},
 				{"text": "Charge setup", "id": "window:charge_setup", "key": "Tab", "check": is_open("charge_setup")},
+				{"text": "Payload", "id": "window:payload", "key": "P", "check": is_open("payload")},
 				{"text": "Inventory", "id": "window:inventory", "key": "I", "check": is_open("inventory")},
 				{"text": "Demolition sequence", "id": "window:sequence", "key": "L", "check": is_open("sequence")},
 				{"text": "Charges summary", "id": "window:charges", "check": is_open("charges")},
